@@ -1,0 +1,49 @@
+<!-- factory-template: docs/architecture.md@1 -->
+# Architecture
+
+## Stack
+
+Python 3.11+, `argparse`-based CLI (`swfactory`), standard-library-only HTTP server for the board.
+No database — state is plain files under `.factory/state/`. Packaged with `uv`/`hatchling`,
+published to PyPI via GitHub Actions trusted publishing.
+
+## Modules
+
+- `cli.py` — argparse subcommands, output and exit codes; no logic lives here.
+- `tasks.py` — task lifecycle (claim, verify, submit, finish, publish, recover).
+- `design.py` — changes: digest, ids and the task block of `design.md`.
+- `state.py` — the only module that writes task state files in `.factory/state/`.
+- `reviews.py` — durable review requests and idempotent delivery by the reviewer.
+- `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
+- `proof.py` — requirement sources, proof plans, structured conformance coverage.
+- `verification.py` — explicit execution identities and their acceptance/check obligations.
+- `file_policy.py` — shared scope/freshness policy for project memory.
+- `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
+- `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
+- `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
+- `activity.py` — what runs in a task workspace (Orca terminals, agents, subagents), read-only.
+- `improve.py` — `swfactory improve extract`/`audit`: deterministic evidence for improving
+  swfactory itself, from task state + Claude Code/Codex session transcripts.
+- `board.py` — local kanban HTTP server (127.0.0.1, polls `/api/board`); read-only except
+  recording a task as merged.
+- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
+- `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
+- `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
+- `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
+  with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
+- `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).
+- `output.py` — JSON envelope, exit codes, human formatting, `mask_secrets` shared by every command.
+- `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
+- `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
+
+## Main flows
+
+See `docs/guide.md` §3 for the full change lifecycle diagram (design → approve → build → verify →
+review → publish → done) and §9 for what lives in the repository (`.factory/`, `AGENTS.md`, `docs/`).
+
+## Integrations
+
+- **Orca** — workspaces, branches, launching agents, the sidebar; reached only via `orca.py`.
+- **GitHub** (`gh`) — PRs, merges, CI status; reached only via `git.py`.
+- **PyPI** — release publishing via GitHub Actions OIDC trusted publishing, no stored token (see
+  `docs/releasing.md`).
