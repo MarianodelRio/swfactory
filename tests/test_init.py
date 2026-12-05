@@ -459,3 +459,58 @@ def test_excluding_agents_md_keeps_its_section_tracking(project, capsys):
     templates = tomllib.loads((project.root / ".factory/config.toml").read_text())["templates"]
     assert "AGENTS.md#software-factory" not in templates
     assert "AGENTS.md" in paths(plan(capsys)["modify"])  # still offered next time
+
+
+def write_adrs(root, folder, names, status="**Estado:** vigente"):
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (root / folder / name).write_text(f"# {name}\n\n{status}\n\n## Contexto\n\nx\n\n## Decisión\n\ny\n")
+
+
+def test_decision_records_outside_docs_decisions_are_proposed_for_docs_adr(project, capsys):
+    write_adrs(project.root, "docs/arquitectura/adr", ["ADR-001-foo.md", "ADR-002-bar.md"])
+    (project.root / "docs/arquitectura/adr/index.md").write_text("# ADRs\n")
+    data = plan(capsys)
+    [candidate] = data["detected_adr_location"]
+    assert candidate["id"] == "docs.adr" and candidate["dir"] == "docs/arquitectura/adr"
+    assert candidate["files"] == ["docs/arquitectura/adr/ADR-001-foo.md", "docs/arquitectura/adr/ADR-002-bar.md"]
+    apply(capsys, data["plan_id"])
+    adr = tomllib.loads((project.root / ".factory/config.toml").read_text())["docs"]["adr"]
+    assert adr == {k: candidate[k] for k in ("dir", "filename_regex", "superseded_marker")}
+    assert plan(capsys)["detected_adr_location"] == []  # configured now: nothing more to propose
+    (project.root / "docs/guide.md").write_text("See [ADR-001](arquitectura/adr/ADR-001-foo.md).\n")
+    (project.root / "docs/arquitectura/adr/ADR-001-foo.md").write_text("# ADR-001\n\n**Estado:** sustituido\n")
+    code, out = cli(capsys, "memory", "check")
+    assert code == 0
+    assert [(f["check"], f["file"]) for f in out["data"]["findings"]] == [("superseded_cited", "docs/guide.md")]
+
+
+def test_an_excluded_adr_candidate_is_not_written(project, capsys):
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"], status="Status: accepted")
+    data = plan(capsys)
+    assert data["detected_adr_location"][0]["filename_regex"] == r"^(\d+)[-_.].*\.md$"
+    apply(capsys, data["plan_id"], "--exclude", "docs.adr")
+    assert tomllib.loads((project.root / ".factory/config.toml").read_text()).get("docs", {}).get("adr", {}) == {}
+
+
+def test_an_existing_config_gets_the_adr_section_added(project, capsys):
+    apply(capsys, plan(capsys)["plan_id"])
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"])
+    data = plan(capsys)
+    assert ".factory/config.toml" in paths(data["modify"])
+    apply(capsys, data["plan_id"])
+    cfg = tomllib.loads((project.root / ".factory/config.toml").read_text())
+    assert cfg["docs"]["adr"]["dir"] == "docs/adr"
+    assert cfg["checks"] == {"test": "pytest", "lint": "ruff check ."}
+
+
+@pytest.mark.parametrize("folder, names", [
+    ("docs/decisions", ["0001-foo.md", "0002-bar.md"]),  # the default location needs no config
+    ("docs/notes", ["0001-foo.md"]),  # a single record is not a convention
+])
+def test_no_adr_candidate_without_records_outside_the_default(project, capsys, folder, names):
+    write_adrs(project.root, folder, names)
+    (project.root / "docs/notes").mkdir(parents=True, exist_ok=True)
+    (project.root / "docs/notes/2024-meeting.md").write_text("# Meeting\n\nWe talked.\n")  # numbered, no markers
+    (project.root / "docs/notes/2025-meeting.md").write_text("# Meeting\n\nAgain.\n")
+    assert plan(capsys)["detected_adr_location"] == []

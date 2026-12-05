@@ -44,6 +44,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "ci": sorted(p.relative_to(root).as_posix() for p in (root / ".github" / "workflows").glob("*.y*ml")),
         "instructions": _instructions(root),
         "factory": {"installed": configured is not None},
+        "detected_adr_location": _adr_location(root, configured),
     }
     if configured is None and any(v == "ask" for v in report["checks"].values()):
         warnings.append("some check commands were not found: ask the person for them")
@@ -192,6 +193,51 @@ def _migration(root: Path) -> list[dict[str, str]]:
     return found
 
 
+# A loose, best-effort look for decision records kept outside docs/decisions/: a folder under docs/
+# with at least ADR_MIN_FILES Markdown files named like a numbered record (`0001-x.md`, `ADR-001-x.md`)
+# whose text has a decision-record heading or bold label. It only proposes; the person confirms.
+ADR_MIN_FILES = 2
+ADR_NAME = re.compile(r"^(?:adr[-_]?)?\d", re.IGNORECASE)
+ADR_MARKER = re.compile(r"^\s*(?:#{1,6}\s*|[*_]{2})(?:status|estado|decision|decisi[oó]n|context|contexto|"
+                        r"consequences|consecuencias)\b", re.IGNORECASE | re.MULTILINE)
+ADR_STATUS_LINE = re.compile(r"^\s*[*_]*(?:status|estado)[*_]*\s*:", re.IGNORECASE | re.MULTILINE)
+# Written to [docs.adr] as given: memory.check compiles it without flags, so the flags go inline.
+ADR_SUPERSEDED = (r"(?im)^\s*[*_]*(?:status|estado)[*_]*\s*:[*_\s]*"
+                  r"(?:superseded|deprecated|replaced|sustituid|reemplazad|obsolet)")
+ADR_ID = "docs.adr"  # the plan item's id, for --exclude
+
+
+def _adr_location(root: Path, configured: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A folder under docs/ (other than docs/decisions/) that already holds decision records, as a
+    `[docs.adr]` candidate; None when the repo configured `[docs.adr]` or has no such folder."""
+    if configured is not None and configured["docs"]["adr"]:
+        return None
+    docs = root / "docs"
+    if not docs.is_dir():
+        return None
+    best: tuple[str, list[Path]] | None = None
+    for folder in sorted([docs, *(p for p in docs.rglob("*") if p.is_dir())]):
+        relative = folder.relative_to(root).as_posix()
+        if relative == "docs/decisions" or relative.startswith("docs/decisions/"):
+            continue
+        records = [p for p in sorted(folder.glob("*.md")) if p.is_file() and ADR_NAME.match(p.name)
+                   and ADR_MARKER.search(p.read_text(encoding="utf-8", errors="replace"))]
+        if len(records) >= ADR_MIN_FILES and (best is None or len(records) > len(best[1])):
+            best = (relative, records)
+    if best is None:
+        return None
+    relative, records = best
+    prefixed = sum(1 for p in records if p.name.lower().startswith("adr")) * 2 > len(records)
+    candidate: dict[str, Any] = {
+        "id": ADR_ID, "dir": relative,
+        "filename_regex": r"(?i)^adr[-_]?(\d+)[-_.].*\.md$" if prefixed else r"^(\d+)[-_.].*\.md$",
+        "files": [p.relative_to(root).as_posix() for p in records],
+    }
+    if any(ADR_STATUS_LINE.search(p.read_text(encoding="utf-8", errors="replace")) for p in records):
+        candidate["superseded_marker"] = ADR_SUPERSEDED
+    return candidate
+
+
 def _permission_warnings(root: Path) -> list[str]:
     """Claude Code settings that skip permission prompts (then approval rests on the skills' rules)."""
     warnings = []
@@ -311,6 +357,9 @@ class Plan:
         self.delete: list[dict[str, str]] = []
         self.respect: list[dict[str, str]] = []
         self.migrate: list[dict[str, str]] = []
+        # 0 or 1 `[docs.adr]` candidate (id "docs.adr"): decision records found outside
+        # docs/decisions/, written to .factory/config.toml on apply unless excluded.
+        self.detected_adr_location: list[dict[str, Any]] = []
         self.customized: list[dict[str, str]] = []
         self.orca: list[dict[str, Any]] = []
         self.warnings: list[str] = []
@@ -332,7 +381,8 @@ class Plan:
 
     def data(self) -> dict[str, Any]:
         body = {"create": self.create, "modify": self.modify, "delete": self.delete, "respect": self.respect,
-                "migrate": self.migrate, "customized": self.customized, "orca": self.orca, "warnings": self.warnings}
+                "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
+                "customized": self.customized, "orca": self.orca, "warnings": self.warnings}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content], sort_keys=True)
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
 
@@ -345,6 +395,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) 
     plan = Plan()
     plan.report, plan.recorded = report, recorded
     plan.migrate = report["instructions"]["migrate"]
+    plan.detected_adr_location = [report["detected_adr_location"]] if report["detected_adr_location"] else []
     plan.warnings = report["warnings"] + [
         f"Codex asks before approve/reject through {CODEX_RULES} (a prompt rule; not verified on a real Codex): "
         "it loads only if this project is trusted in Codex"
@@ -367,7 +418,8 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) 
     if gitignore is None or GITIGNORE_LINE not in gitignore.splitlines():
         text = (gitignore or "") + ("" if not gitignore or gitignore.endswith("\n") else "\n") + GITIGNORE_LINE + "\n"
         plan.write(root, ".gitignore", text, "ignore the Factory's local state")
-    plan.write(root, ".factory/config.toml", _config_text(root, report, plan.tracked), "record template hashes")
+    adr = plan.detected_adr_location[0] if plan.detected_adr_location else None
+    plan.write(root, ".factory/config.toml", _config_text(root, report, plan.tracked, adr), "record template hashes")
     plan.orca = _orca_actions(root, main_checkout, report, plan)
     return plan
 
@@ -561,9 +613,10 @@ def _settings(root: Path, plan: Plan) -> None:
     plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", "always ask before approve/reject")
 
 
-def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str]) -> str:
+def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], adr: dict[str, Any] | None) -> str:
     """`.factory/config.toml`: created from the defaults and detected checks; an existing one keeps
-    everything and only its `[templates]` section is replaced."""
+    everything and only its `[templates]` section is replaced. A confirmed `adr` candidate adds its
+    keys to `[docs.adr]` (which, being a candidate, the config does not set yet)."""
     current = _read(root, ".factory/config.toml")
     if current is None:
         checks = {k: v for k, v in report["checks"].items() if v != "ask"}
@@ -581,6 +634,14 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str]) ->
         ]
         current = "\n".join(lines)
     body = TEMPLATES_SECTION.sub("", current.replace("\r\n", "\n")).rstrip("\n")
+    if adr:
+        keys = "\n".join(f"{k} = {json.dumps(adr[k])}" for k in ("dir", "filename_regex", "superseded_marker")
+                         if k in adr)
+        header = re.search(r"^[ \t]*\[docs\.adr\][^\n]*$", body, re.MULTILINE)
+        if header:
+            body = f"{body[:header.end()]}\n{keys}{body[header.end():]}"
+        else:
+            body = f"{body}\n\n[docs.adr]\n{keys}"
     table = "\n".join(f"{json.dumps(path)} = {json.dumps(sha)}" for path, sha in sorted(tracked.items()))
     return f"{body}\n\n[templates]\n{table}\n"
 
@@ -630,7 +691,8 @@ def apply_init(
     tracked = {p: h for p, h in plan.tracked.items() if not excluded(file_of(p))}
     tracked |= {p: plan.recorded[p] for p in plan.tracked if excluded(file_of(p)) and p in plan.recorded}
     config_path = ".factory/config.toml"
-    config_text = _config_text(root, plan.report, tracked)
+    adr = plan.detected_adr_location[0] if plan.detected_adr_location and not excluded(ADR_ID) else None
+    config_text = _config_text(root, plan.report, tracked, adr)
     if not excluded(config_path):
         plan.create = [i for i in plan.create if i["path"] != config_path]
         plan.modify = [i for i in plan.modify if i["path"] != config_path]

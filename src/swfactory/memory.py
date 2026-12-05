@@ -12,7 +12,15 @@ SUPERSEDED = re.compile(r"^Status:\s*superseded", re.IGNORECASE | re.MULTILINE)
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
-def check(root: Path) -> dict[str, Any]:
+def check(root: Path, adr: dict[str, str] | None = None) -> dict[str, Any]:
+    """`adr` is the repo's `[docs.adr]` config: where its decisions live (`dir`), which files are
+    decisions (`filename_regex`, its first group being the decision number) and how a superseded
+    one says so (`superseded_marker`). Each key falls back to `docs/decisions`, `ADR_FILE` and
+    `SUPERSEDED`. Configured regexes are compiled as given: a repo that wants case-insensitive or
+    per-line matching writes the inline flags itself (`(?im)...`)."""
+    adr = adr or {}
+    adr_file = re.compile(adr["filename_regex"]) if adr.get("filename_regex") else ADR_FILE
+    superseded_marker = re.compile(adr["superseded_marker"]) if adr.get("superseded_marker") else SUPERSEDED
     findings: list[dict[str, str]] = []
     agents = root / "AGENTS.md"
     if agents.exists():
@@ -20,15 +28,20 @@ def check(root: Path) -> dict[str, Any]:
         if lines > AGENTS_MAX_LINES:
             findings.append(_finding("agents_md_size", agents, root, f"{lines} lines (keep it within 120)"))
 
-    decisions = root / "docs" / "decisions"
-    adrs = sorted(p for p in decisions.glob("*.md") if ADR_FILE.match(p.name)) if decisions.is_dir() else []
+    decisions = root / adr["dir"] if adr.get("dir") else root / "docs" / "decisions"
+    numbers: dict[str, str] = {}
+    for path in sorted(decisions.glob("*.md")) if decisions.is_dir() else []:
+        match = adr_file.match(path.name)
+        if match:
+            numbers[path.name] = match.group(1) if match.re.groups else match.group(0)
+    adrs = [decisions / name for name in numbers]
     by_number: dict[str, list[str]] = {}
-    for adr in adrs:
-        by_number.setdefault(adr.name[:4], []).append(adr.name)
+    for name, number in numbers.items():
+        by_number.setdefault(number, []).append(name)
     for number, names in by_number.items():
         if len(names) > 1:
             findings.append(_finding("duplicated_adr_number", decisions, root, f"{number}: {', '.join(names)}"))
-    superseded = {adr.name for adr in adrs if SUPERSEDED.search(adr.read_text(encoding="utf-8"))}
+    superseded = {path.name for path in adrs if superseded_marker.search(path.read_text(encoding="utf-8"))}
 
     for doc in _documents(root):
         for target in LINK.findall(doc.read_text(encoding="utf-8")):

@@ -60,3 +60,47 @@ def test_link_to_missing_file(docs, capsys):
 def test_repo_without_docs(repo, monkeypatch, capsys):
     monkeypatch.chdir(repo.root)
     assert check(capsys) == []
+
+
+def test_an_empty_docs_adr_keeps_the_default_decisions(docs, capsys):
+    (docs.root / ".factory").mkdir()
+    (docs.root / ".factory/config.toml").write_text("schema_version = 1\n\n[docs.adr]\n")
+    (docs.root / "docs/decisions/0001-use-x.md").write_text("# 0001 — Use X\n\nStatus: superseded by 0002\n")
+    (docs.root / "docs/decisions/0002-use-y.md").write_text("# 0002 — Use Y\n\nStatus: accepted\n")
+    (docs.root / "docs/decisions/0002-use-z.md").write_text("# 0002 — Use Z\n\nStatus: accepted\n")
+    findings = check(capsys)
+    assert sorted((f["check"], f["file"], f["detail"]) for f in findings) == [
+        ("duplicated_adr_number", "docs/decisions", "0002: 0002-use-y.md, 0002-use-z.md"),
+        ("superseded_cited", "docs/conventions.md", "cites superseded decision 0001-use-x.md")]
+
+
+@pytest.fixture
+def custom_adrs(docs):
+    (docs.root / ".factory").mkdir()
+    (docs.root / ".factory/config.toml").write_text(
+        "schema_version = 1\n\n[docs.adr]\n"
+        "dir = 'docs/arquitectura/adr'\n"
+        r"filename_regex = '(?i)^adr-(\d+)-.*\.md$'" "\n"
+        r"superseded_marker = '(?m)^\*\*Estado:\*\*\s*sustituido'" "\n")
+    adr = docs.root / "docs/arquitectura/adr"
+    adr.mkdir(parents=True)
+    (adr / "ADR-001-use-x.md").write_text("# ADR-001\n\n**Estado:** sustituido por ADR-002\n")
+    (adr / "ADR-002-use-y.md").write_text("# ADR-002\n\n**Estado:** vigente\n")
+    (docs.root / "docs/guide.md").write_text("Follow [ADR-001](arquitectura/adr/ADR-001-use-x.md).\n")
+    return docs
+
+
+def test_a_configured_adr_location_is_checked_instead(custom_adrs, capsys):
+    (custom_adrs.root / "docs/arquitectura/adr/ADR-002-use-z.md").write_text("# ADR-002\n\n**Estado:** vigente\n")
+    # docs/decisions is no longer read: a duplicated number or a superseded record there is not reported.
+    (custom_adrs.root / "docs/decisions/0001-use-z.md").write_text("# 0001\n\nStatus: superseded\n")
+    findings = check(capsys)
+    assert sorted((f["check"], f["file"], f["detail"]) for f in findings) == [
+        ("duplicated_adr_number", "docs/arquitectura/adr", "002: ADR-002-use-y.md, ADR-002-use-z.md"),
+        ("superseded_cited", "docs/guide.md", "cites superseded decision ADR-001-use-x.md")]
+
+
+def test_a_configured_adr_location_ignores_files_its_regex_does_not_match(custom_adrs, capsys):
+    (custom_adrs.root / "docs/arquitectura/adr/index.md").write_text("# ADRs\n\n**Estado:** sustituido\n")
+    (custom_adrs.root / "docs/guide.md").write_text("See [the index](arquitectura/adr/index.md).\n")
+    assert check(capsys) == []

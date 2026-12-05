@@ -210,7 +210,8 @@ def doctor(args: argparse.Namespace) -> Result:
 
 
 def memory_check(args: argparse.Namespace) -> Result:
-    return memory.check(paths.repo_root()), []
+    root = paths.repo_root()
+    return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
 
 
 def improve_extract(args: argparse.Namespace) -> Result:
