@@ -164,6 +164,14 @@ def task_merged(args: argparse.Namespace) -> Result:
     return tasks.mark_merged(args.task, task_context())
 
 
+def task_check_deploy(args: argparse.Namespace) -> Result:
+    return tasks.check_deploy(args.task, task_context())
+
+
+def task_approve_category(args: argparse.Namespace) -> Result:
+    return tasks.approve_category(args.task, args.category, args.note, task_context())
+
+
 def task_recover(args: argparse.Namespace) -> Result:
     return tasks.recover(args.task, args.confirm, task_context(), args.replace)
 
@@ -273,6 +281,8 @@ HANDLERS: dict[str, Handler] = {
     "task finish": task_finish,
     "task publish": task_publish,
     "task merged": task_merged,
+    "task check-deploy": task_check_deploy,
+    "task approve-category": task_approve_category,
     "task cleanup": task_cleanup,
     "task recover": task_recover,
     "status": status,
@@ -411,6 +421,15 @@ def build_parser() -> Parser:
     finish = command(task_cmds, "finish", "task finish", "close a task when every gate passes")
     finish.add_argument("task", type=task_id)
     finish.add_argument("--memory", required=True, help='memory summary, or "none"')
+
+    command(task_cmds, "check-deploy", "task check-deploy",
+            "observe a merged task's deploys with each environment's deploy_check").add_argument("task", type=task_id)
+
+    approve_category = command(task_cmds, "approve-category", "task approve-category",
+                               "record the person's approval of a sensitive change category")
+    approve_category.add_argument("task", type=task_id)
+    approve_category.add_argument("category", help="a name under [approvals.categories] in the config")
+    approve_category.add_argument("--note", required=True, help="the person's approval, in their words")
 
     cleanup = command(task_cmds, "cleanup", "task cleanup", "remove a merged task's workspace and local branch")
     cleanup.add_argument("task", type=task_id)

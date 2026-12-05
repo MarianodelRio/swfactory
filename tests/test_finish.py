@@ -277,3 +277,64 @@ def test_gate_missing_evidence(ready_to_finish, capsys):
     details = failing_gates(capsys)
     assert any("evidence of AC-02 is missing" in d for d in details)
     assert any("evidence of the test check is missing" in d for d in details)
+
+
+def add_categories(repo, toml):
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text() + "\n" + toml)
+
+
+BOOKINGS = """[approvals.categories.bookings]
+description = "the booking model"
+paths = ["src/bookings/*"]
+"""
+
+
+def approve_category(capsys, category, note="ok by the person"):
+    code = main(["task", "approve-category", TASK, category, "--note", note, "--json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_a_sensitive_category_blocks_finish_until_approved(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    details = failing_gates(capsys)
+    assert any("sensitive category 'bookings' (the booking model)" in d for d in details)
+    assert any(f"swfactory task approve-category {TASK} bookings" in d for d in details)
+    assert ready_to_finish["store"].read_task(TASK)["state"] == "in_review"
+
+    code, out = approve_category(capsys, "bookings", "Mariano approves the recurrence model")
+    assert code == 0, out
+    assert out["data"]["approval"]["category"] == "bookings"
+    approvals = ready_to_finish["store"].read_task(TASK)["category_approvals"]
+    assert [(a["category"], a["note"]) for a in approvals] == [("bookings", "Mariano approves the recurrence model")]
+    assert approvals[0]["approved_at"].endswith("Z")
+    code, out = finish(capsys)
+    assert code == 0, out
+
+
+def test_an_unrelated_category_never_blocks(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], """[approvals.categories.migrations]
+description = "database migrations"
+paths = ["migrations/**", "db/*.sql"]
+""")
+    code, out = finish(capsys)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("pattern,blocks", [("RULE\\\\s*=", True), ("DROP TABLE", False)])
+def test_content_patterns_narrow_a_path_match(ready_to_finish, capsys, pattern, blocks):
+    add_categories(ready_to_finish["repo"], BOOKINGS + f'content_patterns = ["{pattern}"]\n')
+    code, out = finish(capsys)
+    if blocks:
+        assert code == 3, out
+        assert any("sensitive category 'bookings'" in d for d in out["error"]["details"])
+    else:
+        assert code == 0, out
+
+
+def test_approving_an_unknown_category_is_refused(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    code, out = approve_category(capsys, "bokings")
+    assert (code, out["error"]["code"]) == (3, "category_unknown")
+    assert "bookings" in out["error"]["message"]
+    assert ready_to_finish["store"].read_task(TASK)["category_approvals"] == []
