@@ -30,11 +30,12 @@ def environment(repo, tmp_path, name, status="succeeded", code=0, output=None):
     script.write_text(CHECK.format(output=output or "", raw=output is not None, status=status, code=code))
     log = tmp_path / f"calls-{name}.log"
     config_path = repo.root / ".factory/config.toml"
+    command = f"{sys.executable} {script} {{sha}} {{environment}} {log}"
     config_path.write_text(config_path.read_text() + f"""
 [[environments]]
 name = "{name}"
 tier = "staging"
-deploy_check = "{sys.executable} {script} {{sha}} {{environment}} {log}"
+deploy_check = {json.dumps(command)}
 """)
     return log
 
