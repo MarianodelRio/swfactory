@@ -14,7 +14,7 @@ Built for a developer who leads a team of agents on a real codebase, at any stag
 - **Live in production.** Sensitive areas need their own approval, designs plan for rollback,
   and nothing is ever deployed behind your back.
 
-<!-- TODO: screenshot of the live board (light and dark) once the board improvements land. -->
+![The swfactory board: every task of every change, with its acceptance criteria and reviews](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board.png)
 
 ## Why
 
