@@ -1,6 +1,6 @@
 import pytest
 
-from swfactory.config import load_config
+from swfactory.config import environment_agent_may_act_freely, load_config
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 DEFAULTS = {
@@ -13,6 +13,9 @@ DEFAULTS = {
     "board": {"port": 8765, "idle_minutes": 30},
     "agents": {"lead": "", "lead_model": "", "lead_effort": "", "reviewer": "", "reviewer_model": "",
                "reviewer_effort": ""},
+    "environments": [],
+    "approvals": {"categories": {}},
+    "docs": {"adr": {}},
 }
 
 
@@ -78,6 +81,9 @@ artifacts = "es"
         "board": {"port": 8765, "idle_minutes": 30},
         "agents": {"lead": "", "lead_model": "", "lead_effort": "", "reviewer": "", "reviewer_model": "",
                    "reviewer_effort": ""},
+        "environments": [],
+        "approvals": {"categories": {}},
+        "docs": {"adr": {}},
     }
 
 
@@ -164,3 +170,128 @@ def test_default_agents(tmp_path):
     assert (cfg["agents"]["lead"], cfg["agents"]["lead_model"], cfg["agents"]["reviewer"]) == ("codex", "sol 6.1", "")
     assert "agents.reviewer" in invalid(write(tmp_path, '[agents]\nreviewer = "gemini"\n'))
     assert "agents.lead_model" in invalid(write(tmp_path, '[agents]\nlead_model = 5\n'))
+
+
+# --- environments ------------------------------------------------------------------------------
+
+
+def test_environments_default_to_none(tmp_path):
+    assert load_config(tmp_path / "config.toml")["environments"] == []
+
+
+def test_environments_parsed_with_their_commands(tmp_path):
+    cfg = load_config(write(tmp_path, """
+[[environments]]
+name = "local"
+tier = "development"
+isolated_from_production = true
+deploy_check = "docker compose ps --format json"
+start_command = "make local"
+
+[[environments]]
+name = "production"
+tier = "production"
+isolated_from_production = true
+deploy_check = "ssh vps 'systemctl is-active myapp'"
+"""))
+    local, production = cfg["environments"]
+    assert local["name"] == "local" and local["start_command"] == "make local"
+    assert production["tier"] == "production"
+
+
+def test_environment_name_is_required(tmp_path):
+    message = invalid(write(tmp_path, '[[environments]]\ntier = "production"\n'))
+    assert "environments entry needs a non-empty string name" in message
+
+
+def test_environment_name_must_be_unique(tmp_path):
+    text = '[[environments]]\nname = "prod"\n[[environments]]\nname = "prod"\n'
+    assert "prod" in invalid(write(tmp_path, text))
+
+
+def test_environment_tier_is_validated(tmp_path):
+    message = invalid(write(tmp_path, '[[environments]]\nname = "x"\ntier = "canary"\n'))
+    assert "environments[x].tier" in message
+
+
+@pytest.mark.parametrize("flag", ["isolated_from_production", "agent_may_act_freely"])
+def test_environment_flags_must_be_boolean(tmp_path, flag):
+    message = invalid(write(tmp_path, f'[[environments]]\nname = "x"\n{flag} = "yes"\n'))
+    assert f"environments[x].{flag}" in message
+
+
+def test_environment_commands_must_be_strings(tmp_path):
+    message = invalid(write(tmp_path, '[[environments]]\nname = "x"\ndeploy_check = 5\n'))
+    assert "environments[x].deploy_check" in message
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        ({"tier": "production"}, False),
+        ({"tier": "production", "isolated_from_production": True}, False),
+        ({"tier": "development"}, False),  # never inferred from tier alone
+        ({"tier": "development", "isolated_from_production": True}, True),
+        ({"tier": "development", "isolated_from_production": False}, False),
+        ({"tier": "production", "agent_may_act_freely": True}, True),  # explicit override wins
+        ({"agent_may_act_freely": False, "isolated_from_production": True}, False),
+    ],
+)
+def test_agent_may_act_freely_is_never_inferred_from_tier_alone(environment, expected):
+    assert environment_agent_may_act_freely(environment) is expected
+
+
+# --- approval categories -----------------------------------------------------------------------
+
+
+def test_approval_categories_default_to_none(tmp_path):
+    assert load_config(tmp_path / "config.toml")["approvals"]["categories"] == {}
+
+
+def test_approval_category_parsed(tmp_path):
+    cfg = load_config(write(tmp_path, """
+[approvals.categories.schema_migrations]
+description = "Destructive or access-control migrations"
+paths = ["migrations/**", "db/migrate/**"]
+content_patterns = ["(?i)\\\\bDROP\\\\s+(TABLE|COLUMN)\\\\b"]
+"""))
+    category = cfg["approvals"]["categories"]["schema_migrations"]
+    assert category["paths"] == ["migrations/**", "db/migrate/**"]
+    assert category["content_patterns"]
+
+
+def test_approval_category_needs_paths(tmp_path):
+    message = invalid(write(tmp_path, '[approvals.categories.x]\ndescription = "no paths"\n'))
+    assert "approvals.categories.x.paths" in message
+
+
+def test_approval_category_content_pattern_must_be_valid_regex(tmp_path):
+    message = invalid(write(tmp_path, '[approvals.categories.x]\npaths = ["a/**"]\ncontent_patterns = ["(unclosed"]\n'))
+    assert "approvals.categories.x.content_patterns" in message
+
+
+# --- ADR config ----------------------------------------------------------------------------------
+
+
+def test_adr_config_defaults_to_none(tmp_path):
+    assert load_config(tmp_path / "config.toml")["docs"]["adr"] == {}
+
+
+def test_adr_config_parsed(tmp_path):
+    cfg = load_config(write(tmp_path, """
+[docs.adr]
+dir = "docs/arquitectura/adr"
+filename_regex = "^ADR-(\\\\d{3})-.+\\\\.md$"
+superseded_marker = "\\\\*\\\\*Estado:\\\\*\\\\*\\\\s*(superseded|histórico)"
+"""))
+    assert cfg["docs"]["adr"]["dir"] == "docs/arquitectura/adr"
+
+
+def test_adr_dir_must_be_relative(tmp_path):
+    message = invalid(write(tmp_path, '[docs.adr]\ndir = "/etc/adr"\n'))
+    assert "docs.adr.dir" in message
+
+
+def test_adr_filename_regex_must_be_valid(tmp_path):
+    message = invalid(write(tmp_path, '[docs.adr]\nfilename_regex = "(unclosed"\n'))
+    assert "docs.adr.filename_regex" in message

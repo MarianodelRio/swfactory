@@ -54,6 +54,14 @@ def empty_state(task_id: str) -> State:
         "commits": [],
         "pull_request": None,
         "merged_at": None,
+        # Per declared environment name -> {"status", "sha", "checked_at", "source"}: the last
+        # observed result of that environment's `deploy_check`. Never written except by that
+        # check's own output; swfactory never deploys anything itself.
+        "deploy": {},
+        # [{"category", "approved_at", "note"}]: explicit extra approvals for repo-declared
+        # sensitive categories (`approvals.categories` in config), independent of and in
+        # addition to the task's design approval.
+        "category_approvals": [],
     }
 
 

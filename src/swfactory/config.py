@@ -7,6 +7,7 @@ schema_version or a known key with a bad value. Unknown sections and keys are ke
 from __future__ import annotations
 
 import copy
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,18 @@ DEFAULTS: dict[str, Any] = {
     # says them ("opus 5.5") or by id, and only apply to the agent next to them.
     "agents": {"lead": "", "lead_model": "", "lead_effort": "",
                "reviewer": "", "reviewer_model": "", "reviewer_effort": ""},
+    # Named environments this repo actually has (0..N; absent means none declared). Each is a
+    # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
+    # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
+    # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
+    # `stop_command`/`reset_command` (free-form commands this repo provides).
+    "environments": [],
+    # Repo-declared change categories that always need an explicit extra approval at
+    # `task finish`, independent of and in addition to the task's design approval.
+    "approvals": {"categories": {}},
+    # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
+    # swfactory should read instead of assuming `docs/decisions/`.
+    "docs": {"adr": {}},
 }
 
 AGENTS = ("", "claude", "codex")
@@ -35,6 +48,7 @@ REVIEW_MODES = ("auto", "always", "never")
 PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
+ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -98,6 +112,83 @@ def _validate(config: dict[str, Any]) -> None:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
     if type(idle) is not int or idle < 1:
         raise _invalid(f"board.idle_minutes must be a positive integer, got {idle!r}")
+    _validate_environments(config["environments"])
+    _validate_approval_categories(config["approvals"]["categories"])
+    _validate_adr_config(config["docs"]["adr"])
+
+
+def _validate_environments(environments: Any) -> None:
+    if not isinstance(environments, list):
+        raise _invalid(f"environments must be an array of tables, got {environments!r}")
+    seen: set[str] = set()
+    for env in environments:
+        if not isinstance(env, dict):
+            raise _invalid(f"each [[environments]] entry must be a table, got {env!r}")
+        name = env.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise _invalid(f"an environments entry needs a non-empty string name, got {name!r}")
+        if name in seen:
+            raise _invalid(f"environments declares {name!r} more than once")
+        seen.add(name)
+        _choice(f"environments[{name}].tier", env.get("tier", "other"), ENVIRONMENT_TIERS)
+        for flag in ("isolated_from_production", "agent_may_act_freely"):
+            if flag in env and not isinstance(env[flag], bool):
+                raise _invalid(f"environments[{name}].{flag} must be true or false, got {env[flag]!r}")
+        for command in ("deploy_check", "start_command", "stop_command", "reset_command"):
+            if command in env and not isinstance(env[command], str):
+                raise _invalid(f"environments[{name}].{command} must be a string command, got {env[command]!r}")
+
+
+def _validate_approval_categories(categories: Any) -> None:
+    if not isinstance(categories, dict):
+        raise _invalid(f"approvals.categories must be a table, got {categories!r}")
+    for name, category in categories.items():
+        if not isinstance(category, dict):
+            raise _invalid(f"approvals.categories.{name} must be a table, got {category!r}")
+        paths = category.get("paths")
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+            raise _invalid(f"approvals.categories.{name}.paths must be a non-empty list of path globs")
+        if "description" in category and not isinstance(category["description"], str):
+            raise _invalid(f"approvals.categories.{name}.description must be a string")
+        patterns = category.get("content_patterns", [])
+        if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+            raise _invalid(f"approvals.categories.{name}.content_patterns must be a list of strings")
+        for pattern in patterns:
+            _regex(f"approvals.categories.{name}.content_patterns", pattern)
+
+
+def _validate_adr_config(adr: Any) -> None:
+    if not isinstance(adr, dict):
+        raise _invalid(f"docs.adr must be a table, got {adr!r}")
+    for field in ("dir", "filename_regex", "superseded_marker"):
+        if field in adr and not isinstance(adr[field], str):
+            raise _invalid(f"docs.adr.{field} must be a string, got {adr[field]!r}")
+    if "dir" in adr and (adr["dir"].startswith("/") or ".." in adr["dir"].split("/")):
+        raise _invalid(f"docs.adr.dir must be a relative repository path, got {adr['dir']!r}")
+    for field in ("filename_regex", "superseded_marker"):
+        if field in adr:
+            _regex(f"docs.adr.{field}", adr[field])
+
+
+def _regex(key: str, pattern: str) -> None:
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise _invalid(f"{key} has an invalid regular expression {pattern!r}: {exc}") from exc
+
+
+def environment_agent_may_act_freely(environment: dict[str, Any]) -> bool:
+    """Whether a repo-declared environment's resources are safe for an agent to touch
+    unattended. Never inferred from `tier` alone: a name/tier can claim to be a safe
+    "development" environment while secretly sharing a database or credentials with
+    production (two documented real incidents). Defaults to the safe `False` unless the repo
+    explicitly set `agent_may_act_freely`, or explicitly confirmed `isolated_from_production`
+    on a non-`production` environment."""
+    if "agent_may_act_freely" in environment:
+        return bool(environment["agent_may_act_freely"])
+    if environment.get("tier") == "production":
+        return False
+    return environment.get("isolated_from_production") is True
 
 
 def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:
