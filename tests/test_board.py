@@ -314,3 +314,141 @@ def test_finished_tasks_wait_in_to_merge_and_a_closed_pr_needs_you(working, home
     assert task_in(collect(working, home))["column"] == "to_merge"
     store.update_task(TASK, lambda s: {**s, "pull_request": {**s["pull_request"], "closed": True}}, "x")
     assert task_in(collect(working, home))["column"] == "needs_you"
+
+
+# --- The person's actions from the page -----------------------------------------------------------
+
+
+@pytest.fixture
+def live(project, home):  # noqa: F811
+    """A board serving `project` in this process: (url, the page's action token, state dir)."""
+    config = project.root / ".factory" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[board]\nidle_minutes = 1\n\n[approvals.categories.bookings]\npaths = ["src/**"]\n'
+                      'description = "booking rules"\n')
+    state = project.root / ".factory" / "state"
+    thread = threading.Thread(target=board.serve, args=(project.root, state, 0, 1, home), daemon=True)
+    thread.start()
+    info, deadline = {}, time.monotonic() + 10
+    while not info and time.monotonic() < deadline:
+        info = board._read_info(state)
+        time.sleep(0.02)
+    assert info, board_log(project)
+    page = get(info["url"])[1].decode()
+    token = json.loads(page.split("const TOKEN = ")[1].split(";")[0])
+    try:
+        yield info["url"], token, state
+    finally:
+        board.stop(project.root, state)
+        thread.join(timeout=10)
+
+
+def post(url, body, token, headers=None):
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", board.TOKEN_HEADER: token, **(headers or {})})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return reply.status, json.loads(reply.read())
+    except urllib.error.HTTPError as error:
+        payload = error.read()
+        return error.code, json.loads(payload) if error.headers.get_content_type() == "application/json" else payload
+
+
+def board_task(url, task=TASK):
+    return task_in(json.loads(get(url + "api/board")[1]), task)
+
+
+def test_actions_take_only_the_page_token(live):
+    url, token, state = live
+    stop_token = board._read_info(state)["token"]
+    assert token and token != stop_token
+    assert token not in (state / "board.json").read_text()  # only the served page carries it
+    assert 'const TOKEN = "";' in board.page({"x": 1})  # a snapshot can never act
+    for route in board.ACTIONS:
+        for wrong in ("", "x", stop_token):
+            assert post(url + route.lstrip("/"), {"task": TASK}, wrong) == (403, b"forbidden")
+        assert post(url + route.lstrip("/"), {}, token, {"Host": "evil.example:80"})[0] == 403
+        assert post(url + route.lstrip("/"), {}, token, {"Origin": "http://evil.example"})[0] == 403
+    assert post(url + "stop", {}, token) == (403, b"forbidden")  # the page cannot stop the board
+    assert post(url + "nope", {}, token) == (403, b"forbidden")
+    assert get(url + "health")[0] == 200
+
+
+def test_bad_action_requests_are_clear_errors(live):
+    url, token, _ = live
+    status, answer = post(url + "api/tasks/launch", {}, token)
+    assert (status, answer["ok"], answer["error"]["code"]) == (400, False, "usage_error")
+    assert "'task' is required" in answer["error"]["message"]
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "gpt"}, token)[0] == 400
+    assert post(url + "api/tasks/launch", ["not", "an object"], token)[0] == 400
+    assert post(url + "api/changes/approve", {"change": "CHG-0012-01"}, token)[0] == 400
+    assert post(url + "api/changes/approve", {"change": "CHG-0099"}, token)[1]["error"]["code"] == "change_not_found"
+    status, answer = post(url + "api/tasks/launch", {"task": "CHG-0099-01", "agent": "claude"}, token)
+    assert (status, answer["error"]["code"]) == (404, "task_not_found")
+    request = urllib.request.Request(url + "api/tasks/launch", data=b"task=x", method="POST",
+                                     headers={board.TOKEN_HEADER: token})  # a form post, not JSON
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=5)
+    assert refused.value.code == 400
+
+
+def test_approve_design_from_the_board(live, project):  # noqa: F811
+    url, token, _ = live
+    design = project.root / ".factory/changes/CHG-0012/design.md"
+    design.write_text(design.read_text() + "\nOne more line.\n")
+    changes = json.loads(get(url + "api/board")[1])["changes"]
+    assert next(c for c in changes if c["id"] == "CHG-0012")["state"] == "awaiting_approval"
+    status, answer = post(url + "api/changes/approve", {"change": "chg-0012"}, token)
+    assert status == 200, answer
+    approval = json.loads((design.parent / "approval.json").read_text())
+    assert (approval["method"], approval["message"]) == ("board", "approve CHG-0012 (board)")
+    changes = json.loads(get(url + "api/board")[1])["changes"]
+    assert next(c for c in changes if c["id"] == "CHG-0012")["state"] == "approved"
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert (status, answer["error"]["code"]) == (409, "already_approved")
+
+
+def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
+    url, token, state = live
+    assert board_task(url)["state"] == "ready"
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex", "effort": "high"}, token)
+    assert (status, answer["error"]["code"]) == (400, "effort_needs_model")
+    assert TaskStore(state).read_task(TASK) is None and orca_calls(fake_orca, "worktree create") == []
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex"}, token)
+    assert status == 200, answer
+    assert (answer["data"]["task"], answer["data"]["agent"]) == (TASK, "codex")
+    record = TaskStore(state).read_task(TASK)
+    assert record["state"] == "in_progress" and record["attempts"][-1]["agent"] == "codex"
+    assert len(orca_calls(fake_orca, "worktree create")) == 1
+    assert (board_task(url)["state"], board_task(url)["agent"]) == ("in_progress", "codex")
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
+    assert (status, answer["error"]["code"]) == (409, "task_claimed")
+    status, answer = post(url + "api/tasks/launch", {"task": "CHG-0012-02", "agent": "claude"}, token)
+    assert (status, answer["error"]["code"]) == (409, "task_not_ready")
+
+
+def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
+    url, token, state = live
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
+                          token)
+    assert (status, answer["error"]["code"]) == (409, "task_not_started")  # still ready: nothing to approve yet
+    cli(capsys, "task", "claim", TASK)
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings"}, token)
+    assert (status, answer["error"]["message"]) == (400, "'note' is required")
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "nope", "note": "ok"}, token)
+    assert (status, answer["error"]["code"]) == (409, "category_unknown")
+    assert "bookings" in answer["error"]["message"]
+    status, answer = post(url + "api/tasks/approve-category",
+                          {"task": TASK, "category": "bookings", "note": "rules reviewed with ops"}, token)
+    assert status == 200, answer
+    [entry] = TaskStore(state).read_task(TASK)["category_approvals"]
+    assert (entry["category"], entry["note"]) == ("bookings", "rules reviewed with ops")
+    shown = board_task(url)["category_approvals"]
+    assert [(a["category"], a["note"]) for a in shown] == [("bookings", "rules reviewed with ops")]
+    data = json.loads(get(url + "api/board")[1])
+    assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
+
+
+def test_a_pull_request_is_a_link():
+    page = board.page()
+    assert "prLink(task.pull_request" in page and 'href: url, target: "_blank"' in page

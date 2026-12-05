@@ -110,6 +110,19 @@
   .pip.closed { background: var(--bad); }
   .pip.done { background: transparent; border: 1px solid var(--faint); }
   .badge { font-size: 10.5px; padding: 0 6px; border-radius: 999px; background: rgba(240,180,76,.15); color: var(--needs); }
+  a.tag { text-decoration: none; }
+  a.tag:hover, .kv a:hover { color: var(--text); border-color: var(--muted); }
+  .kv a { color: var(--progress); }
+  .btn { padding: 3px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .btn:hover:not(:disabled) { border-color: var(--muted); }
+  .btn.primary { border-color: color-mix(in srgb, var(--done) 45%, transparent); color: var(--done); }
+  .btn.armed { background: color-mix(in srgb, var(--done) 15%, transparent); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .field { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; color: var(--text);
+           font: inherit; min-width: 0; }
+  .form { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; align-items: center; }
+  .err { margin-top: 6px; color: var(--bad); font-size: 12px; word-break: break-word; }
   .more { width: 100%; padding: 6px; background: transparent; border: 1px dashed var(--line); border-radius: 8px;
           color: var(--muted); cursor: pointer; }
 
@@ -157,7 +170,9 @@
 <script>
 "use strict";
 const EMBEDDED = __BOARD_DATA__;
+const TOKEN = __BOARD_TOKEN__;  // this board process's action token; empty in a snapshot
 const POLL_MS = 5000;
+const ACTIVE = ["in_progress", "in_review", "blocked", "interrupted"];
 const COLUMNS = [
   ["needs_you", "Needs you", "--needs"], ["backlog", "Backlog", "--backlog"],
   ["in_progress", "In progress", "--progress"], ["in_review", "In review", "--review"],
@@ -196,6 +211,81 @@ function clock(iso) {
   return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 }
 const accent = (column) => `--accent: var(${(COLUMNS.find((c) => c[0] === column) || COLUMNS[1])[2]})`;
+
+// --- The person's actions: one POST each; the next poll shows the real state ---------------------
+// `sent` keeps a button disabled across repaints until the data no longer offers it; `failed`
+// holds an inline error; `forms` keeps what was typed while the board repaints.
+const sent = {}, failed = {}, forms = {}, armed = {};
+const canAct = () => !EMBEDDED && Boolean(TOKEN);
+const form = (key) => (forms[key] = forms[key] || {});
+async function act(key, route, body) {
+  sent[key] = true; delete failed[key]; delete armed[key]; render();
+  try {
+    const reply = await fetch(route, { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Swfactory-Token": TOKEN }, body: JSON.stringify(body) });
+    let answer = null;
+    try { answer = await reply.json(); } catch (error) { answer = null; }
+    if (!reply.ok || !answer || !answer.ok) {
+      const problem = answer && answer.error;
+      throw new Error(problem ? [problem.message, ...(problem.details || [])].join("; ") : `HTTP ${reply.status}`);
+    }
+    if (route === "api/tasks/approve-category") delete forms[key];
+  } catch (error) {
+    delete sent[key]; failed[key] = error.message || String(error);
+  }
+  render();
+  poll();
+}
+function actionButton(key, label, onclick, extra) {
+  return h("button", { class: "btn primary" + (armed[key] ? " armed" : ""), disabled: Boolean(sent[key]) || (extra && extra.disabled),
+    onclick: (event) => { event.stopPropagation(); onclick(); } }, sent[key] ? "sent…" : label);
+}
+const errorLine = (key) => failed[key] ? h("div", { class: "err" }, failed[key]) : null;
+function prLink(pr, text) {
+  let url = null;
+  try { url = pr.url && ["https:", "http:"].includes(new URL(pr.url).protocol) ? pr.url : null; } catch (error) { url = null; }
+  return url ? h("a", { class: "tag", href: url, target: "_blank", rel: "noopener noreferrer",
+    onclick: (event) => event.stopPropagation() }, text) : h("span", { class: "tag" }, text);
+}
+function approveDesign(change) {
+  const key = "approve:" + change.id;
+  if (!armed[key]) { armed[key] = true; render(); return; }  // second click confirms
+  act(key, "api/changes/approve", { change: change.id });
+}
+function launchSection(task) {
+  const key = "launch:" + task.id, values = form(key), defaults = data.lead_defaults || {};
+  const input = (name, placeholder) => h("input", { class: "field", value: values[name] || "", placeholder,
+    oninput: (event) => { values[name] = event.target.value; } });
+  const agent = h("select", { onchange: (event) => { values.agent = event.target.value; } },
+    [["", `config default (${defaults.agent || "none set"})`], ["claude", "claude"], ["codex", "codex"]]
+      .map(([value, label]) => h("option", { value, selected: (values.agent || "") === value }, label)));
+  return section("Launch", h("div", { class: "form" },
+    h("div", { class: "faint" }, "lead agent"), agent,
+    h("div", { class: "faint" }, "model"), input("model", defaults.model || "config default"),
+    h("div", { class: "faint" }, "effort"), input("effort", defaults.effort || "config default")),
+    h("div", { class: "actions" }, actionButton(key, "Claim and launch", () => act(key, "api/tasks/launch", {
+      task: task.id, agent: values.agent || null, model: values.model || null, effort: values.effort || null })),
+      h("span", { class: "faint" }, "same as /factory-build: creates the workspace, starts the lead")),
+    errorLine(key));
+}
+function categorySection(task) {
+  const approved = Object.fromEntries((task.category_approvals || []).map((a) => [a.category, a]));
+  return section("Sensitive categories", h("div", { class: "list" }, data.approval_categories.map((category) => {
+    const key = `category:${task.id}:${category.name}`, values = form(key), done = approved[category.name];
+    const head = h("div", { class: "head" }, h("span", { class: "tag" + (done ? " pass" : "") }, done ? "approved" : "not approved"),
+      h("span", { class: "mono" }, category.name), done ? h("span", { class: "faint", style: "margin-left:auto" }, ago(done.approved_at)) : null);
+    const about = category.description ? h("div", { class: "detail" }, category.description) : null;
+    if (done) return h("div", { class: "item" }, head, about, h("div", { class: "detail" }, "note: " + done.note));
+    if (!canAct()) return h("div", { class: "item" }, head, about);
+    const note = h("input", { class: "field", style: "flex:1", value: values.note || "", placeholder: "why you approve it (required)",
+      oninput: (event) => { values.note = event.target.value; } });
+    return h("div", { class: "item" }, head, about, h("div", { class: "actions" }, note,
+      actionButton(key, "Approve", () => {
+        if (!(values.note || "").trim()) { failed[key] = "write a note: why you approve this category"; return render(); }
+        act(key, "api/tasks/approve-category", { task: task.id, category: category.name, note: values.note.trim() });
+      })), errorLine(key));
+  })));
+}
 
 function reviewTags(task) {
   const statuses = task.review_status || {};
@@ -242,7 +332,7 @@ function taskCard(task) {
       : task.liveness === "finished" && task.state !== "interrupted"
         ? "lead's terminal is closed: recover it with /factory-status" : task.reason)
     : (task.state === "pending" ? task.reason : null);
-  const pr = task.pull_request ? h("span", { class: "tag" }, `PR #${task.pull_request.number}`) : null;
+  const pr = task.pull_request ? prLink(task.pull_request, `PR #${task.pull_request.number}`) : null;
   return h("article", { class: "card", style: accent(task.column), onclick: () => openDrawer(task.id) },
     h("div", { class: "top" }, h("span", { class: "mono" }, shortId(task.id)),
       h("span", { class: "chip" }, STATE_LABEL[task.state] || task.state)),
@@ -257,9 +347,15 @@ function taskCard(task) {
     ["in_progress", "in_review", "blocked", "interrupted"].includes(task.state) ? agentLines(task) : null);
 }
 function changeCard(change) {
+  const key = "approve:" + change.id;
   return h("article", { class: "card", style: accent("needs_you"), title: `review the design, then “apruebo ${change.id}”` },
     h("div", { class: "top" }, h("span", { class: "mono" }, change.id), h("span", { class: "chip" }, "awaiting approval")),
-    h("div", { class: "title" }, change.title));
+    h("div", { class: "title" }, change.title),
+    canAct() ? h("div", { class: "actions" }, actionButton(key, armed[key] ? `Confirm: approve ${change.id}` : "Approve design",
+      () => approveDesign(change)),
+      armed[key] ? h("button", { class: "btn", onclick: (event) => { event.stopPropagation(); delete armed[key]; render(); } },
+        "cancel") : null) : null,
+    errorLine(key));
 }
 const shortId = (id) => id.includes(".") ? id.replace(/^CHG-/, "") : id;
 
@@ -309,15 +405,22 @@ function openDrawer(id, refresh) {
   const cp = task.last_checkpoint;
   const runs = task.runs || [];
   const drawer = $("drawer");
+  const typing = document.activeElement;
+  if (refresh && drawer.contains(typing) && ["INPUT", "SELECT", "TEXTAREA"].includes(typing.tagName)) return;  // the next poll repaints it
   const scroll = drawer.scrollTop;
+  const launchKey = "launch:" + task.id;
   drawer.replaceChildren(...[
     h("button", { class: "close", onclick: closeDrawer }, "close ✕"),
     h("div", { class: "mono muted" }, `${task.id} · ${task.change}`),
     h("h3", {}, task.title),
     h("div", { class: "row" }, h("span", { class: "chip", style: accent(task.column) + ";margin-left:0" }, STATE_LABEL[task.state]),
       task.reason ? h("span", { class: "muted" }, task.reason) : null),
+    task.state === "ready" && canAct() ? launchSection(task)
+      : failed[launchKey] ? section("Launch", errorLine(launchKey)) : [],
     section("Overview", h("div", { class: "kv" },
       h("div", {}, "next step"), h("div", {}, task.next_step || "—"),
+      task.pull_request ? [h("div", {}, "pull request"), h("div", {}, prLink(task.pull_request,
+        `#${task.pull_request.number}` + (task.pull_request.closed ? " (closed)" : "")))] : [],
       h("div", {}, "lead"), h("div", {}, [task.agent, task.model].filter(Boolean).join(" · ") || "—"),
       h("div", {}, "reviewer"), h("div", {}, [task.reviewer, task.reviewer_model].filter(Boolean).join(" · ") || "—"),
       h("div", {}, "attempts"), h("div", {}, task.attempts || "—"),
@@ -333,6 +436,7 @@ function openDrawer(id, refresh) {
         h("span", { class: "tag " + (c.status === "verified" ? "pass" : c.status === "failed" ? "fail" : "") }, c.status),
         h("span", { class: "mono" }, c.id)), h("div", { class: "detail mono" }, c.how))))),
     section("Review status", h("div", { class: "row" }, reviewTags(task))),
+    ACTIVE.includes(task.state) && (data.approval_categories || []).length ? categorySection(task) : [],
     task.review_diagnosis ? section("Review diagnosis", h("div", { class: "item" },
       h("div", { class: "head" }, `${task.review_diagnosis.type}: ${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed rounds`),
       h("div", {}, task.review_diagnosis.explanation),
