@@ -8,8 +8,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from swfactory import __version__, board, config, design, improve, init, memory, models, paths, reviews, sessions, tasks
+from swfactory import (
+    __version__,
+    board,
+    config,
+    design,
+    improve,
+    init,
+    locks,
+    memory,
+    models,
+    paths,
+    reviews,
+    sessions,
+    tasks,
+)
 from swfactory.output import (
+    EXIT_CONFLICT,
     EXIT_ERROR,
     EXIT_OK,
     EXIT_PRECONDITION,
@@ -230,6 +245,33 @@ def improve_audit(args: argparse.Namespace) -> Result:
     return improve.audit(), []
 
 
+def env_lock(args: argparse.Namespace) -> Result:
+    root = paths.state_dir()
+    if not locks.acquire(root, args.environment, args.task, args.ttl):
+        held = locks.status(root, args.environment) or {}
+        message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
+        raise FactoryError("environment_locked", message, EXIT_CONFLICT)
+    return {"environment": args.environment, "acquired": True, "lock": locks.status(root, args.environment)}, []
+
+
+def env_unlock(args: argparse.Namespace) -> Result:
+    released = locks.release(paths.state_dir(), args.environment, args.task)
+    warnings = [] if released else [f"{args.task} does not hold {args.environment}; nothing released"]
+    return {"environment": args.environment, "released": released}, warnings
+
+
+def env_heartbeat(args: argparse.Namespace) -> Result:
+    root = paths.state_dir()
+    if not locks.heartbeat(root, args.environment, args.task):
+        message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
+        raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
+    return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
+
+
+def env_status(args: argparse.Namespace) -> Result:
+    return {"environment": args.environment, "lock": locks.status(paths.state_dir(), args.environment)}, []
+
+
 def status(args: argparse.Namespace) -> Result:
     return tasks.status(task_context())
 
@@ -292,6 +334,10 @@ HANDLERS: dict[str, Handler] = {
     "memory check": memory_check,
     "improve extract": improve_extract,
     "improve audit": improve_audit,
+    "env lock": env_lock,
+    "env unlock": env_unlock,
+    "env heartbeat": env_heartbeat,
+    "env status": env_status,
     "doctor": doctor,
     "models": models_command,
     "init": init_command,
@@ -454,6 +500,22 @@ def build_parser() -> Parser:
                              help="comma-separated task ids")
     command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
 
+    env_group = groups.add_parser("env", help="exclusive locks on shared declared environments")
+    env_cmds = env_group.add_subparsers(dest="action", required=True, metavar="<action>")
+    for name, help_text in (
+        ("lock", "take an environment's lock for a task (fails if another task holds it)"),
+        ("unlock", "release the lock if the task holds it"),
+        ("heartbeat", "keep the task's lock fresh while it works"),
+        ("status", "who holds an environment's lock, if anyone"),
+    ):
+        env_cmd = command(env_cmds, name, f"env {name}", help_text)
+        env_cmd.add_argument("environment", help="the [[environments]] name")
+        if name != "status":
+            env_cmd.add_argument("--task", required=True, type=task_id)
+        if name == "lock":
+            env_cmd.add_argument("--ttl", type=int, default=locks.DEFAULT_TTL_SECONDS, metavar="SECONDS",
+                                 help="stale after this long without a heartbeat (default: %(default)s)")
+
     command(groups, "status", "status", "summary of changes and tasks")
     command(groups, "sync", "sync", "fetch origin and bring the base branch up to date")
     command(groups, "check", "check", "run the project checks here (for a quick change; nothing is recorded)")
@@ -479,6 +541,8 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("swfactory init: each --delete needs its --reason")
     if args.command == "task review-wait" and not 0 <= args.timeout <= 60:
         raise UsageError("review-wait --timeout must be between 0 and 60 seconds")
+    if args.command == "env lock" and args.ttl <= 0:
+        raise UsageError("env lock --ttl must be a positive number of seconds")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify" and (args.manual is None) != (args.evidence is None):
