@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N".
 ---
-<!-- factory-template: skills/factory-design@4 -->
+<!-- factory-template: skills/factory-design@5 -->
 
 # /factory-design
 
@@ -22,7 +22,9 @@ changes need no design: suggest `/factory-quick`.
    Separate what you verified from what you assume.
 3. **Clarify**: research first and propose options; ask only what changes the design. If the
    request is open or the person wants to explore, research the options (in the code, and outside
-   it when useful) before proposing.
+   it when useful) before proposing. When that research splits into independent sub-questions
+   (several alternatives to compare, unrelated areas to investigate), fan it out with the
+   `factory-swarm` skill.
 4. **Outline and wait**: before writing anything, present a short outline (10–20 lines): goal and
    scope; the chosen approach in 2–4 sentences and the alternatives considered with why this one;
    the acceptance criteria, one line each with how they are verified; the tasks (title,
