@@ -523,8 +523,9 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 def approve(
     change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore
 ) -> tuple[dict[str, Any], list[str]]:
-    """Approve the current design: on the base branch, with an explicit message
-    (`chat`) or the typed id (`terminal`); commit only the change folder, on top of the latest
+    """Approve the current design: on the base branch, with an explicit message (`chat`), the
+    typed id (`terminal`) or the board's approve button (`board`, its message names the change);
+    commit only the change folder, on top of the latest
     remote base, and push it. On re-approval the task ids are kept and tasks blocked by the design
     change return to their state."""
     folder = _folder(change_id, changes_dir)
@@ -547,7 +548,7 @@ def approve(
     if method == "terminal" and message.strip() != change_id:
         message = f"typed '{message.strip()}', expected {change_id}: not approved"
         raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-    if method == "chat" and not re.search(rf"\b{re.escape(change_id)}\b", message, re.IGNORECASE):
+    if method in ("chat", "board") and not re.search(rf"\b{re.escape(change_id)}\b", message, re.IGNORECASE):
         message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
         raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
     email, base = _ready_to_commit(folder, main_checkout)

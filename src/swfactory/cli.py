@@ -458,7 +458,7 @@ def build_parser() -> Parser:
     command(groups, "sync", "sync", "fetch origin and bring the base branch up to date")
     command(groups, "check", "check", "run the project checks here (for a quick change; nothing is recorded)")
 
-    board_group = groups.add_parser("board", help="local kanban board of the tasks (read-only)")
+    board_group = groups.add_parser("board", help="local kanban board of the tasks")
     board_cmds = board_group.add_subparsers(dest="action", required=True, metavar="<action>")
     for name, help_text in (
         ("start", "start the board in the background"),

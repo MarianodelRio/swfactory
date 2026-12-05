@@ -24,8 +24,11 @@ published to PyPI via GitHub Actions trusted publishing.
 - `activity.py` — what runs in a task workspace (Orca terminals, agents, subagents), read-only.
 - `improve.py` — `swfactory improve extract`/`audit`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts.
-- `board.py` — local kanban HTTP server (127.0.0.1, polls `/api/board`); read-only except
-  recording a task as merged.
+- `board.py` — local kanban HTTP server (127.0.0.1, polls `/api/board`); on its own it only
+  records observed facts (merges, deploys). The person's clicks POST three actions (approve a
+  design, claim+launch a ready task, approve a sensitive category) that call exactly the
+  `design`/`tasks` functions the CLI calls, authenticated by a per-process action token embedded
+  only in the live page (distinct from `/stop`'s token in `board.json`) behind the Host/Origin checks.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.

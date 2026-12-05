@@ -580,6 +580,28 @@ def agent_choice(role: str, agent: str | None, model: str | None, effort: str | 
     return chosen, model, effort
 
 
+def launch_choices(
+    agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
+    reviewer_model: str | None = None, reviewer_effort: str | None = None,
+) -> tuple[dict[str, str | None], list[str]]:
+    """The lead's and reviewer's agent, model id and effort `launch` would use, or the usage error it
+    would give; the board checks this before claiming, so a bad choice claims nothing."""
+    cfg = _config(ctx)
+    agent, model, effort = agent_choice("lead", agent, model, effort, cfg)
+    if not agent:
+        raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
+                           EXIT_USAGE)
+    reviewer, reviewer_model, reviewer_effort = agent_choice("reviewer", reviewer, reviewer_model, reviewer_effort, cfg)
+    model, warnings = models.resolve(agent, model, effort, Path.home())
+    if effort and not model:
+        raise FactoryError("effort_needs_model", "--effort requires --model", EXIT_USAGE)
+    if reviewer:
+        reviewer_model, more = models.resolve(reviewer, reviewer_model, reviewer_effort, Path.home())
+        warnings += more
+    return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
+            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings
+
+
 def launch(
     task_id: str, agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
     reviewer_model: str | None = None, reviewer_effort: str | None = None,
@@ -590,16 +612,10 @@ def launch(
     task = _task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
-    cfg = _config(ctx)
-    agent, model, effort = agent_choice("lead", agent, model, effort, cfg)
-    if not agent:
-        raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
-                           EXIT_USAGE)
-    reviewer, reviewer_model, reviewer_effort = agent_choice("reviewer", reviewer, reviewer_model, reviewer_effort, cfg)
-    model, warnings = models.resolve(agent, model, effort, Path.home())
-    if reviewer:
-        reviewer_model, more = models.resolve(reviewer, reviewer_model, reviewer_effort, Path.home())
-        warnings += more
+    chosen, warnings = launch_choices(agent, reviewer, model, effort, ctx, reviewer_model, reviewer_effort)
+    agent, reviewer, model, effort = chosen["agent"], chosen["reviewer"], chosen["model"], chosen["effort"]
+    reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
+    assert agent is not None  # launch_choices refuses a missing lead
     orca.check(_min_version(ctx))
 
     def mark(state: State) -> State:

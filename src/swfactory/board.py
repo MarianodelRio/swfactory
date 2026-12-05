@@ -1,7 +1,8 @@
 """`swfactory board`: a local kanban of the repository's changes and tasks, with what runs in each
-task. It only looks, except that it records tasks whose work was merged (a fact, never a decision).
-A small HTTP server (standard library only, 127.0.0.1) serves one page that polls `/api/board`; it
-runs in the background and stops by itself when nobody looks at it."""
+task. It records on its own only facts it observes (merges, deploys); the person's own clicks can
+approve a design, launch a ready task or approve a sensitive category, always through the same
+functions the CLI calls. A small HTTP server (standard library only, 127.0.0.1) serves one page that
+polls `/api/board`; it runs in the background and stops by itself when nobody looks at it."""
 
 from __future__ import annotations
 
@@ -26,7 +27,17 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import activity, config, design, orca, sync, system, tasks, verification
-from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.output import (
+    EXIT_CONFLICT,
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    EXIT_UNAVAILABLE,
+    EXIT_USAGE,
+    FactoryError,
+    error_envelope,
+    mask_secrets,
+    ok_envelope,
+)
 from swfactory.state import TaskStore, now
 
 CACHE_SECONDS = 2.0
@@ -42,6 +53,12 @@ TOKEN_HEADER = "X-Swfactory-Token"
 LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
 COLUMNS = ("needs_you", "backlog", "in_progress", "in_review", "to_merge", "done")
+# The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
+APPROVE_DESIGN = "/api/changes/approve"
+LAUNCH_TASK = "/api/tasks/launch"
+APPROVE_CATEGORY = "/api/tasks/approve-category"
+ACTIONS = (APPROVE_DESIGN, LAUNCH_TASK, APPROVE_CATEGORY)
+MAX_BODY = 16 * 1024
 
 
 # --- What the page shows --------------------------------------------------------------------------
@@ -51,6 +68,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     """The whole board as JSON. Reads only: it never changes a task's state, not even to mark it
     interrupted (`/factory-status` does that). The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
+    categories = cfg["approvals"]["categories"]
     view = activity.orca_view()
     hooks = activity.orca_hooks(home)
     rows = []
@@ -72,6 +90,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["column"] = _column(row)
         row["updated_at"] = _iso(_state_mtime(ctx, task["id"])) if record else None
         row["merged_at"] = record.get("merged_at") if record else None
+        row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
+                                     for entry in (record or {}).get("category_approvals") or []]
         rows.append(row)
     rows.sort(key=_order)
 
@@ -91,6 +111,10 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "counts": {column: counts.get(column, 0) for column in COLUMNS},
         "changes": changes,
         "tasks": rows,
+        "approval_categories": [{"name": name, "description": category.get("description")}
+                                for name, category in categories.items()],
+        "lead_defaults": {k: cfg["agents"][f"lead{suffix}"] or None
+                          for k, suffix in (("agent", ""), ("model", "_model"), ("effort", "_effort"))},
     }
 
 
@@ -201,18 +225,86 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]]) -> list[dict[str, A
     return found
 
 
-def page(data: dict[str, Any] | None = None) -> str:
-    """The board page; with `data` the board is embedded (a snapshot) and does not poll."""
+def page(data: dict[str, Any] | None = None, token: str = "") -> str:
+    """The board page; with `data` the board is embedded (a snapshot) and does not poll. `token` is
+    the running board's action token: only the live page gets it (a snapshot has no actions)."""
     html = resources.files("swfactory").joinpath("templates/board/board.html").read_text(encoding="utf-8")
-    embedded = "null"
-    if data is not None:  # safe inside <script>: no "<", ">" or "&" can end it or start a comment
-        embedded = json.dumps(data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return html.replace("__BOARD_DATA__", embedded)
+    embedded = "null" if data is None else _script_json(data)
+    return html.replace("__BOARD_DATA__", embedded).replace("__BOARD_TOKEN__", _script_json(token))
+
+
+def _script_json(value: Any) -> str:
+    """JSON safe inside <script>: no "<", ">" or "&" can end it or start a comment."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
     out.write_text(page(collect(ctx, home)), encoding="utf-8")
     return {"snapshot": str(out)}
+
+
+# --- What the person can do from the page ---------------------------------------------------------
+# A thin transport: each action is exactly the CLI's own call, so every rule (state, validation,
+# approval wording) lives in `design`/`tasks`, never here.
+
+
+def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
+    if route == APPROVE_DESIGN:
+        # Approve only, never reject: a rejection needs the person's own words (chat only).
+        change = design.full_id(_text(body, "change"))
+        if not design.CHANGE_ID.match(change):
+            raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
+        return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
+                              ctx.main_checkout, ctx.store)
+    if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
+        task_id = design.full_id(_text(body, "task"))
+        agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
+        model, effort = _optional(body, "model"), _optional(body, "effort")
+        tasks.launch_choices(agent, reviewer, model, effort, ctx)  # a bad choice claims nothing
+        _, warnings = tasks.claim(task_id, ctx)
+        try:
+            data, more = tasks.launch(task_id, agent, reviewer, model, effort, ctx)
+        except FactoryError as exc:
+            if exc.code != "launch_unconfirmed":  # that one says itself: check Orca, never launch again
+                exc.message = (f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
+                               f"Launch it with /factory-build {task_id} or recover it with /factory-status")
+            raise
+        return data, warnings + more
+    if route == APPROVE_CATEGORY:
+        task_id = design.full_id(_text(body, "task"))
+        return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
+    raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _text(body: dict[str, Any], field: str) -> str:
+    value = _optional(body, field)
+    if value is None:
+        raise FactoryError("usage_error", f"'{field}' is required", EXIT_USAGE)
+    return value
+
+
+def _optional(body: dict[str, Any], field: str) -> str | None:
+    value = body.get(field)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str) or len(value) > 2000:
+        raise FactoryError("usage_error", f"'{field}' must be a short text", EXIT_USAGE)
+    return value.strip()
+
+
+def _agent(body: dict[str, Any], field: str) -> str | None:
+    value = _optional(body, field)
+    if value is not None and value not in ("claude", "codex"):
+        raise FactoryError("usage_error", f"'{field}' must be claude or codex, not '{value}'", EXIT_USAGE)
+    return value
+
+
+def _http_status(error: FactoryError) -> int:
+    if error.code.endswith("_not_found"):
+        return 404
+    return {EXIT_USAGE: 400, EXIT_PRECONDITION: 409, EXIT_CONFLICT: 409, EXIT_UNAVAILABLE: 503}.get(
+        error.exit_code, 500)
 
 
 # --- The server -----------------------------------------------------------------------------------
@@ -238,6 +330,10 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     cache: dict[str, Any] = {"at": 0.0, "body": b"", "merges_at": 0.0}
     last_seen = [time.monotonic()]
     token = secrets.token_urlsafe(24)
+    # The page's own token for its actions: only in the page this process serves (read same-origin
+    # only, thanks to the Host check), never in board.json, a snapshot or the CLI's answers.
+    action_token = secrets.token_urlsafe(24)
+    acting = threading.Lock()
     stopping = threading.Event()
 
     def board_body() -> bytes:
@@ -245,7 +341,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if time.monotonic() - cache["at"] > CACHE_SECONDS:
                 ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
                 if time.monotonic() - cache["merges_at"] > MERGES_SECONDS:
-                    # Recording a merge is a fact, not a decision: the one change the board makes.
+                    # Recording a merge is a fact, not a decision: the one change the board makes
+                    # on its own (the person's clicks go through `act`).
                     sync.fetch(main_checkout, state_dir, force=False)
                     tasks.record_merges(ctx)
                     tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
@@ -271,7 +368,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "application/json", json.dumps(health).encode("utf-8"))
             last_seen[0] = time.monotonic()
             if path == "/":
-                return self._send(200, "text/html; charset=utf-8", page().encode("utf-8"))
+                return self._send(200, "text/html; charset=utf-8", page(token=action_token).encode("utf-8"))
             if path == "/api/board":
                 try:
                     return self._send(200, "application/json", board_body())
@@ -283,13 +380,55 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         def do_POST(self) -> None:  # noqa: N802 (http.server API)
             if not self._allowed():
                 return
-            if self.path != "/stop" or not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), token):
+            # `/stop` takes the token in board.json (the CLI's); the page's actions take the action
+            # token embedded in the live page. Neither one opens the other's door.
+            expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
+            if expected is None or not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), expected):
                 return self._send(403, "text/plain", b"forbidden")
+            if self.path in ACTIONS:
+                return self._action()
             try:
                 self._send(200, "application/json", b'{"stopping": true}')
             finally:
                 # An authenticated stop remains valid if the client disconnects mid-response.
                 stopping.set()
+
+        def _action(self) -> None:
+            bound = self.server.server_port  # type: ignore[attr-defined]
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in (f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"):
+                return self._send(403, "text/plain", b"forbidden")
+            last_seen[0] = time.monotonic()
+            try:
+                body = self._json_body()
+                with acting:  # one action at a time: each reads state, then changes it
+                    data, warnings = act(self.path, body, tasks.Context(main_checkout, TaskStore(state_dir)))
+                status, envelope = 200, ok_envelope(data, warnings)
+            except FactoryError as exc:
+                status, envelope = _http_status(exc), error_envelope(exc)
+            except Exception as exc:  # noqa: BLE001 - still answer with the contract
+                error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
+                status, envelope = 500, error_envelope(error)
+            with lock:
+                cache["at"] = 0.0  # the next poll shows what the action changed
+            self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
+
+        def _json_body(self) -> dict[str, Any]:
+            if self.headers.get_content_type() != "application/json":
+                raise FactoryError("usage_error", "send the action as application/json", EXIT_USAGE)
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                raise FactoryError("usage_error", "Content-Length is required", EXIT_USAGE) from None
+            if not 0 <= length <= MAX_BODY:
+                raise FactoryError("usage_error", f"the action body must be at most {MAX_BODY} bytes", EXIT_USAGE)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                raise FactoryError("usage_error", "the action body is not JSON", EXIT_USAGE) from None
+            if not isinstance(body, dict):
+                raise FactoryError("usage_error", "the action body must be a JSON object", EXIT_USAGE)
+            return body
 
         def _send(self, status: int, kind: str, body: bytes) -> None:
             self.send_response(status)
