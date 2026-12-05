@@ -101,6 +101,10 @@ report via `swfactory task review-complete <task> --review <id> --file <report.j
 (or `--file -` for stdin). The file lives outside the repo. Legacy `task review --record`
 is for historical/manual reports, not the managed review flow.
 
+These managed reviews are the gate. When a change would also benefit from extra independent
+angles at once (security, performance, migration safety), the `factory-swarm` skill is the
+general-purpose fan-out for that; its findings feed your fixes but are not recorded reviews.
+
 ## Memory, finish and publish
 
 1. Memory was prepared before reviews. If a new lesson appears now, commit it and refresh the
