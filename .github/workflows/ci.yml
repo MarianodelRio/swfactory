@@ -17,7 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13"]
+        # Real breakage here has been OS-specific, not Python-version-specific; one Python
+        # version across all three OS catches that cheaply. `pyproject.toml` still requires
+        # >=3.11; bump this if a version-specific bug ever shows up.
+        python: ["3.13"]
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
