@@ -9,6 +9,40 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+Run `/factory-init` in each repository after upgrading to install the new `/factory-swarm` and
+`/factory-deploy` skills.
+
+### Added
+- `[[environments]]` in `.factory/config.toml`: a repository declares its own named environments
+  (0..N, any shape — a laptop's `local`, a shared `staging`, `production`, or none at all), each
+  with an optional `deploy_check` command whose JSON output is recorded as an observed fact per
+  task and environment under `.factory/state/<task>.json`'s new `deploy` field — swfactory never
+  runs anything else against a declared environment unless it is explicitly confirmed
+  `isolated_from_production` (or `agent_may_act_freely` is set outright): a `tier` of
+  `development` is only ever a suggested default, never inferred as safe to act on by itself.
+- `[approvals.categories.<name>]`: a repository declares change categories (by path glob and,
+  optionally, content pattern) that always need an explicit extra approval at `task finish`,
+  independent of and in addition to the task's design approval. `swfactory task approve-category
+  <task> <category> --note "<text>"` records it; an unapproved match blocks `finish` with
+  `gates_not_met`, naming the category.
+- `swfactory task check-deploy <task>`: re-runs a merged task's configured `deploy_check`(s) on
+  demand and reports the result.
+- `[docs.adr]`: a repository's own ADR directory, filename pattern and superseded-status marker,
+  read by `memory check` instead of the hardcoded `docs/decisions/` default. `/factory-init`
+  detects an existing one-file-per-decision structure living elsewhere and proposes recording it,
+  rather than assuming every repository's decisions live where swfactory's own do.
+- `/factory-swarm`: a shared skill for fanning a research or review question out to several
+  parallel subagents — only for genuinely independent sub-questions, never for splitting
+  implementation work — with guidance on writing self-contained briefs and synthesizing
+  conflicting reports. `/factory-design`, `/factory-improve` and a build's review step reference
+  it instead of reimplementing fan-out guidance each.
+- `/factory-deploy`: checks whether merged work is ready to deploy to one of a repository's
+  declared environments (merged, CI green for that exact commit, its tasks done, what's shipping
+  since the last recorded deploy) and, only when GitHub's own environment protection guarantees a
+  human other than the trigger must approve the run, queues that deploy workflow for review —
+  otherwise it hands over the exact command. It never approves a pending review, bypasses a
+  protection rule, reads an environment's secrets, or runs anything against production.
+
 ## [3.2.0] - 2026-11-03
 
 Run `/factory-init` in each repository after upgrading to install the updated skills and roles.

@@ -13,9 +13,9 @@ publish → remember what was learned**
 
 It is made of:
 
-- **Eight skills** you call in plain language from an agent terminal: `/factory-init`,
+- **Ten skills** you call in plain language from an agent terminal: `/factory-init`,
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
-  `/factory-help` and `/factory-improve`.
+  `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
   claims, state and evidence. You don't need to use it, but you can.
 - **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,
@@ -37,10 +37,12 @@ as a card in its sidebar. The Factory brings the method and keeps the record.
 
 ### What it never does
 
-It never deploys or force-pushes. It merges only tasks you designed with `integrate: merge`, and
-it only deletes merged branches and, if you agree, merged workspaces. It never approves a
-design without your explicit message. It never deletes or overwrites your files without showing
-you first and keeping a backup.
+It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow run, but only
+when GitHub itself still requires a different human to approve it before anything reaches
+production — triggering that wait is never the same as deploying. It merges only tasks you
+designed with `integrate: merge`, and it only deletes merged branches and, if you agree, merged
+workspaces. It never approves a design without your explicit message. It never deletes or
+overwrites your files without showing you first and keeping a backup.
 
 ## 2. Key ideas
 
@@ -500,6 +502,30 @@ it. A Codex tool call whose arguments don't match a recognized shape (a `command
 to have succeeded: it's counted under `unsupported_calls` by tool name, with a coverage gap, and
 left out of `repeated_failing_commands` rather than counted as zero failures.
 
+### Fanning out research or review: `/factory-swarm`
+
+For a question that splits into two or more genuinely independent sub-questions ("investiga esto
+en paralelo", "compara estas opciones en paralelo", "review this from several angles"), decides
+whether launching several parallel subagents is actually worth their multiplied cost, gives each
+one a self-contained brief, and synthesizes their reports into one answer that keeps disagreements
+visible — never for splitting implementation work across workspaces, which stays `/factory-build`'s
+job. `/factory-design`, `/factory-improve` and a build's review step call on it when their own
+research or review has independent angles.
+
+### Getting ready to deploy: `/factory-deploy`
+
+"¿está listo para desplegar CHG-14?", "deploy to staging", "prepara el deploy": for one of the
+environments your repository declares in `.factory/config.toml` (see §10), it checks, read-only,
+that the target commit is merged into the base branch, that CI is green for that exact commit,
+that the change's tasks are `done`, and what ships since the last recorded deploy. It never
+deploys anything itself: triggering is not approving. It starts your deploy workflow only when
+GitHub itself guarantees a human must approve the run (the environment has required reviewers and
+self-review is prevented), and then the run just waits on GitHub for that reviewer. Otherwise it
+gives you the exact `gh workflow run` command or the Actions page to use yourself. It never
+approves a pending review, never bypasses a protection rule, never uses the environment's secrets
+and never runs anything against production. Without declared environments it says so instead of
+guessing.
+
 ## 8. Task states
 
 | State | Meaning | What to do |
@@ -570,6 +596,9 @@ shared by every workspace of the clone, because it lives in the main checkout.
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
 | `orca.min_version` | `1.4.229` | Oldest Orca the Factory accepts |
+| `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
+| `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
+| `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them, read by `memory check`; defaults to `docs/decisions/` when unset |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
 
 Two environment variables say how to run the external tools when they are not on your `PATH`:
