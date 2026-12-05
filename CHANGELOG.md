@@ -42,6 +42,21 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
   human other than the trigger must approve the run, queues that deploy workflow for review —
   otherwise it hands over the exact command. It never approves a pending review, bypasses a
   protection rule, reads an environment's secrets, or runs anything against production.
+- `swfactory env lock|unlock|heartbeat|status <environment> --task <task>`: an exclusive,
+  TTL-based lock per declared environment (`.factory/state/locks/`), for a shared, non-ephemeral
+  environment several concurrent tasks could otherwise collide on. A stale lock (no heartbeat
+  within its TTL) is taken over automatically.
+- The board can now, in addition to looking: approve a design that's `awaiting_approval` (one
+  click, a second confirms; rejecting stays chat-only), launch a `ready` task with a chosen
+  agent/model/effort, approve a pending sensitive category on a task (with a required note), and
+  open a task's PR as a direct link — each going through the exact same `tasks.py`/`design.py`
+  functions the CLI already uses. A separate per-render action token (never the CLI's own stop
+  token) authenticates these from the page; `approval.json`'s `method` field may now be `"board"`.
+- The lead's build guide documents running a long check (typically the test suite) detached with a
+  completion sentinel and backoff polling, instead of blocking and repeatedly paying for Codex's
+  own full-history-resending background-poll mechanism.
+- `design.md`'s template gained an optional "Backward compatibility and rollback" section, for a
+  change touching a live system's data, schema or already-deployed clients.
 
 ## [3.2.0] - 2026-11-03
 

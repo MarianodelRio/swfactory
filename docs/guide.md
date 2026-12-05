@@ -407,10 +407,16 @@ stops by itself after 30 minutes without visits. Close it with **"cierra el tabl
 (`/factory-board`) or `swfactory board stop`, and check it with `swfactory board status`. `swfactory board
 snapshot board.html` writes a single file with the current board, to keep or share.
 
-**The board only looks.** Its one exception is a fact, not a decision: once a minute it fetches
-`origin` and records the tasks whose work was merged (`to_merge` → `done`). If a lead's terminal is
-closed, the card says so, but marking the task interrupted and recovering it is still done with
-`/factory-status`.
+**Mostly read, with a few one-click actions.** Once a minute it fetches `origin` and records the
+tasks whose work was merged (`to_merge` → `done`) — a fact, not a decision. On top of that, the
+board offers four actions already safe as a single click, each going through the exact same code
+the CLI/skills use, never a separate implementation: approving a design that's `awaiting_approval`
+(a second click confirms; rejecting still needs your own words, chat-only), launching a `ready`
+task with a chosen agent/model/effort, approving a repo-declared sensitive category pending on a
+task (with your note), and opening a task's PR as a direct link. Cancelling a running agent,
+"merge now" and "deploy now" stay chat/GitHub/`/factory-deploy`-only: they need more judgment or
+already have their own human gate. If a lead's terminal is closed, the card says so, but marking
+the task interrupted and recovering it is still done with `/factory-status`.
 
 **Where the information comes from:**
 - the Factory's own state;
@@ -600,6 +606,13 @@ shared by every workspace of the clone, because it lives in the main checkout.
 | `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
 | `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them, read by `memory check`; defaults to `docs/decisions/` when unset |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
+
+A declared environment that several tasks would otherwise share (one local Docker Compose stack,
+one shared dev database) is taken by at most one task at a time: the lead acquires it with
+`swfactory env lock <name> --task <task>` before touching it, keeps it fresh with `env heartbeat`,
+and releases it with `env unlock` when done; `swfactory env status <name>` says who holds it. A
+stale lock (no heartbeat within its TTL, default 15 minutes) is taken over automatically — nothing
+gets stuck forever because an agent died.
 
 Two environment variables say how to run the external tools when they are not on your `PATH`:
 `SWFACTORY_ORCA` (Orca's CLI) and `SWFACTORY_GH` (GitHub's CLI). Each is a path to the program, or
