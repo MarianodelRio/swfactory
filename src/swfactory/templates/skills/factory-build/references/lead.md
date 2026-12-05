@@ -46,6 +46,36 @@ explicitly partial in `/factory-improve`.
   missed), block it with `--reason "missing dependency: <task>"` and tell the person: the design
   is adjusted (`depends_on`) and approved again.
 
+## Long commands and shared environments
+
+A long command (the full test suite, a build, `swfactory task verify`) must not block your turn
+while you wait on it, nor be re-read in full on every check.
+- If your harness has a native background task that notifies you when it ends (Claude Code's
+  Bash tool with `run_in_background`), use it and do not poll.
+- Otherwise (e.g. Codex CLI; do not use its built-in polling of a running command, which re-sends
+  the whole conversation on every poll) launch it detached, with its output and a completion
+  sentinel in a log outside the repo, and return at once:
+  `LOG=/tmp/<task>-verify.log nohup sh -c '<cmd> > "$LOG" 2>&1; echo "SWFACTORY_DONE:$?" >> "$LOG"'
+  </dev/null >/dev/null 2>&1 & echo $! > /tmp/<task>-verify.pid` (`setsid` instead of `nohup`
+  where available). Then poll with growing waits (about 15 s, 30 s, 60 s, then every 2 min):
+  `sleep 30; grep -q '^SWFACTORY_DONE:' <log> && tail -n 40 <log> || tail -n 3 <log>`. Read only
+  the sentinel and the tail, never the whole growing log; the exit code is after `SWFACTORY_DONE:`.
+- `nohup`/`setsid` have been seen to silently fail to detach in some sandboxes. The first time in
+  a workspace, check from a separate command that the process outlived its launcher
+  (`kill -0 $(cat <pid file>)`); if it did not, run long commands in the foreground there.
+
+A repo may declare `[[environments]]` in `.factory/config.toml`. Before touching one that is
+shared between tasks rather than created per task, or that is not confirmed safe to act on freely
+(`agent_may_act_freely` false, `tier = "production"`, or `isolated_from_production` not `true`),
+take its lock: `swfactory env lock <environment> --task <task> --json`. While you work, refresh it
+well within its TTL (default 900 s), e.g. at each checkpoint:
+`swfactory env heartbeat <environment> --task <task> --json`. Release it as soon as you are done
+with the environment, and before `finish` or `block`: `swfactory env unlock <environment> --task
+<task> --json`. If `env lock` answers `environment_locked`, another task holds it: wait and retry
+with growing waits, or tell the person who holds it (`swfactory env status <environment> --json`);
+never use the environment without the lock. The lock adds no permission: what the person and the
+environment's flags allow still applies.
+
 ## Verify and submit
 
 1. Evaluate and write project memory using `memory.md` before final verification and reviews.

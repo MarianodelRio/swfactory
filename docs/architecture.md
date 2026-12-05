@@ -13,6 +13,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `tasks.py` — task lifecycle (claim, verify, submit, finish, publish, recover).
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
+- `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
+  locks in `.factory/state/locks/` for shared declared environments.
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
 - `proof.py` — requirement sources, proof plans, structured conformance coverage.
