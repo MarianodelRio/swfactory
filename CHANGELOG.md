@@ -57,6 +57,12 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
   own full-history-resending background-poll mechanism.
 - `design.md`'s template gained an optional "Backward compatibility and rollback" section, for a
   change touching a live system's data, schema or already-deployed clients.
+- `AGENTS.md`'s template adds a critical rule: on conflict with the code, the code wins (fix the
+  doc in the same change, don't bend working code to match a stale rule). `architecture.md`'s
+  template gained an optional "Key invariants" section for rules not visible from a single file.
+  The ADR template adds a `proposed` status and states that an `accepted` one is binding: a
+  conflicting task stops and proposes changing the task or the decision, never silently overrides
+  or outgrows it.
 
 ## [3.2.0] - 2026-11-03
 

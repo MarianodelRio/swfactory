@@ -1,4 +1,4 @@
-<!-- factory-template: docs/AGENTS.md@2 -->
+<!-- factory-template: docs/AGENTS.md@3 -->
 # AGENTS.md
 
 <!-- The short index every agent reads first. Keep it between 60 and 120 lines: link to docs/ instead
@@ -32,6 +32,8 @@
 
 - Never commit secrets (`.env`, tokens, keys).
 - Do not edit generated files by hand.
+- If this documentation conflicts with what the code actually does, the code wins: fix the doc
+  (or flag it stale) in the same change, rather than changing working code to match a stale rule.
 
 ## Documentation
 
