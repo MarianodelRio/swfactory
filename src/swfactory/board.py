@@ -248,6 +248,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                     # Recording a merge is a fact, not a decision: the one change the board makes.
                     sync.fetch(main_checkout, state_dir, force=False)
                     tasks.record_merges(ctx)
+                    tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
                     cache["merges_at"] = time.monotonic()
                 cache["body"] = json.dumps(collect(ctx, home)).encode("utf-8")
                 cache["at"] = time.monotonic()

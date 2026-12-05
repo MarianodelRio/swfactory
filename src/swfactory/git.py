@@ -182,6 +182,15 @@ def changed_files(base: str, cwd: Path) -> list[str]:
     return run(["diff", "--name-only", merge_base, "HEAD"], cwd).splitlines()
 
 
+def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
+    """Added and removed lines (no context, no file headers) of `paths` on the branch since it
+    left `base`."""
+    merge_base = run(["merge-base", base, "HEAD"], cwd)
+    diff = run(["diff", "--unified=0", "--no-color", merge_base, "HEAD", "--", *paths], cwd)
+    return [line[1:] for line in diff.splitlines()
+            if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))]
+
+
 def push_branch(branch: str, cwd: Path) -> None:
     """Push only `branch` to origin, never forced."""
     try:

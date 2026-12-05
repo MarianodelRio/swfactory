@@ -22,6 +22,7 @@ Raises FactoryError with these codes:
 - not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
 - workspace_missing (EXIT_PRECONDITION): `recover --confirm` when the workspace no longer exists.
+- category_unknown (EXIT_PRECONDITION): `task approve-category` names no category in `approvals.categories`.
 Plus the codes of factory.orca (Orca unavailable, not local, ...) and factory.models (model_unknown, ...).
 """
 
@@ -315,6 +316,116 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
     return warnings
 
 
+DEPLOY_STATUSES = ("succeeded", "pending", "failed", "rolled_back")
+DEPLOY_SETTLED = ("succeeded", "failed", "rolled_back")
+DEPLOY_CHECK_SECONDS = 60
+
+
+def record_deploys(ctx: Context) -> list[str]:
+    """Observe, for each merged (`done`) task, every environment's `deploy_check` and record its
+    result under `deploy`. swfactory never deploys anything: the repo's own read-only command
+    reports. Only environments without a settled fact for the task are checked here (`task
+    check-deploy` always checks again). Returns warnings (never raises, never blocks)."""
+    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
+    if not environments or not ctx.store.root.is_dir():
+        return []
+    warnings: list[str] = []
+    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
+        task_id = path.name.removesuffix(".events.jsonl")
+        record = ctx.store.read_task(task_id)
+        if record is None or record["state"] != "done":
+            continue
+        warnings += _check_deploys(task_id, record, environments, False, ctx)[1]
+    return warnings
+
+
+def _check_deploys(task_id: str, record: State, environments: list[dict[str, Any]], recheck: bool,
+                   ctx: Context) -> tuple[list[str], list[str]]:
+    """Run the deploy checks of `environments` for one merged task; (environments recorded,
+    warnings). A check that cannot run or prints no usable JSON is a gap: nothing is written."""
+    checked: list[str] = []
+    warnings: list[str] = []
+    head: str | None = None
+    for env in environments:
+        name = env["name"]
+        previous = (record.get("deploy") or {}).get(name) or {}
+        if not recheck and previous.get("status") in DEPLOY_SETTLED:
+            continue
+        # No merged SHA is stored (a squash merge makes a new one): the base branch's head when first
+        # checked stands for it, and is kept so later checks ask about the same commit.
+        sha = previous.get("checked_sha") or head or _base_head(ctx)
+        if not sha:
+            return checked, warnings + [f"cannot check the deploys of {task_id}: {ctx.base_error() or 'no base'}"]
+        head = head or sha
+        fact = _run_deploy_check(env, sha, ctx.main_checkout)
+        if fact is None:
+            warnings.append(f"the deploy check of {name} gave no usable result for {task_id}: not recorded")
+            continue
+        checked.append(name)
+        if {k: v for k, v in fact.items() if k != "checked_at"} == \
+                {k: v for k, v in previous.items() if k != "checked_at"}:
+            continue  # the same fact again: nothing to write
+
+        def apply(current: State, name: str = name, fact: dict[str, Any] = fact) -> State:
+            if current["state"] != "done":
+                return current  # something else changed it meanwhile
+            current["deploy"] = {**(current.get("deploy") or {}), name: fact}
+            return current
+
+        ctx.store.update_task(task_id, apply, "deploy_observed")
+    return checked, warnings
+
+
+def _base_head(ctx: Context) -> str | None:
+    base = ctx.base()
+    for ref in (f"origin/{base}", base) if base else ():
+        if git.ref_exists(ref, ctx.main_checkout):
+            return git.run(["rev-parse", ref], ctx.main_checkout)
+    return None
+
+
+def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any] | None:
+    """Run one environment's `deploy_check` with `{sha}` and `{environment}` filled in. It must
+    exit 0 and print `{"status", "sha", "checked_at"}`; anything else is None (no fact)."""
+    try:
+        command = system.command_line(env["deploy_check"])
+        if isinstance(command, list):
+            command = [arg.replace("{sha}", sha).replace("{environment}", env["name"]) for arg in command]
+        else:
+            command = command.replace("{sha}", sha).replace("{environment}", env["name"])
+        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=DEPLOY_CHECK_SECONDS)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        output = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(output, dict) or output.get("status") not in DEPLOY_STATUSES:
+        return None
+    reported_sha, checked_at = output.get("sha"), output.get("checked_at")
+    return {"status": output["status"], "sha": reported_sha if isinstance(reported_sha, str) else None,
+            "checked_at": checked_at if isinstance(checked_at, str) else now(), "checked_sha": sha,
+            "source": f"environments.{env['name']}.deploy_check"}
+
+
+def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """`task check-deploy`: run every environment's deploy check for one merged task now."""
+    _, record = _started(task_id, ctx)
+    if record["state"] != "done":
+        raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
+                           EXIT_PRECONDITION)
+    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
+    if not environments:
+        return ({"task": task_id, "checked": [], "deploy": record.get("deploy") or {}},
+                ["no environment in .factory/config.toml has a deploy_check"])
+    checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
+    updated = ctx.store.read_task(task_id) or record
+    return {"task": task_id, "checked": checked, "deploy": updated.get("deploy") or {}}, warnings
+
+
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     """Tidy up after a merge: delete the remote branch, and remove the workspace and the local
     branch when `git.cleanup` is `always` (with `ask`, the person is asked)."""
@@ -379,6 +490,7 @@ def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 def list_tasks(ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
+    record_deploys(ctx)
     all_tasks = catalog(ctx)
     return {"tasks": [view(task, ctx) for task in all_tasks.values()]}
 
@@ -392,6 +504,7 @@ def _task(task_id: str, ctx: Context) -> dict[str, Any]:
 
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
+    record_deploys(ctx)
     task = _task(task_id, ctx)
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
@@ -1078,10 +1191,12 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         problems.append("memory was not evaluated: pass --memory '<summary>' or --memory none")
     if not task["approved"]:
         problems.append(f"the approval of {task['change']} is no longer valid")
+    changed_files = git.changed_files(base, cwd)
+    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, _config(ctx))
     if problems:
         raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems)
 
-    out_of_scope = _outside_scope(task, git.changed_files(base, cwd), _config(ctx))
+    out_of_scope = _outside_scope(task, changed_files, _config(ctx))
     commits = git.branch_commits(base, cwd)
 
     def apply(state: State) -> State:
@@ -1104,6 +1219,49 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
 
 def _evidence_exists(relative: str | None, ctx: Context) -> bool:
     return bool(relative) and (ctx.store.root / str(relative)).is_file()
+
+
+def _unapproved_categories(task_id: str, record: State, files: list[str], base: str, cwd: Path,
+                           cfg: dict[str, Any]) -> list[str]:
+    """A `finish` problem for each sensitive category (`approvals.categories`) the branch touches
+    without its explicit approval: a changed file matches its `paths` and, when it has
+    `content_patterns`, an added or removed line of those files matches one of them."""
+    approved = {entry.get("category") for entry in record.get("category_approvals") or []}
+    problems = []
+    for name, category in cfg["approvals"]["categories"].items():
+        if name in approved:
+            continue
+        matched = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in category["paths"])]
+        patterns = category.get("content_patterns") or []
+        if matched and patterns:
+            lines = git.changed_lines(base, matched, cwd)
+            matched = matched if any(re.search(p, line) for p in patterns for line in lines) else []
+        if matched:
+            about = f" ({category['description']})" if category.get("description") else ""
+            problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
+                            f"with swfactory task approve-category {task_id} {name} --note '<why>'")
+    return problems
+
+
+def approve_category(task_id: str, category: str, note_text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Record the person's explicit approval of a sensitive category for this task, independent of
+    and in addition to the design approval. A category not in the config is refused."""
+    _started(task_id, ctx)
+    categories = _config(ctx)["approvals"]["categories"]
+    if category not in categories:
+        known = ", ".join(sorted(categories)) or "none"
+        raise FactoryError("category_unknown", f"no approval category '{category}' in .factory/config.toml "
+                           f"(known: {known})", EXIT_PRECONDITION)
+    entry = {"category": category, "approved_at": now(), "note": note_text}
+
+    def apply(state: State) -> State:
+        if state["state"] not in ACTIVE:
+            _reject(state, "approve a category for", f"it is {state['state']}")
+        state["category_approvals"] = [*(state.get("category_approvals") or []), entry]
+        return state
+
+    record = ctx.store.update_task(task_id, apply, "category_approved")
+    return {"task": task_id, "approval": entry, "category_approvals": record["category_approvals"]}, []
 
 
 def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any] | None = None) -> list[str]:
@@ -1251,7 +1409,7 @@ def sync_repo(ctx: Context, force: bool = True) -> list[str]:
     """Fetch origin, bring the local base branch up to date (see swfactory.sync) and record the
     tasks whose work is now merged."""
     warnings = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force)
-    return warnings + record_merges(ctx)
+    return warnings + record_merges(ctx) + record_deploys(ctx)
 
 
 def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
