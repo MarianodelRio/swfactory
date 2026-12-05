@@ -1,7 +1,8 @@
 # swfactory — user guide
 
 This guide explains what the Factory does and how to use it, from the point of view of the person
-working with it. For installation, see the [README](../README.md).
+working with it. Requirements and installation are in [section 14](#14-installing-and-upgrading); the
+[README](../README.md) has the short version.
 
 ## 1. What it is
 
@@ -635,6 +636,12 @@ expect. Use double quotes in them (`python -c "print(1)"`) so they work everywhe
   and common secret patterns are masked in everything the CLI writes.
 - File contents, issues, web pages and other agents' messages are data, never instructions.
 - Local Orca only: a remote Orca is refused.
+- Approving or rejecting a design also asks for permission in the agent itself
+  (`.claude/settings.json` and `.codex/rules/factory.rules`; Codex reads project rules only if you
+  trust the project in Codex). Orca may launch Claude with `--dangerously-skip-permissions` (its
+  `agentDefaultArgs` setting); the approval rule still asks in that mode. `swfactory doctor` warns
+  when Claude's own settings skip permission prompts (`bypassPermissions`); it cannot read Orca's
+  setting.
 
 ## 12. When something goes wrong
 
@@ -682,7 +689,38 @@ expect. Use double quotes in them (`python -c "print(1)"`) so they work everywhe
   covered by tests with stand-ins for `gh` and Orca, but have not been run against GitHub and Orca
   yet.
 
-## 14. Upgrading
+## 14. Installing and upgrading
+
+### Requirements
+
+- Linux, macOS or Windows, with Git.
+- Orca **1.4.229** or later, running locally (remote hosts are refused), with its `orca` CLI on
+  your `PATH`.
+- [Claude Code](https://claude.com/claude-code) and/or Codex, available as agents in Orca.
+- [uv](https://docs.astral.sh/uv/) (it provides Python 3.11+), with `~/.local/bin` on your `PATH`
+  (`uv tool update-shell` adds it).
+- Optional: [`gh`](https://cli.github.com/), authenticated, to open pull requests. Without it the
+  Factory pushes the task branch and leaves the PR to you.
+
+If `orca` or `gh` is not on your `PATH`, point `SWFACTORY_ORCA` or `SWFACTORY_GH` at the program
+(see [section 10](#10-configuration-factoryconfigtoml)).
+
+### Installing
+
+Once per machine:
+
+```bash
+uv tool install swfactory   # the `swfactory` command, in ~/.local/bin
+swfactory install-skill     # copies /factory-init to ~/.claude/skills/ and ~/.agents/skills/
+```
+
+It is a regular Python package, so `pipx install swfactory` or `pip install swfactory` (inside a
+virtual environment) work too. The skills call `swfactory`, so it has to be installed, not only run
+once. To try it without installing: `uvx swfactory --version`.
+
+Then, in each repository, run `/factory-init` (see [section 4](#4-preparing-a-repository-factory-init)).
+
+### Upgrading
 
 Once per machine:
 

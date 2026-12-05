@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" width="1000" height="470" role="img" aria-labelledby="t d">
+  <title id="t">How a change flows through swfactory</title>
+  <desc id="d">You design a change, approve it, agents build each task in its own Orca workspace with tests, verification and reviews, the task waits to be merged with its evidence, you merge it, and what was learned goes back into the project's memory for the next change. A live board shows everything.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#161b2e"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" opacity="0.05"/>
+    </pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+    </marker>
+    <marker id="arrowMem" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d2a8ff"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .label { font-size: 11px; font-weight: 700; letter-spacing: 1.6px; }
+      .cmd { font-size: 13px; fill: #e6edf3; }
+      .line { font-size: 12px; fill: #8b949e; }
+      .pill { font-size: 10px; }
+    </style>
+  </defs>
+
+  <!-- card -->
+  <rect x="0" y="0" width="1000" height="470" rx="18" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1000" height="470" rx="18" fill="url(#dots)"/>
+
+  <!-- header -->
+  <text x="40" y="44" class="mono" font-size="20" font-weight="700" fill="#e6edf3">swfactory</text>
+  <text x="160" y="44" class="sans" font-size="14" fill="#8b949e">from an idea to merged code — every step proven, every lesson kept</text>
+
+  <!-- board band -->
+  <rect x="40" y="66" width="920" height="38" rx="10" fill="#ffffff" fill-opacity="0.03" stroke="#30363d" stroke-dasharray="5 4"/>
+  <circle cx="62" cy="85" r="5" fill="#3fb950" filter="url(#glow)"/>
+  <text x="76" y="89.5" class="mono" font-size="13" fill="#e6edf3">/factory-board</text>
+  <text x="200" y="89.5" class="sans" font-size="12.5" fill="#8b949e">live kanban: every task, agent and subagent, as it happens  ·  /factory-status tells you what needs you</text>
+  <g stroke="#30363d" stroke-dasharray="2 4" stroke-width="1.5">
+    <line x1="120" y1="104" x2="120" y2="150"/>
+    <line x1="480" y1="104" x2="480" y2="140"/>
+    <line x1="730" y1="104" x2="730" y2="150"/>
+    <line x1="900" y1="104" x2="900" y2="150"/>
+  </g>
+
+  <!-- 1 design -->
+  <rect x="40" y="150" width="160" height="180" rx="14" fill="#58a6ff" fill-opacity="0.08" stroke="#58a6ff" stroke-opacity="0.7"/>
+  <text x="58" y="178" class="sans label" fill="#58a6ff">1 · DESIGN</text>
+  <text x="58" y="206" class="mono cmd">/factory-design</text>
+  <text x="58" y="240" class="sans line">design.md</text>
+  <text x="58" y="262" class="sans line">acceptance criteria</text>
+  <text x="58" y="284" class="sans line">tasks CHG-1.1, 1.2 …</text>
+  <text x="58" y="314" class="sans" font-size="11" fill="#58a6ff" fill-opacity="0.8">agent researches &amp; writes</text>
+
+  <!-- arrow -->
+  <line x1="202" y1="240" x2="214" y2="240" stroke="#8b949e" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- 2 approve (human gate) -->
+  <g filter="url(#glow)">
+    <path d="M265,182 L320,240 L265,298 L210,240 z" fill="#f2cc60" fill-opacity="0.12" stroke="#f2cc60" stroke-width="1.6"/>
+  </g>
+  <text x="265" y="228" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#f2cc60">YOU</text>
+  <text x="265" y="245" text-anchor="middle" class="mono" font-size="10.5" fill="#e6edf3">apruebo</text>
+  <text x="265" y="259" text-anchor="middle" class="mono" font-size="10.5" fill="#e6edf3">CHG-1</text>
+  <text x="265" y="172" text-anchor="middle" class="sans label" fill="#f2cc60">2 · APPROVE</text>
+  <text x="265" y="320" text-anchor="middle" class="sans" font-size="11" fill="#f2cc60" fill-opacity="0.8">only your words</text>
+
+  <line x1="321" y1="240" x2="336" y2="240" stroke="#8b949e" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- 3 build -->
+  <rect x="340" y="140" width="280" height="200" rx="14" fill="#bc8cff" fill-opacity="0.08" stroke="#bc8cff" stroke-opacity="0.7"/>
+  <text x="358" y="166" class="sans label" fill="#bc8cff">3 · BUILD</text>
+  <text x="602" y="166" text-anchor="end" class="mono" font-size="12" fill="#e6edf3">/factory-build</text>
+  <text x="358" y="184" class="sans" font-size="11" fill="#8b949e">own Orca workspace, branch and agent per task</text>
+
+  <!-- task card 1: in review -->
+  <rect x="356" y="196" width="248" height="40" rx="9" fill="#0d1117" fill-opacity="0.7" stroke="#30363d"/>
+  <text x="368" y="220" class="mono" font-size="11.5" fill="#e6edf3">1.1</text>
+  <g class="sans pill">
+    <rect x="396" y="207" width="46" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="419" y="219.5" text-anchor="middle" fill="#3fb950">test ✓</text>
+    <rect x="447" y="207" width="48" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="471" y="219.5" text-anchor="middle" fill="#3fb950">code ✓</text>
+    <rect x="500" y="207" width="48" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="524" y="219.5" text-anchor="middle" fill="#3fb950">verify ✓</text>
+    <rect x="553" y="207" width="44" height="18" rx="9" fill="#bc8cff" fill-opacity="0.25" stroke="#bc8cff"/>
+    <text x="575" y="219.5" text-anchor="middle" fill="#e6edf3">review</text>
+  </g>
+
+  <!-- task card 2: verifying -->
+  <rect x="356" y="242" width="248" height="40" rx="9" fill="#0d1117" fill-opacity="0.7" stroke="#30363d"/>
+  <text x="368" y="266" class="mono" font-size="11.5" fill="#e6edf3">1.2</text>
+  <g class="sans pill">
+    <rect x="396" y="253" width="46" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="419" y="265.5" text-anchor="middle" fill="#3fb950">test ✓</text>
+    <rect x="447" y="253" width="48" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="471" y="265.5" text-anchor="middle" fill="#3fb950">code ✓</text>
+    <rect x="500" y="253" width="48" height="18" rx="9" fill="#bc8cff" fill-opacity="0.25" stroke="#bc8cff"/>
+    <text x="524" y="265.5" text-anchor="middle" fill="#e6edf3">verify…</text>
+    <rect x="553" y="253" width="44" height="18" rx="9" fill="none" stroke="#30363d"/>
+    <text x="575" y="265.5" text-anchor="middle" fill="#6e7681">review</text>
+  </g>
+
+  <!-- task card 3: coding -->
+  <rect x="356" y="288" width="248" height="40" rx="9" fill="#0d1117" fill-opacity="0.7" stroke="#30363d"/>
+  <text x="368" y="312" class="mono" font-size="11.5" fill="#e6edf3">1.3</text>
+  <g class="sans pill">
+    <rect x="396" y="299" width="46" height="18" rx="9" fill="#3fb950" fill-opacity="0.18" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="419" y="311.5" text-anchor="middle" fill="#3fb950">test ✓</text>
+    <rect x="447" y="299" width="48" height="18" rx="9" fill="#bc8cff" fill-opacity="0.25" stroke="#bc8cff"/>
+    <text x="471" y="311.5" text-anchor="middle" fill="#e6edf3">code…</text>
+    <rect x="500" y="299" width="48" height="18" rx="9" fill="none" stroke="#30363d"/>
+    <text x="524" y="311.5" text-anchor="middle" fill="#6e7681">verify</text>
+    <rect x="553" y="299" width="44" height="18" rx="9" fill="none" stroke="#30363d"/>
+    <text x="575" y="311.5" text-anchor="middle" fill="#6e7681">review</text>
+  </g>
+
+  <line x1="622" y1="240" x2="646" y2="240" stroke="#8b949e" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- 4 to_merge -->
+  <rect x="650" y="150" width="160" height="180" rx="14" fill="#39d0d8" fill-opacity="0.07" stroke="#39d0d8" stroke-opacity="0.7"/>
+  <text x="668" y="178" class="sans label" fill="#39d0d8">4 · TO_MERGE</text>
+  <text x="668" y="206" class="sans" font-size="13" fill="#e6edf3">a PR with evidence</text>
+  <text x="668" y="240" class="sans line"><tspan fill="#3fb950">✓</tspan> every criterion proven</text>
+  <text x="668" y="262" class="sans line"><tspan fill="#3fb950">✓</tspan> checks pass</text>
+  <text x="668" y="284" class="sans line"><tspan fill="#3fb950">✓</tspan> reviews pass</text>
+  <text x="668" y="314" class="sans" font-size="11" fill="#39d0d8" fill-opacity="0.8">on the final commit</text>
+
+  <line x1="812" y1="240" x2="836" y2="240" stroke="#8b949e" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- 5 done -->
+  <rect x="840" y="150" width="120" height="180" rx="14" fill="#3fb950" fill-opacity="0.08" stroke="#3fb950" stroke-opacity="0.7"/>
+  <text x="858" y="178" class="sans label" fill="#3fb950">5 · DONE</text>
+  <text x="858" y="206" class="sans" font-size="13" fill="#e6edf3">you merge</text>
+  <text x="858" y="240" class="sans line">next tasks</text>
+  <text x="858" y="256" class="sans line">become ready</text>
+  <text x="858" y="284" class="sans line">workspace</text>
+  <text x="858" y="300" class="sans line">cleaned up</text>
+
+  <!-- memory loop -->
+  <path d="M900,332 C900,400 880,404 840,404 L160,404 C130,404 120,396 120,340" fill="none" stroke="#d2a8ff" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#arrowMem)"/>
+  <rect x="280" y="391" width="440" height="26" rx="13" fill="#161b2e" stroke="#d2a8ff" stroke-opacity="0.5"/>
+  <text x="500" y="408.5" text-anchor="middle" class="sans" font-size="12" fill="#d2a8ff">memory · AGENTS.md, docs/, ADRs — each change teaches the next</text>
+
+  <!-- footer -->
+  <text x="500" y="448" text-anchor="middle" class="sans" font-size="11.5" fill="#6e7681">Orca runs the agents and workspaces  ·  swfactory brings the method and keeps the record in .factory/</text>
+</svg>
