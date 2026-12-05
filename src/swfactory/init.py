@@ -50,6 +50,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings.append("some check commands were not found: ask the person for them")
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
+    warnings += _shared_test_environment_warning(root)
     report["problems"] = problems
     report["warnings"] = warnings
     return report
@@ -274,6 +275,41 @@ def _stale_references(root: Path) -> list[str]:
             if pattern.search(text):
                 warnings.append(f"{file.relative_to(root).as_posix()} still mentions {old}: it is now {new}")
     return warnings
+
+
+COMPOSE_DIRS = (".", "deploy", "deploy/compose", "docker", "infra", "ops")
+DATASTORE_WORD = r"(?:postgres|mysql|mariadb|mongo|redis)"
+DATASTORE_SERVICE = re.compile(
+    rf"^\s*{DATASTORE_WORD}[\w-]*:\s*$|^\s*image:\s*\S*{DATASTORE_WORD}", re.IGNORECASE | re.MULTILINE
+)
+ISOLATION_HINT = re.compile(r"(?i)testcontainers|pgtestdb|pg[-_]?template")
+
+
+def _shared_test_environment_warning(root: Path) -> list[str]:
+    """A loose, best-effort signal only: a Compose file with what looks like a long-lived
+    datastore service, and no sign (in the usual dependency manifests) that tests provision
+    their own isolated instance. This never claims the tests actually depend on that shared
+    service, only that it is worth a person looking — `/factory-design` is where the actual
+    evidence, risk and a decoupling approach (if warranted) would be worked out; this only flags
+    the raw fact, the same way other `doctor()` warnings do."""
+    compose = [p for d in COMPOSE_DIRS for p in sorted((root / d).glob("*compose*.y*ml")) if p.is_file()]
+    if not any(_looks_like_datastore(p) for p in compose):
+        return []
+    manifests = [root / name for name in ("pyproject.toml", "package.json", "requirements.txt", "go.mod")]
+    if any(ISOLATION_HINT.search(p.read_text(encoding="utf-8", errors="replace")) for p in manifests if p.is_file()):
+        return []
+    return ["a Compose service here looks like a long-lived datastore, with no sign (in the usual "
+            "dependency files) that tests provision their own isolated instance: if your checks "
+            "depend on that shared service, consider a /factory-design to look at decoupling them "
+            "(e.g. an ephemeral per-task database cloned from a migrated template) before running "
+            "several tasks on it concurrently"]
+
+
+def _looks_like_datastore(path: Path) -> bool:
+    try:
+        return bool(DATASTORE_SERVICE.search(path.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return False
 
 
 # --- init: plan, apply, restore -------------------------------------------------

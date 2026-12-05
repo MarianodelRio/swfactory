@@ -136,3 +136,26 @@ def test_stale_skill_and_command_names_are_warned(project, capsys):
     assert "AGENTS.md still mentions /factory-implement: it is now /factory-build" in warnings
     assert any(w.startswith("docs/how/flow.md still mentions the `factory` command") for w in warnings)
     assert not any("decisions" in w or "index.md" in w for w in warnings)
+
+
+def test_shared_datastore_without_isolation_hint_is_warned(project, capsys):
+    (project.root / "compose.yaml").write_text("services:\n  postgres:\n    image: postgres:18\n  web:\n"
+                                                "    build: .\n")
+    (project.root / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    warnings = doctor(capsys)["warnings"]
+    assert any("long-lived datastore" in w for w in warnings)
+
+
+def test_shared_datastore_with_testcontainers_is_not_warned(project, capsys):
+    (project.root / "compose.yaml").write_text("services:\n  db:\n    image: postgres:18\n")
+    (project.root / "pyproject.toml").write_text('[project]\nname = "x"\ndependencies = ["testcontainers"]\n')
+    assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
+
+
+def test_compose_without_a_datastore_is_not_warned(project, capsys):
+    (project.root / "compose.yaml").write_text("services:\n  web:\n    build: .\n")
+    assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
+
+
+def test_no_compose_file_is_not_warned(project, capsys):
+    assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])

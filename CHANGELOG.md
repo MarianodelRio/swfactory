@@ -63,6 +63,11 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
   The ADR template adds a `proposed` status and states that an `accepted` one is binding: a
   conflicting task stops and proposes changing the task or the decision, never silently overrides
   or outgrows it.
+- `swfactory doctor` warns, as a loose signal only, when a Compose file looks like it runs a
+  long-lived datastore and nothing in the usual dependency manifests suggests tests provision
+  their own isolated instance — pointing at `/factory-design` to look at decoupling them, the
+  same hand-off `/factory-init` already uses for a tracker's pending work. It never claims the
+  checks actually depend on that service, and it never proposes or writes a fix itself.
 
 ## [3.2.0] - 2026-11-03
 
