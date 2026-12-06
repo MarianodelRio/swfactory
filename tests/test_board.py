@@ -553,3 +553,25 @@ def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
     record = store.read_task(TASK)
     assert record["state"] == "in_progress" and record["attempts"][-1]["agent"] == "codex"
     assert record["rework"][0]["feedback"] == "Rename next_dates to upcoming"
+
+
+def test_an_unreadable_planning_file_does_not_take_the_board_down(working, home):
+    (working.root / ".factory/state/planning.json").write_text("{not json")
+    data = collect(working, home)
+    assert data["planning_error"] and data["ideas"] == [] and task_in(data)["column"] == "in_progress"
+
+
+def test_a_bad_launch_choice_does_not_move_a_finished_task(finished, fake_orca):  # noqa: F811
+    store = finished["store"]
+    ctx = tasks.Context(finished["repo"].root, store)
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "codex", "effort": "high"}, ctx)
+    assert refused.value.code == "effort_needs_model"
+    assert store.read_task(TASK)["state"] == "to_merge" and store.read_claim(TASK) is None
+
+
+def test_an_approved_design_edited_into_an_invalid_one_is_in_design(working, home):
+    design = working.root / ".factory/changes/CHG-0012/design.md"
+    design.write_text(design.read_text().replace("## Acceptance criteria", "## Criteria"))
+    [change] = collect(working, home)["changes"]
+    assert (change["phase"], change["problems_count"] > 0) == ("in_design", True)  # Approve would fail

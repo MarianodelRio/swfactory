@@ -81,8 +81,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     interrupted (`/factory-status` does that). The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
-    plan = planning.read(ctx.store.root)
-    todo = set(plan.get("todo") or [])
+    try:
+        plan = planning.read(ctx.store.root)
+    except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
+        plan = {"ideas": [], "groups": {}, "todo": [], "error": exc.message}
+    todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     view = activity.orca_view()
     hooks = activity.orca_hooks(home)
     rows = []
@@ -114,7 +117,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         rows.append(row)
     rows.sort(key=_order)
 
-    groups = plan.get("groups") or {}
+    groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
     changes = _changes(ctx, rows, groups, cfg)
     return {
         "repo": ctx.main_checkout.name,
@@ -129,7 +132,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
-                  for idea in plan.get("ideas") or []],
+                  for idea in plan.get("ideas") or [] if isinstance(idea, dict)],
+        "planning_error": plan.get("error"),
         "groups": list(dict.fromkeys(c["group"] for c in reversed(changes) if c["group"])),
         "changes": changes,
         "tasks": rows,
@@ -263,6 +267,8 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
     awaiting = set(tasks.awaiting_approval(ctx))
+    approved = {change_id: design.approved_task_ids(folder)
+                for change_id, folder in design.change_folders(ctx.changes_dir)}
     found = []
     for change_id, folder in design.change_folders(ctx.changes_dir):
         path = folder / "design.md"
@@ -272,10 +278,13 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
         title = design.TITLE.search(text) if text else None
         approval = design.approval_of(folder)
         criteria, proposed, problems = 0, [], 0
-        if text is not None:
+        if text is not None and change_id not in awaiting:  # approved: count its criteria, no validation
+            criteria = sum(1 for line in (design.section(text, "Acceptance criteria") or "").splitlines()
+                           if design.AC_LINE.match(line))
+        elif text is not None:
+            others = {task_id for other, ids in approved.items() if other != change_id for task_id in ids}
             try:
-                parsed = design.parse_design(text, change_id, design.known_tasks(ctx.changes_dir, exclude=change_id),
-                                             cfg["checks"])
+                parsed = design.parse_design(text, change_id, others, cfg["checks"])
                 criteria = len(parsed["acceptance_criteria"])
                 proposed = [{"id": str(t["id"]), "title": t.get("title"), "depends_on": t.get("depends_on", []),
                              "complexity": t.get("complexity")} for t in parsed["tasks"] if str(t["id"]) not in known]
@@ -283,7 +292,7 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
                 problems = len(exc.details) or 1
         if (folder / "rejection.json").exists():
             phase = "rejected"
-        elif text is None or (change_id in awaiting and approval is None and problems):
+        elif text is None or (change_id in awaiting and problems):  # approving it would fail
             phase = "in_design"
         elif change_id in awaiting:
             phase = "awaiting_approval"
@@ -392,11 +401,15 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         feedback = _optional(body, "feedback", limit=4000) or ""
         agent = _agent(body, "agent")
         model, effort = _optional(body, "model"), _optional(body, "effort")
-        data, warnings = tasks.rework(task_id, feedback, ctx)
-        previous = data.get("previous") or {}
+        record = ctx.store.read_task(task_id)
+        previous = (record["attempts"][-1] if record and record["attempts"] else {})
         if agent is None or agent == previous.get("agent"):  # the same agent keeps its model unless told
             agent = previous.get("agent")
             model, effort = model or previous.get("model"), effort or previous.get("effort")
+        # a bad choice must fail before the task moves back to In progress
+        tasks.launch_choices(agent, previous.get("reviewer"), model, effort, ctx,
+                             previous.get("reviewer_model"), previous.get("reviewer_effort"))
+        data, warnings = tasks.rework(task_id, feedback, ctx)
         try:
             launched, more = tasks.launch(task_id, agent, previous.get("reviewer"), model, effort, ctx,
                                           previous.get("reviewer_model"), previous.get("reviewer_effort"))

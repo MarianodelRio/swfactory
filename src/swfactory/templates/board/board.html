@@ -145,14 +145,14 @@
   .add { color: var(--n10); }
   .add input { flex: 1; border: 0; outline: 0; background: none; color: var(--n12); height: 28px; }
   .add input::placeholder { color: var(--n9); }
-  .feat-row { display: grid; grid-template-columns: 14px 56px minmax(0, 1fr) 168px 96px 36px 196px 14px; align-items: center;
+  .feat-row { display: grid; grid-template-columns: 14px 76px minmax(0, 1fr) 168px 96px 36px 196px 14px; align-items: center;
               gap: 12px; min-height: 52px; padding: 8px 14px; cursor: pointer; }
   .feat-row .acts { display: flex; justify-content: flex-end; gap: 6px; }
   .feat-row .who { display: inline-flex; align-items: center; gap: 8px; }
   .feat-row:hover { background: var(--n2); }
   .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
   .feat.done .feat-row .title { color: var(--n11); }
-  .feat .id { color: var(--n10); width: 56px; flex: none; }
+  .feat .id { color: var(--n10); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .feat .title { font-weight: 500; }
   .progress { display: flex; gap: 2px; width: 96px; flex: none; }
   .progress i { flex: 1; height: 4px; border-radius: 2px; background: var(--n5); }
@@ -534,7 +534,7 @@ function phaseOf(task) {
   return { text: waitWords(task), tone: "grey" };
 }
 function waitWords(task) {
-  const dep = (task.reason || "").match(/waiting for (CHG-[\d.]+)/);
+  const dep = (task.reason || "").match(/waiting for (CHG-\d+(?:[.-]\d+)?)/);
   if (dep) return `Waits for ${shortId(dep[1])}`;
   if ((task.reason || "").includes("awaiting approval")) return "Design not approved";
   return task.reason || "Pending";
@@ -1092,8 +1092,10 @@ async function poll() {
     const parsed = JSON.parse(text);
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
     failing = false; fetchedAt = Date.now();
-    $("banner").hidden = !parsed.orca_error;
-    $("banner").textContent = parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "";
+    const problems = [parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "",
+      parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : ""].filter(Boolean);
+    $("banner").hidden = !problems.length;
+    $("banner").textContent = problems.join(" ");
     const key = text.replace(/"generated_at": "[^"]*"/, "");
     if (key !== lastJson) { lastJson = key; data = parsed; ui.design = {}; render(); } else tick();
   } catch (error) {
