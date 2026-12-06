@@ -2,7 +2,7 @@
 name: factory-build
 description: Build approved Software Factory tasks (CHG-N.M), one or several at once. From the main checkout it claims each task, creates its Orca workspace and launches the lead agent there; inside the task's workspace it acts as the lead agent (plan, tests, code, checkpoints, verify, reviews, memory, finish, publish). Use for "/factory-build CHG-12.1 con codex, revisa claude", "/factory-build 12.1 12.2", "/factory-build CHG-12" (its ready tasks), "lanza todas las ready", or when launched with the brief "/factory-build <task> [--reviewer <agent>]".
 ---
-<!-- factory-template: skills/factory-build@3 -->
+<!-- factory-template: skills/factory-build@6 -->
 
 # /factory-build
 
@@ -22,6 +22,12 @@ main checkout), and `swfactory task show <task> --json`.
 - Anywhere else (another workspace or branch) → explain where the task lives and stop.
 
 ## From main
+
+Requested changes on a finished task: when the person asks for changes on a `to_merge` task
+("12.1: cambia X", "request changes on 12.1"), run
+`swfactory task rework <task> --feedback "<their words, complete>" --json`, then launch the lead as
+in step 4 with the agents from `previous` unless the person names others. If the task is already
+`done`, explain it was merged and suggest `/factory-quick` or a new change.
 
 1. Read the agents from the request: "con"/"with" names the lead, "revisa"/"review" the conformance
    reviewer (`claude` or `codex`), each optionally with a model and effort as the person says them

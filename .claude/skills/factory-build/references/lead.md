@@ -10,6 +10,13 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
 - If this is a recovered attempt and the task already has reviews, verify and submit again, then run
   only the reviews whose latest verdict is not `pass` on the current commit.
+- If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
+  attempt id, this attempt exists because the person reviewed the finished work and requested
+  changes. The feedback is the job: read it, read what the branch already has (`git log <base>..HEAD`,
+  and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
+  verify, submit, run the reviews `task show` reports as not passed (they are stale after new
+  commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
+  design change, block with the reason instead.
 - Read the approved design (`design` in `swfactory task show`), `docs/conventions.md` and
   `docs/working-agreements.md`, and the decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with
@@ -45,6 +52,36 @@ explicitly partial in `/factory-improve`.
 - If the task needs another task's work that is not in the base branch yet (a dependency the design
   missed), block it with `--reason "missing dependency: <task>"` and tell the person: the design
   is adjusted (`depends_on`) and approved again.
+
+## Long commands and shared environments
+
+A long command (the full test suite, a build, `swfactory task verify`) must not block your turn
+while you wait on it, nor be re-read in full on every check.
+- If your harness has a native background task that notifies you when it ends (Claude Code's
+  Bash tool with `run_in_background`), use it and do not poll.
+- Otherwise (e.g. Codex CLI; do not use its built-in polling of a running command, which re-sends
+  the whole conversation on every poll) launch it detached, with its output and a completion
+  sentinel in a log outside the repo, and return at once:
+  `LOG=/tmp/<task>-verify.log nohup sh -c '<cmd> > "$LOG" 2>&1; echo "SWFACTORY_DONE:$?" >> "$LOG"'
+  </dev/null >/dev/null 2>&1 & echo $! > /tmp/<task>-verify.pid` (`setsid` instead of `nohup`
+  where available). Then poll with growing waits (about 15 s, 30 s, 60 s, then every 2 min):
+  `sleep 30; grep -q '^SWFACTORY_DONE:' <log> && tail -n 40 <log> || tail -n 3 <log>`. Read only
+  the sentinel and the tail, never the whole growing log; the exit code is after `SWFACTORY_DONE:`.
+- `nohup`/`setsid` have been seen to silently fail to detach in some sandboxes. The first time in
+  a workspace, check from a separate command that the process outlived its launcher
+  (`kill -0 $(cat <pid file>)`); if it did not, run long commands in the foreground there.
+
+A repo may declare `[[environments]]` in `.factory/config.toml`. Before touching one that is
+shared between tasks rather than created per task, or that is not confirmed safe to act on freely
+(`agent_may_act_freely` false, `tier = "production"`, or `isolated_from_production` not `true`),
+take its lock: `swfactory env lock <environment> --task <task> --json`. While you work, refresh it
+well within its TTL (default 900 s), e.g. at each checkpoint:
+`swfactory env heartbeat <environment> --task <task> --json`. Release it as soon as you are done
+with the environment, and before `finish` or `block`: `swfactory env unlock <environment> --task
+<task> --json`. If `env lock` answers `environment_locked`, another task holds it: wait and retry
+with growing waits, or tell the person who holds it (`swfactory env status <environment> --json`);
+never use the environment without the lock. The lock adds no permission: what the person and the
+environment's flags allow still applies.
 
 ## Verify and submit
 
@@ -100,6 +137,10 @@ Reviewers do not edit product files or approve designs. Their permitted write is
 report via `swfactory task review-complete <task> --review <id> --file <report.json> --json`
 (or `--file -` for stdin). The file lives outside the repo. Legacy `task review --record`
 is for historical/manual reports, not the managed review flow.
+
+These managed reviews are the gate. When a change would also benefit from extra independent
+angles at once (security, performance, migration safety), the `factory-swarm` skill is the
+general-purpose fan-out for that; its findings feed your fixes but are not recorded reviews.
 
 ## Memory, finish and publish
 

@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Analyzes the repo, proposes one plan (files to create, modify, delete with reason, respect and migrate from another workflow, plus Orca actions) and applies it after a single confirmation, with backups. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@3 -->
+<!-- factory-template: skills/factory-init@5 -->
 
 # /factory-init
 
@@ -27,7 +27,18 @@ first: `orca skills get orca-cli`.
      into `AGENTS.md` or `docs/` and delete it; or delete it (a tool or flow no longer used). For a
      tracker, summarize its pending work and offer to turn each item into a `/factory-design`
      later. For `docs/README.md`, its content becomes `docs/index.md`;
+   - **Decision records elsewhere** (`detected_adr_location`, id `docs.adr`): the repo already keeps
+     ADRs outside `docs/decisions/`. Show the folder, its files and the proposed `[docs.adr]` keys
+     (`dir`, `filename_regex`, `superseded_marker`) after reading a couple of them; it is a guess,
+     so the person confirms it or excludes it (`--exclude docs.adr`) and decisions stay in
+     `docs/decisions/`;
    - Orca: register the repo, set its base branch, install or update the Orca skills (global).
+   - **Task workspaces** (`workspaces`, id `workspace:<task>`): live tasks (in progress, in review,
+     blocked, interrupted, waiting to be merged) whose branch has older Factory skills, so a lead
+     relaunched there (requested changes, recovery) would not find `/factory-build`. Apply writes
+     the current skills there and commits only those files on the task's branch (a later publish
+     pushes it; it never makes a review stale). A workspace with uncommitted changes to those
+     files is left alone, with a warning.
    The CLI proposes only safe deletions by itself (Factory leftovers, empty docs, the old
    `docs/decisions/README.md`, now `docs/decisions/index.md`). For each deletion the person
    accepts, plan again adding `--delete <path> --reason "<why>"` (a skill, agents or tracker folder

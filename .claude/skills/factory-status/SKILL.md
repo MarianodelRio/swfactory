@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "¿cómo va todo?" / "how is everything going?", "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1", "relanza 12.1 con claude", "sincroniza" / "sync", "12.1 ya está mergeada", "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@3 -->
+<!-- factory-template: skills/factory-status@4 -->
 
 # /factory-status
 
@@ -29,6 +29,11 @@ base branch when the main checkout is on it (rebasing and pushing local approval
 needed) and reports where it stands. It never merges, forces or touches uncommitted work: anything
 it cannot do is a warning for the person (for example a base branch that has diverged with their
 own commits: they pull it themselves).
+
+## Requesting changes
+
+"Request changes on a finished task" ("12.1: cambia X") is `swfactory task rework <task> --feedback
+"<their words>" --json` (see `/factory-build`, "From main").
 
 ## The board
 

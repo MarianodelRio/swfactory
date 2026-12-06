@@ -1,14 +1,18 @@
 ---
 name: factory-board
-description: Open, close or check the Software Factory board — a live kanban of the repository's changes and tasks with every agent, terminal and subagent running in each task. Use for "/factory-board", "abre el tablero" / "open the board", "cierra el tablero" / "close the board", "¿está el tablero abierto?", "dame la URL del tablero", or "haz una foto del tablero" / "save a snapshot of the board".
+description: Open, close or check the Software Factory board — a live board of the repository in two tabs, Planning (ideas, features and their designs) and Development (the tasks being built, who builds them and how they go). Use for "/factory-board", "abre el tablero" / "open the board", "cierra el tablero" / "close the board", "¿está el tablero abierto?", "dame la URL del tablero", or "haz una foto del tablero" / "save a snapshot of the board".
 ---
-<!-- factory-template: skills/factory-board@2 -->
+<!-- factory-template: skills/factory-board@4 -->
 
 # /factory-board
 
 Reply in the person's language. Use only the `swfactory board` commands below, with `--json`, and
-read each answer. The board does not change Factory state (it only records merges it sees);
-nothing here needs confirmation.
+read each answer. On its own the board only records facts it sees (merges, deploys); nothing here
+needs confirmation. The person's own clicks on the page go through the same commands the skills
+use, so you never repeat them from here: approve a design awaiting approval, keep ideas and start
+designing one, group changes, send tasks to To do, start them (agent, model and effort, like
+`/factory-build`), request changes on a finished task, and approve a sensitive category with a note.
+Rejecting a design stays in chat (`/factory-design`).
 
 - **Open** (the default for `/factory-board` with nothing else): `swfactory board open --json`. It
   starts the board in the background if needed and opens it in an Orca browser tab, or else in
@@ -20,12 +24,17 @@ nothing here needs confirmation.
 - **Status / URL**: `swfactory board status --json` → whether it is running, its `url` and since when.
 - **Snapshot** (a single HTML file to keep or share): `swfactory board snapshot <file.html> --json`.
 
-What the person sees: columns *Needs you* (blocked or interrupted tasks, a closed lead terminal, a
-changed design, a PR closed without merging, designs awaiting approval), *Backlog* (ready first),
-*In progress*, *In review*, *To merge* and *Done* (merged most recently first); on each card the
-criteria verified, reviews, failed checks, notes, the PR and the running agent and subagents; click
-a card for its details and next step. It refreshes itself every few seconds while visible, and
-once a minute records the tasks whose work was merged.
+What the person sees, in two tabs:
+- **Planning**: their ideas (one line each, not designed yet), then every change as a feature,
+  grouped by the person's groups, with its phase (in design, awaiting approval, approved, in
+  development, done), a summary, its design to read, and its tasks with who builds them. From here
+  they approve designs and send tasks to To do.
+- **Development**: *Needs you* (blocked tasks, a closed lead terminal, a changed design, work ready
+  to merge), then the columns *To do*, *In progress*, *In review* (ready to merge first, then
+  reviewing) and *Done* (merged this week). Each card shows the feature, the agent building it and
+  its last step, the criteria verified and the PR. Click a card for its details and history.
+It refreshes itself every few seconds while visible, and once a minute records the tasks whose work
+was merged.
 
 If it fails to start (`board_not_started`, `board_port_busy`, `board_unresponsive`), report the
 message: the log is `.factory/state/board.log`. Recovering an interrupted task, notes and pauses

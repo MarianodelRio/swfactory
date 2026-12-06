@@ -2,7 +2,7 @@
 name: factory-improve
 description: Evidence-based self-improvement runs for swfactory itself, over a person-named set of past tasks — reading task state plus the full Claude Code / Codex session transcripts, separating deterministic counts from judgment calls, and proposing evidence-cited ways to reduce rework and quota spend, writing a design_<slug>.md only after the person confirms each one. Use for "/factory-improve", "cómo mejorar la factory", "por qué se repitió este error", "audita las skills" or "propón mejoras a swfactory".
 ---
-<!-- factory-template: skills/factory-improve@2 -->
+<!-- factory-template: skills/factory-improve@3 -->
 
 # /factory-improve
 
@@ -49,7 +49,9 @@ transcripts (the Claude Code / Codex files `improve extract` already located) to
 legitimate complexity vs. a real problem, whether a subagent fan-out was justified, what
 instruction or skill likely caused a repeated mistake. Spend generously here — this run is
 occasional and person-initiated, unlike the day-to-day task flow. Cap it at roughly 10-15 full
-transcript reads even for a large task list, and say so if the list was capped. Never quote more
+transcript reads even for a large task list, and say so if the list was capped. When several
+unrelated tasks or hypotheses need reading at once, fan the reads out with the `factory-swarm`
+skill (one task or hypothesis per subagent) and synthesize the reports yourself. Never quote more
 of a transcript in a finding than it needs; secrets are already masked by `improve extract`.
 
 ## 5. Audit
