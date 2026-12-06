@@ -19,9 +19,9 @@ through its own `/factory-build` (there is no meta-loop).
 ## Commands
 
 - Install: `uv tool install --reinstall . && swfactory install-skill`
-- Test: `pytest`
-- Lint: `ruff check .`
-- Typecheck: `mypy src`
+- Test: `uv run pytest`
+- Lint: `uv run ruff check .`
+- Typecheck: `uv run mypy src`
 - Build: `uv build` (ask before adding a dedicated check command)
 
 ## Critical rules
