@@ -1,6 +1,6 @@
 [project]
 name = "swfactory"
-version = "3.2.0"
+version = "3.3.0"
 description = "A Python CLI and Agent Skills for Claude Code and Codex: design, approve, build in isolated workspaces, verify each acceptance criterion with evidence, review and open a PR."
 readme = "README.md"
 requires-python = ">=3.11"

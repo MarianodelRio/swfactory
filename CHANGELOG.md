@@ -9,6 +9,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-06
+
 Run `/factory-init` in each repository after upgrading to install the new `/factory-swarm` and
 `/factory-deploy` skills and the updated `/factory-board`, `/factory-build` and `/factory-status`.
 
@@ -326,7 +328,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/MarianodelRio/swfactory/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/MarianodelRio/swfactory/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/MarianodelRio/swfactory/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/MarianodelRio/swfactory/compare/v2.1.0...v3.0.0
