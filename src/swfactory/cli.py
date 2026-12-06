@@ -19,6 +19,7 @@ from swfactory import (
     memory,
     models,
     paths,
+    planning,
     reviews,
     sessions,
     tasks,
@@ -94,6 +95,30 @@ def design_approve(args: argparse.Namespace) -> Result:
 
 def design_reject(args: argparse.Namespace) -> Result:
     return design.reject(args.change, paths.changes_dir(), args.reason, paths.main_checkout(), paths.state_dir())
+
+
+def idea_list(args: argparse.Namespace) -> Result:
+    return {"ideas": planning.read(paths.state_dir())["ideas"]}, []
+
+
+def idea_add(args: argparse.Namespace) -> Result:
+    return planning.add_idea(paths.state_dir(), args.text)
+
+
+def idea_drop(args: argparse.Namespace) -> Result:
+    return planning.drop_idea(paths.state_dir(), args.idea)
+
+
+def idea_design(args: argparse.Namespace) -> Result:
+    return planning.design_idea(args.idea, args.agent, args.model, args.effort, task_context())
+
+
+def design_group(args: argparse.Namespace) -> Result:
+    return planning.set_group(args.change, None if args.clear else args.name, task_context())
+
+
+def task_todo(args: argparse.Namespace) -> Result:
+    return planning.set_todo(args.task, args.remove, task_context())
 
 
 def task_context() -> tasks.Context:
@@ -305,6 +330,12 @@ HANDLERS: dict[str, Handler] = {
     "design show": design_show,
     "design approve": design_approve,
     "design reject": design_reject,
+    "idea list": idea_list,
+    "idea add": idea_add,
+    "idea drop": idea_drop,
+    "idea design": idea_design,
+    "design group": design_group,
+    "task todo": task_todo,
     "task list": task_list,
     "task show": task_show,
     "task claim": task_claim,
@@ -389,6 +420,22 @@ def build_parser() -> Parser:
     reject.add_argument("change", type=change_id)
     reject.add_argument("--reason", required=True)
 
+    group = command(design_cmds, "group", "design group", "name the group a change belongs to on the board")
+    group.add_argument("change", type=change_id)
+    group.add_argument("name", nargs="?", help="group name (1-60 characters)")
+    group.add_argument("--clear", action="store_true", help="remove the group")
+
+    idea = groups.add_parser("idea", help="loose ideas to design later")
+    idea_cmds = idea.add_subparsers(dest="action", required=True, metavar="<action>")
+    command(idea_cmds, "list", "idea list", "list ideas")
+    command(idea_cmds, "add", "idea add", "save an idea").add_argument("text")
+    command(idea_cmds, "drop", "idea drop", "delete an idea").add_argument("idea")
+    idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
+    idea_design.add_argument("idea")
+    idea_design.add_argument("--agent", choices=["claude", "codex"], help="default: agents.lead in the config")
+    idea_design.add_argument("--model", help='model id or name as said ("opus 5.5")')
+    idea_design.add_argument("--effort")
+
     task = groups.add_parser("task", help="task lifecycle")
     task_cmds = task.add_subparsers(dest="action", required=True, metavar="<action>")
     command(task_cmds, "list", "task list", "list tasks and their states")
@@ -401,6 +448,10 @@ def build_parser() -> Parser:
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),
     ):
         command(task_cmds, name, f"task {name}", help_text).add_argument("task", type=task_id)
+
+    todo = command(task_cmds, "todo", "task todo", "put an approved task on the to-do list")
+    todo.add_argument("task", type=task_id)
+    todo.add_argument("--remove", action="store_true", help="take it off the list")
 
     launch = command(task_cmds, "launch", "task launch", "launch the lead agent in the task workspace")
     launch.add_argument("task", type=task_id)
@@ -543,6 +594,8 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("review-wait --timeout must be between 0 and 60 seconds")
     if args.command == "env lock" and args.ttl <= 0:
         raise UsageError("env lock --ttl must be a positive number of seconds")
+    if args.command == "design group" and (args.name is None) == (not args.clear):
+        raise UsageError("swfactory design group: give a name or --clear")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify" and (args.manual is None) != (args.evidence is None):

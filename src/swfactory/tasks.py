@@ -690,6 +690,11 @@ def _min_version(ctx: Context) -> str:
     return str(_config(ctx)["orca"]["min_version"])
 
 
+def min_version(ctx: Context) -> str:
+    """The Orca version the config requires."""
+    return _min_version(ctx)
+
+
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
     """The ref a task workspace starts from: `origin/<base>` when the approval is already there,
     else the local base branch (an approval that could not be pushed yet)."""

@@ -34,6 +34,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
+- `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).

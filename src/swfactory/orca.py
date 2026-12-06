@@ -211,11 +211,19 @@ def workspace_exists(workspace_id: str) -> bool:
 def launch_agent(
     workspace_id: str, agent: str, prompt: str, model: str | None, effort: str | None
 ) -> dict[str, str | None]:
-    """Start `agent` in the workspace. If Orca's reply is lost, the same operation is re-issued
-    once with `--retry-launch <operationId>`; it is never launched again as a new agent."""
+    """Start `agent` in the workspace `workspace_id`; see `launch_agent_in`."""
+    return launch_agent_in(f"id:{workspace_id}", agent, prompt, model, effort)
+
+
+def launch_agent_in(
+    selector: str, agent: str, prompt: str, model: str | None, effort: str | None
+) -> dict[str, str | None]:
+    """Start `agent` in the worktree `selector` (`id:<workspace id>` or `path:<folder>`). If Orca's
+    reply is lost, the same operation is re-issued once with `--retry-launch <operationId>`; it is
+    never launched again as a new agent."""
     if effort and not model:
         raise FactoryError("effort_needs_model", "--effort requires --model", EXIT_USAGE)
-    args = ["agent", "launch", "--agent", agent, "--worktree", f"id:{workspace_id}", "--prompt", prompt]
+    args = ["agent", "launch", "--agent", agent, "--worktree", selector, "--prompt", prompt]
     if model:
         args += ["--model", model]
     if effort:
@@ -234,6 +242,12 @@ def launch_agent(
         "terminal": outcome.get("handle") or None,
         "kind": outcome.get("kind", "terminal"),
     }
+
+
+def focus_terminal(handle: str) -> None:
+    """Bring a terminal to the front in Orca. Not in REQUIRED: an older Orca without the command
+    makes this raise orca_failed, which the caller may ignore."""
+    run(["terminal", "switch", "--terminal", handle])
 
 
 def _operation_id(exc: OrcaError) -> str | None:
