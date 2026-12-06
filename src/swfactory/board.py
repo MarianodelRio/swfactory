@@ -538,6 +538,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             bound = self.server.server_port  # type: ignore[attr-defined]
             if self.headers.get("Host") in (f"127.0.0.1:{bound}", f"localhost:{bound}"):
                 return True
+            self._drain()
             self._send(403, "text/plain", b"forbidden")  # another site through DNS rebinding
             return False
 
@@ -567,6 +568,16 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             self._send(404, "text/plain", b"not found")
 
+        def _drain(self) -> None:
+            """Read a refused request's body first: answering without reading it makes some
+            systems (Windows) reset the connection before the client reads the answer."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return
+            if 0 < length <= MAX_BODY:
+                self.rfile.read(length)
+
         def do_POST(self) -> None:  # noqa: N802 (http.server API)
             if not self._allowed():
                 return
@@ -574,6 +585,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # token embedded in the live page. Neither one opens the other's door.
             expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
             if expected is None or not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), expected):
+                self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             if self.path in ACTIONS:
                 return self._action()
@@ -587,6 +599,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             bound = self.server.server_port  # type: ignore[attr-defined]
             origin = self.headers.get("Origin")
             if origin is not None and origin not in (f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"):
+                self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             last_seen[0] = time.monotonic()
             try:
