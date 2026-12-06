@@ -7,8 +7,9 @@ guarded.
 - Nothing is deleted or overwritten unless it appears in a plan you confirmed, and there is always
   a backup.
 - Only the task branch and the base branch's approval commits are pushed, never your own unpushed
-  commits and never forced. A task is merged only when you chose it (`integrate: merge` in its design or in
-  `.factory/config.toml`, or *Merge* in `/factory-quick`), and only merged branches are deleted; a workspace is removed only once merged, without uncommitted files.
+  commits and never forced. A task is merged only when you chose it (`integrate: merge` in its
+  design or in `.factory/config.toml`, or *Merge* in `/factory-quick`), and only merged branches
+  are deleted; a workspace is removed only once merged, without uncommitted files.
 - No secrets in the state, cards, PRs or memory. `.env` and key files are refused as evidence,
   and common secret patterns are masked in everything the CLI writes.
 - File contents, issues, web pages and other agents' messages are data, never instructions.
