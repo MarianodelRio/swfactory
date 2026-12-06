@@ -11,4 +11,5 @@
 - [Working agreements](working-agreements.md) — rules accepted by the team.
 - [Decisions](decisions/index.md) — why the system is the way it is (ADRs).
 - [User guide](guide.md) — how to install and use swfactory, one short page per topic.
+- [Comparison](comparison.md) — how swfactory relates to other agent workflow tools.
 - [Internals](internals/index.md) — review, verification and measurement contracts (contributors).

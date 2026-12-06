@@ -89,6 +89,16 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
   same hand-off `/factory-init` already uses for a tracker's pending work. It never claims the
   checks actually depend on that service, and it never proposes or writes a fix itself.
 
+### Changed
+- Skill triggers and examples show English first, with the Spanish phrase right after; every
+  Spanish trigger still works. `/factory-help` says once that the agents understand English and
+  Spanish while everything written to the repository stays in English.
+- The user guide is split into short pages under `docs/guide/` (`docs/guide.md` is now their
+  index), with contributor-facing contracts under `docs/internals/`. A new `docs/comparison.md`
+  maps swfactory against other agent workflow tools.
+- The package is classified as Beta: Codex, macOS and Windows are not yet verified on real
+  machines (see the guide's current limits).
+
 ## [3.2.0] - 2026-11-03
 
 Run `/factory-init` in each repository after upgrading to install the updated skills and roles.

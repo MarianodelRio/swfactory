@@ -1,0 +1,55 @@
+# How swfactory compares
+
+Many open-source projects give coding agents a workflow. They overlap, and several combine well.
+This page is a short, honest map, as we understand each project in December 2026 — check their
+own documentation, which changes fast, and open an issue if something here is wrong.
+
+## In one line each
+
+- **Plain Claude Code or Codex** (with a good `AGENTS.md` / `CLAUDE.md` and plan mode): the
+  lightest option. No extra tools; the method lives in your prompts.
+- **[Spec Kit](https://github.com/github/spec-kit)** (GitHub): spec-driven development — a
+  constitution, then spec, plan and tasks generated step by step, for many agents.
+- **[OpenSpec](https://github.com/Fission-AI/OpenSpec)**: lightweight specs that describe changes
+  as deltas to the existing behavior; popular for brownfield work, for many agents.
+- **[Superpowers](https://github.com/obra/superpowers)**: a skill pack for how the agent works —
+  brainstorming, plans, strict test-driven development, systematic debugging, subagent reviews;
+  installed as a plugin, for many agents.
+- **[BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD)**: agile roles played by agents
+  (analyst, architect, developer…) with planning documents and a fast lane for small work.
+- **Parallel-agent runners** such as [Orca](https://github.com/stablyai/orca) or
+  [Claude Squad](https://github.com/smtg-ai/claude-squad): run many agents in their own worktrees;
+  they bring the workspaces, not a method. swfactory runs on top of Orca.
+
+## What swfactory adds
+
+swfactory focuses on what happens between your approval and the merge:
+
+| | swfactory |
+|---|---|
+| Design before code | `design.md` with context, scope, acceptance criteria (each with how it is checked) and tasks |
+| Human approval | Recorded only from your explicit message naming the change; editing the design afterwards invalidates it |
+| Isolated work | One workspace, branch and lead agent per task, several tasks in parallel |
+| Proof | The project's checks and every acceptance criterion run and recorded as evidence on the final commit |
+| Review | Independent quality and conformance reviews, optionally by a different agent than the builder |
+| Follow-up | A live board (Planning and Development tabs), notes and pauses, recovery of interrupted tasks |
+| Memory | Decisions, agreements and pitfalls kept in `AGENTS.md` and `docs/`, checked mechanically |
+| Self-improvement | `/factory-improve` reads past task sessions to propose evidence-backed changes to the method |
+
+## Trade-offs
+
+- **It is heavier.** Designs, evidence and independent reviews cost time and tokens. That is the
+  point for changes that matter; for small ones, use `/factory-quick`.
+- **It needs Orca today**, and supports Claude Code and Codex. Skill packs and spec tools install
+  with one command and support many more agents.
+- **It does not replace a spec tool or a skill pack.** You can write the spec with the tool you
+  like and use swfactory for approval, isolated building, proof and review, or keep a coding-style
+  skill pack active inside each task.
+
+## When to choose what
+
+- You want the agent to code more carefully, one session at a time → a skill pack such as
+  Superpowers.
+- You mainly want good specs before coding → Spec Kit or OpenSpec.
+- You lead several agents on a real codebase and want "done" to mean approved, proven and
+  reviewed, with a record you can audit → swfactory.
