@@ -139,7 +139,7 @@ def design_idea(
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         orca.check(tasks.min_version(ctx))
-        launched = orca.launch_agent_in(f"path:{ctx.main_checkout}", lead, f"/factory-design {idea['text']}",
+        launched = orca.launch_agent_in(f"path:{ctx.main_checkout}", lead, design_brief(idea),
                                         chosen["model"], chosen["effort"])
         idea["state"] = "designing"
         idea["designing"] = {"agent": lead, "model": chosen["model"], "terminal": launched["terminal"],
@@ -150,6 +150,32 @@ def design_idea(
 
     # The launch happens inside the lock so two designs of one idea never both start.
     return _update(ctx.store.root, start)
+
+
+def design_brief(idea: dict[str, Any]) -> str:
+    """The prompt that starts designing an idea; `/factory-design` reserves the change with
+    `--idea <id>`, which retires the idea (see `retire_idea`)."""
+    return f"/factory-design {idea['text']} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
+
+
+def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
+    """The idea became a change: take it off the ideas and remember who designs the change. Never
+    fails the reservation that calls it: a problem is a warning."""
+
+    def apply(data: dict[str, Any]) -> dict[str, Any] | None:
+        idea = _find(data, idea_id)
+        data["ideas"].remove(idea)
+        designers = data.get("designers")
+        designers = designers if isinstance(designers, dict) else {}
+        designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"]}
+        data["designers"] = designers
+        return None
+
+    try:
+        _update(state_dir, apply)
+    except FactoryError as exc:
+        return [f"the board idea was not retired: {exc.message}"]
+    return []
 
 
 def _group_name(name: str | None) -> str | None:

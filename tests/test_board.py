@@ -575,3 +575,13 @@ def test_an_approved_design_edited_into_an_invalid_one_is_in_design(working, hom
     design.write_text(design.read_text().replace("## Acceptance criteria", "## Criteria"))
     [change] = collect(working, home)["changes"]
     assert (change["phase"], change["problems_count"] > 0) == ("in_design", True)  # Approve would fail
+
+
+def test_a_change_from_an_idea_shows_who_designs_it(working, home, capsys):
+    cli(capsys, "idea", "add", "Room capacity")
+    assert cli(capsys, "idea", "design", "I-1", "--agent", "codex")[0] == 0
+    change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
+    data = collect(working, home)
+    assert data["ideas"] == []
+    found = next(c for c in data["changes"] if c["id"] == change)
+    assert (found["phase"], found["designer"]) == ("in_design", "codex")

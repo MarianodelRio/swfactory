@@ -23,7 +23,8 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
   branch and PR. Task state gains a `rework` list (older records lack it). The board's **Request
   changes** runs it and launches the lead with the previous agent.
 - `swfactory idea list|add|drop|design`: loose ideas to design later; `design` starts
-  `/factory-design` with an agent in the main checkout's Orca workspace.
+  `/factory-design` with an agent in the main checkout's Orca workspace. `swfactory design register
+  --slug <slug> --idea I-N` reserves the change for that idea and retires it from the ideas.
 - `swfactory design group <change> <name>|--clear` and `swfactory task todo <task> [--remove]`: the
   board's groups and To do list, kept locally in `.factory/state/planning.json` (`schema_version` 1).
 - `[[environments]]` in `.factory/config.toml`: a repository declares its own named environments

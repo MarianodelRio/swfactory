@@ -67,7 +67,9 @@ def task_ids(value: str) -> list[str]:
 
 def design_register(args: argparse.Namespace) -> Result:
     if args.change is None:
-        return design.reserve_change(paths.changes_dir(), args.slug), []
+        reserved = design.reserve_change(paths.changes_dir(), args.slug)
+        warnings = planning.retire_idea(paths.state_dir(), args.idea, reserved["change"]) if args.idea else []
+        return reserved, warnings
     return design.register(args.change, paths.changes_dir())
 
 
@@ -417,6 +419,7 @@ def build_parser() -> Parser:
     register = command(design_cmds, "register", "design register", "reserve an id, or validate a design")
     register.add_argument("change", nargs="?", type=change_id, help="omit to reserve the next id")
     register.add_argument("--slug", help="when reserving: 2-4 kebab-case words for the folder name")
+    register.add_argument("--idea", help="when reserving: the board idea (I-N) this change comes from; it is retired")
     command(design_cmds, "show", "design show", "show a change").add_argument("change", type=change_id)
     approve = command(design_cmds, "approve", "design approve", "approve a change (base branch only)")
     approve.add_argument("change", type=change_id)
@@ -603,6 +606,8 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("review-wait --timeout must be between 0 and 60 seconds")
     if args.command == "env lock" and args.ttl <= 0:
         raise UsageError("env lock --ttl must be a positive number of seconds")
+    if args.command == "design register" and args.idea and args.change:
+        raise UsageError("design register --idea only goes with reserving a new change (no id)")
     if args.command == "design group" and (args.name is None) == (not args.clear):
         raise UsageError("swfactory design group: give a name or --clear")
     if args.command == "task verify" and args.plan and args.manual:

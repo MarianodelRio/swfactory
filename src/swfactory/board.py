@@ -119,6 +119,12 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 
     groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
     changes = _changes(ctx, rows, groups, cfg)
+    designers = plan.get("designers")
+    designers = designers if isinstance(designers, dict) else {}
+    for change in changes:  # a change that came from an idea: who designs it, while in design
+        found = designers.get(change["id"])
+        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in ("claude", "codex"):
+            change["designer"] = found["agent"]
     return {
         "repo": ctx.main_checkout.name,
         "path": str(ctx.main_checkout),

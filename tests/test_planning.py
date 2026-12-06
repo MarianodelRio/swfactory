@@ -160,7 +160,8 @@ def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, ca
     assert code == 0, out
     launch = orca_calls(fake_orca, "agent launch")[0]
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"
-    assert launch[launch.index("--prompt") + 1] == "/factory-design Import bookings from Calendar"
+    assert launch[launch.index("--prompt") + 1] == ("/factory-design Import bookings from Calendar "
+                                                    "(board idea I-1: reserve the change with --idea I-1)")
     assert launch[launch.index("--agent") + 1] == "claude"
     assert out["data"]["terminal"] and out["data"]["agent"] == "claude"
     assert out["data"]["message"].startswith("design started")
@@ -204,3 +205,18 @@ def test_focus_terminal_switches(project, fake_orca):
     assert call[call.index("--terminal") + 1] == "term_9"
     assert "--json" in call
     assert "terminal switch" not in orca.REQUIRED
+
+
+def test_reserving_a_change_for_an_idea_retires_it(project, state, fake_orca, capsys):
+    cli(capsys, "idea", "add", "Import bookings from Calendar")
+    cli(capsys, "idea", "add", "Dark theme")
+    assert cli(capsys, "idea", "design", "1", "--agent", "codex")[0] == 0
+    code, out = cli(capsys, "design", "register", "--slug", "calendar-import", "--idea", "I-1")
+    assert code == 0 and out["warnings"] == [], out
+    change = out["data"]["change"]
+    data = planning_file(state)
+    assert [i["id"] for i in data["ideas"]] == ["I-2"]
+    assert (data["designers"][change]["agent"], data["designers"][change]["idea"]) == ("codex", "I-1")
+    code, out = cli(capsys, "design", "register", "--slug", "other-thing", "--idea", "I-9")
+    assert code == 0 and "not retired" in out["warnings"][0]  # the reservation itself never fails
+    assert cli(capsys, "design", "register", change, "--idea", "I-2")[0] == 2
