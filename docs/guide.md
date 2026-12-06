@@ -385,39 +385,56 @@ You get:
 ### The board
 
 **`/factory-board`**, or "abre el tablero" / "open the board" (or `swfactory board open`), opens a
-live kanban of the repository in an Orca browser tab. The same address works in any browser on your
+live board of the repository in an Orca browser tab. The same address works in any browser on your
 machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy; `swfactory board
-status` prints it).
+status` prints it). It has two tabs: **Planning**, about what to build, and **Development**, about the
+tasks being built. Press `1`/`2` to switch, `/` to search.
 
-- **Columns:** *Needs you* (blocked or interrupted tasks, a closed lead terminal, tasks whose
-  design changed, a PR closed without merging, then designs awaiting approval), *Backlog* (ready
-  tasks first, then pending ones), *In progress*, *In review*, *To merge* and *Done* (merged most
-  recently first; the latest five, with a button for the rest). The other columns show the most
-  recently updated first.
-- **Each card** is short: id, title, the criteria verified, the reviews (✓ passed, ✗ failed, ⟳ in
-  progress, with the round), failed checks, unread notes, the PR and, while it is being worked on,
-  **what is running**: the lead agent (green when it wrote recently, blue while working, red when
-  its terminal is closed) and its running subagents.
-- **Click a card** for the details: next step, agents and models, last checkpoint, every criterion
-  with how it is verified, review findings, notes, and every terminal, agent and subagent seen in
-  that workspace. The address with `#CHG-1.1` opens that task directly.
+**Planning** lists every change as a *feature*:
+- **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
+  add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
+  checkout; designing is a conversation, so it continues in that agent's terminal (**Open
+  terminal**). **Dismiss** removes the idea.
+- **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
+  (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
+- **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
+  *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
+  is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
+  second click confirms; rejecting needs your own words, in chat with `/factory-design`).
+- **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
+  Development's *To do* and starts nothing.
 
-The board refreshes itself every 5 seconds while it is visible. It is a small local server
-(`127.0.0.1` only) that runs in the background. It does nothing while nobody is looking, and it
-stops by itself after 30 minutes without visits. Close it with **"cierra el tablero"**
+**Development** is a kanban of the tasks you sent:
+- **Needs you**, on top: a blocked task (its question), a closed lead terminal, a changed design, a
+  workspace deleted, a PR closed without merging, and work ready to merge.
+- **To do**: **Start** (or drag the card to *In progress*) asks the agent, model and effort and does
+  what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
+  A task whose dependencies are not merged yet waits here; nothing starts by itself.
+- **In progress**: the lead working, blocked or interrupted (marked).
+- **In review**: first **Ready to merge** (finished: checks and reviews passed, PR open), then
+  **Reviewing**. On a finished task, **Request changes** takes your feedback in words: the task goes
+  back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
+  commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
+- **Done**: merged this week, the most recent first, with a button for older ones.
+- **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
+  step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
+  models, every criterion and how it is verified, review findings, the history (checkpoints,
+  reviews, changes requested) and technical details. The address with `#CHG-1.1` opens that task.
+  For a blocked task, **Open terminal** brings its agent's terminal to the front in Orca, to answer
+  it there.
+
+The board refreshes itself every 5 seconds while it is visible, in light or dark like your system. It
+is a small local server (`127.0.0.1` only) that runs in the background. It does nothing while nobody is
+looking, and it stops by itself after 30 minutes without visits. Close it with **"cierra el tablero"**
 (`/factory-board`) or `swfactory board stop`, and check it with `swfactory board status`. `swfactory board
-snapshot board.html` writes a single file with the current board, to keep or share.
+snapshot board.html` writes a single file with the current board, to keep or share (without actions).
 
-**Mostly read, with a few one-click actions.** Once a minute it fetches `origin` and records the
-tasks whose work was merged (`to_merge` → `done`) — a fact, not a decision. On top of that, the
-board offers four actions already safe as a single click, each going through the exact same code
-the CLI/skills use, never a separate implementation: approving a design that's `awaiting_approval`
-(a second click confirms; rejecting still needs your own words, chat-only), launching a `ready`
-task with a chosen agent/model/effort, approving a repo-declared sensitive category pending on a
-task (with your note), and opening a task's PR as a direct link. Cancelling a running agent,
-"merge now" and "deploy now" stay chat/GitHub/`/factory-deploy`-only: they need more judgment or
-already have their own human gate. If a lead's terminal is closed, the card says so, but marking
-the task interrupted and recovering it is still done with `/factory-status`.
+**What it does on its own, and what your clicks do.** On its own it only records facts: once a minute
+it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`). Each click goes
+through the exact same code the CLI and skills use, never a separate implementation. Merging stays on
+GitHub, deploying with `/factory-deploy`, and cancelling an agent, notes, pauses and recovering an
+interrupted task with `/factory-status`. Ideas, groups and the To do list live in
+`.factory/state/planning.json` (local, like the rest of the state).
 
 **Where the information comes from:**
 - the Factory's own state;

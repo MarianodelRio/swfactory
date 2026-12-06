@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-help/references/overview.md@1 -->
+<!-- factory-template: skills/factory-help/references/overview.md@2 -->
 # The Software Factory in short
 
 ## Skills
@@ -10,7 +10,7 @@
 | `/factory-build <task>` | Build approved tasks: each in its own Orca workspace with a lead agent ("con claude opus 5.5, revisa codex"). Several at once: "12.1 12.2", "CHG-12", "todas las ready". |
 | `/factory-quick <what>` | A small change without design or workspace: change, checks, commit, PR or merge. |
 | `/factory-status` | How everything goes, what needs the person, notes and pauses, recovering or re-launching a task, merges, cleanup, memory. |
-| `/factory-board` | The live kanban board in an Orca tab or the browser. |
+| `/factory-board` | The live board in an Orca tab or the browser: Planning (ideas, features, designs; send tasks to To do) and Development (To do, In progress, In review, Done; start tasks, request changes). |
 | `/factory-help` | This help. |
 
 ## The flow

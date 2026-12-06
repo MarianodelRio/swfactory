@@ -10,9 +10,22 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 Run `/factory-init` in each repository after upgrading to install the new `/factory-swarm` and
-`/factory-deploy` skills.
+`/factory-deploy` skills and the updated `/factory-board`, `/factory-build` and `/factory-status`.
 
 ### Added
+- A redesigned board in two tabs. **Planning** lists ideas and every change as a feature, grouped,
+  with its phase, the goal of its design, a design reader, its tasks (proposed until approved) and
+  who builds each; designs are approved and tasks sent to To do from there. **Development** is a
+  kanban of To do, In progress, In review (ready to merge first, then reviewing) and Done, with a
+  *Needs you* strip, agent logos, each task's last step, criteria and PR. Light and dark.
+- `swfactory task rework <task> --feedback "<text>"`: request changes on a finished (`to_merge`)
+  task. It returns to `in_progress` with a new attempt; a new lead continues in the same workspace,
+  branch and PR. Task state gains a `rework` list (older records lack it). The board's **Request
+  changes** runs it and launches the lead with the previous agent.
+- `swfactory idea list|add|drop|design`: loose ideas to design later; `design` starts
+  `/factory-design` with an agent in the main checkout's Orca workspace.
+- `swfactory design group <change> <name>|--clear` and `swfactory task todo <task> [--remove]`: the
+  board's groups and To do list, kept locally in `.factory/state/planning.json` (`schema_version` 1).
 - `[[environments]]` in `.factory/config.toml`: a repository declares its own named environments
   (0..N, any shape — a laptop's `local`, a shared `staging`, `production`, or none at all), each
   with an optional `deploy_check` command whose JSON output is recorded as an observed fact per
