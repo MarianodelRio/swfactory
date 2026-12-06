@@ -1,8 +1,8 @@
 ---
 name: factory-status
-description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "¿cómo va todo?" / "how is everything going?", "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1", "relanza 12.1 con claude", "sincroniza" / "sync", "12.1 ya está mergeada", "limpia 12.1", or "how is the memory?".
+description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@4 -->
+<!-- factory-template: skills/factory-status@5 -->
 
 # /factory-status
 
@@ -24,7 +24,7 @@ branch, so merges done on GitHub are seen; mention its warnings), then answer wh
 
 ## Syncing with the remote
 
-"Sincroniza" / "haz pull" / "sync" → `swfactory sync --json`: fetches `origin`, fast-forwards the
+"Sync" / "pull" / "sincroniza" / "haz pull" → `swfactory sync --json`: fetches `origin`, fast-forwards the
 base branch when the main checkout is on it (rebasing and pushing local approval commits if
 needed) and reports where it stands. It never merges, forces or touches uncommitted work: anything
 it cannot do is a warning for the person (for example a base branch that has diverged with their
@@ -32,18 +32,18 @@ own commits: they pull it themselves).
 
 ## Requesting changes
 
-"Request changes on a finished task" ("12.1: cambia X") is `swfactory task rework <task> --feedback
+"Request changes on a finished task" ("12.1: change X" / "12.1: cambia X") is `swfactory task rework <task> --feedback
 "<their words>" --json` (see `/factory-build`, "From main").
 
 ## The board
 
-For the live kanban ("open the board", "abre el tablero"), use `/factory-board`.
+For the live kanban ("open the board" / "abre el tablero"), use `/factory-board`.
 
 ## Merged tasks
 
 A finished task waits in `to_merge` and becomes `done` by itself once its work is in the base
 branch (status and sync check it; a pull request merged on GitHub counts, also squashed). If the
-person says it is merged but the Factory cannot see it ("CHG-12.1 ya está mergeada"), run
+person says it is merged but the Factory cannot see it ("CHG-12.1 is already merged" / "CHG-12.1 ya está mergeada"), run
 `swfactory task merged <task> --json`. A pull request closed without merging shows in `attention`.
 
 Once merged, the remote branch is deleted. With `git.cleanup = "ask"` (default) `attention` offers

@@ -1,8 +1,8 @@
 ---
 name: factory-swarm
-description: Decide whether to fan a research or review question out to several parallel subagents and, if so, give each a self-contained brief and synthesize their reports into one answer that keeps disagreements visible. Only for two or more genuinely independent sub-questions — comparing alternatives, testing unrelated hypotheses, reviewing a change from independent angles — never for splitting implementation work. Use for "/factory-swarm", "investiga esto en paralelo", "compara estas opciones en paralelo", "research these in parallel", "fan this out", "review this from several angles", or when another factory skill points here.
+description: Decide whether to fan a research or review question out to several parallel subagents and, if so, give each a self-contained brief and synthesize their reports into one answer that keeps disagreements visible. Only for two or more genuinely independent sub-questions — comparing alternatives, testing unrelated hypotheses, reviewing a change from independent angles — never for splitting implementation work. Use for "/factory-swarm", "research these in parallel" / "investiga esto en paralelo", "compare these options in parallel" / "compara estas opciones en paralelo", "fan this out", "review this from several angles", or when another factory skill points here.
 ---
-<!-- factory-template: skills/factory-swarm@1 -->
+<!-- factory-template: skills/factory-swarm@2 -->
 
 # /factory-swarm
 

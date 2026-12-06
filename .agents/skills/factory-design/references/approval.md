@@ -1,8 +1,8 @@
 # Approving and rejecting a change
 
-1. The person writes an explicit approval that names the change: "apruebo CHG-12" or
-   "approve CHG-12". Anything else ("vale", "OK", "me gusta", "adelante", "go ahead", a thumbs
-   up) does not approve: ask "Do you approve CHG-12?" in the person's language.
+1. The person writes an explicit approval that names the change: "approve CHG-12" or
+   "apruebo CHG-12". Anything else ("OK", "looks good", "go ahead", "vale", "me gusta", "adelante",
+   a thumbs up) does not approve: ask "Do you approve CHG-12?" in the person's language.
 2. Show what is being approved: acceptance criteria, tasks, risks and the first characters of the
    digest (`swfactory design show <id> --json` → `digest`).
 3. Run `swfactory design approve <id> --message "<literal text>" --json` with the person's exact

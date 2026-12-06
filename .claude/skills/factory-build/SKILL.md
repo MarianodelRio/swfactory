@@ -1,8 +1,8 @@
 ---
 name: factory-build
-description: Build approved Software Factory tasks (CHG-N.M), one or several at once. From the main checkout it claims each task, creates its Orca workspace and launches the lead agent there; inside the task's workspace it acts as the lead agent (plan, tests, code, checkpoints, verify, reviews, memory, finish, publish). Use for "/factory-build CHG-12.1 con codex, revisa claude", "/factory-build 12.1 12.2", "/factory-build CHG-12" (its ready tasks), "lanza todas las ready", or when launched with the brief "/factory-build <task> [--reviewer <agent>]".
+description: Build approved Software Factory tasks (CHG-N.M), one or several at once. From the main checkout it claims each task, creates its Orca workspace and launches the lead agent there; inside the task's workspace it acts as the lead agent (plan, tests, code, checkpoints, verify, reviews, memory, finish, publish). Use for "/factory-build CHG-12.1 with codex, review claude" / "/factory-build CHG-12.1 con codex, revisa claude", "/factory-build 12.1 12.2", "/factory-build CHG-12" (its ready tasks), "launch all the ready ones" / "lanza todas las ready", or when launched with the brief "/factory-build <task> [--reviewer <agent>]".
 ---
-<!-- factory-template: skills/factory-build@6 -->
+<!-- factory-template: skills/factory-build@7 -->
 
 # /factory-build
 
@@ -29,13 +29,13 @@ Requested changes on a finished task: when the person asks for changes on a `to_
 in step 4 with the agents from `previous` unless the person names others. If the task is already
 `done`, explain it was merged and suggest `/factory-quick` or a new change.
 
-1. Read the agents from the request: "con"/"with" names the lead, "revisa"/"review" the conformance
+1. Read the agents from the request: "with"/"con" names the lead, "review"/"revisa" the conformance
    reviewer (`claude` or `codex`), each optionally with a model and effort as the person says them
-   ("con claude opus 5.5, revisa codex sol 6.1", "con claude sonnet esfuerzo alto"). What is not
+   ("with claude opus 5.5, review codex sol 6.1", "with claude sonnet high effort"; in Spanish "con claude opus 5.5, revisa codex sol 6.1", "con claude sonnet esfuerzo alto"). What is not
    said comes from `[agents]` in `.factory/config.toml`; if the lead is still missing, ask once and
    suggest the last choice (the `agent`/`model` of the most recent tasks in `swfactory status --json`).
    The reviewer is only needed if the task has a conformance review (its `review` field, or the
-   person asks for more: "revisa también conformidad" / "also review conformance").
+   person asks for more: "also review conformance" / "revisa también conformidad").
    `swfactory models --json` lists the models Orca knows.
 2. Which tasks: one id, several ("12.1 12.2"), a change (`CHG-12`: its ready tasks) or "all the
    ready ones" ("todas las ready": every `ready` task in `swfactory task list --json`). Check each
