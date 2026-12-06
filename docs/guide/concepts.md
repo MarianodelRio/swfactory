@@ -1,0 +1,122 @@
+# Concepts
+
+What swfactory is, its key ideas, who does what, the life of a change and the task states.
+
+## What it is
+
+swfactory is a method for building software with coding agents (Claude Code, Codex), plus
+the tools that enforce it. Every change goes through the same steps:
+
+**design → approve → implement in an isolated workspace → verify with evidence → review →
+publish → remember what was learned**
+
+It is made of:
+
+- **Ten skills** you call in plain language from an agent terminal: `/factory-init`,
+  `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
+  `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
+- **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
+  claims, state and evidence. You don't need to use it, but you can.
+- **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,
+  the task state and the project's memory.
+
+swfactory does not run agents or manage worktrees itself. **Orca** does: it creates a workspace
+(a Git worktree with its own branch) for each task, launches the agents in it and shows each task
+as a card in its sidebar. swfactory brings the method and keeps the record.
+
+You can talk to the agents in English or Spanish; everything written to the repository is in
+English.
+
+### What it is good for
+
+- Changes big enough to deserve a design: a feature, a refactor, an integration. Small edits don't
+  need a design: use `/factory-quick`.
+- Working on several tasks at once without them stepping on each other: each task has its own
+  workspace and branch, and your main session stays free.
+- Knowing that "done" means proven: each acceptance criterion has recorded evidence, the checks
+  pass and the reviews passed on the final code.
+- Continuing work with another agent or provider: everything needed is in files, not in a chat.
+
+### What it never does
+
+It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow run, but only
+when GitHub itself still requires a different human to approve it before anything reaches
+production — triggering that wait is never the same as deploying. It merges only tasks you
+designed with `integrate: merge`, and it only deletes merged branches and, if you agree, merged
+workspaces. It never approves a design without your explicit message. It never deletes or
+overwrites your files without showing you first and keeping a backup.
+
+## Key ideas
+
+| Term | Meaning |
+|---|---|
+| **Change** (`CHG-1`) | One piece of work you want: a feature, a fix, a refactor. It has one design. Its folder carries a short slug: `.factory/changes/CHG-1-weekly-recurrence/`. |
+| **Design** | `.factory/changes/CHG-1-…/design.md`: context, goal and scope, acceptance criteria, approach, tasks, risks. Written by the agent, approved by you. |
+| **Task** (`CHG-1.1`) | A slice of a change that one agent implements in one workspace. A change has one or more tasks; a task can depend on others. You can type it short: `1.1`. Its Orca workspace and branch are named after it and its title (`chg-1.1-recurrence-model`). |
+| **Acceptance criterion** (`AC-01`) | A verifiable statement ("Given …, when …, then …") and how it is checked: a command, or `manual` with an evidence file. |
+| **Evidence** | The recorded output of each check and criterion, saved under `.factory/state/evidence/`. |
+| **Checks** | The project's own test, lint, typecheck and build commands, configured once in `.factory/config.toml`. |
+| **Reviews** | Independent reviews of the finished code. *Quality* covers maintainability; *conformance* checks that it does what the approved design says. |
+| **Lead agent** | The agent that implements a task, inside the task's workspace. |
+| **Memory** | What the project learns, kept in `AGENTS.md` and `docs/`: decisions (ADRs), working agreements, known pitfalls, architecture and product notes. |
+
+### Who does what
+
+| You | The agents | Orca |
+|---|---|---|
+| Ask for changes, say OK to outlines, **approve or reject** designs, answer questions, accept or decline working agreements, review and **merge** PRs | Research, design, implement, test, verify, review, propose memory updates, push the task branch | Workspaces and branches, launching agents, the sidebar cards, knowing whether a terminal is still open |
+
+## The life of a change
+
+```
+ you: /factory-design <what you want>
+      │  agent researches the code, shows a short outline, waits for your OK
+      │  writes design.md, self-reviews it, validates it
+      ▼
+ change CHG-1  ── awaiting approval
+      │  you: "approve CHG-1" (or "apruebo CHG-1")  (+ the permission prompt)
+      ▼
+ approved: tasks CHG-1.1, CHG-1.2 …  ── ready (or pending, waiting for a dependency)
+      │  you: /factory-build CHG-1.1 with claude, review claude
+      ▼
+ Orca workspace + branch, lead agent launched ── in_progress
+      │  tests first, code, commits, checkpoints, verify (checks + every AC)
+      ▼
+ submit ── in_review
+      │  quality and/or conformance reviews; fix and repeat if needed
+      ▼
+ memory updated on the task branch, finish ── to_merge
+      │  publish: push the branch and open the PR, or merge it right away (the task's integrate)
+      ▼
+ merged ── done → tasks that depended on it become ready; the workspace can be removed
+```
+
+## Task states
+
+| State | Meaning | What to do |
+|---|---|---|
+| `pending` | Approved, but a dependency is not `done` yet | Finish and merge the dependency |
+| `ready` | Can start | `/factory-build <task>` |
+| `in_progress` | The lead agent is working | Watch, leave notes, or wait |
+| `in_review` | Implemented; reviews running | Wait for the reviews and `finish` |
+| `blocked` | Paused, design changed, review not converging, or a decision is needed | Resolve the reason, then unblock |
+| `interrupted` | The lead stopped before finishing | `recover <task>` (Spanish: `recupera <task>`) |
+| `to_merge` | All closing criteria met; its work is not in the base branch yet | Publish, then review and merge the PR |
+| `done` | Merged into the base branch (seen by swfactory, or you said so) | Nothing |
+
+A task moves from `to_merge` to `done` by itself: `/factory-status`, `swfactory sync`, claiming a
+task and the board (once a minute) fetch `origin` and look. A pull request merged on GitHub counts,
+also when it was squashed or rebased; without a pull request, the branch's commits must be in the
+base branch. If swfactory cannot see it (a squash without `gh`, for example), say "CHG-12.1 is
+merged" (Spanish: "CHG-12.1 ya está mergeada"; `swfactory task merged <task>`). A pull request
+closed without merging puts the task in *Needs you*. Tasks finished with an older version (`done`
+before it was merged) are checked once: merged ones stay `done`, the others go back to `to_merge`.
+
+A change is **awaiting approval** while its design has no valid approval (also after editing an
+approved design), **approved** once you approve it, **rejected** if you reject it, and **done** when
+all its tasks are done.
+
+---
+
+← [Previous: Getting started](getting-started.md) · [Back to the guide](../guide.md) ·
+[Next: Preparing a repository](init.md) →

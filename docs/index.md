@@ -10,3 +10,5 @@
 - [Conventions](conventions.md) — how code is written here, and known pitfalls.
 - [Working agreements](working-agreements.md) — rules accepted by the team.
 - [Decisions](decisions/index.md) — why the system is the way it is (ADRs).
+- [User guide](guide.md) — how to install and use swfactory, one short page per topic.
+- [Internals](internals/index.md) — review, verification and measurement contracts (contributors).

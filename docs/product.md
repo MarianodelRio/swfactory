@@ -5,7 +5,8 @@
 
 A method for building software with coding agents (Claude Code, Codex), plus the tools that
 enforce it: design → approve → implement in an isolated workspace → verify with evidence →
-review → publish → remember what was learned. See `docs/guide.md` for the full walkthrough.
+review → publish → remember what was learned. See the [user guide](guide.md) for the full
+walkthrough.
 
 ## Who it is for
 
@@ -25,7 +26,7 @@ reviews) rather than "the agent said so."
 
 - `/factory-init` — prepare or update a repository for the method.
 - `/factory-design` → `/factory-build` (or `/factory-quick`) — the change lifecycle in
-  `docs/guide.md` §3.
+  [the life of a change](guide/concepts.md#the-life-of-a-change).
 - `/factory-status` / `/factory-board` — see what needs attention.
 - `/factory-improve` — evidence-based self-improvement of swfactory itself, from past task
   sessions (`swfactory improve extract`/`audit`).

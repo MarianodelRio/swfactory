@@ -1,0 +1,80 @@
+# The board: `/factory-board`
+
+The live board of the repository: its Planning and Development tabs, what it does on its own, and
+where its information comes from.
+
+**`/factory-board`**, or "open the board" (or "abre el tablero"; `swfactory board open`), opens a
+live board of the repository in an Orca browser tab. The same address works in any browser on your
+machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
+`swfactory board status` prints it). It has two tabs: **Planning**, about what to build, and
+**Development**, about the tasks being built. Press `1`/`2` to switch, `/` to search.
+
+## Planning
+
+**Planning** lists every change as a *feature*:
+- **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
+  add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
+  checkout; designing is a conversation, so it continues in that agent's terminal (**Open
+  terminal**). When the agent reserves the change, the idea leaves the list and becomes that feature
+  (*in design*, with its agent). **Dismiss** removes the idea.
+- **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
+  (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
+- **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
+  *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
+  is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
+  second click confirms; rejecting needs your own words, in chat with `/factory-design`).
+- **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
+  Development's *To do* and starts nothing.
+
+## Development
+
+**Development** is a kanban of the tasks you sent:
+- **Needs you**, on top: a blocked task (its question), a closed lead terminal, a changed design, a
+  workspace deleted, a PR closed without merging, and work ready to merge.
+- **To do**: **Start** (or drag the card to *In progress*) asks the agent, model and effort and does
+  what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
+  A task whose dependencies are not merged yet waits here; nothing starts by itself.
+- **In progress**: the lead working, blocked or interrupted (marked).
+- **In review**: first **Ready to merge** (finished: checks and reviews passed, PR open), then
+  **Reviewing**. On a finished task, **Request changes** takes your feedback in words: the task goes
+  back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
+  commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
+- **Done**: merged this week, the most recent first, with a button for older ones.
+- **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
+  step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
+  models, every criterion and how it is verified, review findings, the history (checkpoints,
+  reviews, changes requested) and technical details. The address with `#CHG-1.1` opens that task.
+  For a blocked task, **Open terminal** brings its agent's terminal to the front in Orca, to answer
+  it there.
+
+## Running, closing and snapshots
+
+The board refreshes itself every 5 seconds while it is visible, in light or dark like your system.
+It is a small local server (`127.0.0.1` only) that runs in the background. It does nothing while
+nobody is looking, and it stops by itself after 30 minutes without visits. Close it with **"close
+the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
+with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
+current board, to keep or share (without actions).
+
+**What it does on its own, and what your clicks do.** On its own it only records facts: once a
+minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`). Each
+click goes through the exact same code the CLI and skills use, never a separate implementation.
+Merging stays on GitHub, deploying with `/factory-deploy`, and cancelling an agent, notes, pauses
+and recovering an interrupted task with `/factory-status`. Ideas, groups and the To do list live in
+`.factory/state/planning.json` (local, like the rest of the state).
+
+## Where the information comes from
+
+- swfactory's own state;
+- Orca, for workspaces and terminals;
+- Orca's agent hooks, for each agent's state and the subagents of Claude and Codex;
+- the agents' own session folders, for Claude's subagent descriptions and Codex sessions.
+
+The last two are internal formats of those tools. If one can't be read, the header marks it
+*unavailable* and the rest of the board keeps working. Codex is marked *unverified* (see the
+[current limits](limits.md)).
+
+---
+
+← [Previous: Following the work](status.md) · [Back to the guide](../guide.md) ·
+[Next: What lives in your repository](repository.md) →

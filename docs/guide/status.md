@@ -1,0 +1,132 @@
+# Following and steering the work: `/factory-status`
+
+How to see how the work is going, stay in sync, leave notes and pauses, handle blocked and
+interrupted tasks, check the memory, and use the help, improve, swarm and deploy skills. The live
+board has [its own page](board.md).
+
+Ask in your own words: `/factory-status`, "how is everything going?", "how is CHG-1.1 going?",
+"what is blocked?" (Spanish works too: "¿cómo va todo?").
+
+You get:
+
+- **A summary**: changes awaiting approval and tasks by state.
+- **Each task**: state and reason, agents, workspace and branch, last checkpoint and its age,
+  criteria verified, reviews, PR and **next step**.
+- **What needs you**: approvals, blocked or interrupted tasks, reviews that don't converge, tasks
+  waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
+  only a warning, never treated as a crash.
+
+## Staying in sync with the remote
+
+You merge on GitHub; swfactory notices. `/factory-status` fetches `origin` (at most once a
+minute), and claiming a task or approving a design always fetches first. When your main checkout
+is on the base branch, it is fast-forwarded to `origin/<base>`, so a `git status` there reflects
+the merges. Approval commits that are still local are rebased onto the remote base and pushed.
+
+Ask for it any time with "sync" (or "sincroniza"; `swfactory sync`). It never merges, never forces
+and never touches uncommitted work. If your base branch has your own unpushed commits and the
+remote moved too, it only warns: pull it yourself.
+
+## Notes and pauses
+
+- **"leave a note on CHG-1.1: …"** ("deja una nota en CHG-1.1: …"): the agent reads it at its next
+  checkpoint, or before submitting or finishing.
+- **"pause CHG-1.1"** ("pausa CHG-1.1"): when the agent reads it, the task becomes `blocked`
+  (`paused`) and the agent stops. To continue, ask to unblock it.
+- The most direct way is still to open the workspace and talk to the agent.
+- If a note changes requirements or architecture, the design has to be adjusted and approved again.
+
+## Blocked tasks
+
+A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`, or a reason
+the lead gave (for example `missing dependency: …` when the design missed one). Once you have
+resolved it, unblocking returns the task to where it was. A `design_changed` task returns by itself
+when you approve the design again.
+
+**Changing the agent of a blocked task.** If the lead can't go on (it ran out of quota, it got
+stuck) and you want another agent or provider to take over, say "relaunch CHG-1.1 with claude"
+(Spanish: "relanza CHG-1.1 con claude"). swfactory shows what the task left, and if the previous
+terminal is still open it asks you to confirm that session is abandoned
+(`swfactory task recover <task> --confirm --replace`). The task goes back to `in_progress` with a
+new attempt and the new agent continues from the last checkpoint. Don't just open a new agent in
+the workspace by hand: while the task is blocked its commands are refused (the message says how to
+unblock it).
+
+## Interrupted tasks and recovery
+
+If the lead's terminal is closed before the task is done (while in progress or in review),
+`/factory-status` marks the task **interrupted**. Orca can't tell whether the agent inside an open
+terminal is still running, so a session it can't answer about is shown as **unknown**, never as
+dead.
+
+**"recover CHG-1.1"** ("recupera CHG-1.1") shows what the previous attempt left: `git status`,
+commits, the last checkpoint, the criteria still missing and the reviews already recorded. Then:
+
+- if the previous session is still alive, it only suggests continuing there;
+- otherwise it **asks you** before launching a new agent in the same workspace, which continues
+  from the last checkpoint. Uncommitted files are kept, and so are the reviews already recorded.
+
+## Memory maintenance
+
+"how is the memory?" ("¿cómo está la memoria?") runs a mechanical check of the memory. It looks
+for broken links, documents that cite superseded decisions, duplicated ADR numbers and an
+`AGENTS.md` that is too long. The agent adds its own reading (contradictions, outdated docs) and
+proposes changes as a diff for you to commit.
+
+## Help: `/factory-help`
+
+"how does swfactory work?", "what does to_merge mean?", "/factory-help reviews" (Spanish works too:
+"¿cómo funciona la factory?", "¿qué significa to_merge?"): it explains the skills, the flow, the
+states, what to say and the configuration, and tells you the next step in this repository with the
+exact phrase to use.
+
+## Improving swfactory itself: `/factory-improve`
+
+For a person-named set of past tasks ("/factory-improve", "how to improve swfactory", or in Spanish
+"cómo mejorar la factory"), reads their task state and their full Claude Code / Codex session
+transcripts, separates what plain code can count from what needs a judgment call, and proposes
+evidence-cited ways to reduce rework and quota spend — never editing this project's code, skills,
+docs or task state. Each proposal becomes a `design_<slug>.md` only after you confirm it.
+
+`swfactory improve extract`'s evidence is deliberately conservative about what it claims to know:
+a Claude session/subagent file without a `cost-state` entry never gets silently folded into another
+file's dollar total — its token usage is reported separately under `tokens.usage_only_tokens`
+(with `tokens.files_with_cost_state` / `tokens.files_usage_only` counts), and a coverage gap names
+it. A Codex tool call whose arguments don't match a recognized shape (a `command` field, or the
+`tools.exec_command({cmd: ...})` script-call form some `codex-cli` versions emit) is never assumed
+to have succeeded: it's counted under `unsupported_calls` by tool name, with a coverage gap, and
+left out of `repeated_failing_commands` rather than counted as zero failures.
+
+For session attribution and how the numbers are measured, see
+[Measurement internals](../internals/measurement.md).
+
+## Fanning out research or review: `/factory-swarm`
+
+For a question that splits into two or more genuinely independent sub-questions ("research these
+in parallel", "compare these options in parallel", "review this from several angles"; Spanish works
+too: "investiga esto en paralelo", "compara estas opciones en paralelo"), decides whether launching
+several parallel subagents is actually worth their multiplied cost, gives each one a self-contained
+brief, and synthesizes their reports into one answer that keeps disagreements visible — never for
+splitting implementation work across workspaces, which stays `/factory-build`'s job.
+`/factory-design`, `/factory-improve` and a build's review step call on it when their own research
+or review has independent angles.
+
+## Getting ready to deploy: `/factory-deploy`
+
+"is CHG-14 ready to deploy?", "deploy to staging", "get the deploy ready" (Spanish works too:
+"¿está listo para desplegar CHG-14?", "prepara el deploy"): for one of the environments your
+repository declares in `.factory/config.toml` (see [Configuration](configuration.md)), it checks,
+read-only, that the target commit is merged into the base branch, that CI is green for that exact
+commit, that the change's tasks are `done`, and what ships since the last recorded deploy. It never
+deploys anything itself: triggering is not approving. It starts your deploy workflow only when
+GitHub itself guarantees a human must approve the run (the environment has required reviewers and
+self-review is prevented), and then the run just waits on GitHub for that reviewer. Otherwise it
+gives you the exact `gh workflow run` command or the Actions page to use yourself. It never
+approves a pending review, never bypasses a protection rule, never uses the environment's secrets
+and never runs anything against production. Without declared environments it says so instead of
+guessing.
+
+---
+
+← [Previous: Building a task](build.md) · [Back to the guide](../guide.md) ·
+[Next: The board](board.md) →

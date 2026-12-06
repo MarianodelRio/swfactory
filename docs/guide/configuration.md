@@ -1,0 +1,53 @@
+# Configuration: `.factory/config.toml`
+
+Every key of `.factory/config.toml`, shared environment locks, and the environment variables for
+external tools.
+
+| Key | Values (default first) | Effect |
+|---|---|---|
+| `[checks]` `test`, `lint`, `typecheck`, `build` | commands | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
+| `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
+| `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
+| `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
+| `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
+| `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
+| `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
+| `agents.lead`, `agents.reviewer` | `""`, `claude`, `codex` | Default lead agent and conformance reviewer; empty means it asks |
+| `agents.lead_model`, `agents.reviewer_model` | `""` or a model ("opus 5.5" or its id) | Default model, only used with the agent configured next to it |
+| `agents.lead_effort`, `agents.reviewer_effort` | `""` or an effort (`low`, `high`, …) | Default reasoning effort (needs a model) |
+| `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
+| `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
+| `orca.min_version` | `1.4.229` | Oldest Orca swfactory accepts |
+| `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
+| `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
+| `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them, read by `memory check`; defaults to `docs/decisions/` when unset |
+| `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
+
+For how `memory.paths` and `memory.behavior_paths` affect freshness, see [Memory paths and final
+review order](../internals/verification.md#memory-paths-and-final-review-order).
+
+## Shared environments
+
+A declared environment that several tasks would otherwise share (one local Docker Compose stack,
+one shared dev database) is taken by at most one task at a time: the lead acquires it with
+`swfactory env lock <name> --task <task>` before touching it, keeps it fresh with `env heartbeat`,
+and releases it with `env unlock` when done; `swfactory env status <name>` says who holds it. A
+stale lock (no heartbeat within its TTL, default 15 minutes) is taken over automatically — nothing
+gets stuck forever because an agent died.
+
+## Environment variables and commands
+
+Two environment variables say how to run the external tools when they are not on your `PATH`:
+`SWFACTORY_ORCA` (Orca's CLI) and `SWFACTORY_GH` (GitHub's CLI). Each is a path to the program, or
+a JSON list of a program and its arguments. On Windows swfactory prefers `orca.exe` to an
+`orca.cmd` shim, and refuses to pass text that `cmd.exe` would reinterpret to a `.cmd` or `.bat`.
+
+Check and acceptance commands run without a shell: on Linux and macOS they are split like a shell
+would, on Windows the program is found on `PATH` and gets the rest of the line as Windows programs
+expect. Use double quotes in them (`python -c "print(1)"`) so they work everywhere.
+
+---
+
+← [Previous: What lives in your repository](repository.md) · [Back to the guide](../guide.md) ·
+[Next: Safety rules](safety.md) →

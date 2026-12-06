@@ -48,8 +48,9 @@ published to PyPI via GitHub Actions trusted publishing.
 
 ## Main flows
 
-See `docs/guide.md` §3 for the full change lifecycle diagram (design → approve → build → verify →
-review → publish → done) and §9 for what lives in the repository (`.factory/`, `AGENTS.md`, `docs/`).
+See [the life of a change](guide/concepts.md#the-life-of-a-change) for the full change lifecycle
+diagram (design → approve → build → verify → review → publish → done) and
+[what lives in your repository](guide/repository.md) (`.factory/`, `AGENTS.md`, `docs/`).
 
 ## Integrations
 

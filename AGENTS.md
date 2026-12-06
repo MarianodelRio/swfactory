@@ -36,4 +36,4 @@ through its own `/factory-build` (there is no meta-loop).
 - Never push a version tag without the person's explicit OK (see `docs/releasing.md`).
 
 See `docs/product.md`, `docs/architecture.md`, `docs/conventions.md`, `docs/working-agreements.md`,
-and the full user-facing walkthrough in `docs/guide.md`.
+and the user guide, an index of short pages, in `docs/guide.md`.

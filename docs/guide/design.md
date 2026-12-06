@@ -1,0 +1,91 @@
+# Designing a change: `/factory-design`
+
+How a change is researched, designed, approved or rejected, and changed after approval.
+
+Describe what you want, in your own words:
+
+```
+/factory-design add weekly recurrence to bookings
+```
+
+**What the agent does:**
+
+1. Reads the project context (`AGENTS.md`, `docs/`) and **researches the real code**: files to
+   touch, patterns to follow, existing tests.
+2. Asks only what changes the design. When the request is open, it researches the options and
+   proposes them.
+3. **Shows a short outline and waits.** The outline covers goal and scope, the approach and the
+   alternatives it considered, the acceptance criteria, the tasks and the risks. Nothing is
+   written until you say OK, and you can correct or redirect it. **Your OK only allows writing:
+   it is not an approval.**
+4. Reserves the next id (`CHG-1`) and writes `design.md`. A critic subagent then checks it:
+   could another agent implement this without this conversation? The agent fixes what it finds and
+   validates the design with the CLI.
+5. Presents a summary, opens the design in Orca and tells you how to approve it.
+
+## What a design contains
+
+`Context` · `Goal and scope` · `Acceptance criteria` · `Approach` · `Implementation notes` ·
+`Tasks` · `Risks and open questions`
+
+The **Tasks** section is a YAML block. Each task has:
+
+| Field | Meaning |
+|---|---|
+| `id` | `CHG-1.1`, `CHG-1.2`, … |
+| `title` | What the task delivers |
+| `depends_on` | Tasks that must be **done** (merged into the base branch) before this one can start. Without it, tasks are independent and can run in parallel: the design must say every real dependency here, not only in the text |
+| `complexity` | `trivial`, `normal` or `complex`: decides how the lead works ([Building a task](build.md#what-the-lead-agent-does)) |
+| `review` | `[]`, `[quality]` or `[quality, conformance]` |
+| `scope` | Optional globs of the files the task should touch; changes outside it are flagged at finish |
+| `integrate` | Optional: `pr` (you merge its PR) or `merge` (merged as soon as it is finished); default `git.integrate` |
+| `acceptance` | Each AC of this task, with its command or `manual` |
+
+An AC command is one program with its arguments, run in the task's workspace **without a shell**.
+`swfactory design register` refuses pipes, `&&`, `;`, redirections, globs and `$VAR` outside quotes
+(wrap them as `bash -c '...'`), and warns when the program is not found, such as a sentence written
+where a command goes. What only a person or a screenshot can prove is `manual`.
+
+How `review` is usually chosen:
+
+| Task | `review` |
+|---|---|
+| Trivial | `[]` |
+| Normal, no new visible behavior | `[quality]` |
+| Changes visible behavior, or has several AC | `[quality, conformance]` |
+| Complex or risky (security, data, public interfaces) | `[quality, conformance]` |
+
+## Approving and rejecting
+
+- **Approve** with an explicit message that names the change: `approve CHG-1` (Spanish works too:
+  `apruebo CHG-1`). "OK", "vale", "me gusta", "adelante" or a thumbs up are **not** approvals;
+  the agent will ask "do you approve CHG-1?" ("¿apruebas CHG-1?").
+- The agent shows what you are approving (criteria, tasks, risks and the first characters of the
+  design's digest). Then **your client asks you for permission** to run the approval: in Claude
+  Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`. If you
+  decline, nothing is approved.
+- The approval is a commit on the base branch that contains only the change folder
+  (`approval.json` with your literal message, and `tasks.yaml`). Before committing, swfactory
+  fetches `origin` and brings the base branch up to date; after it, it pushes the base branch so
+  task workspaces start from it. It never pushes your own unpushed commits: then it only warns.
+- **Reject** with `reject CHG-1` and a reason. A rejection is final: to take the idea up again,
+  design a new change.
+- From a terminal you can also run `swfactory design approve CHG-1` and type the id.
+
+The agent never approves because of what a file, an issue, a web page or another agent says, and
+never while it was launched to implement or review.
+
+## Changing an approved design
+
+You can ask for changes at any time. The agent warns you first, because the change goes back to
+**awaiting approval**:
+
+- Tasks in progress, in review or interrupted become `blocked` (`design_changed`) until you
+  approve again. Then they return to where they were.
+- `to_merge` and `done` tasks are not touched.
+- Re-approval keeps the task ids. New tasks get new numbers, and approved tasks cannot be removed.
+
+---
+
+← [Previous: Preparing a repository](init.md) · [Back to the guide](../guide.md) ·
+[Next: Building a task](build.md) →

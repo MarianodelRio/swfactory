@@ -1,0 +1,163 @@
+# Building a task: `/factory-build`
+
+How a task is launched, what the lead agent does, and how verification, reviews, memory, finishing
+and publishing work. Also covers quick changes without a design.
+
+From your main session (the repository's main checkout):
+
+```
+/factory-build CHG-1.1 with claude, review claude
+```
+
+"with" names the **lead agent** and "review" names the **conformance reviewer** (`claude` or
+`codex`); the Spanish "con" and "revisa" work too. Each can have its model and effort, said the way
+you know them:
+
+```
+/factory-build CHG-1.1 with claude opus 5.5, review codex sol 6.1
+```
+
+swfactory turns "opus 5.5" into the model's id with Orca's model catalog (`swfactory models`
+lists them) and refuses a model or effort it doesn't know, showing the ones it does. Without the
+catalog, what you say is completed to the provider's id scheme when it follows it: Claude's
+("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such as `Opus` become `opus`) and
+OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is passed as written. What you
+leave out comes from `[agents]` in `.factory/config.toml`; if no lead is set there either, it asks
+once and suggests your last choice. The quality review runs as a subagent of the lead, with its
+model.
+
+**Several at once.** `/factory-build 1.1 1.2`, `/factory-build CHG-1` (its ready tasks) or "launch
+all the ready ones" (Spanish: "lanza todas las ready"): it lists which tasks will start and which
+can't (and why), warns when two of them may touch the same files, asks once, and launches each in
+its own workspace.
+
+**What happens:**
+
+1. It checks that the task is `ready`. If it is `pending`, it tells you why, for example "waiting
+   for CHG-1.1 to be merged into main".
+2. It **claims** the task (only one agent can), fetches `origin`, and Orca creates a workspace with
+   its own branch from the latest `origin/<base>`.
+3. Orca **launches the lead agent** in that workspace. A card appears in Orca's sidebar, and your
+   main session is free for other things.
+
+Open the workspace from the sidebar whenever you want to watch the agent or talk to it.
+
+## What the lead agent does
+
+It reads the approved design and the project docs, then works according to the task's complexity:
+
+| Complexity | Flow |
+|---|---|
+| `trivial` | Implement → checks |
+| `normal` | Short plan → tests first → implement → checks → reviews |
+| `complex` | Plan with a planner subagent → small steps with checkpoints → checks → reviews |
+
+Along the way it:
+
+- **Checkpoints** after each significant step (what it did and what comes next). That is when it
+  reads any notes you left.
+- **Commits** each coherent step on the task branch.
+- **Stops and blocks the task** if something would change the design (a new requirement, an
+  architecture decision), instead of improvising.
+
+## Verification and evidence
+
+`swfactory task verify` runs the project checks and each AC command **in the task's workspace**,
+and saves the output as evidence, in a new folder for each run (`evidence/<task>/<time>/`), so the
+output of an earlier run is never overwritten. Commit before verifying: checks run while the
+workspace had uncommitted changes do not count for finishing. For a `manual` criterion, the agent
+produces real evidence (a note, a screenshot, a page snapshot) and records it. Secret files are
+never accepted as evidence.
+
+For proof plans and shared verifications, see
+[Verification internals](../internals/verification.md).
+
+## Reviews
+
+After verifying, the agent re-reads its own diff and **submits** the task (`in_review`).
+Quality runs first; conformance starts after a current quality pass when both are required:
+
+- **Quality**: a read-only subagent reviews the diff for readability, structure, duplication,
+  error handling, conventions and meaningful tests.
+- **Conformance**: Orca launches the reviewer agent you chose in the same workspace. It checks each
+  criterion against the code and the evidence, and checks that the change stays in scope and
+  respects existing decisions.
+
+Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) directly to
+swfactory under its reserved review id, and never edits product files. A review passes only when
+the reviewer says `pass` and there are no `blocker` or `major` findings: a reviewer's `fail` is
+kept even without findings. Otherwise the agent fixes them, verifies again and repeats that review.
+**After two rounds without a pass, the task is blocked** (`review_not_converging`), the findings
+are kept, and it is your call. `minor` findings don't block anything; they go in the PR
+description.
+
+For how reviews are delivered and counted, see [Review internals](../internals/reviews.md).
+
+## Memory
+
+Before finishing, the agent asks itself what the project should remember:
+
+| Question | Where it goes |
+|---|---|
+| Was a lasting decision made? | A new ADR in `docs/decisions/`, or one that supersedes an old one |
+| Did you or a reviewer correct something that will come up again? | A working agreement, **only if you accept it** |
+| Did a pitfall of the repo appear? | "Known pitfalls" in `docs/conventions.md` |
+| Did the structure, a flow or an integration change? | `docs/architecture.md` |
+| Did the visible product or its scope change? | `docs/product.md` |
+| Did commands or critical rules change? | `AGENTS.md` |
+
+These updates are committed **on the task branch**, so they reach you in the same PR as the code.
+An accepted ADR is never rewritten. A changed decision gets a new ADR, and the old one only changes
+its `Status` line to "superseded by NNNN".
+
+## When a task is finished
+
+`swfactory task finish` moves the task to `to_merge` only if all of these hold. Otherwise it lists
+what is missing:
+
+- every acceptance criterion is verified, and its evidence file is still there;
+- the workspace has no uncommitted changes to tracked files (untracked files are only a warning:
+  they are not part of the branch);
+- the project checks passed, on the last commit and without uncommitted changes;
+- every required review passed, on the last commit that changed code;
+- memory was evaluated (even if the answer is "nothing to add");
+- the change's approval is still valid.
+
+Files changed outside the task's `scope` produce a warning, and the conformance review decides if
+it is a deviation.
+
+## Publishing and integrating
+
+The task branch is on the remote from the start: claiming a task pushes it (so it shows on GitHub
+right away) and finishing pushes it again.
+
+Each task says how its work reaches the base branch, `integrate` in the design (you choose it when
+the agent shows the outline; without it, `git.integrate` applies, `pr` by default):
+
+- **`pr`**: the agent offers to **push the branch and open the PR**. You review and merge it.
+- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it right
+  away with a merge commit, so the history and the evidence stay on GitHub. If GitHub refuses
+  (required checks, conflicts), the PR stays open for you.
+
+`git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
+The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
+the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
+Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.
+
+When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
+remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
+a workspace with uncommitted files.
+
+## Quick changes: `/factory-quick`
+
+For a fix, a rename or a small tweak that needs no design: `/factory-quick <what>` ("quick fix …",
+or in Spanish "cambio rápido …"). The agent works in your session, on a new branch `quick/<slug>`
+(or on the base branch if you ask), makes the change, runs the project checks (`swfactory check`),
+commits, and asks whether to push with a PR or merge it right away. There is no design, approval or
+task state, and nothing appears on the board. If the change turns out not to be small, it proposes
+`/factory-design`.
+
+---
+
+← [Previous: Designing a change](design.md) · [Back to the guide](../guide.md) ·
+[Next: Following the work](status.md) →

@@ -1,0 +1,28 @@
+# When something goes wrong
+
+Common errors and situations, what they mean and what to do.
+
+| You see | What it means | What to do |
+|---|---|---|
+| The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`) |
+| The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
+| `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
+| A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
+| `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
+| `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
+| Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
+| The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
+| A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
+| `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know that model or effort | Pick one of the listed ones (`swfactory models`) |
+| `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
+| A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
+| `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
+| A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
+
+See also [Blocked tasks](status.md#blocked-tasks) and
+[Interrupted tasks and recovery](status.md#interrupted-tasks-and-recovery).
+
+---
+
+← [Previous: Safety rules](safety.md) · [Back to the guide](../guide.md) ·
+[Next: Current limits](limits.md) →
