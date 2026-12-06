@@ -1476,9 +1476,11 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
-             cfg: dict[str, Any], ctx: Context, next_step: str | None = None) -> dict[str, Any]:
+             cfg: dict[str, Any], ctx: Context, next_step: str | None = None,
+             review_status: bool = True) -> dict[str, Any]:
     """One task as `status` shows it, from its record and what Orca said about it. `next_step`
-    skips computing it (the board reuses a done task's, which costs git calls)."""
+    skips computing it (the board reuses a done task's, which costs git calls); `review_status`
+    False skips the review gates (git calls too) for a task whose reviews no longer matter."""
     row = view(task, ctx)
     attempt = record["attempts"][-1] if record and record["attempts"] else {}
     checkpoint = (record or {}).get("last_checkpoint")
@@ -1494,7 +1496,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         acceptance={"verified": sum(1 for a in acceptance.values() if a.get("status") == "verified"),
                     "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
-        review_status=reviews.gates(task, record, cfg, ctx) if record else {},
+        review_status=reviews.gates(task, record, cfg, ctx) if record and review_status else {},
         review_runs=(record or {}).get("review_runs", []),
         review_diagnosis=(record or {}).get("review_diagnosis"),
         finding_status=review_policy.findings(record or {}),

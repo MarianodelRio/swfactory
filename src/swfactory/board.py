@@ -1,12 +1,13 @@
-"""`swfactory board`: a local kanban of the repository's changes and tasks, with what runs in each
-task. It records on its own only facts it observes (merges, deploys); the person's own clicks can
-approve a design, launch a ready task or approve a sensitive category, always through the same
-functions the CLI calls. A small HTTP server (standard library only, 127.0.0.1) serves one page that
-polls `/api/board`; it runs in the background and stops by itself when nobody looks at it."""
+"""`swfactory board`: a local board of the repository in two tabs. *Planning* shows the person's ideas
+and every change (a feature) with its design and tasks; *Development* shows the tasks being built,
+in To do, In progress, In review and Done. On its own the board records only facts it observes
+(merges, deploys); the person's clicks approve a design, plan and start tasks, request changes on a
+finished task, keep ideas and group changes, always through the same functions the CLI calls. A
+small HTTP server (standard library only, 127.0.0.1) serves one page that polls `/api/board`; it
+runs in the background and stops by itself when nobody looks at it."""
 
 from __future__ import annotations
 
-import collections
 import datetime
 import json
 import os
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +28,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, design, orca, sync, system, tasks, verification
+from swfactory import activity, config, design, orca, planning, sync, system, tasks, verification
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -52,13 +54,23 @@ TOKEN_HEADER = "X-Swfactory-Token"
 # launcher, so the server's pid is not the pid `start` sees).
 LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
-COLUMNS = ("needs_you", "backlog", "in_progress", "in_review", "to_merge", "done")
+# Where a task appears: in Planning (not planned yet) or in one of Development's columns.
+COLUMNS = ("planning", "todo", "in_progress", "in_review", "done")
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
+SET_GROUP = "/api/changes/group"
+TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
+REWORK_TASK = "/api/tasks/rework"
 APPROVE_CATEGORY = "/api/tasks/approve-category"
-ACTIONS = (APPROVE_DESIGN, LAUNCH_TASK, APPROVE_CATEGORY)
+FOCUS_TERMINAL = "/api/terminal"
+ADD_IDEA = "/api/ideas/add"
+DROP_IDEA = "/api/ideas/drop"
+DESIGN_IDEA = "/api/ideas/design"
+ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, APPROVE_CATEGORY, FOCUS_TERMINAL,
+           ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
+SUMMARY_CHARS = 280
 
 
 # --- What the page shows --------------------------------------------------------------------------
@@ -69,6 +81,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     interrupted (`/factory-status` does that). The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
+    plan = planning.read(ctx.store.root)
+    todo = set(plan.get("todo") or [])
     view = activity.orca_view()
     hooks = activity.orca_hooks(home)
     rows = []
@@ -80,14 +94,19 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         missing = activity.workspace_missing(record, view) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
         done_step = _cached_done_step(ctx, task["id"]) if finished else None
-        row = tasks.task_row(task, record, live, missing, cfg, ctx, next_step=done_step)
+        merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
+        row = tasks.task_row(task, record, live, missing, cfg, ctx, next_step=done_step, review_status=not merged)
         if finished and done_step is None:
             _remember_done_step(ctx, task["id"], row["next_step"])
         row.update(_details(task, record))
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home)
                        if record and record.get("workspace") else [])
+        row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
+        row["attention"] = _attention(row)
+        row["lead_terminal"] = (record["attempts"][-1].get("terminal")
+                                if record and record["attempts"] and record["state"] in tasks.ACTIVE else None)
         row["updated_at"] = _iso(_state_mtime(ctx, task["id"])) if record else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
@@ -95,9 +114,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         rows.append(row)
     rows.sort(key=_order)
 
-    changes = _changes(ctx, rows)
-    counts = collections.Counter(row["column"] for row in rows)
-    counts["needs_you"] += sum(1 for c in changes if c["state"] == "awaiting_approval")
+    groups = plan.get("groups") or {}
+    changes = _changes(ctx, rows, groups, cfg)
     return {
         "repo": ctx.main_checkout.name,
         "path": str(ctx.main_checkout),
@@ -108,7 +126,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
                     "claude": "ok" if (home / ".claude" / "projects").is_dir() else "unavailable",
                     "codex": "unverified" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
         "orca_error": view["error"],
-        "counts": {column: counts.get(column, 0) for column in COLUMNS},
+        "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
+                   "development": sum(1 for r in rows if r["attention"])},
+        "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
+                  for idea in plan.get("ideas") or []],
+        "groups": list(dict.fromkeys(c["group"] for c in reversed(changes) if c["group"])),
         "changes": changes,
         "tasks": rows,
         "approval_categories": [{"name": name, "description": category.get("description")}
@@ -147,9 +169,9 @@ def _number(task_id: str) -> tuple[int, ...]:
 
 
 def _order(row: dict[str, Any]) -> tuple[Any, ...]:
-    """Cards in each column: what can start first in the backlog (ready, then pending, by id), the
-    most recent first everywhere else (merged most recently, for done)."""
-    if row["column"] == "backlog":
+    """Cards in each column: in Planning and To do what can start first (ready, then pending, by
+    id); the most recent first everywhere else (merged most recently, for done)."""
+    if row["column"] in ("planning", "todo"):
         return (row["column"], row["state"] != "ready", 0.0, _number(row["id"]))
     recent = (row.get("merged_at") if row["column"] == "done" else None) or row.get("updated_at")
     return (row["column"], False, -_epoch(recent), _number(row["id"]))
@@ -165,13 +187,46 @@ def _epoch(timestamp: str | None) -> float:
 
 
 def _column(row: dict[str, Any]) -> str:
+    """Planning until the person sends a task to To do; then the state of its work. A blocked or
+    interrupted task stays In progress (marked); a finished one waits In review to be merged."""
     state = row["state"]
-    if (state in ("blocked", "interrupted") or row["broken_link"] or row["liveness"] == "finished"
-            or row["design_changed"] or (row.get("pull_request") or {}).get("closed")):
-        return "needs_you"
     if state in ("pending", "ready"):
-        return "backlog"
-    return state if state in COLUMNS else "backlog"
+        return "todo" if row["todo"] else "planning"
+    if state in ("in_progress", "blocked", "interrupted"):
+        return "in_progress"
+    if state in ("in_review", "to_merge"):
+        return "in_review"
+    return "done" if state == "done" else "planning"
+
+
+def _attention(row: dict[str, Any]) -> dict[str, str] | None:
+    """What the person has to do for this task, if anything: its kind and the words to show."""
+    state, reason = row["state"], str(row.get("reason") or "")
+    pull_request = row.get("pull_request") or {}
+    if row["broken_link"]:
+        return {"kind": "workspace_missing", "text": "Its Orca workspace was deleted: recover it with /factory-status"}
+    if state == "blocked":
+        if reason == tasks.DESIGN_CHANGED:
+            return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+        if reason == tasks.PAUSED:
+            return {"kind": "paused", "text": "Paused by you: continue in its terminal"}
+        if reason == tasks.REVIEW_NOT_CONVERGING:
+            return {"kind": "review_stuck", "text": "Its reviews do not converge: decide how to go on"}
+        return {"kind": "blocked", "text": f"Blocked: {reason}"}
+    if state == "interrupted":
+        return {"kind": "interrupted",
+                "text": "Its lead agent stopped before finishing: recover it with /factory-status"}
+    if row["liveness"] == "finished":
+        return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed: recover it with /factory-status"}
+    if row["design_changed"]:
+        return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+    if state == "to_merge":
+        if pull_request.get("closed"):
+            return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
+        if pull_request.get("number"):
+            return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
+        return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
+    return None
 
 
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
@@ -186,7 +241,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                      for ac, how in task["acceptance"].items()],
         "checks": (record.get("checks") or {}).get("status"),
         "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
-                            "reviewer": r.get("reviewer"), "commit": r["commit"][:8],
+                            "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
                             "findings": [{"severity": f.get("severity"), "file": f.get("file"),
                                           "problem": mask_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
@@ -203,26 +258,79 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
     }
 
 
-def _changes(ctx: tasks.Context, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, str],
+             cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
+    a design not approved yet are only proposed)."""
     awaiting = set(tasks.awaiting_approval(ctx))
     found = []
     for change_id, folder in design.change_folders(ctx.changes_dir):
         path = folder / "design.md"
-        if not path.exists():
-            continue
-        match = design.TITLE.search(design.normalize(path.read_text(encoding="utf-8")))
+        text = design.normalize(path.read_text(encoding="utf-8")) if path.exists() else None
         own = [r for r in rows if r["change"] == change_id]
+        known = {r["id"] for r in own}
+        title = design.TITLE.search(text) if text else None
+        approval = design.approval_of(folder)
+        criteria, proposed, problems = 0, [], 0
+        if text is not None:
+            try:
+                parsed = design.parse_design(text, change_id, design.known_tasks(ctx.changes_dir, exclude=change_id),
+                                             cfg["checks"])
+                criteria = len(parsed["acceptance_criteria"])
+                proposed = [{"id": str(t["id"]), "title": t.get("title"), "depends_on": t.get("depends_on", []),
+                             "complexity": t.get("complexity")} for t in parsed["tasks"] if str(t["id"]) not in known]
+            except FactoryError as exc:  # a design being written: show it, with how many problems remain
+                problems = len(exc.details) or 1
         if (folder / "rejection.json").exists():
-            state = "rejected"
+            phase = "rejected"
+        elif text is None or (change_id in awaiting and approval is None and problems):
+            phase = "in_design"
         elif change_id in awaiting:
-            state = "awaiting_approval"
+            phase = "awaiting_approval"
         elif own and all(r["state"] == "done" for r in own):
-            state = "done"
+            phase = "done"
+        elif any(r["state"] not in ("pending", "ready") for r in own):
+            phase = "in_development"
         else:
-            state = "approved"
-        found.append({"id": change_id, "title": match.group(1).strip() if match else change_id,
-                      "state": state, "tasks": len(own)})
+            phase = "approved"
+        found.append({"id": change_id, "title": title.group(1).strip() if title else _folder_title(folder.name),
+                      "group": groups.get(change_id), "phase": phase,
+                      "reapproval": phase == "awaiting_approval" and approval is not None,
+                      "summary": _summary(text) if text else None, "criteria_count": criteria,
+                      "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
+                      "path": f".factory/changes/{folder.name}/design.md"})
     return found
+
+
+def _folder_title(name: str) -> str:
+    """`CHG-15-email-reminder` -> `Email reminder`: the title of a change whose design is not written yet."""
+    match = design.CHANGE_FOLDER.match(name)
+    slug = match.group(3) if match else None
+    return slug.replace("-", " ").capitalize() if slug else name
+
+
+def _summary(text: str) -> str | None:
+    """The first paragraph of the design's goal, as plain text."""
+    body = design.section(text, "Goal and scope") or design.section(text, "Context") or ""
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    for paragraph in re.split(r"\n\s*\n", body):
+        plain = " ".join(line.strip().lstrip("-* ").strip() for line in paragraph.splitlines() if line.strip())
+        plain = re.sub(r"[`*_]", "", plain).strip()
+        if plain:
+            return mask_secrets(plain if len(plain) <= SUMMARY_CHARS else plain[:SUMMARY_CHARS - 1].rstrip() + "…")
+    return None
+
+
+def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:
+    """A change's `design.md`, masked, for the page's design reader."""
+    change_id = design.full_id(change_id)
+    folder = design.change_folder(ctx.changes_dir, change_id) if design.CHANGE_ID.match(change_id) else None
+    path = folder / "design.md" if folder else None
+    if path is None or not path.exists():
+        raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
+    text = path.read_text(encoding="utf-8")
+    title = design.TITLE.search(design.normalize(text))
+    return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text)}
 
 
 def page(data: dict[str, Any] | None = None, token: str = "") -> str:
@@ -245,7 +353,7 @@ def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
 
 # --- What the person can do from the page ---------------------------------------------------------
 # A thin transport: each action is exactly the CLI's own call, so every rule (state, validation,
-# approval wording) lives in `design`/`tasks`, never here.
+# approval wording) lives in `design`/`tasks`/`planning`, never here.
 
 
 def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
@@ -257,12 +365,20 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
                               ctx.main_checkout, ctx.store)
+    if route == SET_GROUP:
+        return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
+    if route == TODO_TASK:
+        remove = body.get("remove", False)
+        if not isinstance(remove, bool):
+            raise FactoryError("usage_error", "'remove' must be true or false", EXIT_USAGE)
+        return planning.set_todo(design.full_id(_text(body, "task")), remove, ctx)
     if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
         task_id = design.full_id(_text(body, "task"))
         agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
         model, effort = _optional(body, "model"), _optional(body, "effort")
         tasks.launch_choices(agent, reviewer, model, effort, ctx)  # a bad choice claims nothing
         _, warnings = tasks.claim(task_id, ctx)
+        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)  # started: no longer To do
         try:
             data, more = tasks.launch(task_id, agent, reviewer, model, effort, ctx)
         except FactoryError as exc:
@@ -271,10 +387,57 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
                                f"Launch it with /factory-build {task_id} or recover it with /factory-status")
             raise
         return data, warnings + more
+    if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
+        task_id = design.full_id(_text(body, "task"))
+        feedback = _optional(body, "feedback", limit=4000) or ""
+        agent = _agent(body, "agent")
+        model, effort = _optional(body, "model"), _optional(body, "effort")
+        data, warnings = tasks.rework(task_id, feedback, ctx)
+        previous = data.get("previous") or {}
+        if agent is None or agent == previous.get("agent"):  # the same agent keeps its model unless told
+            agent = previous.get("agent")
+            model, effort = model or previous.get("model"), effort or previous.get("effort")
+        try:
+            launched, more = tasks.launch(task_id, agent, previous.get("reviewer"), model, effort, ctx,
+                                          previous.get("reviewer_model"), previous.get("reviewer_effort"))
+        except FactoryError as exc:
+            if exc.code != "launch_unconfirmed":
+                exc.message = (f"changes were requested on {task_id} but its lead agent did not start: {exc.message}. "
+                               f"Launch it with /factory-build {task_id}")
+            raise
+        return {**data, "launch": launched}, warnings + more
     if route == APPROVE_CATEGORY:
         task_id = design.full_id(_text(body, "task"))
         return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
+    if route == FOCUS_TERMINAL:
+        return _focus_terminal(body, ctx)
+    if route == ADD_IDEA:
+        return planning.add_idea(ctx.store.root, _text(body, "text"))
+    if route == DROP_IDEA:
+        return planning.drop_idea(ctx.store.root, _text(body, "idea"))
+    if route == DESIGN_IDEA:
+        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), _optional(body, "model"),
+                                    _optional(body, "effort"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Bring a task's lead terminal (or the terminal designing an idea) to the front in Orca, where
+    the person answers the agent in its own conversation."""
+    if body.get("idea") is not None:
+        idea_id = _text(body, "idea")
+        idea = next((i for i in planning.read(ctx.store.root).get("ideas") or []
+                     if str(i.get("id")).lower() == idea_id.lower()), None)
+        handle = ((idea or {}).get("designing") or {}).get("terminal")
+        subject = idea_id
+    else:
+        subject = design.full_id(_text(body, "task"))
+        record = ctx.store.read_task(subject)
+        handle = record["attempts"][-1].get("terminal") if record and record["attempts"] else None
+    if not handle:
+        raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
+    orca.focus_terminal(str(handle))
+    return {"terminal": handle, "focused": True}, []
 
 
 def _text(body: dict[str, Any], field: str) -> str:
@@ -284,12 +447,12 @@ def _text(body: dict[str, Any], field: str) -> str:
     return value
 
 
-def _optional(body: dict[str, Any], field: str) -> str | None:
+def _optional(body: dict[str, Any], field: str, limit: int = 2000) -> str | None:
     value = body.get(field)
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    if not isinstance(value, str) or len(value) > 2000:
-        raise FactoryError("usage_error", f"'{field}' must be a short text", EXIT_USAGE)
+    if not isinstance(value, str) or len(value) > limit:
+        raise FactoryError("usage_error", f"'{field}' must be a text of at most {limit} characters", EXIT_USAGE)
     return value.strip()
 
 
@@ -375,6 +538,14 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 except Exception as exc:  # the page shows it and keeps polling
                     error = {"error": f"{type(exc).__name__}: {exc}"}
                     return self._send(500, "application/json", json.dumps(error).encode("utf-8"))
+            if path == "/api/design":
+                change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
+                try:
+                    found = design_text(tasks.Context(main_checkout, TaskStore(state_dir)), change)
+                except FactoryError as exc:
+                    refused = json.dumps({"error": exc.message}).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             self._send(404, "text/plain", b"not found")
 
         def do_POST(self) -> None:  # noqa: N802 (http.server API)

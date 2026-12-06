@@ -3,501 +3,1128 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Factory board</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%228%22%20fill%3D%22%23161a1f%22%20stroke%3D%22%232a313a%22/%3E%3Crect%20x%3D%227%22%20y%3D%227%22%20width%3D%225%22%20height%3D%2218%22%20rx%3D%222.5%22%20fill%3D%22%235aa9f0%22/%3E%3Crect%20x%3D%2213.5%22%20y%3D%227%22%20width%3D%225%22%20height%3D%2213%22%20rx%3D%222.5%22%20fill%3D%22%23a98bf5%22/%3E%3Crect%20x%3D%2220%22%20y%3D%227%22%20width%3D%225%22%20height%3D%228%22%20rx%3D%222.5%22%20fill%3D%22%234cc38a%22/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light dark">
+<title>swfactory board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%2321201c%22/%3E%3Crect%20x%3D%228%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23eeeeec%22/%3E%3Crect%20x%3D%2214%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2211%22%20rx%3D%222%22%20fill%3D%22%23b5b3ad%22/%3E%3Crect%20x%3D%2220%22%20y%3D%228%22%20width%3D%224%22%20height%3D%226%22%20rx%3D%222%22%20fill%3D%22%237c7b74%22/%3E%3C/svg%3E">
 <style>
+  /* Tokens: a warm neutral ramp (steps 1-12) and four semantic hues, light and dark from one set. */
   :root {
-    color-scheme: dark;
-    --bg: #0b0d10;
-    --panel: #111418;
-    --card: #161a1f;
-    --card-hover: #1b2026;
-    --line: #232931;
-    --line-soft: #1c2127;
-    --text: #e6e9ee;
-    --muted: #8b95a3;
-    --faint: #5c6673;
-    --needs: #f0b44c;
-    --backlog: #7b8794;
-    --progress: #5aa9f0;
-    --review: #a98bf5;
-    --merge: #5fb3d9;
-    --done: #4cc38a;
-    --bad: #f0645c;
-    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --n1: #fdfdfc; --n2: #f9f9f8; --n3: #f1f0ef; --n4: #e9e8e6; --n5: #e2e1de; --n6: #dad9d6;
+    --n7: #cfceca; --n8: #bcbbb5; --n9: #8d8d86; --n10: #82827c; --n11: #63635e; --n12: #21201c;
+    --surface: #ffffff; --overlay: rgba(33, 32, 28, .28);
+    --blue: #0d74ce; --blue-bg: rgba(0, 144, 255, .09); --blue-dot: #0090ff;
+    --green: #218358; --green-bg: rgba(48, 164, 108, .1); --green-dot: #30a46c;
+    --amber: #ab6400; --amber-bg: rgba(255, 197, 61, .16); --amber-dot: #f5a524; --amber-line: rgba(171, 100, 0, .3);
+    --red: #ce2c31; --red-bg: rgba(229, 72, 77, .09); --red-dot: #e5484d; --red-line: rgba(206, 44, 49, .3);
+    --shadow: 0 1px 2px rgba(33, 32, 28, .06), 0 12px 32px -8px rgba(33, 32, 28, .18);
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --n1: #111110; --n2: #191918; --n3: #222221; --n4: #2a2a28; --n5: #31312e; --n6: #3b3a37;
+      --n7: #494844; --n8: #62605b; --n9: #6f6d66; --n10: #7c7b74; --n11: #b5b3ad; --n12: #eeeeec;
+      --surface: #1b1b1a; --overlay: rgba(0, 0, 0, .5);
+      --blue: #70b8ff; --blue-bg: rgba(0, 144, 255, .14);
+      --green: #3dd68c; --green-bg: rgba(48, 164, 108, .15);
+      --amber: #ffca16; --amber-bg: rgba(255, 197, 61, .1); --amber-line: rgba(255, 202, 22, .28);
+      --red: #ff9592; --red-bg: rgba(229, 72, 77, .14); --red-line: rgba(255, 149, 146, .3);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px -8px rgba(0, 0, 0, .6);
+      color-scheme: dark;
+    }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); overflow-x: hidden; }
-  button, select { font: inherit; color: inherit; }
+  html, body { margin: 0; background: var(--n1); color: var(--n12); font: 400 14px/20px var(--sans);
+               -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--blue-dot); outline-offset: 1px; border-radius: 4px; }
   .mono { font-family: var(--mono); font-size: 12px; }
-  .muted { color: var(--muted); }
-  .faint { color: var(--faint); }
+  .num { font-variant-numeric: tabular-nums; }
+  .dim { color: var(--n11); }
+  .faint { color: var(--n10); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  [hidden] { display: none !important; }
 
-  header {
-    position: sticky; top: 0; z-index: 5;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
-    padding: 14px 20px; background: rgba(11, 13, 16, .92); backdrop-filter: blur(8px);
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand svg { width: 24px; height: 24px; flex: none; }
-  .brand b { font-size: 15px; letter-spacing: .2px; }
-  .brand .mono { color: var(--muted); }
-  .counts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .count { padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
-  .count b { color: var(--text); font-weight: 600; margin-right: 4px; }
+  /* Header */
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 24px; height: 52px;
+           padding: 0 24px; background: var(--n1); border-bottom: 1px solid var(--n4); }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand b { font-weight: 600; }
+  .brand .sep { color: var(--n7); }
+  .branch { font-family: var(--mono); font-size: 11px; color: var(--n11); border: 1px solid var(--n5);
+            border-radius: 4px; padding: 0 5px; line-height: 18px; }
+  nav { display: flex; gap: 20px; align-self: stretch; }
+  .tab { display: flex; align-items: center; gap: 8px; padding: 0 2px; border: 0; background: none; cursor: pointer;
+         color: var(--n11); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+  .tab:hover { color: var(--n12); }
+  .tab[aria-selected="true"] { color: var(--n12); border-bottom-color: var(--n12); }
+  .count { font-size: 11px; line-height: 18px; min-width: 18px; padding: 0 5px; border-radius: 9px; text-align: center;
+           background: var(--n4); color: var(--n11); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .count.attn { background: var(--amber-bg); color: var(--amber); }
   .spacer { flex: 1; }
-  .sources { display: flex; gap: 6px; }
-  .source { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--panel); color: var(--faint);
-            border: 1px solid var(--line-soft); }
-  .source.ok { color: var(--muted); }
-  .source.ok::before { content: "● "; color: var(--done); }
-  .source.unavailable::before { content: "○ "; }
-  .source.unverified::before { content: "◐ "; color: var(--needs); }
-  .live { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; }
-  .live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--done); box-shadow: 0 0 0 0 rgba(76,195,138,.6);
-               animation: pulse 2s infinite; }
-  .live.stale .dot { background: var(--bad); animation: none; }
-  .live.snapshot .dot { background: var(--faint); animation: none; }
-  select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; max-width: 220px; }
+  .search { display: flex; align-items: center; gap: 8px; height: 30px; width: 240px; padding: 0 8px 0 10px;
+            border: 1px solid var(--n5); border-radius: 6px; color: var(--n10); background: var(--n1); }
+  .search:focus-within { border-color: var(--n8); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--n12); }
+  .search input::placeholder { color: var(--n9); }
+  kbd { font: 500 11px/16px var(--mono); padding: 0 4px; border: 1px solid var(--n5); border-radius: 4px; color: var(--n10); }
+  .live { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--n10); white-space: nowrap; }
+  .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--green-dot); }
+  .live.stale i { background: var(--red-dot); }
+  .live.snapshot i { background: var(--n8); }
 
-  .banner { margin: 12px 20px 0; padding: 8px 12px; border: 1px solid rgba(240,100,92,.35); border-radius: 8px;
-            background: rgba(240,100,92,.08); color: #f3b1ac; display: none; }
-  .banner.show { display: block; }
+  .banner { margin: 16px 24px 0; padding: 8px 12px; border: 1px solid var(--red-line); border-radius: 6px;
+            background: var(--red-bg); color: var(--red); font-size: 13px; }
 
-  main { padding: 16px 20px 28px; }
-  .board { display: grid; grid-template-columns: repeat(6, minmax(220px, 1fr)); gap: 14px; overflow-x: auto;
-           padding-bottom: 6px; }
-  .column { min-width: 230px; }
-  .column h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 0 2px;
-               font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
-  .column h2::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
-  .column h2 span { color: var(--faint); font-weight: 500; }
-  .stack { display: flex; flex-direction: column; gap: 9px; }
-  .empty { padding: 18px 10px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; color: var(--faint); }
+  /* Page and shared pieces */
+  main { padding: 28px 24px 64px; }
+  .page { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+  .wide { max-width: none; }
+  .head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
+  h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { color: var(--n11); margin-top: 2px; }
+  .label { font-size: 12px; font-weight: 500; color: var(--n11); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px;
+         border: 1px solid var(--n6); border-radius: 6px; background: var(--surface); color: var(--n12);
+         font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; text-decoration: none;
+         transition: background-color .12s, border-color .12s; }
+  .btn:hover:not(:disabled) { background: var(--n3); border-color: var(--n7); }
+  .btn.primary { background: var(--n12); border-color: var(--n12); color: var(--n1); }
+  .btn.primary:hover:not(:disabled) { background: var(--n11); border-color: var(--n11); }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--n11); }
+  .btn.ghost:hover:not(:disabled) { background: var(--n3); color: var(--n12); border-color: transparent; }
+  .btn.icon { width: 28px; padding: 0; }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.danger { color: var(--red); }
+  .field { height: 30px; padding: 0 9px; border: 1px solid var(--n6); border-radius: 6px; background: var(--surface);
+           color: var(--n12); min-width: 0; }
+  textarea.field { height: auto; min-height: 88px; padding: 8px 9px; resize: vertical; line-height: 20px; }
+  .field:focus { outline: 0; border-color: var(--n9); }
+  .field::placeholder { color: var(--n9); }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--n5); border-radius: 7px; }
+  .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--n11);
+                font-size: 12px; font-weight: 500; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--n4); color: var(--n12); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .err { color: var(--red); font-size: 12px; }
+  .empty { padding: 20px 16px; color: var(--n10); font-size: 13px; text-align: center; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px;
+         border: 1px solid var(--n5); font-size: 12px; color: var(--n11); text-decoration: none; white-space: nowrap; }
+  a.tag:hover { border-color: var(--n8); color: var(--n12); }
+  .tag.warn { color: var(--amber); border-color: var(--amber-line); }
+  .tag.bad { color: var(--red); border-color: var(--red-line); }
 
-  .card {
-    position: relative; padding: 11px 12px 10px 14px; background: var(--card); border: 1px solid var(--line-soft);
-    border-radius: 10px; cursor: pointer; transition: background .15s, border-color .15s, transform .15s;
+  /* Status text and icons */
+  .st { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+  .st.blue { color: var(--blue); } .st.green { color: var(--green); } .st.amber { color: var(--amber); }
+  .st.red { color: var(--red); } .st.grey { color: var(--n11); }
+
+  /* Agent avatars */
+  .avs { display: inline-flex; align-items: center; }
+  .avs .av + .av { margin-left: -6px; }
+  .av { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+        flex: none; background: var(--n3); color: var(--n11); box-shadow: 0 0 0 2px var(--surface);
+        font-size: 10px; font-weight: 600; }
+  .av svg { width: 12px; height: 12px; }
+  .av.lg { width: 28px; height: 28px; } .av.lg svg { width: 16px; height: 16px; }
+
+  /* Planning */
+  .block { display: flex; flex-direction: column; gap: 8px; }
+  .block-h { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  .block-h .label { color: var(--n12); font-size: 13px; font-weight: 600; }
+  .fold { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .fold svg { transition: transform .15s; color: var(--n10); }
+  .fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .panel { background: var(--surface); border: 1px solid var(--n4); border-radius: 8px; }
+  .panel > .row + .row, .panel > .row + .feat, .panel > .feat + .feat { border-top: 1px solid var(--n4); }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 14px; }
+  .row .grow { flex: 1; min-width: 0; }
+  .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .add { color: var(--n10); }
+  .add input { flex: 1; border: 0; outline: 0; background: none; color: var(--n12); height: 28px; }
+  .add input::placeholder { color: var(--n9); }
+  .feat-row { display: grid; grid-template-columns: 14px 56px minmax(0, 1fr) 168px 96px 36px 196px 14px; align-items: center;
+              gap: 12px; min-height: 52px; padding: 8px 14px; cursor: pointer; }
+  .feat-row .acts { display: flex; justify-content: flex-end; gap: 6px; }
+  .feat-row .who { display: inline-flex; align-items: center; gap: 8px; }
+  .feat-row:hover { background: var(--n2); }
+  .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
+  .feat.done .feat-row .title { color: var(--n11); }
+  .feat .id { color: var(--n10); width: 56px; flex: none; }
+  .feat .title { font-weight: 500; }
+  .progress { display: flex; gap: 2px; width: 96px; flex: none; }
+  .progress i { flex: 1; height: 4px; border-radius: 2px; background: var(--n5); }
+  .feat-body { padding: 0 14px 12px 82px; display: flex; flex-direction: column; gap: 10px; }
+  .summary { color: var(--n11); max-width: 760px; }
+  .summary-links { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+  .link { color: var(--n12); text-decoration: underline; text-decoration-color: var(--n7); text-underline-offset: 3px;
+          background: none; border: 0; padding: 0; cursor: pointer; }
+  .link:hover { text-decoration-color: var(--n12); }
+  .tasks { border: 1px solid var(--n4); border-radius: 6px; overflow: hidden; }
+  .trow { display: grid; grid-template-columns: 52px minmax(0, 1fr) 200px 48px 150px; align-items: center; gap: 12px;
+          min-height: 40px; padding: 4px 12px; cursor: pointer; }
+  .trow:hover { background: var(--n2); }
+  .trow + .trow { border-top: 1px solid var(--n4); }
+  .trow .act { text-align: right; }
+  .trow.static { cursor: default; } .trow.static:hover { background: none; }
+  .group-select { height: 24px; font-size: 12px; padding: 0 6px; }
+
+  /* Development */
+  .attn { border: 1px solid var(--amber-line); border-radius: 8px; background: var(--amber-bg); }
+  .attn .row:not(.head-row) + .row { border-top: 1px solid var(--amber-line); }
+  .attn .head-row { min-height: 0; padding: 10px 14px 0; }
+  .columns { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 16px; overflow-x: auto;
+             padding-bottom: 4px; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-radius: 8px; padding: 2px; }
+  .col.drop { background: var(--n3); outline: 1px dashed var(--n8); }
+  .col-h { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px; font-weight: 500; font-size: 13px; }
+  .col-h .btn { margin-left: auto; }
+  .sect { font-size: 12px; font-weight: 500; color: var(--n10); padding: 4px 2px 0; }
+  .card { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface);
+          border: 1px solid var(--n4); border-radius: 8px; cursor: pointer; text-align: left; width: 100%;
+          transition: border-color .12s, box-shadow .12s; }
+  .card:hover { border-color: var(--n7); }
+  .card.amber { border-color: var(--amber-line); } .card.red { border-color: var(--red-line); }
+  .card.quiet { gap: 4px; padding: 10px 12px; }
+  .card.quiet .ctitle { color: var(--n11); font-weight: 500; }
+  .card[draggable="true"] { cursor: grab; }
+  .card.dragging { opacity: .5; }
+  .meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--n10); min-width: 0; }
+  .ctitle { font-weight: 500; line-height: 20px; }
+  .activity { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--n11); min-width: 0; }
+  .acs { display: inline-flex; gap: 3px; }
+  .acs i { width: 6px; height: 6px; border-radius: 50%; background: var(--n6); }
+  .acs i.on { background: var(--green-dot); }
+  .card-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .more { width: 100%; height: 30px; border: 1px dashed var(--n6); border-radius: 6px; background: none;
+          color: var(--n11); cursor: pointer; font-size: 12px; }
+  .more:hover { color: var(--n12); border-color: var(--n8); }
+
+  /* Drawer, dialog, toasts */
+  .scrim { position: fixed; inset: 0; z-index: 9; background: var(--overlay); opacity: 0; pointer-events: none;
+           transition: opacity .18s ease-out; }
+  .drawer { position: fixed; z-index: 10; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;
+            background: var(--surface); border-left: 1px solid var(--n5); box-shadow: var(--shadow);
+            transform: translateX(100%); transition: transform .2s ease-out; }
+  body.drawer-open .scrim { opacity: 1; pointer-events: auto; }
+  body.drawer-open .drawer { transform: none; }
+  .d-in { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 20px; }
+  .d-top { display: flex; align-items: center; gap: 8px; color: var(--n10); font-size: 13px; }
+  .d-top .btn { margin-left: auto; }
+  .d-title { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
+  .people { display: flex; gap: 24px; flex-wrap: wrap; }
+  .person { display: flex; align-items: center; gap: 10px; }
+  .person small { display: block; font-size: 12px; color: var(--n10); line-height: 16px; }
+  .callout { padding: 12px 14px; background: var(--n2); border: 1px solid var(--n4); border-radius: 8px;
+             display: flex; flex-direction: column; gap: 10px; }
+  .callout .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sec { display: flex; flex-direction: column; gap: 8px; }
+  .sec h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--n10); }
+  .crit { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 13px; }
+  .crit .how { color: var(--n11); font-family: var(--mono); font-size: 12px; word-break: break-word; }
+  .timeline { display: flex; flex-direction: column; }
+  .ev { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; padding-bottom: 14px; position: relative; }
+  .ev::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: 0; width: 1px; background: var(--n5); }
+  .ev:last-child::before { display: none; }
+  .ev .dot { margin: 6px 4px 0; width: 8px; height: 8px; position: relative; z-index: 1; box-shadow: 0 0 0 3px var(--surface); }
+  .ev .what { font-size: 13px; } .ev .detail { font-size: 12px; color: var(--n11); word-break: break-word; }
+  .ev time { font-size: 12px; color: var(--n10); white-space: nowrap; }
+  details.tech { border-top: 1px solid var(--n4); padding-top: 12px; }
+  details.tech summary { cursor: pointer; color: var(--n11); font-size: 13px; }
+  .kv { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 12px; margin-top: 10px; font-size: 13px; }
+  .kv > :nth-child(odd) { color: var(--n10); }
+  .md { font-size: 14px; line-height: 22px; }
+  .md h1, .md h2, .md h3 { font-size: 15px; line-height: 22px; margin: 18px 0 6px; font-weight: 600; }
+  .md h1 { font-size: 18px; margin-top: 0; }
+  .md p { margin: 6px 0; color: var(--n12); }
+  .md ul { margin: 6px 0; padding-left: 20px; }
+  .md li { margin: 2px 0; }
+  .md code { font-family: var(--mono); font-size: 12px; background: var(--n3); padding: 1px 4px; border-radius: 4px; }
+  .md pre { background: var(--n2); border: 1px solid var(--n4); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
+  .md pre code { background: none; padding: 0; }
+
+  dialog { border: 1px solid var(--n5); border-radius: 10px; padding: 0; width: min(420px, calc(100% - 32px));
+           background: var(--surface); color: var(--n12); box-shadow: var(--shadow); }
+  dialog::backdrop { background: var(--overlay); }
+  .dlg { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .dlg h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .form { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+  .form label { font-size: 13px; color: var(--n11); }
+  .dlg .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  .toasts { position: fixed; z-index: 20; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; }
+  .toast { max-width: 380px; padding: 10px 14px; border-radius: 8px; background: var(--n12); color: var(--n1);
+           font-size: 13px; box-shadow: var(--shadow); animation: rise .18s ease-out; }
+  .toast.bad { background: var(--red); color: #fff; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes breathe { 50% { opacity: .35; } }
+  .pulse { animation: breathe 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
-  .card::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0;
-                  background: var(--accent); opacity: .9; }
-  .card:hover { background: var(--card-hover); border-color: var(--line); transform: translateY(-1px); }
-  .card .top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
-  .card .top .mono { color: var(--muted); }
-  .chip { margin-left: auto; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--accent);
-          background: color-mix(in srgb, var(--accent) 13%, transparent); white-space: nowrap; }
-  .card .title { font-weight: 550; margin-bottom: 8px; }
-  .reason { margin: -2px 0 8px; color: var(--needs); font-size: 12px; }
-  .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
-  .bar .track { flex: 1; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
-  .bar .fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
-  .bar .mono { color: var(--muted); font-size: 11px; }
-  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 6px; }
-  .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
-  .tag.pass { color: var(--done); border-color: rgba(76,195,138,.35); }
-  .tag.fail { color: var(--bad); border-color: rgba(240,100,92,.35); }
-  .tag.wait { color: var(--review); border-color: rgba(169,139,245,.35); }
-  .agents { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 2px; }
-  .agent { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); min-width: 0; }
-  .agent .name { color: var(--text); }
-  .agent .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .sub { padding-left: 14px; color: var(--faint); }
-  .pip { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-  .pip.active { background: var(--done); animation: pulse 2s infinite; }
-  .pip.working { background: var(--progress); animation: pulse 2s infinite; }
-  .pip.closed { background: var(--bad); }
-  .pip.done { background: transparent; border: 1px solid var(--faint); }
-  .badge { font-size: 10.5px; padding: 0 6px; border-radius: 999px; background: rgba(240,180,76,.15); color: var(--needs); }
-  a.tag { text-decoration: none; }
-  a.tag:hover, .kv a:hover { color: var(--text); border-color: var(--muted); }
-  .kv a { color: var(--progress); }
-  .btn { padding: 3px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-  .btn:hover:not(:disabled) { border-color: var(--muted); }
-  .btn.primary { border-color: color-mix(in srgb, var(--done) 45%, transparent); color: var(--done); }
-  .btn.armed { background: color-mix(in srgb, var(--done) 15%, transparent); }
-  .btn:disabled { opacity: .55; cursor: default; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-  .field { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; color: var(--text);
-           font: inherit; min-width: 0; }
-  .form { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; align-items: center; }
-  .err { margin-top: 6px; color: var(--bad); font-size: 12px; word-break: break-word; }
-  .more { width: 100%; padding: 6px; background: transparent; border: 1px dashed var(--line); border-radius: 8px;
-          color: var(--muted); cursor: pointer; }
-
-  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 9; }
-  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100%); background: var(--panel);
-            border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .22s ease; z-index: 10;
-            overflow-y: auto; padding: 18px 20px 30px; }
-  .open .scrim { opacity: 1; pointer-events: auto; }
-  .open .drawer { transform: none; }
-  .drawer .close { position: sticky; top: 0; float: right; background: var(--card); border: 1px solid var(--line);
-                   border-radius: 6px; padding: 2px 9px; cursor: pointer; }
-  .drawer h3 { margin: 2px 0 2px; font-size: 16px; }
-  .drawer h4 { margin: 18px 0 7px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--faint); }
-  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; }
-  .kv div:nth-child(odd) { color: var(--faint); }
-  .list { display: flex; flex-direction: column; gap: 5px; }
-  .item { padding: 7px 9px; background: var(--card); border: 1px solid var(--line-soft); border-radius: 8px; }
-  .item .head { display: flex; align-items: center; gap: 7px; }
-  .item .detail { margin-top: 3px; color: var(--muted); font-size: 12px; word-break: break-word; }
-
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(90,169,240,.45); } 70% { box-shadow: 0 0 0 6px rgba(90,169,240,0); }
-                     100% { box-shadow: 0 0 0 0 rgba(90,169,240,0); } }
-  @media (max-width: 760px) {
-    header { padding: 12px 16px; }
-    main { padding: 14px 16px 24px; }
-    .board { grid-template-columns: 1fr; }
+  @media (max-width: 820px) {
+    header { gap: 14px; padding: 0 14px; } .search, .live span { display: none; }
+    main { padding: 20px 14px 48px; }
+    .trow { grid-template-columns: 48px minmax(0, 1fr) 120px; } .trow > :nth-child(4), .trow > :nth-child(5) { display: none; }
+    .feat-body { padding-left: 14px; }
+    .feat-row { grid-template-columns: 14px minmax(0, 1fr) auto 14px; } .feat-row > .id, .feat-row > .progress,
+    .feat-row > .n, .feat-row > .acts { display: none; }
   }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8" fill="#161a1f" stroke="#2a313a"/><rect x="7" y="7" width="5" height="18" rx="2.5" fill="#5aa9f0"/><rect x="13.5" y="7" width="5" height="13" rx="2.5" fill="#a98bf5"/><rect x="20" y="7" width="5" height="8" rx="2.5" fill="#4cc38a"/></svg><b>Factory</b><span class="mono" id="repo">…</span><span class="mono faint" id="base"></span></div>
-  <div class="counts" id="counts"></div>
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" style="fill:var(--n12)"/><rect x="8" y="3" width="4" height="10" rx="2" style="fill:var(--n10)"/><rect x="14" y="3" width="4" height="6" rx="2" style="fill:var(--n8)"/></svg>
+    <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span><span class="branch" id="base" hidden></span>
+  </div>
+  <nav role="tablist" aria-label="Views">
+    <button class="tab" role="tab" id="tab-planning" aria-selected="true" data-view="planning">Planning <span class="count" id="count-planning" hidden></span></button>
+    <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development">Development <span class="count" id="count-development" hidden></span></button>
+  </nav>
   <div class="spacer"></div>
-  <select id="filter" aria-label="Filter by change"><option value="">All changes</option></select>
-  <div class="sources" id="sources"></div>
-  <div class="live" id="live"><span class="dot"></span><span id="updated">loading…</span></div>
+  <label class="search">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="sr">Search</span><input id="search" placeholder="Search features and tasks" autocomplete="off"><kbd>/</kbd>
+  </label>
+  <div class="live" id="live"><i></i><span id="updated">Loading…</span></div>
 </header>
-<div class="banner" id="banner"></div>
-<main>
-  <section class="board" id="board"></section>
-</main>
-<div id="layer"><div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-label="Task details"></aside></div>
+<div class="banner" id="banner" hidden></div>
+<main id="main"></main>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Details"></aside>
+<dialog id="dialog"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
 "use strict";
 const EMBEDDED = __BOARD_DATA__;
 const TOKEN = __BOARD_TOKEN__;  // this board process's action token; empty in a snapshot
 const POLL_MS = 5000;
-const ACTIVE = ["in_progress", "in_review", "blocked", "interrupted"];
-const COLUMNS = [
-  ["needs_you", "Needs you", "--needs"], ["backlog", "Backlog", "--backlog"],
-  ["in_progress", "In progress", "--progress"], ["in_review", "In review", "--review"],
-  ["to_merge", "To merge", "--merge"], ["done", "Done", "--done"],
-];
-const STATE_LABEL = { pending: "pending", ready: "ready", in_progress: "in progress", in_review: "in review",
-  blocked: "blocked", interrupted: "interrupted", to_merge: "to merge", done: "done" };
-let data = null, lastJson = "", fetchedAt = 0, selected = null, showAllDone = false, failing = false;
+const DONE_DAYS = 7;
 
+// Who builds a task: one entry per agent. A new agent is one more entry; an unknown one gets its initial.
+const AGENTS = {
+  claude: { name: "Claude", color: "#D97757", bg: "rgba(217, 119, 87, .14)", viewBox: "0 0 24 24",
+    path: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" },
+  codex: { name: "Codex", color: "var(--n1)", bg: "var(--n12)", viewBox: "0 0 16 16", stroke: true,
+    path: "M4.5 5.5 7 8l-2.5 2.5M8.5 10.5h3" },
+};
+
+let data = null, lastJson = "", fetchedAt = 0, failing = false;
+const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
+             group: "", query: "", pending: {}, armed: {}, design: {} };
+
+// --- DOM helpers ----------------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
 function h(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
     if (value === null || value === undefined || value === false) continue;
     if (key === "class") node.className = value;
-    else if (key === "style") node.setAttribute("style", value);
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value);
+    else if (key === "value") node.value = value;
+    else node.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return node;
 }
+function svg(viewBox, paths, opts = {}) {
+  const node = document.createElementNS(SVGNS, "svg");
+  node.setAttribute("viewBox", viewBox);
+  node.setAttribute("width", opts.size || 16); node.setAttribute("height", opts.size || 16);
+  node.setAttribute("aria-hidden", "true");
+  for (const d of [].concat(paths)) {
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", d);
+    const paint = (prop, value) => { if (String(value).startsWith("var(")) p.style[prop] = value; else p.setAttribute(prop, value); };
+    if (opts.stroke) { p.setAttribute("fill", "none"); paint("stroke", opts.color || "currentColor");
+      p.setAttribute("stroke-width", opts.width || 1.5); p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("stroke-linejoin", "round"); }
+    else paint("fill", opts.color || "currentColor");
+    node.append(p);
+  }
+  return node;
+}
+const ICON = {
+  chevron: () => svg("0 0 16 16", "m4 6 4 4 4-4", { stroke: true, size: 14 }),
+  close: () => svg("0 0 16 16", "m4.5 4.5 7 7m0-7-7 7", { stroke: true, size: 14 }),
+  arrow: () => svg("0 0 16 16", "M6 4h6v6M12 4l-8 8", { stroke: true, size: 12 }),
+  plus: () => svg("0 0 16 16", "M8 3.5v9M3.5 8h9", { stroke: true, size: 14 }),
+  terminal: () => svg("0 0 16 16", ["M4.5 6 7 8l-2.5 2", "M8.5 10.5h3"], { stroke: true, size: 14 }),
+};
+// A status ring: empty (to do), half (working), full with a check (done), dashed (being designed).
+function ring(kind) {
+  const node = document.createElementNS(SVGNS, "svg");
+  node.setAttribute("viewBox", "0 0 16 16"); node.setAttribute("width", 14); node.setAttribute("height", 14);
+  node.setAttribute("aria-hidden", "true"); node.style.flex = "none";
+  const color = { design: "var(--n9)", waiting: "var(--amber-dot)", ready: "var(--n11)", working: "var(--blue-dot)",
+                  done: "var(--green-dot)", rejected: "var(--n8)" }[kind] || "var(--n9)";
+  const add = (tag, attrs) => { const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if ((k === "fill" || k === "stroke") && String(v).startsWith("var(")) el.style[k] = v; else el.setAttribute(k, v);
+    }
+    node.append(el); };
+  if (kind === "done") {
+    add("circle", { cx: 8, cy: 8, r: 6.5, fill: color });
+    add("path", { d: "m5.3 8.2 1.8 1.8 3.6-3.8", fill: "none", stroke: "var(--surface)", "stroke-width": 1.6,
+                  "stroke-linecap": "round", "stroke-linejoin": "round" });
+  } else {
+    add("circle", { cx: 8, cy: 8, r: 6, fill: "none", stroke: color, "stroke-width": 1.5,
+                    ...(kind === "design" ? { "stroke-dasharray": "2.4 2.2" } : {}) });
+    if (kind === "working") add("path", { d: "M8 4.5a3.5 3.5 0 0 1 0 7z", fill: color });
+    if (kind === "waiting") add("path", { d: "M8 4.5a3.5 3.5 0 1 1-3.5 3.5H8z", fill: color });
+  }
+  return node;
+}
+function avatar(agent, opts = {}) {
+  if (!agent) return null;
+  const known = AGENTS[agent];
+  const label = (known ? known.name : agent) + (opts.role ? ` · ${opts.role}` : "");
+  if (!known) return h("span", { class: "av" + (opts.lg ? " lg" : ""), title: label, role: "img", "aria-label": label },
+    agent.slice(0, 1).toUpperCase());
+  const mark = svg(known.viewBox, known.path, { stroke: known.stroke, color: known.color, width: 1.6 });
+  return h("span", { class: "av" + (opts.lg ? " lg" : ""), style: `background:${known.bg}`, title: label,
+    role: "img", "aria-label": label }, mark);
+}
+const agentName = (agent) => (AGENTS[agent] || { name: agent || "" }).name;
 function ago(iso) {
   if (!iso) return "";
-  const seconds = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (seconds < 60) return `${Math.round(seconds)}s ago`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
-  return `${Math.round(seconds / 86400)}d ago`;
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (isNaN(s)) return "";
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  const d = Math.round(s / 86400);
+  return d === 1 ? "yesterday" : `${d}d ago`;
 }
-function clock(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-}
-const accent = (column) => `--accent: var(${(COLUMNS.find((c) => c[0] === column) || COLUMNS[1])[2]})`;
-
-// --- The person's actions: one POST each; the next poll shows the real state ---------------------
-// `sent` keeps a button disabled across repaints until the data no longer offers it; `failed`
-// holds an inline error; `forms` keeps what was typed while the board repaints.
-const sent = {}, failed = {}, forms = {}, armed = {};
+const shortId = (id) => String(id).replace(/^CHG-/, "");
+const changeOf = (id) => (data.changes || []).find((c) => c.id === id);
+const taskOf = (id) => data.tasks.find((t) => t.id === id);
 const canAct = () => !EMBEDDED && Boolean(TOKEN);
-const form = (key) => (forms[key] = forms[key] || {});
-async function act(key, route, body) {
-  sent[key] = true; delete failed[key]; delete armed[key]; render();
+function safeUrl(url) {
+  try { return url && ["https:", "http:"].includes(new URL(url).protocol) ? url : null; } catch (e) { return null; }
+}
+function stop(fn) { return (event) => { event.stopPropagation(); fn(event); }; }
+
+// --- Actions: one POST each; the next poll shows the real state -----------------------------------
+function toast(text, bad) {
+  const node = h("div", { class: "toast" + (bad ? " bad" : ""), role: bad ? "alert" : "status" }, text);
+  $("toasts").append(node);
+  setTimeout(() => node.remove(), bad ? 8000 : 3500);
+}
+async function act(key, route, body, done) {
+  ui.pending[key] = true; render();
   try {
     const reply = await fetch(route, { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", "X-Swfactory-Token": TOKEN }, body: JSON.stringify(body) });
     let answer = null;
-    try { answer = await reply.json(); } catch (error) { answer = null; }
+    try { answer = await reply.json(); } catch (e) { answer = null; }
     if (!reply.ok || !answer || !answer.ok) {
       const problem = answer && answer.error;
       throw new Error(problem ? [problem.message, ...(problem.details || [])].join("; ") : `HTTP ${reply.status}`);
     }
-    if (route === "api/tasks/approve-category") delete forms[key];
+    if (done) done(answer.data || {});
+    for (const w of answer.warnings || []) toast(w);
   } catch (error) {
-    delete sent[key]; failed[key] = error.message || String(error);
+    toast(error.message || String(error), true);
+  } finally {
+    delete ui.pending[key];
+    lastJson = ""; render(); poll();
   }
-  render();
-  poll();
 }
-function actionButton(key, label, onclick, extra) {
-  return h("button", { class: "btn primary" + (armed[key] ? " armed" : ""), disabled: Boolean(sent[key]) || (extra && extra.disabled),
-    onclick: (event) => { event.stopPropagation(); onclick(); } }, sent[key] ? "sent…" : label);
+function button(label, opts = {}) {
+  const busy = opts.key && ui.pending[opts.key];
+  return h("button", { class: "btn" + (opts.cls ? " " + opts.cls : ""), type: "button", title: opts.title,
+    disabled: Boolean(busy) || opts.disabled, "aria-label": opts.aria,
+    onclick: stop(() => opts.onclick && opts.onclick()) }, opts.icon || null, busy ? "Working…" : label);
 }
-const errorLine = (key) => failed[key] ? h("div", { class: "err" }, failed[key]) : null;
-function prLink(pr, text) {
-  let url = null;
-  try { url = pr.url && ["https:", "http:"].includes(new URL(pr.url).protocol) ? pr.url : null; } catch (error) { url = null; }
-  return url ? h("a", { class: "tag", href: url, target: "_blank", rel: "noopener noreferrer",
-    onclick: (event) => event.stopPropagation() }, text) : h("span", { class: "tag" }, text);
+// A destructive or weighty click asks for a second one.
+function armedButton(key, label, confirmLabel, onconfirm, cls) {
+  return button(ui.armed[key] ? confirmLabel : label, { key, cls: (cls || "") + (ui.armed[key] ? " primary" : ""),
+    onclick: () => { if (!ui.armed[key]) { ui.armed[key] = true; render(); setTimeout(() => {
+      if (ui.armed[key]) { delete ui.armed[key]; render(); } }, 4000); return; }
+      delete ui.armed[key]; onconfirm(); } });
 }
-function approveDesign(change) {
-  const key = "approve:" + change.id;
-  if (!armed[key]) { armed[key] = true; render(); return; }  // second click confirms
-  act(key, "api/changes/approve", { change: change.id });
+function openDialog(build) {
+  const dialog = $("dialog");
+  dialog.replaceChildren(build(() => dialog.close()));
+  dialog.showModal();
+  const first = dialog.querySelector("select, input, textarea");
+  if (first) first.focus();
 }
-function launchSection(task) {
-  const key = "launch:" + task.id, values = form(key), defaults = data.lead_defaults || {};
-  const input = (name, placeholder) => h("input", { class: "field", value: values[name] || "", placeholder,
-    oninput: (event) => { values[name] = event.target.value; } });
-  const agent = h("select", { onchange: (event) => { values.agent = event.target.value; } },
-    [["", `config default (${defaults.agent || "none set"})`], ["claude", "claude"], ["codex", "codex"]]
-      .map(([value, label]) => h("option", { value, selected: (values.agent || "") === value }, label)));
-  return section("Launch", h("div", { class: "form" },
-    h("div", { class: "faint" }, "lead agent"), agent,
-    h("div", { class: "faint" }, "model"), input("model", defaults.model || "config default"),
-    h("div", { class: "faint" }, "effort"), input("effort", defaults.effort || "config default")),
-    h("div", { class: "actions" }, actionButton(key, "Claim and launch", () => act(key, "api/tasks/launch", {
-      task: task.id, agent: values.agent || null, model: values.model || null, effort: values.effort || null })),
-      h("span", { class: "faint" }, "same as /factory-build: creates the workspace, starts the lead")),
-    errorLine(key));
+// Agent, model and effort for a lead, with the config's defaults shown.
+function agentForm(defaults, values) {
+  // With agents.lead set, "Default" names it; without one an agent must be chosen (Claude first).
+  if (!defaults.agent && !values.agent) values.agent = Object.keys(AGENTS)[0];
+  const pick = h("select", { class: "field", id: "f-agent", onchange: (e) => { values.agent = e.target.value; } },
+    [...(defaults.agent ? [["", `Default (${agentName(defaults.agent)})`]] : []), ...Object.entries(AGENTS).map(([k, a]) => [k, a.name])]
+      .map(([value, label]) => h("option", { value, selected: (values.agent || "") === value ? true : null }, label)));
+  const input = (name, placeholder) => h("input", { class: "field", id: `f-${name}`, value: values[name] || "",
+    placeholder, oninput: (e) => { values[name] = e.target.value; } });
+  return h("div", { class: "form" },
+    h("label", { for: "f-agent" }, "Agent"), pick,
+    h("label", { for: "f-model" }, "Model"), input("model", defaults.model || "Agent default"),
+    h("label", { for: "f-effort" }, "Effort"), input("effort", defaults.effort || "Agent default"));
 }
-function categorySection(task) {
-  const approved = Object.fromEntries((task.category_approvals || []).map((a) => [a.category, a]));
-  return section("Sensitive categories", h("div", { class: "list" }, data.approval_categories.map((category) => {
-    const key = `category:${task.id}:${category.name}`, values = form(key), done = approved[category.name];
-    const head = h("div", { class: "head" }, h("span", { class: "tag" + (done ? " pass" : "") }, done ? "approved" : "not approved"),
-      h("span", { class: "mono" }, category.name), done ? h("span", { class: "faint", style: "margin-left:auto" }, ago(done.approved_at)) : null);
-    const about = category.description ? h("div", { class: "detail" }, category.description) : null;
-    if (done) return h("div", { class: "item" }, head, about, h("div", { class: "detail" }, "note: " + done.note));
-    if (!canAct()) return h("div", { class: "item" }, head, about);
-    const note = h("input", { class: "field", style: "flex:1", value: values.note || "", placeholder: "why you approve it (required)",
-      oninput: (event) => { values.note = event.target.value; } });
-    return h("div", { class: "item" }, head, about, h("div", { class: "actions" }, note,
-      actionButton(key, "Approve", () => {
-        if (!(values.note || "").trim()) { failed[key] = "write a note: why you approve this category"; return render(); }
-        act(key, "api/tasks/approve-category", { task: task.id, category: category.name, note: values.note.trim() });
-      })), errorLine(key));
-  })));
+function startDialog(task) {
+  const values = {};
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
+      act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent || null,
+        model: values.model || null, effort: values.effort || null },
+        () => toast(`${shortId(task.id)} started`)); } },
+    h("h2", {}, `Start ${shortId(task.id)}`),
+    h("div", { class: "dim" }, task.title),
+    agentForm(data.lead_defaults || {}, values),
+    h("div", { class: "faint", style: "font-size:12px" }, "Creates the task's workspace and starts its lead agent, like /factory-build."),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+      h("button", { class: "btn primary", type: "submit" }, "Start"))));
 }
+function designDialog(idea) {
+  const values = {};
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
+      act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent || null,
+        model: values.model || null, effort: values.effort || null },
+        () => toast("Design started: continue the conversation in its Orca terminal")); } },
+    h("h2", {}, "Design this idea"),
+    h("div", { class: "dim" }, idea.text),
+    agentForm(data.lead_defaults || {}, values),
+    h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+      h("button", { class: "btn primary", type: "submit" }, "Start design"))));
+}
+function reworkDialog(task) {
+  const values = {};
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      if (!(values.feedback || "").trim()) return; close();
+      act("rework:" + task.id, "api/tasks/rework", { task: task.id, feedback: values.feedback.trim() },
+        () => toast(`${shortId(task.id)} is back in progress`)); } },
+    h("h2", {}, `Request changes on ${shortId(task.id)}`),
+    h("div", { class: "dim" }, task.title),
+    h("textarea", { class: "field", required: true, placeholder: "What should change? Be as specific as in a pull request review.",
+      oninput: (e) => { values.feedback = e.target.value; } }),
+    h("div", { class: "faint", style: "font-size:12px" },
+      `The task goes back to In progress and a new ${agentName(task.agent) || "lead"} agent works on your feedback in the same branch; checks and reviews run again and the same pull request is updated.`),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+      h("button", { class: "btn primary", type: "submit" }, "Request changes"))));
+}
+const sendToDo = (task, remove) => act("todo:" + task.id, "api/tasks/todo", { task: task.id, remove: Boolean(remove) },
+  () => toast(remove ? `${shortId(task.id)} moved back to Planning` : `${shortId(task.id)} added to To do`));
+const focusTerminal = (body, key) => act(key, "api/terminal", body, () => toast("Terminal opened in Orca"));
 
-function reviewTags(task) {
+// --- What a task is doing, in words -----------------------------------------------------------------
+function phaseOf(task) {
+  const att = task.attention;
+  if (task.state === "blocked") return { text: att && att.kind === "paused" ? "Paused" : "Blocked", tone: "red" };
+  if (task.state === "interrupted" || (att && att.kind === "lead_closed")) return { text: "Agent stopped", tone: "red" };
+  if (task.state === "in_progress") return reworkPending(task)
+    ? { text: `Changes requested · round ${task.rework.length}`, tone: "blue" } : { text: "In progress", tone: "blue" };
+  if (task.state === "in_review") return { text: reviewWords(task) || "In review", tone: "blue" };
+  if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
+    ? { text: "Pull request closed", tone: "red" } : { text: "Ready to merge", tone: "amber" };
+  if (task.state === "done") return { text: "Merged", tone: "green" };
+  if (task.todo) return task.state === "ready" ? { text: "To do", tone: "grey" } : { text: "To do · " + waitWords(task), tone: "grey" };
+  if (task.state === "ready") return { text: "Ready", tone: "grey" };
+  return { text: waitWords(task), tone: "grey" };
+}
+function waitWords(task) {
+  const dep = (task.reason || "").match(/waiting for (CHG-[\d.]+)/);
+  if (dep) return `Waits for ${shortId(dep[1])}`;
+  if ((task.reason || "").includes("awaiting approval")) return "Design not approved";
+  return task.reason || "Pending";
+}
+function reviewWords(task) {
   const statuses = task.review_status || {};
-  const types = [...new Set([...(task.required_reviews || []), ...Object.keys(statuses)])];
-  return types.map((type) => {
-    const status = statuses[type] || "missing";
-    const style = status === "passed" ? "pass" : ["failed", "launch_failed"].includes(status) ? "fail" : "wait";
-    return h("span", { class: "tag " + style }, `${type} ${status.replaceAll("_", " ")}`);
-  });
+  const running = Object.entries(statuses).find(([, s]) => s === "running" || s === "pending");
+  const rounds = (task.review_details || []);
+  if (running) {
+    const n = rounds.filter((r) => r.type === running[0]).length + 1;
+    return `${cap(running[0])} review · round ${n}`;
+  }
+  const failed = Object.entries(statuses).find(([, s]) => s === "failed");
+  if (failed) return `Fixing ${failed[0]} review findings`;
+  return null;
 }
-function pipClass(run) {
-  if (run.state === "closed") return "pip closed";
-  if (run.kind === "subagent") return run.state === "running" ? "pip working" : "pip done";
-  if (run.state === "working") return "pip working";
-  return run.active ? "pip active" : "pip";
+// The current attempt exists because the person requested changes and the agent has not checkpointed since.
+function reworkPending(task) {
+  const last = (task.rework || [])[task.rework ? task.rework.length - 1 : 0];
+  if (!last || task.state !== "in_progress") return false;
+  return !task.last_checkpoint || Date.parse(task.last_checkpoint.at) < Date.parse(last.at);
 }
-function runName(run) {
-  if (run.kind === "subagent") return [run.provider, run.type].filter(Boolean).join(" ") || "subagent";
-  if (run.kind === "agent") return run.provider + (run.role === "lead" ? " · lead" : "");
-  return run.role === "lead" ? "lead terminal" : "terminal";
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+// The latest thing the agent did, for the card.
+function activityOf(task) {
+  const cp = task.last_checkpoint;
+  if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: task.attention.text, at: null, tone: "red" };
+  if (task.state === "to_merge") {
+    const checks = task.checks === "passed" ? "Checks passed" : null;
+    const reviews = Object.values(task.review_status || {});
+    return { text: [checks, reviews.length ? "reviews passed" : null].filter(Boolean).join(" · ") || "Finished", at: task.updated_at };
+  }
+  if (task.state === "in_review") return { text: reviewWords(task) || "Waiting for reviews", at: task.updated_at };
+  if (reworkPending(task)) return { text: task.rework[task.rework.length - 1].feedback, at: task.rework[task.rework.length - 1].at };
+  if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
+  return { text: task.agent ? `${agentName(task.agent)} is starting` : "Starting", at: task.started_at };
 }
-function agentLines(task) {
-  const runs = task.runs || [];
-  const agents = runs.filter((r) => r.kind === "agent" || r.role === "lead");
-  const terminals = (agents.length ? agents : runs.filter((r) => r.kind === "terminal"))
-    .filter((r) => task.state !== "done" || r.state !== "closed");
-  const subs = runs.filter((r) => r.kind === "subagent");
-  const lines = terminals.slice(0, 2).map((run) => h("div", { class: "agent" },
-    h("span", { class: pipClass(run) }), h("span", { class: "name" }, runName(run)),
-    h("span", { class: "ell faint" }, run.state === "closed" ? "terminal closed" : (run.last_activity ? ago(run.last_activity) : run.state))));
-  const running = subs.filter((s) => s.state === "running");
-  if (running.length) lines.push(h("div", { class: "agent sub" }, "↳ ", h("span", { class: "pip working" }),
-    h("span", { class: "ell" }, running.length === 1 ? (running[0].label || runName(running[0]))
-      : `${running.length} subagents running`)));
-  if (!lines.length && task.agent) lines.push(h("div", { class: "agent" }, h("span", { class: "pip" }),
-    h("span", { class: "name" }, task.agent), h("span", { class: "faint" }, task.liveness === "unknown" ? "Orca can't say" : "")));
-  return lines.length ? h("div", { class: "agents" }, lines) : null;
+function acDots(task) {
+  const { verified, total } = task.acceptance || {};
+  if (!total) return null;
+  const dots = Array.from({ length: Math.min(total, 8) }, (_, i) => h("i", { class: i < verified ? "on" : "" }));
+  return h("span", { class: "meta", title: `${verified} of ${total} acceptance criteria verified` },
+    h("span", { class: "acs" }, dots), h("span", { class: "num" }, `${verified}/${total}`));
 }
-function taskCard(task) {
-  const total = task.acceptance.total, verified = task.acceptance.verified;
-  const reason = task.column === "needs_you"
-    ? (task.broken_link ? "workspace deleted in Orca"
-      : task.design_changed && task.state !== "blocked" ? "design changed: approve it again"
-      : task.liveness === "finished" && task.state !== "interrupted"
-        ? "lead's terminal is closed: recover it with /factory-status" : task.reason)
-    : (task.state === "pending" ? task.reason : null);
-  const pr = task.pull_request ? prLink(task.pull_request, `PR #${task.pull_request.number}`) : null;
-  return h("article", { class: "card", style: accent(task.column), onclick: () => openDrawer(task.id) },
-    h("div", { class: "top" }, h("span", { class: "mono" }, shortId(task.id)),
-      h("span", { class: "chip" }, STATE_LABEL[task.state] || task.state)),
-    h("div", { class: "title" }, task.title),
-    reason ? h("div", { class: "reason" }, reason) : null,
-    total ? h("div", { class: "bar" }, h("div", { class: "track" },
-      h("div", { class: "fill", style: `width:${Math.round(100 * verified / total)}%` })),
-      h("span", { class: "mono" }, `${verified}/${total} AC`)) : null,
-    h("div", { class: "row" }, reviewTags(task),
-      task.checks === "failed" ? h("span", { class: "tag fail" }, "checks failed") : null,
-      pr, task.unread_notes ? h("span", { class: "badge" }, `${task.unread_notes} note${task.unread_notes > 1 ? "s" : ""}`) : null),
-    ["in_progress", "in_review", "blocked", "interrupted"].includes(task.state) ? agentLines(task) : null);
+function prTag(task) {
+  const pr = task.pull_request;
+  if (!pr || !pr.number) return null;
+  const url = safeUrl(pr.url);
+  const text = `PR #${pr.number}`;
+  return url ? h("a", { class: "tag", href: url, target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() },
+    text, ICON.arrow()) : h("span", { class: "tag" }, text);
 }
-function changeCard(change) {
-  const key = "approve:" + change.id;
-  return h("article", { class: "card", style: accent("needs_you"), title: `review the design, then “apruebo ${change.id}”` },
-    h("div", { class: "top" }, h("span", { class: "mono" }, change.id), h("span", { class: "chip" }, "awaiting approval")),
-    h("div", { class: "title" }, change.title),
-    canAct() ? h("div", { class: "actions" }, actionButton(key, armed[key] ? `Confirm: approve ${change.id}` : "Approve design",
-      () => approveDesign(change)),
-      armed[key] ? h("button", { class: "btn", onclick: (event) => { event.stopPropagation(); delete armed[key]; render(); } },
-        "cancel") : null) : null,
-    errorLine(key));
+function matches(...texts) {
+  const q = ui.query.trim().toLowerCase();
+  return !q || texts.some((t) => String(t || "").toLowerCase().includes(q));
 }
-const shortId = (id) => id.includes(".") ? id.replace(/^CHG-/, "") : id;
 
+// --- Planning -----------------------------------------------------------------------------------------
+const PHASES = {
+  awaiting_approval: { label: "Awaiting approval", tone: "amber", ring: "waiting", order: 0 },
+  in_development: { label: "In development", tone: "blue", ring: "working", order: 1 },
+  approved: { label: "Approved", tone: "grey", ring: "ready", order: 2 },
+  in_design: { label: "In design", tone: "grey", ring: "design", order: 3 },
+  done: { label: "Done", tone: "green", ring: "done", order: 4 },
+  rejected: { label: "Rejected", tone: "grey", ring: "rejected", order: 5 },
+};
+function planningView() {
+  const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
+    .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
+  const awaiting = changes.filter((c) => c.phase === "awaiting_approval").length;
+  const ideas = (data.ideas || []).filter((i) => matches(i.text));
+  const sub = [`${changes.length} feature${changes.length === 1 ? "" : "s"}`,
+    awaiting ? `${awaiting} awaiting approval` : null, ideas.length ? `${ideas.length} idea${ideas.length === 1 ? "" : "s"}` : null]
+    .filter(Boolean).join(" · ");
+  const groups = new Map();
+  for (const name of data.groups || []) groups.set(name, []);
+  for (const change of changes) {
+    const key = change.group || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(change);
+  }
+  const sections = [...groups.entries()].filter(([, list]) => list.length)
+    .sort(([a], [b]) => (a === "") - (b === ""))
+    .map(([name, list]) => groupBlock(name, list, groups.size > 1 || name !== ""));
+  return h("div", { class: "page" },
+    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Planning"), h("div", { class: "sub" }, sub)),
+      h("div", { class: "spacer" }),
+      canAct() ? button("New idea", { icon: ICON.plus(), onclick: () => { const input = $("idea-input"); if (input) input.focus(); } }) : null),
+    ideasBlock(ideas),
+    sections.length ? sections : h("div", { class: "panel" }, h("div", { class: "empty" },
+      data.changes && data.changes.length ? "Nothing matches your search." :
+        "No features yet. Write down an idea above, or design one with /factory-design.")));
+}
+function ideasBlock(ideas) {
+  if (!canAct() && !ideas.length) return null;
+  const folded = ui.folded.has("ideas");
+  const rows = ideas.map((idea) => {
+    const designing = idea.state === "designing";
+    return h("div", { class: "row" },
+      ring(designing ? "design" : "rejected"),
+      h("div", { class: "grow ell" }, idea.text),
+      designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
+        `Designing · ${ago(idea.designing && idea.designing.started_at)}`) : h("span", { class: "faint", style: "font-size:12px" }, ago(idea.created_at)),
+      canAct() ? (designing
+        ? [idea.designing && idea.designing.terminal ? button("Open terminal", { cls: "sm", icon: ICON.terminal(), key: "term:" + idea.id,
+            onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
+           armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost")]
+        : [button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
+           armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost")]) : null);
+  });
+  const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
+      const input = e.target.querySelector("input"); const text = input.value.trim(); if (!text) return;
+      act("idea:add", "api/ideas/add", { text }, () => { ui.ideaDraft = ""; }); } },
+    ICON.plus(), h("label", { class: "sr", for: "idea-input" }, "New idea"),
+    h("input", { id: "idea-input", maxlength: 300, placeholder: "Write down an idea and press Enter", value: ui.ideaDraft || "",
+      oninput: (e) => { ui.ideaDraft = e.target.value; } })) : null;
+  return h("section", { class: "block" },
+    h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded),
+      onclick: () => { folded ? ui.folded.delete("ideas") : ui.folded.add("ideas"); render(); } },
+      ICON.chevron(), h("span", { class: "label" }, "Ideas")), ideas.length ? h("span", { class: "count" }, ideas.length) : null,
+      h("span", { class: "faint", style: "font-size:12px" }, "Not designed yet")),
+    folded ? null : h("div", { class: "panel" }, rows, add));
+}
+function groupBlock(name, changes, titled) {
+  const key = "group:" + name;
+  const folded = ui.folded.has(key);
+  changes.sort((a, b) => PHASES[a.phase].order - PHASES[b.phase].order || numId(b.id) - numId(a.id));
+  const own = changes.flatMap((c) => c.tasks || []).map(taskOf).filter(Boolean);
+  const merged = own.filter((t) => t.state === "done").length;
+  return h("section", { class: "block" },
+    titled ? h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded),
+      onclick: () => { folded ? ui.folded.delete(key) : ui.folded.add(key); render(); } },
+      ICON.chevron(), h("span", { class: "label" }, name || "No group")),
+      h("span", { class: "faint num", style: "font-size:12px" },
+        `${changes.length} feature${changes.length === 1 ? "" : "s"}${own.length ? ` · ${merged} of ${own.length} tasks merged` : ""}`)) : null,
+    folded ? null : h("div", { class: "panel" }, changes.map(featureRow)));
+}
+const numId = (id) => Number((String(id).match(/\d+/) || [0])[0]);
+function progress(tasks) {
+  if (!tasks.length) return null;
+  const color = (t) => t.state === "done" ? "var(--green-dot)" : t.state === "to_merge" ? "var(--amber-dot)"
+    : ["blocked", "interrupted"].includes(t.state) ? "var(--red-dot)"
+    : ["in_progress", "in_review"].includes(t.state) ? "var(--blue-dot)" : null;
+  return h("span", { class: "progress", title: tasks.map((t) => `${shortId(t.id)} ${phaseOf(t).text}`).join("\n") },
+    tasks.map((t) => h("i", { style: color(t) ? `background:${color(t)}` : null })));
+}
+function featureRow(change) {
+  const phase = PHASES[change.phase] || PHASES.in_design;
+  const open = ui.open.has(change.id);
+  const tasks = (change.tasks || []).map(taskOf).filter(Boolean);
+  const merged = tasks.filter((t) => t.state === "done").length;
+  const sendable = tasks.filter((t) => !t.todo && t.state === "ready");
+  let actions = null;
+  if (canAct() && change.phase === "awaiting_approval") {
+    actions = [button("Read design", { cls: "sm", onclick: () => openChange(change.id) }),
+      armedButton("approve:" + change.id, "Approve", `Approve ${change.id}?`,
+        () => act("approve:" + change.id, "api/changes/approve", { change: change.id }, () => toast(`${change.id} approved`)), "sm")];
+  } else if (canAct() && sendable.length) {
+    actions = button(sendable.length === 1 ? "Send to To do" : `Send ${sendable.length} to To do`, { cls: "sm", key: "send:" + change.id,
+      onclick: () => sendable.reduce((p, t) => p.then(() => sendToDo(t)), Promise.resolve()) });
+  }
+  const header = h("div", { class: "feat-row", role: "button", tabindex: "0", "aria-expanded": String(open),
+      onclick: () => { open ? ui.open.delete(change.id) : ui.open.add(change.id); render(); },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
+    ring(phase.ring), h("span", { class: "mono id" }, change.id),
+    h("span", { class: "ell title" }, change.title),
+    h("span", { class: `st ${phase.tone} who` }, change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
+      change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
+    progress(tasks) || h("span", {}), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
+    h("span", { class: "acts" }, actions),
+    h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
+  return h("div", { class: "feat" + (change.phase === "awaiting_approval" ? " waiting" : "") + (change.phase === "done" ? " done" : "") },
+    header, open ? featureBody(change, tasks) : null);
+}
+function featureBody(change, tasks) {
+  const rows = tasks.map((task) => {
+    const phase = phaseOf(task);
+    let action = null;
+    if (canAct() && !task.todo && task.state === "ready") action = button("Send to To do", { cls: "sm", key: "todo:" + task.id, onclick: () => sendToDo(task) });
+    else if (canAct() && task.todo && task.column === "todo") action = button("In To do", { cls: "sm ghost", title: "Move it back to Planning", key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
+    else if (canAct() && !task.todo && task.state === "pending" && change.phase !== "awaiting_approval") action = button("Send to To do", { cls: "sm ghost", key: "todo:" + task.id, onclick: () => sendToDo(task) });
+    return h("div", { class: "trow", role: "button", tabindex: "0", onclick: () => openTask(task.id),
+        onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
+      h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
+      h("span", { class: `st ${phase.tone} ell` }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text),
+      h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }), task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
+      h("span", { class: "act" }, action || h("span", { class: "faint", style: "font-size:12px" }, ago(task.merged_at || task.updated_at))));
+  });
+  const proposed = (change.proposed || []).map((task) => h("div", { class: "trow static" },
+    h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
+    h("span", { class: "st grey" }, "Proposed"), h("span", {}), h("span", {})));
+  const groups = data.groups || [];
+  const groupPicker = canAct() ? h("label", { class: "meta" }, "Group",
+    h("select", { class: "field group-select", onclick: (e) => e.stopPropagation(), onchange: (e) => {
+        let value = e.target.value;
+        if (value === "__new") { value = (prompt("New group name") || "").trim(); if (!value) { render(); return; } }
+        act("group:" + change.id, "api/changes/group", { change: change.id, group: value || null }); } },
+      h("option", { value: "", selected: !change.group ? true : null }, "None"),
+      groups.map((g) => h("option", { value: g, selected: change.group === g ? true : null }, g)),
+      h("option", { value: "__new" }, "New group…"))) : null;
+  return h("div", { class: "feat-body" },
+    change.summary ? h("div", { class: "summary" }, change.summary) : null,
+    h("div", { class: "summary-links" },
+      h("button", { class: "link", onclick: stop(() => openChange(change.id)) }, "Read the design"),
+      change.criteria_count ? h("span", { class: "faint" }, `${change.criteria_count} acceptance criteria`) : null,
+      change.problems_count ? h("span", { class: "st amber" }, `${change.problems_count} problem${change.problems_count > 1 ? "s" : ""} in the design`) : null,
+      h("span", { class: "spacer" }), groupPicker),
+    rows.length || proposed.length ? h("div", { class: "tasks" }, rows, proposed)
+      : h("div", { class: "faint", style: "font-size:13px" }, change.phase === "in_design" ? "The tasks appear once the design is written." : "No tasks."));
+}
+const toneColor = (tone) => ({ blue: "var(--blue-dot)", green: "var(--green-dot)", amber: "var(--amber-dot)",
+  red: "var(--red-dot)", grey: "var(--n8)" })[tone];
+
+// --- Development --------------------------------------------------------------------------------------
+const COLUMNS = [["todo", "To do", "var(--n8)"], ["in_progress", "In progress", "var(--blue-dot)"],
+  ["in_review", "In review", "var(--amber-dot)"], ["done", "Done", "var(--green-dot)"]];
+function developmentView() {
+  const visible = data.tasks.filter((t) => t.column !== "planning")
+    .filter((t) => !ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
+    .filter((t) => matches(t.id, t.title, (changeOf(t.change) || {}).title));
+  const working = visible.filter((t) => ["in_progress", "in_review"].includes(t.state)).length;
+  const agents = visible.filter((t) => ["in_progress", "in_review"].includes(t.state) && t.liveness === "alive").length;
+  const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
+  const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
+  const attention = visible.filter((t) => t.attention);
+  return h("div", { class: "page wide" },
+    h("div", { class: "head" }, h("div", {}, h("h1", {}, "Development"),
+      h("div", { class: "sub" }, [`${working} active task${working === 1 ? "" : "s"}`, agents ? `${agents} agent${agents === 1 ? "" : "s"} running` : null,
+        recentDone ? `${recentDone} merged this week` : null].filter(Boolean).join(" · "))),
+      h("div", { class: "spacer" }),
+      groups.length ? h("div", { class: "seg", role: "group", "aria-label": "Filter by group" },
+        [["", "All"], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value),
+          onclick: () => { ui.group = value; render(); } }, label))) : null),
+    attention.length ? attentionBlock(attention) : null,
+    h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))));
+}
+const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 86400000;
+function attentionAction(task) {
+  const kind = task.attention.kind;
+  if (!canAct()) return null;
+  if (kind === "ready_to_merge") return [prTag(task) ? h("a", { class: "btn sm primary", href: safeUrl(task.pull_request.url) || "#",
+      target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
+    button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
+  if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_terminal && task.liveness === "alive")
+    return button("Open terminal", { cls: "sm", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
+  if (kind === "design_changed") return button("Review design", { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
+  if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind))
+    return button("Copy command", { cls: "sm", onclick: () => copy(`/factory-status recover ${shortId(task.id)}`) });
+  if (kind === "pr_closed") return prTag(task);
+  return null;
+}
+function copy(text) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => toast(`Copied: ${text}`), () => toast(text));
+}
+function attentionBlock(tasks) {
+  const order = { blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ready_to_merge: 4 };
+  tasks.sort((a, b) => (order[a.attention.kind] ?? 9) - (order[b.attention.kind] ?? 9));
+  return h("section", { class: "attn", "aria-label": "Needs you" },
+    h("div", { class: "row head-row" }, h("span", { class: "label", style: "color:var(--amber)" }, "Needs you"),
+      h("span", { class: "count attn" }, tasks.length)),
+    tasks.map((task) => h("div", { class: "row", role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
+        onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
+      h("i", { class: "dot", style: `background:${task.attention.kind === "ready_to_merge" ? "var(--amber-dot)" : "var(--red-dot)"}` }),
+      h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
+      h("span", { class: "grow ell dim" }, task.attention.text), attentionAction(task))));
+}
+function column(key, label, color, tasks) {
+  let list = tasks.filter((t) => t.column === key);
+  let body;
+  let extra = null;
+  if (key === "in_review") {
+    const ready = list.filter((t) => t.state === "to_merge"), reviewing = list.filter((t) => t.state !== "to_merge");
+    body = [ready.length ? [h("div", { class: "sect" }, "Ready to merge"), ready.map(card)] : null,
+      reviewing.length ? [h("div", { class: "sect" }, "Reviewing"), reviewing.map(card)] : null];
+  } else if (key === "done") {
+    const recent = list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
+    const older = list.length - recent.length;
+    body = (ui.showOldDone ? list : recent).map(card);
+    if (older && !ui.showOldDone) extra = h("button", { class: "more", onclick: () => { ui.showOldDone = true; render(); } }, `Show ${older} older`);
+  } else body = list.map(card);
+  const startable = key === "todo" ? list.filter((t) => t.state === "ready") : [];
+  const empty = { todo: "Send tasks here from Planning.", in_progress: "Nothing being built.", in_review: "Nothing to review or merge.",
+    done: "Nothing merged this week." }[key];
+  const col = h("div", { class: "col", "data-col": key },
+    h("div", { class: "col-h" }, h("i", { class: "dot", style: `background:${color}` }), label, h("span", { class: "count" }, list.length),
+      canAct() && startable.length > 1 ? button(`Start all ${startable.length}`, { cls: "sm ghost", onclick: () => startAll(startable) }) : null),
+    list.length ? body : h("div", { class: "empty panel", style: "border-style:dashed" }, empty), extra);
+  if (key === "in_progress" && canAct()) {
+    col.addEventListener("dragover", (e) => { if (ui.dragging) { e.preventDefault(); col.classList.add("drop"); } });
+    col.addEventListener("dragleave", () => col.classList.remove("drop"));
+    col.addEventListener("drop", (e) => { e.preventDefault(); col.classList.remove("drop");
+      const task = taskOf(ui.dragging); ui.dragging = null; if (task) startDialog(task); });
+  }
+  return col;
+}
+function startAll(tasks) {
+  const values = {};
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
+      tasks.reduce((p, task) => p.then(() => act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent || null,
+        model: values.model || null, effort: values.effort || null })), Promise.resolve()); } },
+    h("h2", {}, `Start ${tasks.length} tasks`), h("div", { class: "dim" }, tasks.map((t) => shortId(t.id)).join(", ")),
+    agentForm(data.lead_defaults || {}, values),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+      h("button", { class: "btn primary", type: "submit" }, "Start all"))));
+}
+function card(task) {
+  const change = changeOf(task.change) || {};
+  const phase = phaseOf(task);
+  const tone = task.attention && task.attention.kind !== "ready_to_merge" && task.attention.kind !== "design_changed" ? " red"
+    : task.state === "to_merge" ? " amber" : "";
+  if (task.state === "done") return h("article", { class: "card quiet", tabindex: "0", onclick: () => openTask(task.id),
+      onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
+    h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
+    h("div", { class: "ctitle" }, task.title),
+    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, ago(task.merged_at))));
+  const activity = activityOf(task);
+  const draggable = task.column === "todo" && task.state === "ready" && canAct();
+  const node = h("article", { class: "card" + tone, tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id),
+      onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
+    h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
+    h("div", { class: "ctitle" }, task.title),
+    task.column === "todo" ? h("div", { class: "card-foot" },
+        h("span", { class: `st ${task.state === "ready" ? "grey" : "grey"}`, style: "font-size:12px" }, task.state === "ready" ? "Ready to start" : waitWords(task)),
+        h("span", { class: "spacer" }),
+        canAct() ? [button("Start", { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
+          button("", { cls: "sm ghost icon", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
+      : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
+            task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
+          h("span", { class: "ell", style: activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
+          activity.at ? h("span", { class: "faint", style: "flex:none" }, "· " + ago(activity.at)) : null,
+          task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
+        h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
+          task.rework && task.rework.length ? h("span", { class: "tag" }, `Round ${task.rework.length + 1}`) : null,
+          task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
+          task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null,
+          h("span", { class: "spacer" }),
+          task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null)]);
+  if (draggable) {
+    node.addEventListener("dragstart", (e) => { ui.dragging = task.id; node.classList.add("dragging"); e.dataTransfer.setData("text/plain", task.id); });
+    node.addEventListener("dragend", () => { ui.dragging = null; node.classList.remove("dragging"); });
+  }
+  return node;
+}
+
+// --- Drawer -----------------------------------------------------------------------------------------
+function openTask(id) { ui.drawer = { kind: "task", id }; setHash(); renderDrawer(); }
+function openChange(id) {
+  ui.drawer = { kind: "change", id }; setHash(); renderDrawer();
+  if (!EMBEDDED && !ui.design[id]) {
+    fetch("api/design?change=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).then((answer) => {
+      ui.design[id] = answer.markdown !== undefined ? answer : { error: answer.error || "not found" }; renderDrawer();
+    }).catch((e) => { ui.design[id] = { error: e.message }; renderDrawer(); });
+  }
+}
+function closeDrawer() { ui.drawer = null; document.body.classList.remove("drawer-open"); setHash(); }
+function renderDrawer() {
+  const drawer = $("drawer");
+  if (!ui.drawer || !data) return closeDrawer();
+  const typing = document.activeElement;
+  if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;
+  const scroll = drawer.scrollTop;
+  const content = ui.drawer.kind === "task" ? taskDrawer(taskOf(ui.drawer.id)) : changeDrawer(changeOf(ui.drawer.id));
+  if (!content) return closeDrawer();
+  drawer.replaceChildren(content);
+  drawer.scrollTop = scroll;
+  document.body.classList.add("drawer-open");
+}
+function taskDrawer(task) {
+  if (!task) return null;
+  const change = changeOf(task.change) || {};
+  const phase = phaseOf(task);
+  const crits = (task.criteria || []).map((c) => h("div", { class: "crit" },
+    h("span", { style: `color:${c.status === "verified" ? "var(--green)" : c.status === "failed" ? "var(--red)" : "var(--n8)"}` },
+      c.status === "verified" ? "✓" : c.status === "failed" ? "✕" : "○"),
+    h("span", { class: "mono faint" }, c.id),
+    h("span", { class: "how", title: c.status === "verified" ? "Verified" : cap(c.status.replaceAll("_", " ")) }, c.how)));
+  return h("div", { class: "d-in" },
+    h("div", { class: "d-top" }, h("span", { class: "mono" }, task.id), "·",
+      h("button", { class: "link", onclick: () => openChange(task.change) }, change.title || task.change),
+      button("", { cls: "ghost icon", aria: "Close", icon: ICON.close(), onclick: closeDrawer })),
+    h("div", {}, h("h2", { class: "d-title" }, task.title),
+      h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text)),
+    task.agent ? h("div", { class: "people" },
+      h("div", { class: "person" }, avatar(task.agent, { lg: true }), h("div", {}, h("small", {}, "Builds"), [agentName(task.agent), task.model].filter(Boolean).join(" · "))),
+      task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
+    nextBox(task),
+    task.criteria && task.criteria.length ? h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits) : null,
+    task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
+      h("div", { class: "callout" }, h("div", {}, `${cap(task.review_diagnosis.type)}: ${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed rounds`),
+        h("div", { class: "dim" }, task.review_diagnosis.explanation))) : null,
+    categoriesSection(task),
+    timeline(task),
+    h("details", { class: "tech" }, h("summary", {}, "Technical details"),
+      h("div", { class: "kv" },
+        h("span", {}, "Branch"), h("span", { class: "mono" }, task.branch || "—"),
+        h("span", {}, "Attempts"), h("span", { class: "num" }, task.attempts || "—"),
+        h("span", {}, "Complexity"), h("span", {}, task.complexity || "—"),
+        h("span", {}, "Reviews"), h("span", {}, Object.entries(task.review_status || {}).map(([k, v]) => `${k} ${v.replaceAll("_", " ")}`).join(", ") || (task.required_reviews || []).join(", ") || "none"),
+        h("span", {}, "Next step"), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
+        h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role === "lead" ? "lead" : r.label || "terminal"} (${r.state})`).join(", ") || "—"),
+        h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))));
+}
+function nextBox(task) {
+  const att = task.attention;
+  let text = null, actions = [];
+  if (task.column === "todo") {
+    text = task.state === "ready" ? "Ready to start. Starting creates its workspace and launches the lead agent." : `${waitWords(task)}: it can start once that is merged.`;
+    if (canAct()) actions = [button("Start", { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
+      button("Move back to Planning", { key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
+  } else if (task.column === "planning") {
+    text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
+    if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
+  } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
+    text = task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
+    if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
+      button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
+  } else if (att) {
+    text = att.text;
+    actions = [attentionAction(task)];
+  } else if (task.state === "done") {
+    text = `Merged ${ago(task.merged_at)}.`;
+  } else if (task.next_step) {
+    text = activityOf(task).text;
+  }
+  if (!text) return null;
+  return h("div", { class: "callout" }, h("div", {}, text), actions.flat().filter(Boolean).length ? h("div", { class: "actions" }, actions) : null);
+}
+function categoriesSection(task) {
+  const pending = (data.approval_categories || []);
+  if (!pending.length || !["in_progress", "in_review", "blocked", "interrupted"].includes(task.state)) return null;
+  const approved = Object.fromEntries((task.category_approvals || []).map((a) => [a.category, a]));
+  return h("div", { class: "sec" }, h("h3", {}, "Sensitive categories"), pending.map((category) => {
+    const done = approved[category.name];
+    const key = `category:${task.id}:${category.name}`;
+    const values = (ui.forms = ui.forms || {})[key] = (ui.forms || {})[key] || {};
+    return h("div", { class: "callout" },
+      h("div", { class: "meta" }, h("span", { class: "mono", style: "color:var(--n12)" }, category.name),
+        h("span", { class: `st ${done ? "green" : "grey"}`, style: "font-size:12px" }, done ? `Approved ${ago(done.approved_at)}` : "Not approved")),
+      category.description ? h("div", { class: "dim", style: "font-size:13px" }, category.description) : null,
+      done ? h("div", { class: "dim", style: "font-size:13px" }, "Note: " + done.note) : canAct() ? h("form", { class: "actions",
+          onsubmit: (e) => { e.preventDefault(); if (!(values.note || "").trim()) return toast("Write why you approve it", true);
+            act(key, "api/tasks/approve-category", { task: task.id, category: category.name, note: values.note.trim() }); } },
+        h("input", { class: "field", style: "flex:1", placeholder: "Why you approve it (required)", value: values.note || "",
+          oninput: (e) => { values.note = e.target.value; } }), h("button", { class: "btn", type: "submit" }, "Approve")) : null);
+  }));
+}
+function timeline(task) {
+  const events = [];
+  const push = (at, what, detail, color) => at && events.push({ at, what, detail, color });
+  if (task.started_at) push(task.started_at, `Started with ${agentName(task.agent) || "an agent"}`, task.model, "var(--n8)");
+  for (const r of task.rework || []) push(r.at, `Changes requested · round ${r.round}`, r.feedback, "var(--amber-dot)");
+  if (task.last_checkpoint) push(task.last_checkpoint.at, "Checkpoint: " + ((task.last_checkpoint.done || []).join("; ") || "progress"),
+    task.last_checkpoint.next ? "Next: " + task.last_checkpoint.next : null, "var(--n8)");
+  for (const r of task.review_details || []) push(r.at, `${cap(r.type)} review, round ${r.round}: ${r.verdict === "pass" ? "passed" : `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}`}`,
+    r.findings.map((f) => `${f.severity}${f.file ? " · " + f.file : ""}: ${f.problem}`).join("\n") || null, r.verdict === "pass" ? "var(--green-dot)" : "var(--red-dot)");
+  for (const n of task.notes || []) push(n.at, n.pause ? "You paused it" : "Your note", n.text, "var(--n8)");
+  if (task.merged_at) push(task.merged_at, "Merged", null, "var(--green-dot)");
+  if (!events.length) return null;
+  events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return h("div", { class: "sec" }, h("h3", {}, "History"), h("div", { class: "timeline" }, events.map((e) =>
+    h("div", { class: "ev" }, h("i", { class: "dot", style: `background:${e.color}` }),
+      h("div", {}, h("div", { class: "what" }, e.what), e.detail ? h("div", { class: "detail", style: "white-space:pre-line" }, e.detail) : null),
+      h("time", { datetime: e.at, title: new Date(e.at).toLocaleString() }, ago(e.at))))));
+}
+function changeDrawer(change) {
+  if (!change) return null;
+  const phase = PHASES[change.phase] || PHASES.in_design;
+  const loaded = ui.design[change.id];
+  const body = EMBEDDED ? h("div", { class: "dim" }, "The design is in the repository: ", h("span", { class: "mono" }, change.path || ".factory/changes"))
+    : !loaded ? h("div", { class: "faint" }, "Loading the design…")
+    : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : markdown(loaded.markdown);
+  return h("div", { class: "d-in" },
+    h("div", { class: "d-top" }, h("span", { class: "mono" }, change.id), change.group ? ["·", h("span", {}, change.group)] : null,
+      button("", { cls: "ghost icon", aria: "Close", icon: ICON.close(), onclick: closeDrawer })),
+    h("div", {}, h("h2", { class: "d-title" }, change.title),
+      h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, ring(phase.ring), phase.label)),
+    canAct() && change.phase === "awaiting_approval" ? h("div", { class: "callout" },
+      h("div", {}, change.reapproval ? "The design changed after it was approved: its tasks in progress wait until you approve it again."
+        : "Read the design. Approving it makes its tasks ready to plan. To reject it, say so in the chat (/factory-design)."),
+      h("div", { class: "actions" }, armedButton("approve:" + change.id, `Approve ${change.id}`, `Confirm: approve ${change.id}`,
+        () => act("approve:" + change.id, "api/changes/approve", { change: change.id }, () => toast(`${change.id} approved`))))) : null,
+    h("div", { class: "md" }, body));
+}
+// Markdown to DOM nodes (headings, paragraphs, lists, code), never through innerHTML.
+function markdown(text) {
+  const out = [];
+  const lines = String(text || "").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  let list = null, para = [], code = null;
+  const flush = () => { if (para.length) { out.push(h("p", {}, inline(para.join(" ")))); para = []; } if (list) { out.push(list); list = null; } };
+  for (const line of lines) {
+    if (code) { if (/^```/.test(line)) { out.push(h("pre", {}, h("code", {}, code.join("\n")))); code = null; } else code.push(line); continue; }
+    if (/^```/.test(line)) { flush(); code = []; continue; }
+    const head = line.match(/^(#{1,4})\s+(.*)$/);
+    if (head) { flush(); out.push(h("h" + Math.min(head[1].length, 3), {}, inline(head[2]))); continue; }
+    const item = line.match(/^\s*[-*]\s+(.*)$/);
+    if (item) { if (para.length) { out.push(h("p", {}, inline(para.join(" ")))); para = []; }
+      list = list || h("ul", {}); list.append(h("li", {}, inline(item[1]))); continue; }
+    if (!line.trim()) { flush(); continue; }
+    if (list && /^\s+/.test(line)) { list.lastChild.append(" ", ...inline(line.trim())); continue; }
+    if (list) { out.push(list); list = null; }
+    para.push(line.trim());
+  }
+  if (code) out.push(h("pre", {}, h("code", {}, code.join("\n"))));
+  flush();
+  return out;
+}
+function inline(text) {
+  const parts = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(m[0][0] === "`" ? h("code", {}, m[0].slice(1, -1)) : h("strong", {}, m[0].slice(2, -2)));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+// --- Render, routing and polling --------------------------------------------------------------------
+function switchView(view) { ui.view = view; setHash(); render(); window.scrollTo(0, 0); }
+function setHash() {
+  const hash = ui.drawer ? ui.drawer.id : ui.view;
+  if (location.hash.slice(1) !== hash) history.replaceState(null, "", "#" + hash);
+}
 function render() {
   if (!data) return;
-  const filter = $("filter").value;
   $("repo").textContent = data.repo;
-  $("base").textContent = data.base ? `· ${data.base}` : "";
-  $("counts").replaceChildren(...COLUMNS.filter(([key]) => data.counts[key]).map(([key, label]) =>
-    h("span", { class: "count" }, h("b", {}, data.counts[key]), label.toLowerCase())));
-  $("sources").replaceChildren(...Object.entries(data.sources).map(([name, state]) =>
-    h("span", { class: `source ${state}`, title: `${name}: ${state}` }, name)));
-  const options = [["", "All changes"], ...data.changes.map((c) => [c.id, `${c.id} · ${c.title}`])];
-  if ($("filter").options.length !== options.length) {
-    $("filter").replaceChildren(...options.map(([value, label]) => h("option", { value }, label)));
-    $("filter").value = filter;
+  $("base").hidden = !data.base; $("base").textContent = data.base || "";
+  for (const view of ["planning", "development"]) {
+    $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
+    const n = (data.counts || {})[view] || 0;
+    $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
+    $("count-" + view).className = "count attn";
   }
-  const tasks = data.tasks.filter((t) => !filter || t.change === filter);
-  const columns = COLUMNS.map(([key, label, color]) => {
-    let cards = tasks.filter((t) => t.column === key).map(taskCard);
-    if (key === "needs_you") {
-      cards = cards.concat(data.changes.filter((c) => c.state === "awaiting_approval" && (!filter || c.id === filter)).map(changeCard));
-    }
-    let extra = null;
-    if (key === "done" && cards.length > 5 && !showAllDone) {
-      extra = h("button", { class: "more", onclick: () => { showAllDone = true; render(); } }, `show ${cards.length - 5} more`);
-      cards = cards.slice(0, 5);  // the server sends done tasks merged most recently first
-    }
-    return h("div", { class: "column", style: `--accent: var(${color})` },
-      h("h2", {}, label, h("span", {}, cards.length + (extra ? "+" : ""))),
-      h("div", { class: "stack" }, cards.length ? cards : h("div", { class: "empty" }, "nothing here"), extra));
-  });
-  $("board").replaceChildren(...columns);
-  let wanted = "";
-  try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (error) { wanted = ""; }
-  if (selected) openDrawer(selected, true);
-  else if (wanted) openDrawer(wanted);
+  const focused = document.activeElement && document.activeElement.id;
+  const cursor = focused && document.activeElement.selectionStart;
+  $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView());
+  if (focused && focused !== "search" && $(focused)) { $(focused).focus(); try { $(focused).setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ } }
+  if (ui.drawer) renderDrawer();
   tick();
 }
-
-function section(title, ...content) { return [h("h4", {}, title), ...content]; }
-function openDrawer(id, refresh) {
-  const task = data && data.tasks.find((t) => t.id === id);
-  if (!task) return closeDrawer();
-  selected = id;
-  if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
-  const cp = task.last_checkpoint;
-  const runs = task.runs || [];
-  const drawer = $("drawer");
-  const typing = document.activeElement;
-  if (refresh && drawer.contains(typing) && ["INPUT", "SELECT", "TEXTAREA"].includes(typing.tagName)) return;  // the next poll repaints it
-  const scroll = drawer.scrollTop;
-  const launchKey = "launch:" + task.id;
-  drawer.replaceChildren(...[
-    h("button", { class: "close", onclick: closeDrawer }, "close ✕"),
-    h("div", { class: "mono muted" }, `${task.id} · ${task.change}`),
-    h("h3", {}, task.title),
-    h("div", { class: "row" }, h("span", { class: "chip", style: accent(task.column) + ";margin-left:0" }, STATE_LABEL[task.state]),
-      task.reason ? h("span", { class: "muted" }, task.reason) : null),
-    task.state === "ready" && canAct() ? launchSection(task)
-      : failed[launchKey] ? section("Launch", errorLine(launchKey)) : [],
-    section("Overview", h("div", { class: "kv" },
-      h("div", {}, "next step"), h("div", {}, task.next_step || "—"),
-      task.pull_request ? [h("div", {}, "pull request"), h("div", {}, prLink(task.pull_request,
-        `#${task.pull_request.number}` + (task.pull_request.closed ? " (closed)" : "")))] : [],
-      h("div", {}, "lead"), h("div", {}, [task.agent, task.model].filter(Boolean).join(" · ") || "—"),
-      h("div", {}, "reviewer"), h("div", {}, [task.reviewer, task.reviewer_model].filter(Boolean).join(" · ") || "—"),
-      h("div", {}, "attempts"), h("div", {}, task.attempts || "—"),
-      h("div", {}, "complexity"), h("div", {}, task.complexity || "—"),
-      h("div", {}, "branch"), h("div", { class: "mono" }, task.branch || "—"),
-      h("div", {}, "liveness"), h("div", {}, task.liveness || "—"),
-      h("div", {}, "started"), h("div", {}, task.started_at ? ago(task.started_at) : "—"))),
-    cp ? section("Last checkpoint", h("div", { class: "item" },
-      h("div", { class: "head" }, h("span", { class: "faint" }, ago(cp.at))),
-      h("div", {}, (cp.done || []).join("; ")), h("div", { class: "detail" }, "next: " + cp.next))) : [],
-    section(`Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`, h("div", { class: "list" },
-      task.criteria.map((c) => h("div", { class: "item" }, h("div", { class: "head" },
-        h("span", { class: "tag " + (c.status === "verified" ? "pass" : c.status === "failed" ? "fail" : "") }, c.status),
-        h("span", { class: "mono" }, c.id)), h("div", { class: "detail mono" }, c.how))))),
-    section("Review status", h("div", { class: "row" }, reviewTags(task))),
-    ACTIVE.includes(task.state) && (data.approval_categories || []).length ? categorySection(task) : [],
-    task.review_diagnosis ? section("Review diagnosis", h("div", { class: "item" },
-      h("div", { class: "head" }, `${task.review_diagnosis.type}: ${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed rounds`),
-      h("div", {}, task.review_diagnosis.explanation),
-      h("div", { class: "detail" }, task.review_diagnosis.cause.replaceAll("_", " ")))) : [],
-    section("Review history", task.review_details.length ? h("div", { class: "list" }, task.review_details.map((r) =>
-      h("div", { class: "item" }, h("div", { class: "head" },
-        h("span", { class: "tag " + (r.verdict === "pass" ? "pass" : "fail") }, r.verdict),
-        h("span", {}, `${r.type} · round ${r.round}`), h("span", { class: "faint mono" }, r.commit)),
-        r.findings.map((f) => h("div", { class: "detail" }, `${f.severity} ${f.file || ""}: ${f.problem}`))))) :
-      h("div", { class: "faint" }, (task.required_reviews || []).length ? "none recorded yet" : "none required")),
-    section(`Running in this task · ${runs.length}`, runs.length ? h("div", { class: "list" }, runs.map((run) =>
-      h("div", { class: "item" + (run.kind === "subagent" ? " sub" : "") }, h("div", { class: "head" },
-        h("span", { class: pipClass(run) }), h("span", {}, runName(run)), h("span", { class: "faint" }, run.state),
-        h("span", { class: "faint", style: "margin-left:auto" }, ago(run.last_activity || run.started))),
-        run.label ? h("div", { class: "detail" }, run.label) : null,
-        run.detail ? h("div", { class: "detail faint" }, run.detail) : null))) :
-      h("div", { class: "faint" }, "nothing seen for this workspace")),
-    task.notes.length ? section("Notes", h("div", { class: "list" }, task.notes.map((n) => h("div", { class: "item" },
-      h("div", { class: "head" }, h("span", { class: "tag" }, n.pause ? "pause" : "note"),
-        h("span", { class: "faint" }, n.read ? "read" : "unread"), h("span", { class: "faint", style: "margin-left:auto" }, ago(n.at))),
-      h("div", { class: "detail" }, n.text))))) : []].flat());
-  if (refresh) drawer.scrollTop = scroll;
-  document.getElementById("layer").className = "open";
-}
-function closeDrawer() {
-  selected = null;
-  document.getElementById("layer").className = "";
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-}
-
 function tick() {
   const live = $("live");
-  if (EMBEDDED) { live.className = "live snapshot"; $("updated").textContent = `snapshot · ${clock(data.generated_at)}`; return; }
+  if (EMBEDDED) { live.className = "live snapshot"; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
   live.className = "live" + (failing ? " stale" : "");
-  $("updated").textContent = failing ? "board unreachable" : `updated ${ago(new Date(fetchedAt).toISOString())}`;
+  $("updated").textContent = failing ? "Board unreachable" : `Updated ${ago(new Date(fetchedAt).toISOString())}`;
 }
 async function poll() {
-  if (document.hidden) return;
+  if (document.hidden || EMBEDDED) return;
   try {
     const reply = await fetch("api/board", { cache: "no-store" });
     const text = await reply.text();
     const parsed = JSON.parse(text);
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
     failing = false; fetchedAt = Date.now();
-    $("banner").className = "banner" + (parsed.orca_error ? " show" : "");
+    $("banner").hidden = !parsed.orca_error;
     $("banner").textContent = parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "";
-    const key = text.replace(/"generated_at": "[^"]*"/, "");  // changes every time; not worth a repaint
-    if (key !== lastJson) { lastJson = key; data = parsed; render(); } else tick();
+    const key = text.replace(/"generated_at": "[^"]*"/, "");
+    if (key !== lastJson) { lastJson = key; data = parsed; ui.design = {}; render(); } else tick();
   } catch (error) {
     failing = true; tick();
-    $("banner").className = "banner show";
+    $("banner").hidden = false;
     $("banner").textContent = `Could not refresh the board: ${error.message}. Is it still running? (swfactory board status)`;
   }
 }
+function route() {
+  let wanted = "";
+  try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (e) { wanted = ""; }
+  if (wanted === "planning" || wanted === "development") { ui.view = wanted; return; }
+  if (!wanted || !data) return;
+  if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; ui.drawer = { kind: "task", id: wanted }; }
+  else if (changeOf(wanted)) { ui.view = "planning"; openChange(wanted); }
+}
 
-$("filter").addEventListener("change", render);
+for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
 $("scrim").addEventListener("click", closeDrawer);
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); });
-if (EMBEDDED) { data = EMBEDDED; render(); }
+$("search").addEventListener("input", (e) => { ui.query = e.target.value; render(); });
+document.addEventListener("keydown", (event) => {
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
+  if (event.key === "Escape") { if ($("dialog").open) return; if (typing) document.activeElement.blur(); else closeDrawer(); return; }
+  if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === "/") { event.preventDefault(); $("search").focus(); }
+  else if (event.key === "1") switchView("planning");
+  else if (event.key === "2") switchView("development");
+});
+if (EMBEDDED) { data = EMBEDDED; route(); render(); }
 else {
-  poll();
+  poll().then(() => { route(); render(); });
   setInterval(poll, POLL_MS);
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });

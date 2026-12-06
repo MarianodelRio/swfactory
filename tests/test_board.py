@@ -9,8 +9,10 @@ import pytest
 from conftest import set_home
 from test_claim_launch import TASK, cli, orca_calls
 from test_claim_launch import project as project  # noqa: F401
+from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, tasks
+from swfactory import board, planning, tasks
 from swfactory.state import TaskStore
 
 
@@ -51,13 +53,20 @@ def test_board_shows_columns_and_agents(working, home):
     data = collect(working, home)
     task = task_in(data)
     assert (task["state"], task["column"], task["liveness"]) == ("in_progress", "in_progress", "alive")
-    assert task_in(data, "CHG-0012-02")["column"] == "backlog"
+    assert (task["attention"], task["todo"]) == (None, False)
+    assert task_in(data, "CHG-0012-02")["column"] == "planning"  # not sent to To do yet
     assert task["last_checkpoint"]["next"] == "implement"
     assert [c["id"] for c in task["criteria"]] == ["AC-01", "AC-02"]
     [lead] = task["runs"]
     assert (lead["kind"], lead["role"], lead["state"]) == ("terminal", "lead", "active")
-    assert data["counts"]["in_progress"] == 1 and data["counts"]["backlog"] == 1
-    assert data["changes"][0]["state"] == "approved"
+    assert task["lead_terminal"] and task["started_at"]
+    [change] = data["changes"]
+    assert (change["id"], change["phase"], change["group"]) == ("CHG-0012", "in_development", None)
+    assert change["tasks"] == [TASK, "CHG-0012-02"] and change["proposed"] == []
+    assert change["criteria_count"] == 3 and change["path"].endswith("/design.md")
+    assert data["counts"] == {"planning": 0, "development": 0}
+    assert (data["ideas"], data["groups"]) == ([], [])
+    assert data["lead_defaults"] == {"agent": None, "model": None, "effort": None}  # the page asks
     assert "activity" not in data
     assert data["sources"]["orca"] == "ok"
 
@@ -65,8 +74,10 @@ def test_board_shows_columns_and_agents(working, home):
 def test_board_only_reads(working, home, fake_orca):
     fake_orca.respond("terminal list", {"id": "x", "ok": True, "result": {"terminals": []}})
     before, cards = state_files(working), len(orca_calls(fake_orca, "worktree set"))
-    task = task_in(collect(working, home))
-    assert (task["state"], task["liveness"], task["column"]) == ("in_progress", "finished", "needs_you")
+    data = collect(working, home)
+    task = task_in(data)
+    assert (task["state"], task["liveness"], task["column"]) == ("in_progress", "finished", "in_progress")
+    assert task["attention"]["kind"] == "lead_closed" and data["counts"]["development"] == 1
     assert state_files(working) == before  # not marked interrupted: /factory-status does that
     assert len(orca_calls(fake_orca, "worktree set")) == cards
 
@@ -74,40 +85,72 @@ def test_board_only_reads(working, home, fake_orca):
 def test_orca_cutting_the_terminal_list_short_is_not_proof_of_closed(working, home, fake_orca):
     fake_orca.respond("terminal list", {"id": "x", "ok": True, "result": {"terminals": [], "truncated": True}})
     task = task_in(collect(working, home))
-    assert (task["liveness"], task["column"]) == ("unknown", "in_progress")
+    assert (task["liveness"], task["column"], task["attention"]) == ("unknown", "in_progress", None)
 
 
 def test_a_task_whose_design_changed_needs_you(working, home):
     design = working.root / ".factory/changes/CHG-0012/design.md"
     design.write_text(design.read_text() + "\nOne more line.\n")
-    task = task_in(collect(working, home))
-    assert (task["state"], task["design_changed"], task["column"]) == ("in_progress", True, "needs_you")
+    data = collect(working, home)
+    task = task_in(data)
+    assert (task["state"], task["design_changed"], task["column"]) == ("in_progress", True, "in_progress")
+    assert task["attention"]["kind"] == "design_changed"
+    [change] = data["changes"]
+    assert (change["phase"], change["reapproval"]) == ("awaiting_approval", True)
+    assert data["counts"] == {"planning": 1, "development": 1}
 
 
 def test_cards_are_ordered(working, home):
     store = TaskStore(working.root / ".factory" / "state")
-    data = collect(working, home)
-    assert [t["id"] for t in data["tasks"] if t["column"] == "backlog"] == ["CHG-0012-02"]
     # two merged tasks: the one merged last comes first
     for task, when in (("CHG-0012-01", "2026-10-01T10:00:00Z"), ("CHG-0012-02", "2026-10-02T10:00:00Z")):
         store.update_task(task, lambda s, when=when: {**s, "state": "done", "merged_at": when}, "x")
     data = collect(working, home)
     assert [t["id"] for t in data["tasks"] if t["column"] == "done"] == ["CHG-0012-02", "CHG-0012-01"]
+    assert task_in(data)["merged_at"] == "2026-10-01T10:00:00Z"
+    assert task_in(data)["review_status"] == {}  # merged: its review gates are not computed
+    assert data["changes"][0]["phase"] == "done"
 
 
-def test_backlog_shows_what_can_start_first():
-    rows = [{"id": i, "column": "backlog", "state": s} for i, s in
+def test_to_do_shows_what_can_start_first():
+    rows = [{"id": i, "column": "todo", "state": s} for i, s in
             (("CHG-12.10", "ready"), ("CHG-12.2", "pending"), ("CHG-12.9", "ready"))]
     assert [r["id"] for r in sorted(rows, key=board._order)] == ["CHG-12.9", "CHG-12.10", "CHG-12.2"]
 
 
-def test_awaiting_approval_needs_you(working, home):
-    folder = working.root / ".factory/changes/CHG-0013"
-    folder.mkdir()
-    (folder / "design.md").write_text("# CHG-0013 — Room capacity\n")
+def test_a_task_sent_to_to_do_leaves_planning(working, home, capsys):
+    assert cli(capsys, "task", "todo", "CHG-0012-02")[0] == 0
     data = collect(working, home)
-    assert {"id": "CHG-0013", "title": "Room capacity", "state": "awaiting_approval", "tasks": 0} in data["changes"]
-    assert data["counts"]["needs_you"] == 1
+    assert (task_in(data, "CHG-0012-02")["column"], task_in(data, "CHG-0012-02")["todo"]) == ("todo", True)
+
+
+def test_a_change_being_designed_and_one_awaiting_approval(working, home):
+    folder = working.root / ".factory/changes/CHG-0013-room-capacity"
+    folder.mkdir()
+    data = collect(working, home)
+    change = next(c for c in data["changes"] if c["id"] == "CHG-0013")
+    assert (change["title"], change["phase"], change["summary"]) == ("Room capacity", "in_design", None)
+    (folder / "design.md").write_text("# CHG-0013 — Room capacity\n\n## Goal and scope\n\nLimit how many people "
+                                      "fit in a room.\nOnly for new bookings.\n")
+    change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
+    assert (change["phase"], change["problems_count"] > 0) == ("in_design", True)  # its criteria are not written
+    assert change["summary"] == "Limit how many people fit in a room. Only for new bookings."
+    valid = (working.root / ".factory/changes/CHG-0012/design.md").read_text().replace("CHG-0012", "CHG-0013")
+    (folder / "design.md").write_text(valid)
+    data = collect(working, home)
+    change = next(c for c in data["changes"] if c["id"] == "CHG-0013")
+    assert (change["phase"], change["reapproval"], change["tasks"]) == ("awaiting_approval", False, [])
+    assert [p["id"] for p in change["proposed"]] == ["CHG-0013-01", "CHG-0013-02"]  # not approved: only proposed
+    assert data["counts"]["planning"] == 1
+
+
+def test_groups_and_ideas_come_from_the_planning_file(working, home, capsys):
+    assert cli(capsys, "design", "group", "CHG-0012", "Phase 1")[0] == 0
+    assert cli(capsys, "idea", "add", "Import from a calendar")[0] == 0
+    data = collect(working, home)
+    assert (data["changes"][0]["group"], data["groups"]) == ("Phase 1", ["Phase 1"])
+    [idea] = data["ideas"]
+    assert (idea["id"], idea["text"], idea["state"]) == ("I-1", "Import from a calendar", "open")
 
 
 def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
@@ -120,7 +163,7 @@ def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
 def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_path, capsys):
     page = board.page()
     assert "const EMBEDDED = null;" in page
-    assert "http://" not in page and "https://" not in page
+    assert "http://" not in page.replace('"http://www.w3.org/2000/svg"', "") and "https://" not in page
     assert all(link.split('href="')[1].startswith("data:") for link in page.split("<link")[1:])
     assert "Activity" not in page
     out = tmp_path / "board.html"
@@ -161,7 +204,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
         time.sleep(0.02)
     assert (state / "board.json").exists(), errors
     url = json.loads((state / "board.json").read_text())["url"]
-    assert get(url)[0] == 200 and b"<title>Factory board</title>" in get(url)[1]
+    assert get(url)[0] == 200 and b"<title>swfactory board</title>" in get(url)[1]
     status, body = get(url + "api/board")
     assert status == 200 and task_in(json.loads(body))["id"] == TASK
     health = json.loads(get(url + "health")[1])
@@ -308,12 +351,14 @@ def test_stop_never_signals_a_process_that_is_not_this_board(working, home, monk
     assert cli(capsys, "board", "stop")[1]["data"]["stopped"] is False
 
 
-def test_finished_tasks_wait_in_to_merge_and_a_closed_pr_needs_you(working, home):
+def test_finished_tasks_wait_in_review_to_be_merged_and_a_closed_pr_needs_you(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "to_merge", "pull_request": {"number": 7, "url": "u"}}, "x")
-    assert task_in(collect(working, home))["column"] == "to_merge"
+    task = task_in(collect(working, home))
+    assert (task["column"], task["attention"]["kind"]) == ("in_review", "ready_to_merge")
     store.update_task(TASK, lambda s: {**s, "pull_request": {**s["pull_request"], "closed": True}}, "x")
-    assert task_in(collect(working, home))["column"] == "needs_you"
+    task = task_in(collect(working, home))
+    assert (task["column"], task["attention"]["kind"]) == ("in_review", "pr_closed")
 
 
 # --- The person's actions from the page -----------------------------------------------------------
@@ -397,13 +442,13 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
     design = project.root / ".factory/changes/CHG-0012/design.md"
     design.write_text(design.read_text() + "\nOne more line.\n")
     changes = json.loads(get(url + "api/board")[1])["changes"]
-    assert next(c for c in changes if c["id"] == "CHG-0012")["state"] == "awaiting_approval"
+    assert next(c for c in changes if c["id"] == "CHG-0012")["phase"] == "awaiting_approval"
     status, answer = post(url + "api/changes/approve", {"change": "chg-0012"}, token)
     assert status == 200, answer
     approval = json.loads((design.parent / "approval.json").read_text())
     assert (approval["method"], approval["message"]) == ("board", "approve CHG-0012 (board)")
     changes = json.loads(get(url + "api/board")[1])["changes"]
-    assert next(c for c in changes if c["id"] == "CHG-0012")["state"] == "approved"
+    assert next(c for c in changes if c["id"] == "CHG-0012")["phase"] == "approved"
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
     assert (status, answer["error"]["code"]) == (409, "already_approved")
 
@@ -451,4 +496,60 @@ def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
 
 def test_a_pull_request_is_a_link():
     page = board.page()
-    assert "prLink(task.pull_request" in page and 'href: url, target: "_blank"' in page
+    assert "safeUrl(pr.url)" in page and 'href: url, target: "_blank", rel: "noopener noreferrer"' in page
+
+
+def test_plan_tasks_and_keep_ideas_from_the_board(live, project, fake_orca):  # noqa: F811
+    url, token, state = live
+    status, answer = post(url + "api/tasks/todo", {"task": TASK}, token)
+    assert status == 200, answer
+    assert board_task(url)["column"] == "todo"
+    assert post(url + "api/tasks/todo", {"task": TASK, "remove": "yes"}, token)[0] == 400
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
+    assert planning.todo_ids(state) == []  # started: no longer on the to-do list
+    assert board_task(url)["column"] == "in_progress"
+    status, answer = post(url + "api/ideas/add", {"text": "  Import\nfrom a calendar "}, token)
+    assert (status, answer["data"]["text"]) == (200, "Import from a calendar")
+    assert post(url + "api/ideas/add", {"text": "x" * 301}, token)[0] == 400
+    assert post(url + "api/changes/group", {"change": "CHG-0012", "group": "Phase 1"}, token)[0] == 200
+    data = json.loads(get(url + "api/board")[1])
+    assert [i["text"] for i in data["ideas"]] == ["Import from a calendar"] and data["groups"] == ["Phase 1"]
+    assert post(url + "api/ideas/drop", {"idea": "I-1"}, token)[0] == 200
+    assert post(url + "api/ideas/drop", {"idea": "I-1"}, token)[1]["error"]["code"] == "idea_not_found"
+
+
+def test_open_an_agent_terminal_from_the_board(live, project, fake_orca, capsys):  # noqa: F811
+    url, token, _ = live
+    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    assert (status, answer["error"]["code"]) == (409, "terminal_unknown")  # not started: no terminal
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
+    fake_orca.respond("terminal switch", {"id": "fake", "ok": True, "result": {"switched": True}, "_meta": {}})
+    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    assert status == 200, answer
+    [switch] = orca_calls(fake_orca, "terminal switch")
+    assert answer["data"]["terminal"] in switch
+
+
+def test_read_a_design_from_the_board(live, project):  # noqa: F811
+    url = live[0]
+    status, body = get(url + "api/design?change=chg-0012")
+    found = json.loads(body)
+    assert (status, found["id"]) == (200, "CHG-0012") and found["title"] != "CHG-0012"
+    assert found["markdown"].startswith("# CHG-0012")
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        get(url + "api/design?change=CHG-0099")
+    assert missing.value.code == 404
+
+
+def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
+    store = finished["store"]
+    ctx = tasks.Context(finished["repo"].root, store)
+    store.update_task(TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "agent": "codex", "model": None}]}, "x")
+    with pytest.raises(board.FactoryError) as empty:
+        board.act(board.REWORK_TASK, {"task": TASK, "feedback": " "}, ctx)
+    assert empty.value.code == "feedback_missing"
+    data, _ = board.act(board.REWORK_TASK, {"task": TASK, "feedback": "Rename next_dates to upcoming"}, ctx)
+    assert (data["state"], data["round"], data["launch"]["agent"]) == ("in_progress", 1, "codex")
+    record = store.read_task(TASK)
+    assert record["state"] == "in_progress" and record["attempts"][-1]["agent"] == "codex"
+    assert record["rework"][0]["feedback"] == "Rename next_dates to upcoming"
