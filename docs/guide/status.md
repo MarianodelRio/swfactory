@@ -75,14 +75,14 @@ proposes changes as a diff for you to commit.
 
 ## Help: `/factory-help`
 
-"how does swfactory work?", "what does to_merge mean?", "/factory-help reviews" (Spanish works too:
+"how does the factory work?", "what does to_merge mean?", "/factory-help reviews" (Spanish works too:
 "¿cómo funciona la factory?", "¿qué significa to_merge?"): it explains the skills, the flow, the
 states, what to say and the configuration, and tells you the next step in this repository with the
 exact phrase to use.
 
 ## Improving swfactory itself: `/factory-improve`
 
-For a person-named set of past tasks ("/factory-improve", "how to improve swfactory", or in Spanish
+For a person-named set of past tasks ("/factory-improve", "how to improve the factory", or in Spanish
 "cómo mejorar la factory"), reads their task state and their full Claude Code / Codex session
 transcripts, separates what plain code can count from what needs a judgment call, and proposes
 evidence-cited ways to reduce rework and quota spend — never editing this project's code, skills,
@@ -113,7 +113,7 @@ or review has independent angles.
 
 ## Getting ready to deploy: `/factory-deploy`
 
-"is CHG-14 ready to deploy?", "deploy to staging", "get the deploy ready" (Spanish works too:
+"is CHG-14 ready to deploy?", "deploy to staging", "prepare the deploy" (Spanish works too:
 "¿está listo para desplegar CHG-14?", "prepara el deploy"): for one of the environments your
 repository declares in `.factory/config.toml` (see [Configuration](configuration.md)), it checks,
 read-only, that the target commit is merged into the base branch, that CI is green for that exact

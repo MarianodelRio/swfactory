@@ -55,8 +55,8 @@ warns about docs that still name an old skill or command (`/factory-implement`),
 - `/factory-implement` is now `/factory-build`. `/factory-init` removes the old skill; until you
   run it, leads keep being launched with the old name, so tasks keep working.
 - `done` now means merged. Tasks finished with 1.x are checked once: merged ones stay `done`, the
-  others go to `to_merge` until their PR is merged (or you say "12.1 is merged"; Spanish works too:
-  "12.1 ya está mergeada").
+  others go to `to_merge` until their PR is merged (or you say "12.1 is already merged"; Spanish
+  works too: "12.1 ya está mergeada").
 - New ids are `CHG-12` and `CHG-12.1`; existing `CHG-0012` and `CHG-0012-01` keep working and
   numbering goes on after them.
 - `/factory-init` renames `docs/decisions/README.md` to `index.md`, offers to migrate leftovers of

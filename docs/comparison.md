@@ -42,9 +42,9 @@ swfactory focuses on what happens between your approval and the merge:
   point for changes that matter; for small ones, use `/factory-quick`.
 - **It needs Orca today**, and supports Claude Code and Codex. Skill packs and spec tools install
   with one command and support many more agents.
-- **It does not replace a spec tool or a skill pack.** You can write the spec with the tool you
-  like and use swfactory for approval, isolated building, proof and review, or keep a coding-style
-  skill pack active inside each task.
+- **It does not replace a spec tool or a skill pack.** You can draft the spec with the tool you
+  like, then turn it into a swfactory design for approval, isolated building, proof and review,
+  or keep a coding-style skill pack active inside each task.
 
 ## When to choose what
 

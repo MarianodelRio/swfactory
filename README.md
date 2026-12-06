@@ -67,9 +67,11 @@ Paste this into Claude Code or Codex, at the root of your repository:
 ```text
 Install swfactory (https://github.com/MarianodelRio/swfactory) for this repository:
 1. Run `uv tool install swfactory && swfactory install-skill` (if uv is missing, tell me how to
-   install it and stop).
-2. Run `swfactory doctor` and explain any problem it reports, including how to fix it.
-3. If doctor is clean, run /factory-init and show me its plan. Do not apply it until I confirm.
+   install it and stop; if `swfactory` is not found afterwards, run `uv tool update-shell`).
+2. Run `swfactory doctor` and explain what it reports, including how to fix any problem.
+3. If doctor reports no problems (warnings are fine), run /factory-init and show me its plan; if
+   the skill is not available yet, tell me to restart this session. Do not apply the plan until
+   I confirm.
 Never approve a design or merge anything on my behalf.
 ```
 
@@ -117,8 +119,9 @@ it optional (plain git worktrees, tmux or your own terminal) is on the roadmap.
 **Does it send my code anywhere?** No. swfactory runs locally and keeps everything in your
 repository; your code goes only where your agents and your Git remote already send it.
 
-**Can it merge or deploy by itself?** It never deploys or force-pushes. It merges a task only if
-its design says `integrate: merge`; otherwise it opens a pull request for you.
+**Can it merge or deploy by itself?** It never deploys or force-pushes. It merges only when you
+chose it (`integrate: merge` in the design or in `.factory/config.toml`, or *Merge* in
+`/factory-quick`); otherwise it opens a pull request for you.
 
 **Does it work on an existing repository?** Yes. `/factory-init` analyses the repository, respects
 your docs and conventions, and shows one plan before changing anything (with backups).
@@ -127,8 +130,9 @@ your docs and conventions, and shows one plan before changing anything (with bac
 verification and independent reviews take extra turns. That is the trade for evidence; small
 changes can skip it with `/factory-quick`.
 
-**Which agents and platforms are verified?** Claude Code on Linux is used daily. Codex, macOS and
-Windows pass the CI but have not yet been checked on real machines — see the
+**Which agents and platforms are verified?** Claude Code on Linux is used daily. Codex support is
+implemented but not yet checked on a real machine, and macOS and Windows pass the CI but have not
+been used with a real Orca yet — see the
 [current limits](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/limits.md). Reports
 are very welcome.
 
