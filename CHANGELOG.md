@@ -25,6 +25,12 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
 - `swfactory idea list|add|drop|design`: loose ideas to design later; `design` starts
   `/factory-design` with an agent in the main checkout's Orca workspace. `swfactory design register
   --slug <slug> --idea I-N` reserves the change for that idea and retires it from the ideas.
+- `swfactory init` also plans and updates the Factory skills of live task workspaces (`workspaces`,
+  id `workspace:<task>`): it writes the current templates there and commits only those files on
+  the task's branch, so a lead relaunched there (requested changes, recovery) finds
+  `/factory-build`. The Factory's own installed files (`.claude/skills/factory-*`,
+  `.agents/skills/factory-*`, `.codex/rules/factory.rules`) no longer count as behavioral changes,
+  so they never make a review stale.
 - `swfactory design group <change> <name>|--clear` and `swfactory task todo <task> [--remove]`: the
   board's groups and To do list, kept locally in `.factory/state/planning.json` (`schema_version` 1).
 - `[[environments]]` in `.factory/config.toml`: a repository declares its own named environments

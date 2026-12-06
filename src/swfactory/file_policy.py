@@ -9,6 +9,9 @@ from pathlib import PurePosixPath
 from typing import Any
 
 DEFAULT_PATHS = ["docs/*.md", "docs/**/*.md", "docs/*.rst", "docs/**/*.rst"]
+# What `swfactory init` installs from its templates: the Factory's own tooling, not the product's
+# behavior, so updating it (also on a task branch) never makes a review stale.
+FACTORY_FILES = (".claude/skills/factory-*", ".agents/skills/factory-*", ".codex/rules/factory.rules")
 
 
 def settings(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -25,6 +28,8 @@ def memory(path: str, cfg: dict[str, Any]) -> bool:
 def behavioral(path: str, cfg: dict[str, Any]) -> bool:
     if any(fnmatch.fnmatchcase(path, p) for p in settings(cfg)["behavior_paths"]):
         return True
+    if any(fnmatch.fnmatchcase(path, p) or fnmatch.fnmatchcase(path, p + "/*") for p in FACTORY_FILES):
+        return False
     if path.startswith(".factory/state/") or path.startswith(".factory/changes/"):
         return False  # live state is ignored; approved designs have their own digest
     if path.startswith(".factory/") and PurePosixPath(path).suffix == ".md":

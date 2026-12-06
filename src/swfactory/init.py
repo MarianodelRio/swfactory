@@ -18,6 +18,7 @@ from typing import Any
 
 from swfactory import config, git, orca
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
+from swfactory.state import TaskStore
 
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
 OTHER_INSTRUCTIONS = (".cursorrules", ".cursor/rules", ".windsurfrules", "GEMINI.md", ".github/copilot-instructions.md")
@@ -398,6 +399,10 @@ class Plan:
         self.detected_adr_location: list[dict[str, Any]] = []
         self.customized: list[dict[str, str]] = []
         self.orca: list[dict[str, Any]] = []
+        # Task workspaces whose branch has older Factory skills (id "workspace:<task>"): the lead
+        # relaunched there (rework, recover) reads the skills of its own branch.
+        self.workspaces: list[dict[str, Any]] = []
+        self.workspace_writes: dict[str, dict[str, str]] = {}
         self.warnings: list[str] = []
         self.writes: dict[str, str] = {}
         self.tracked: dict[str, str] = {}  # skill files whose installed hash goes to [templates]
@@ -418,8 +423,10 @@ class Plan:
     def data(self) -> dict[str, Any]:
         body = {"create": self.create, "modify": self.modify, "delete": self.delete, "respect": self.respect,
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
-                "customized": self.customized, "orca": self.orca, "warnings": self.warnings}
-        fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content], sort_keys=True)
+                "customized": self.customized, "orca": self.orca, "workspaces": self.workspaces,
+                "warnings": self.warnings}
+        fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
+                                 sort_keys=True)
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
 
 
@@ -457,7 +464,74 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) 
     adr = plan.detected_adr_location[0] if plan.detected_adr_location else None
     plan.write(root, ".factory/config.toml", _config_text(root, report, plan.tracked, adr), "record template hashes")
     plan.orca = _orca_actions(root, main_checkout, report, plan)
+    customized = {c["path"] for c in plan.customized}
+    _task_workspaces(main_checkout, {p: c for p, c in installed.items() if p not in customized}, plan)
     return plan
+
+
+# Task states whose workspace may still get a lead agent (by rework, recover or a relaunch).
+WORKSPACE_STATES = ("in_progress", "in_review", "blocked", "interrupted", "to_merge")
+WORKSPACE_COMMIT = "Update the Factory skills to the current templates (swfactory init)"
+
+
+def _task_workspaces(main_checkout: Path, skills: dict[str, str], plan: Plan) -> None:
+    """Each live task workspace whose Factory skills differ from the current templates: the files to
+    write and the retired skills to delete there, committed on its branch on apply."""
+    store = TaskStore(main_checkout / ".factory" / "state")
+    shipped = {path.split("/")[2] for path in skills if path.startswith(SKILL_BASES)}
+    for record_path in sorted((main_checkout / ".factory" / "state").glob("CHG-*.json")):
+        record = store.read_task(record_path.stem)
+        if not record or record.get("state") not in WORKSPACE_STATES or not record.get("workspace"):
+            continue
+        workspace = Path(str(record["workspace"].get("orca_id", "")).partition("::")[2])
+        if not workspace.is_dir() or workspace.resolve() == main_checkout.resolve():
+            continue
+        writes = {path: content for path, content in skills.items() if _read(workspace, path) != content}
+        retired = sorted(file.relative_to(workspace).as_posix() for base in SKILL_BASES
+                         for folder in (workspace / base).glob("factory-*")
+                         if folder.is_dir() and folder.name not in shipped
+                         for file in folder.rglob("*") if file.is_file())
+        if not writes and not retired:
+            continue
+        task_id = record_path.stem
+        try:
+            changed, untracked = git.uncommitted(workspace)
+        except FactoryError as exc:
+            plan.warnings.append(f"the workspace of {task_id} was not checked: {exc.message}")
+            continue
+        touched = sorted(set(changed + untracked) & (set(writes) | set(retired)))
+        if touched:
+            plan.warnings.append(f"the workspace of {task_id} has uncommitted changes to its Factory skills "
+                                 f"({', '.join(touched[:3])}): its skills are not updated")
+            continue
+        plan.workspaces.append({"id": f"workspace:{task_id}", "task": task_id, "state": record["state"],
+                                "path": str(workspace), "write": sorted(writes), "delete": retired})
+        plan.workspace_writes[task_id] = writes
+
+
+def _update_workspaces(plan: Plan, excluded: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Write the current skills in each planned task workspace and commit only those paths."""
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for item in plan.workspaces:
+        if excluded(item["id"]) or excluded(item["task"]):
+            continue
+        workspace = Path(item["path"])
+        try:
+            for path, content in plan.workspace_writes[item["task"]].items():
+                target = workspace / safe_path(workspace, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8", newline="\n")
+            for path in item["delete"]:
+                (workspace / safe_path(workspace, path)).unlink(missing_ok=True)
+                _remove_empty_parents(workspace, Path(path).parent)
+            commit = git.commit_paths(item["write"] + item["delete"], WORKSPACE_COMMIT, workspace)
+            results.append({"task": item["task"], "ok": True, "commit": commit})
+        except (FactoryError, OSError) as exc:
+            message = exc.message if isinstance(exc, FactoryError) else str(exc)
+            results.append({"task": item["task"], "ok": False, "error": message})
+            warnings.append(f"the skills of the workspace of {item['task']} were not updated: {message}")
+    return results, warnings
 
 
 def _docs(root: Path, plan: Plan) -> None:
@@ -764,8 +838,10 @@ def apply_init(
         except FactoryError as exc:
             results.append({"id": action["id"], "ok": False, "error": exc.message})
             warnings.append(f"Orca action {action['id']} failed: {exc.message}")
+    updated, more = _update_workspaces(plan, excluded)
+    warnings += more
     data = {"backup": backup.name, "created": created, "modified": modified, "deleted": deleted,
-            "customized": [c["path"] for c in plan.customized], "orca": results}
+            "customized": [c["path"] for c in plan.customized], "orca": results, "workspaces": updated}
     return data, warnings
 
 

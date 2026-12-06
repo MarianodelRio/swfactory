@@ -118,6 +118,10 @@ also run `swfactory install-skill`, so `/factory-init` exists before the repo ha
      turn each item into a design.
 
    Plus the Orca actions: register the repo, set its base branch, install or update Orca's skills.
+   And the **task workspaces** of live tasks whose branch has older Factory skills: it writes the
+   current ones there and commits only those files on the task's branch, so a lead relaunched in
+   that workspace (requested changes, recovery) finds `/factory-build`. The Factory's own skill
+   files never make a review stale.
 3. **You confirm once.** You can leave items out ("todo menos borrar X", "everything except
    deleting X"). If you only want to see the plan, say "solo el análisis" / "only the analysis".
 4. **It applies the plan.** Everything it modifies or deletes is first copied to
