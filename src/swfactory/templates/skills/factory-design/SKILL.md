@@ -1,8 +1,8 @@
 ---
 name: factory-design
-description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N".
+description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@6 -->
+<!-- factory-template: skills/factory-design@7 -->
 
 # /factory-design
 
@@ -64,7 +64,7 @@ changes need no design: suggest `/factory-quick`.
 ## Approve or reject
 
 Follow `references/approval.md` exactly. In short: only an explicit message that names the change
-approves ("apruebo CHG-12", "approve CHG-12"); "vale", "OK", "me gusta", "adelante" do not:
+approves ("approve CHG-12", "apruebo CHG-12"); "OK", "looks good", "go ahead", "vale", "me gusta", "adelante" do not:
 ask "Do you approve CHG-12?" in the person's language. Show what is approved (AC, tasks, risks,
 digest prefix), then run `swfactory design approve <id> --message "<the person's literal text>" --json`.
 The client asks the person for permission: that click is the confirmation. Never approve or reject

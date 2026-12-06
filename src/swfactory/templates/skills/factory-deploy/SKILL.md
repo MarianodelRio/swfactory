@@ -1,8 +1,8 @@
 ---
 name: factory-deploy
-description: Check whether merged work is ready to deploy to one of the repository's declared environments — merged to the base branch, CI green for that exact commit, its tasks done, and what is shipping since the last deploy — and, only when GitHub itself guarantees a human must approve it, queue the deploy workflow for that review; otherwise hand the person the exact command. Never deploys, approves or touches production. Use for "/factory-deploy", "despliega a producción", "deploy to staging", "¿está listo para desplegar CHG-14?" or "prepara el deploy".
+description: Check whether merged work is ready to deploy to one of the repository's declared environments — merged to the base branch, CI green for that exact commit, its tasks done, and what is shipping since the last deploy — and, only when GitHub itself guarantees a human must approve it, queue the deploy workflow for that review; otherwise hand the person the exact command. Never deploys, approves or touches production. Use for "/factory-deploy", "deploy to production" / "despliega a producción", "deploy to staging", "is CHG-14 ready to deploy?" / "¿está listo para desplegar CHG-14?" or "prepare the deploy" / "prepara el deploy".
 ---
-<!-- factory-template: skills/factory-deploy@1 -->
+<!-- factory-template: skills/factory-deploy@2 -->
 
 # /factory-deploy
 
@@ -41,7 +41,7 @@ Then report each check as passed, failed or unknown — unknown is never passed:
   environment is not `tier = "production"` and the config explicitly allows agents there
   (`agent_may_act_freely = true`, or `isolated_from_production = true`); otherwise the person runs it.
 
-Any failed check: say what blocks the deploy and stop. "¿Está listo?" questions end here.
+Any failed check: say what blocks the deploy and stop. "Is it ready?" ("¿Está listo?") questions end here.
 
 ## 3. Find the deploy workflow — never guess
 

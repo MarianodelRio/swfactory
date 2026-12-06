@@ -1,4 +1,4 @@
-# factory-template: codex/factory.rules@2
+# factory-template: codex/factory.rules@3
 # Software Factory: Codex asks the person before approving or rejecting a design.
 # Codex loads project rules only when this project's .codex/ layer is trusted.
 prefix_rule(
@@ -6,7 +6,7 @@ prefix_rule(
     decision = "prompt",
     justification = "Approving or rejecting a design needs the person's explicit permission.",
     match = [
-        "swfactory design approve CHG-1 --message 'apruebo CHG-1' --json",
+        "swfactory design approve CHG-1 --message 'approve CHG-1' --json",
         "swfactory design reject CHG-1 --reason 'not now' --json",
     ],
     not_match = [

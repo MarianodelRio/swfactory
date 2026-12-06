@@ -1,8 +1,8 @@
 ---
 name: factory-help
-description: Explain the Software Factory to the person — what each skill does, how a change goes from design to merge, task states, what to say to the agent, configuration — and what to do next in this repository. Use for "/factory-help", "/factory-help <topic>", "¿cómo funciona la factory?", "¿qué skills hay?", "¿qué significa to_merge?", "what should I do next?".
+description: Explain the Software Factory to the person — what each skill does, how a change goes from design to merge, task states, what to say to the agent, configuration — and what to do next in this repository. Use for "/factory-help", "/factory-help <topic>", "how does the factory work?" / "¿cómo funciona la factory?", "what skills are there?" / "¿qué skills hay?", "what does to_merge mean?" / "¿qué significa to_merge?", "what should I do next?".
 ---
-<!-- factory-template: skills/factory-help@1 -->
+<!-- factory-template: skills/factory-help@2 -->
 
 # /factory-help
 
@@ -14,5 +14,5 @@ Reply in the person's language, briefly. You only explain: change nothing, run n
    overview in a few lines: the skills table and the flow.
 3. Make it concrete for this repository: `swfactory status --json` (it may fetch `origin`) and say
    what the next step is, with the exact phrase to use (for example "CHG-12 is awaiting approval:
-   `apruebo CHG-12`", "12.1 is ready: `/factory-build 12.1 con claude`"). If the Factory is not
+   `approve CHG-12`", "12.1 is ready: `/factory-build 12.1 with claude`"; in the person's language). If the Factory is not
    installed here (no `.factory/`), say that `/factory-init` comes first.
