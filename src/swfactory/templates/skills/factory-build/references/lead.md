@@ -10,6 +10,13 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
 - If this is a recovered attempt and the task already has reviews, verify and submit again, then run
   only the reviews whose latest verdict is not `pass` on the current commit.
+- If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
+  attempt id, this attempt exists because the person reviewed the finished work and requested
+  changes. The feedback is the job: read it, read what the branch already has (`git log <base>..HEAD`,
+  and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
+  verify, submit, run the reviews `task show` reports as not passed (they are stale after new
+  commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
+  design change, block with the reason instead.
 - Read the approved design (`design` in `swfactory task show`), `docs/conventions.md` and
   `docs/working-agreements.md`, and the decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with

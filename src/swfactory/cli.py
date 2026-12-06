@@ -216,6 +216,10 @@ def task_recover(args: argparse.Namespace) -> Result:
     return tasks.recover(args.task, args.confirm, task_context(), args.replace)
 
 
+def task_rework(args: argparse.Namespace) -> Result:
+    return tasks.rework(args.task, args.feedback, task_context())
+
+
 def init_command(args: argparse.Namespace) -> Result:
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
@@ -359,6 +363,7 @@ HANDLERS: dict[str, Handler] = {
     "task approve-category": task_approve_category,
     "task cleanup": task_cleanup,
     "task recover": task_recover,
+    "task rework": task_rework,
     "status": status,
     "sync": sync_command,
     "check": check_command,
@@ -538,6 +543,10 @@ def build_parser() -> Parser:
     recover.add_argument("--confirm", action="store_true", help="start a new attempt")
     recover.add_argument("--replace", action="store_true",
                          help="the previous session is abandoned even if its terminal is open")
+
+    rework = command(task_cmds, "rework", "task rework", "request changes on a finished task (new attempt)")
+    rework.add_argument("task", type=task_id)
+    rework.add_argument("--feedback", required=True, help="what the person wants changed, in their words")
 
     memory = groups.add_parser("memory", help="project memory maintenance")
     memory_cmds = memory.add_subparsers(dest="action", required=True, metavar="<action>")

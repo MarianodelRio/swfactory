@@ -62,6 +62,9 @@ def empty_state(task_id: str) -> State:
         # sensitive categories (`approvals.categories` in config), independent of and in
         # addition to the task's design approval.
         "category_approvals": [],
+        # [{"round", "at", "feedback", "attempt", "commit"}]: the person's requests for changes on
+        # the finished task. Older records lack it: read it with `.get("rework") or []`.
+        "rework": [],
     }
 
 

@@ -21,6 +21,7 @@ ALLOWED = [
     ("in_progress", "finish", "to_merge"),
     ("in_review", "finish", "to_merge"),
     ("to_merge", "merged", "done"),
+    ("to_merge", "rework", "in_progress"),
     ("done", "unmerged", "to_merge"),
     ("in_progress", "block", "blocked"),
     ("in_review", "block", "blocked"),
@@ -42,7 +43,7 @@ def test_allowed_transitions(current, action, expected):
 @pytest.mark.parametrize("current", ["pending", "ready", "in_progress", "in_review", "to_merge", "done",
                                      "blocked", "interrupted"])
 @pytest.mark.parametrize("action", ["claim", "recover", "submit", "finish", "block", "unblock",
-                                    "reapprove", "interrupt"])
+                                    "reapprove", "interrupt", "rework"])
 def test_illegal_transitions_are_rejected(current, action):
     allowed = {(c, a) for c, a, _ in ALLOWED} | {("blocked", "unblock"), ("blocked", "reapprove")}
     if (current, action) in allowed:

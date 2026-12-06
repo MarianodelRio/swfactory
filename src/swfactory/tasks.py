@@ -22,6 +22,8 @@ Raises FactoryError with these codes:
 - not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
 - workspace_missing (EXIT_PRECONDITION): `recover --confirm` when the workspace no longer exists.
+- feedback_missing (EXIT_USAGE): `task rework` without feedback.
+- already_merged (EXIT_PRECONDITION): `task rework` of a task whose work was already merged.
 - category_unknown (EXIT_PRECONDITION): `task approve-category` names no category in `approvals.categories`.
 Plus the codes of factory.orca (Orca unavailable, not local, ...) and factory.models (model_unknown, ...).
 """
@@ -84,6 +86,7 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
     ("in_review", "finish"): "to_merge",
     ("to_merge", "merged"): "done",  # sync saw it in the base branch, or the person said so
+    ("to_merge", "rework"): "in_progress",  # swfactory task rework: the person requests changes
     ("done", "unmerged"): "to_merge",  # a task finished before `to_merge` existed, not merged yet
     ("in_progress", "block"): "blocked",  # task block, a read pause note, a design change
     ("in_review", "block"): "blocked",  # also a review that does not converge
@@ -735,6 +738,11 @@ def card_detail(record: State, pending: list[str] | None = None) -> str | None:
     state = record["state"]
     if state == "in_progress":
         checkpoint = record.get("last_checkpoint") or {}
+        rounds = record.get("rework") or []
+        attempts = record.get("attempts") or []
+        if (rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]
+                and (checkpoint.get("at") or "") <= (attempts[-1].get("started_at") or "")):
+            return "changes requested: " + str(rounds[-1]["feedback"])[:80]
         return checkpoint.get("next") or "lead agent working"
     if state == "in_review":
         return ("pending reviews: " + ", ".join(pending)) if pending else "reviews passed: finish"
@@ -1494,6 +1502,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         proof_required=(record or {}).get("proof_required", False),
         memory_policy=file_policy.settings(cfg),
         pull_request=(record or {}).get("pull_request"),
+        rework=(record or {}).get("rework") or [],
         broken_link=broken,
         next_step=next_step or _next_step(row, record, task, cfg, ctx),
     )
@@ -1574,6 +1583,59 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context) -> str:
 
 
 RECOVERABLE = (*WORKING, "interrupted", "blocked")
+
+
+MAX_FEEDBACK = 4000
+
+
+def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """The person reviewed a finished (`to_merge`) task and requests changes: close the last
+    attempt, open a new one with its claim and return the task to `in_progress`, in the same
+    workspace and branch. A new lead agent is launched next and reads the feedback."""
+    feedback = feedback.strip()
+    if not feedback:
+        raise FactoryError("feedback_missing", "say what to change: --feedback '<their words>'", EXIT_USAGE)
+    if len(feedback) > MAX_FEEDBACK:
+        raise FactoryError("usage_error", f"the feedback has {len(feedback)} characters; the limit is {MAX_FEEDBACK}",
+                           EXIT_USAGE)
+    task, record = _started(task_id, ctx)
+    warnings = record_merges(ctx)
+    record = ctx.store.read_task(task_id) or record
+    if record["state"] == "done":
+        raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
+                           EXIT_PRECONDITION)
+    if record["state"] != "to_merge":
+        _reject(record, "request changes on", f"it is {record['state']}")
+    if not orca.workspace_exists(record["workspace"]["orca_id"]):
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
+                           EXIT_PRECONDITION)
+    number = len(record["attempts"]) + 1
+    ctx.store.create_claim(task_id, number)
+
+    def apply(state: State) -> State:
+        if state["state"] != "to_merge":
+            _reject(state, "request changes on", f"it is {state['state']}")
+        state["attempts"][-1].update(ended_at=now(), result="rework")
+        state["attempts"].append(new_attempt(number))
+        rounds = state.get("rework") or []
+        commits = state.get("commits") or []
+        rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
+                       "commit": commits[-1] if commits else None})
+        state["rework"] = rounds
+        return transition(state, "rework")
+
+    try:
+        previous = record["attempts"][-1]
+        updated = ctx.store.update_task(task_id, apply, "rework")
+    except Exception:
+        ctx.store.release_claim(task_id)
+        raise
+    warnings += _card(task, updated, ctx)
+    data = {"task": task_id, "state": "in_progress", "attempt": number, "round": len(updated["rework"]),
+            "previous": {k: previous.get(k) for k in ("agent", "model", "effort", "reviewer", "reviewer_model",
+                                                     "reviewer_effort")},
+            "next_step": f"swfactory task launch {task_id} --agent <claude|codex>: the new lead reads the feedback"}
+    return data, warnings
 
 
 def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) -> tuple[dict[str, Any], list[str]]:
