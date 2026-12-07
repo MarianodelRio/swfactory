@@ -19,6 +19,18 @@ Common errors and situations, what they mean and what to do.
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
 | A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
 
+## Reporting a bug
+
+Run `swfactory report` and paste its output into the GitHub issue. It is a collapsed block with
+the versions of swfactory, Python, your OS, Git, `gh`, `uv`, Orca, Claude Code and Codex, whether
+Orca is reachable, the task counts per state, which config keys exist (never their values) and
+whether the installed skills are outdated. Your home folder shows as `~` and the repository as
+`<repo>`; the user name, host name, remote URL, repository name, config values, task content and
+anything that looks like a secret are left out, and the last lines count what was replaced. It
+exits 0 even if Orca or the agents are missing (the report records that). It is not
+`swfactory doctor`, whose output is for `/factory-init` and is not safe to paste. `--json` gives
+the same data.
+
 See also [Blocked tasks](status.md#blocked-tasks) and
 [Interrupted tasks and recovery](status.md#interrupted-tasks-and-recovery).
 

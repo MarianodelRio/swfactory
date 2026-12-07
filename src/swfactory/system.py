@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -88,6 +89,38 @@ def tool_command(name: str, override_variable: str) -> list[str]:
     if WINDOWS:
         return [shutil.which(f"{name}.exe") or shutil.which(name) or name]
     return [name]
+
+
+VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+[\w.+-]*")
+
+
+def parse_version(text: str) -> str | None:
+    """The first version-like number in a tool's `--version` output ("git version 2.43.0" ->
+    "2.43.0"), else its first line cut short; None for no output."""
+    found = VERSION_NUMBER.search(text)
+    if found:
+        return found.group(0)
+    lines = text.strip().splitlines()
+    return lines[0][:60] if lines else None
+
+
+def probe_version(name: str, override_variable: str | None = None, timeout: float = 3.0) -> dict[str, Any]:
+    """Whether the program `name` (claude, codex, uv, ...) is installed and its version, from
+    `<name> --version` only: it never starts a session. `override_variable` defaults to
+    SWFACTORY_<NAME>. Answers {"found": bool, "version": str | None}; the version is "timeout"
+    when the program did not answer in `timeout` seconds."""
+    command = tool_command(name, override_variable or f"SWFACTORY_{name.upper()}")
+    if not shutil.which(command[0]):
+        return {"found": False, "version": None}
+    try:
+        check_batch_arguments(command, ["--version"])
+        done = subprocess.run([*command, "--version"], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"found": True, "version": "timeout"}
+    except (OSError, FactoryError):
+        return {"found": False, "version": None}
+    return {"found": True, "version": parse_version(done.stdout or done.stderr) if done.returncode == 0 else None}
 
 
 def check_batch_arguments(command: list[str], args: list[str]) -> None:

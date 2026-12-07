@@ -9,6 +9,17 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory report [--json]`: an environment report to paste into a bug report — swfactory,
+  Python and OS versions, git/gh/uv, Orca (installed, version, running, local), the agents found,
+  the repository's Factory state (task counts, config key names, template drift) and doctor's
+  problem and warning counts. It never includes config values, task content, remote URLs or the
+  repository name; home and repository paths are replaced, secrets are masked, and a `redacted`
+  section counts what was replaced. It exits 0 even when Orca or an agent is missing.
+- Issue forms (bug, tested on, feature), a pull request template, `CONTRIBUTING.md` (including
+  contributing a skill without Python and AI-assisted contributions), `SECURITY.md`,
+  `CODE_OF_CONDUCT.md` (Contributor Covenant 3.0) and `ROADMAP.md`.
+
 ## [3.3.0] - 2026-12-07
 
 Run `/factory-init` in each repository after upgrading to install the new `/factory-swarm` and

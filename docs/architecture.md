@@ -35,6 +35,9 @@ published to PyPI via GitHub Actions trusted publishing.
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
   Host/Origin checks.
+- `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
+  report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
+  home/repo paths, user and host names replaced, secrets masked, replacements counted.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.

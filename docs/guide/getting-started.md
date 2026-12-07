@@ -32,6 +32,9 @@ It is a regular Python package, so `pipx install swfactory` or `pip install swfa
 virtual environment) work too. The skills call `swfactory`, so it has to be installed, not only run
 once. To try it without installing: `uvx swfactory --version`.
 
+If something does not work, `swfactory report` prints a redacted block to paste into a bug report
+(see [When something goes wrong](troubleshooting.md#reporting-a-bug)).
+
 Then, in each repository, run `/factory-init` (see [Preparing a repository](init.md)).
 
 ## Upgrading

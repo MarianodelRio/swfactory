@@ -18,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,13 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 REMOTE_VARIABLES = ("ORCA_PAIRING_CODE", "ORCA_ENVIRONMENT")
 
 
+class OrcaTimeout(FactoryError):
+    """A probe did not answer in time (only the non-raising `snapshot` bounds its probes)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("orca_timeout", message, EXIT_UNAVAILABLE)
+
+
 class OrcaError(FactoryError):
     def __init__(
         self, message: str, orca_code: str | None = None, error: dict[str, Any] | None = None
@@ -53,24 +61,26 @@ def unavailable(code: str, message: str) -> FactoryError:
     return FactoryError(code, message, EXIT_UNAVAILABLE)
 
 
-def _exec(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess[str]:
+def _exec(args: list[str], cwd: Path | None, timeout: float = TIMEOUT) -> subprocess.CompletedProcess[str]:
     command = system.tool_command("orca", "SWFACTORY_ORCA")
     system.check_batch_arguments(command, args)
     try:
         return subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=TIMEOUT)
+                              errors="replace", timeout=timeout)
     except FileNotFoundError as exc:
         message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA)"
         raise unavailable("orca_unavailable", message) from exc
     except subprocess.TimeoutExpired as exc:
+        if timeout != TIMEOUT:
+            raise OrcaTimeout(f"orca {' '.join(args)} did not answer in {timeout:g}s") from exc
         raise OrcaError(f"orca {' '.join(args)} did not answer in {TIMEOUT}s") from exc
 
 
-def run(args: list[str], cwd: Path | None = None) -> Any:
+def run(args: list[str], cwd: Path | None = None, timeout: float = TIMEOUT) -> Any:
     """Run `orca <args> --json` against the local Orca and return its `result` (or the whole
     answer if it has none)."""
     require_local()
-    done = _exec([*args, "--json"], cwd)
+    done = _exec([*args, "--json"], cwd, timeout)
     command = " ".join(args[:2])
     try:
         answer = json.loads(done.stdout)
@@ -96,8 +106,8 @@ def run_plain(args: list[str], cwd: Path | None = None) -> str:
     return done.stdout.strip()
 
 
-def version() -> str:
-    done = _exec(["--version"], None)
+def version(timeout: float = TIMEOUT) -> str:
+    done = _exec(["--version"], None, timeout)
     if done.returncode != 0:
         raise OrcaError(f"orca --version failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -140,6 +150,77 @@ def check(min_version: str) -> dict[str, Any]:
             flags_text = ", ".join(f"--{f}" for f in missing)
             raise unavailable("orca_missing_command", f"`orca {command}` lacks {flags_text}")
     return {"version": installed, "local": True}
+
+
+def missing_commands(commands: dict[str, set[str]]) -> list[str]:
+    """Every command or flag in `REQUIRED` that `commands` (from `agent-context`) lacks."""
+    missing = []
+    for command, flags in REQUIRED.items():
+        if command not in commands:
+            missing.append(f"orca {command}")
+        else:
+            missing += [f"orca {command} --{f}" for f in flags if f not in commands[command]]
+    return missing
+
+
+def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float = 5.0,
+             overall: float = 10.0) -> dict[str, Any]:
+    """What `check` looks at, without raising: the same probes (version, status, agent-context),
+    each bounded, answered as facts. A value is None when it could not be learned and "timeout"
+    when a probe did not answer in time. `problems` has one sentence per failed condition."""
+    deadline = time.monotonic() + overall
+
+    def budget(limit: float) -> float:
+        return max(0.1, min(limit, deadline - time.monotonic()))
+
+    facts: dict[str, Any] = {"installed": None, "version": None, "min_version": min_version, "meets_min": None,
+                             "running": None, "reachable": None, "local": None, "missing_commands": None}
+    problems: list[str] = []
+    try:
+        require_local()
+    except FactoryError as exc:
+        facts["local"] = False
+        return {**facts, "problems": [exc.message]}
+    facts["local"] = True
+    try:
+        installed = version(budget(probe_timeout))
+    except OrcaTimeout:
+        return {**facts, "installed": True, "version": "timeout", "problems": ["`orca --version` timed out"]}
+    except OrcaError as exc:
+        return {**facts, "installed": True, "problems": [exc.message]}
+    except FactoryError as exc:
+        return {**facts, "installed": False, "problems": [exc.message]}
+    facts.update(installed=True, version=installed, meets_min=_version_tuple(installed) >= _version_tuple(min_version))
+    if not facts["meets_min"]:
+        problems.append(f"Orca {installed} is older than the required {min_version}")
+    try:
+        status = run(["status"], timeout=budget(status_timeout))
+        facts["running"] = True
+        facts["reachable"] = bool(status["runtime"]["reachable"])
+        facts["local"] = status["target"]["kind"] == "local"
+    except OrcaTimeout:
+        facts["running"] = "timeout"
+        problems.append("`orca status` timed out")
+    except OrcaError as exc:
+        facts["running"] = False
+        problems.append(f"Orca is not running: {exc.message}")
+    except (KeyError, TypeError, AttributeError):
+        problems.append("Orca answered `status` in an unexpected format")
+    if not facts["reachable"] and facts["running"] is True:
+        problems.append("the Orca runtime is not reachable")
+    if facts["local"] is False:
+        problems.append("Orca reports a host that is not local")
+    if facts["reachable"] and facts["local"]:
+        try:
+            context = run(["agent-context"], timeout=budget(status_timeout))["commands"]
+            facts["missing_commands"] = missing_commands({c["command"]: set(c.get("flags", [])) for c in context})
+        except OrcaTimeout:
+            facts["missing_commands"] = "timeout"
+        except (FactoryError, KeyError, TypeError, AttributeError):
+            problems.append("Orca's `agent-context` could not be read")
+        if facts["missing_commands"] and facts["missing_commands"] != "timeout":
+            problems.append(f"this Orca lacks {', '.join(facts['missing_commands'])}")
+    return {**facts, "problems": problems}
 
 
 def require_local() -> None:

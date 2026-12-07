@@ -20,6 +20,7 @@ from swfactory import (
     models,
     paths,
     planning,
+    report,
     reviews,
     sessions,
     tasks,
@@ -263,6 +264,10 @@ def doctor(args: argparse.Namespace) -> Result:
     return init.doctor(paths.repo_root(), paths.main_checkout()), []
 
 
+def report_command(args: argparse.Namespace) -> Result:
+    return report.build(Path.cwd()), []
+
+
 def memory_check(args: argparse.Namespace) -> Result:
     root = paths.repo_root()
     return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
@@ -377,11 +382,16 @@ HANDLERS: dict[str, Handler] = {
     "env heartbeat": env_heartbeat,
     "env status": env_status,
     "doctor": doctor,
+    "report": report_command,
     "models": models_command,
     "init": init_command,
     "install-skill": install_skill,
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
+
+
+# Commands whose human output is not the generic key/value one.
+MARKDOWN: dict[str, Callable[[dict[str, Any]], str]] = {"report": report.markdown}
 
 
 def build_parser() -> Parser:
@@ -402,6 +412,7 @@ def build_parser() -> Parser:
 
     command(groups, "install-skill", "install-skill", "install /factory-init for this user (once per machine)")
     command(groups, "doctor", "doctor", "analyze the repository without changing it")
+    command(groups, "report", "report", "a redacted block to paste into a bug report (not doctor)")
     command(groups, "models", "models", "models Orca knows for each agent").add_argument(
         "--agent", choices=["claude", "codex"])
 
@@ -633,12 +644,14 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - last resort: still answer with the contract
         error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
-    return _emit(ok_envelope(data, warnings), as_json, EXIT_OK)
+    return _emit(ok_envelope(data, warnings), as_json, EXIT_OK, MARKDOWN.get(args.command))
 
 
-def _emit(envelope: dict[str, Any], as_json: bool, code: int) -> int:
+def _emit(envelope: dict[str, Any], as_json: bool, code: int,
+          markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
     stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
-    print(render(envelope, as_json), file=stream)
+    text = markdown(envelope["data"]) if markdown and envelope["ok"] and not as_json else render(envelope, as_json)
+    print(text, file=stream)
     return code
 
 

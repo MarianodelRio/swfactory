@@ -7,6 +7,7 @@ Raises FactoryError with these codes:
 - commit_failed (EXIT_PRECONDITION): `git commit` was refused (e.g. by a hook); nothing is committed.
 - push_rejected (EXIT_UNAVAILABLE): the remote refused the push; the local branch is intact.
 - gh_unavailable / gh_failed (EXIT_UNAVAILABLE): `gh` is not installed, or it failed.
+- git_timeout / gh_timeout (EXIT_UNAVAILABLE): only when a caller passed a `timeout` and it ran out.
 """
 
 from __future__ import annotations
@@ -22,15 +23,19 @@ from swfactory import system
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 
 
-def run(args: list[str], cwd: Path | None = None) -> str:
-    """Run `git <args>` in `cwd` and return its stripped stdout."""
+def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+    """Run `git <args>` in `cwd` and return its stripped stdout. With `timeout` (seconds), a git that
+    does not answer in time raises git_timeout (EXIT_UNAVAILABLE)."""
     command = ["git", *args]
     # Untranslated messages so failures can be classified by their text; no optional locks, so read
     # commands such as `status` never rewrite the index.
     env = {**os.environ, "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
     try:
         result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
-                                errors="replace")
+                                errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise FactoryError("git_timeout", f"git {args[0] if args else ''} did not answer in {timeout}s",
+                           EXIT_UNAVAILABLE) from error
     except FileNotFoundError as error:
         if cwd is not None and not cwd.is_dir():
             raise FactoryError("git_failed", f"directory does not exist: {cwd}", EXIT_ERROR) from error
@@ -43,6 +48,11 @@ def run(args: list[str], cwd: Path | None = None) -> str:
             raise FactoryError("not_a_git_repo", f"not inside a Git repository: {where}", EXIT_PRECONDITION)
         raise FactoryError("git_failed", f"{' '.join(command)} failed: {stderr}", EXIT_ERROR)
     return result.stdout.strip()
+
+
+def version(timeout: float | None = None) -> str:
+    """`git --version`'s text, e.g. "git version 2.43.0"."""
+    return run(["--version"], None, timeout)
 
 
 def toplevel(cwd: Path | None = None) -> Path:
@@ -207,12 +217,15 @@ def delete_remote_branch(branch: str, cwd: Path) -> None:
     run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd)
 
 
-def _gh(args: list[str], cwd: Path) -> str:
+def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
     command = system.tool_command("gh", "SWFACTORY_GH")
     system.check_batch_arguments(command, args)
     try:
         done = subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace")
+                              errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise FactoryError("gh_timeout", f"gh {' '.join(args[:2])} did not answer in {timeout}s",
+                           EXIT_UNAVAILABLE) from exc
     except FileNotFoundError as exc:
         raise FactoryError("gh_unavailable", "gh is not installed", EXIT_UNAVAILABLE) from exc
     if done.returncode != 0:
@@ -220,8 +233,8 @@ def _gh(args: list[str], cwd: Path) -> str:
     return done.stdout.strip()
 
 
-def gh_version(cwd: Path) -> str:
-    return _gh(["--version"], cwd)
+def gh_version(cwd: Path, timeout: float | None = None) -> str:
+    return _gh(["--version"], cwd, timeout)
 
 
 def pr_for_branch(branch: str, cwd: Path) -> dict[str, Any] | None:
@@ -258,9 +271,12 @@ def branch_commits(base: str, cwd: Path) -> list[str]:
     return run(["log", "--reverse", "--format=%H", f"{merge_base}..HEAD"], cwd).splitlines()
 
 
-def gh_authenticated(cwd: Path) -> bool:
+def gh_authenticated(cwd: Path, timeout: float | None = None) -> bool:
+    """Whether `gh auth status` succeeds. With `timeout`, a gh that does not answer raises gh_timeout."""
     try:
-        _gh(["auth", "status"], cwd)
-    except FactoryError:
+        _gh(["auth", "status"], cwd, timeout)
+    except FactoryError as exc:
+        if exc.code == "gh_timeout":
+            raise
         return False
     return True
