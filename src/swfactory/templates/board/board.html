@@ -79,8 +79,8 @@
 
   /* Page and shared pieces */
   main { padding: 28px 24px 64px; }
-  .page { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
-  .wide { max-width: none; }
+  html { scrollbar-gutter: stable; }
+  .page { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
   .head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
   h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
   .sub { color: var(--n11); margin-top: 2px; }
@@ -241,7 +241,7 @@
   .md p { margin: 6px 0; color: var(--n12); }
   .md ul { margin: 6px 0; padding-left: 20px; }
   .md li { margin: 2px 0; }
-  .md code { font-family: var(--mono); font-size: 12px; background: var(--n3); padding: 1px 4px; border-radius: 4px; }
+  .md code { font-family: var(--mono); font-size: 12px; background: var(--n3); padding: 0 3px; border-radius: 4px; }
   .md pre { background: var(--n2); border: 1px solid var(--n4); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
   .md pre code { background: none; padding: 0; }
 
@@ -595,9 +595,9 @@ function matches(...texts) {
 // --- Planning -----------------------------------------------------------------------------------------
 const PHASES = {
   awaiting_approval: { label: "Awaiting approval", tone: "amber", ring: "waiting", order: 0 },
-  in_development: { label: "In development", tone: "blue", ring: "working", order: 1 },
+  in_development: { label: "In development", tone: "blue", ring: "working", order: 3 },
   approved: { label: "Approved", tone: "grey", ring: "ready", order: 2 },
-  in_design: { label: "In design", tone: "grey", ring: "design", order: 3 },
+  in_design: { label: "In design", tone: "grey", ring: "design", order: 1 },
   done: { label: "Done", tone: "green", ring: "done", order: 4 },
   rejected: { label: "Rejected", tone: "grey", ring: "rejected", order: 5 },
 };
@@ -760,7 +760,7 @@ function developmentView() {
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
   const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
   const attention = visible.filter((t) => t.attention);
-  return h("div", { class: "page wide" },
+  return h("div", { class: "page" },
     h("div", { class: "head" }, h("div", {}, h("h1", {}, "Development"),
       h("div", { class: "sub" }, [`${working} active task${working === 1 ? "" : "s"}`, agents ? `${agents} agent${agents === 1 ? "" : "s"} running` : null,
         recentDone ? `${recentDone} merged this week` : null].filter(Boolean).join(" · "))),
@@ -903,6 +903,13 @@ function renderDrawer() {
   drawer.scrollTop = scroll;
   document.body.classList.add("drawer-open");
 }
+// A criterion checked by a project check or a named verification: "check:test" -> "Check: test".
+function howText(how) {
+  const named = String(how).match(/^(check|verification):\s*(.+)$/);
+  if (!named) return how;
+  const names = named[2].split(/\s*,\s*/);
+  return `${named[1] === "check" ? "Check" : "Verification"}${names.length > 1 ? "s" : ""}: ${names.join(", ")}`;
+}
 function taskDrawer(task) {
   if (!task) return null;
   const change = changeOf(task.change) || {};
@@ -911,7 +918,7 @@ function taskDrawer(task) {
     h("span", { style: `color:${c.status === "verified" ? "var(--green)" : c.status === "failed" ? "var(--red)" : "var(--n8)"}` },
       c.status === "verified" ? "✓" : c.status === "failed" ? "✕" : "○"),
     h("span", { class: "mono faint" }, c.id),
-    h("span", { class: "how", title: c.status === "verified" ? "Verified" : cap(c.status.replaceAll("_", " ")) }, c.how)));
+    h("span", { class: "how", title: c.status === "verified" ? "Verified" : cap(c.status.replaceAll("_", " ")) }, howText(c.how))));
   return h("div", { class: "d-in" },
     h("div", { class: "d-top" }, h("span", { class: "mono" }, task.id), "·",
       h("button", { class: "link", onclick: () => openChange(task.change) }, change.title || task.change),
@@ -1004,7 +1011,9 @@ function changeDrawer(change) {
   if (!change) return null;
   const phase = PHASES[change.phase] || PHASES.in_design;
   const loaded = ui.design[change.id];
-  const body = EMBEDDED ? h("div", { class: "dim" }, "The design is in the repository: ", h("span", { class: "mono" }, change.path || ".factory/changes"))
+  const embeddedDesign = EMBEDDED && (EMBEDDED.designs || {})[change.id];
+  const body = embeddedDesign ? markdown(embeddedDesign.markdown)
+    : EMBEDDED ? h("div", { class: "dim" }, "The design is in the repository: ", h("span", { class: "mono" }, change.path || ".factory/changes"))
     : !loaded ? h("div", { class: "faint" }, "Loading the design…")
     : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : markdown(loaded.markdown);
   return h("div", { class: "d-in" },
@@ -1123,6 +1132,11 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "/") { event.preventDefault(); $("search").focus(); }
   else if (event.key === "1") switchView("planning");
   else if (event.key === "2") switchView("development");
+});
+window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
+  if (!data) return;
+  ui.drawer = null; document.body.classList.remove("drawer-open");
+  route(); render();
 });
 if (EMBEDDED) { data = EMBEDDED; route(); render(); }
 else {

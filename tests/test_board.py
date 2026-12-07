@@ -12,7 +12,7 @@ from test_claim_launch import project as project  # noqa: F401
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, planning, tasks
+from swfactory import board, design, planning, tasks
 from swfactory.state import TaskStore
 
 
@@ -585,3 +585,40 @@ def test_a_change_from_an_idea_shows_who_designs_it(working, home, capsys):
     assert data["ideas"] == []
     found = next(c for c in data["changes"] if c["id"] == change)
     assert (found["phase"], found["designer"]) == ("in_design", "codex")
+
+
+def test_a_change_from_an_idea_is_titled_with_the_idea_until_its_design_has_a_title(working, home, capsys):
+    cli(capsys, "idea", "add", "Let guests book several rooms at once")
+    assert cli(capsys, "idea", "design", "I-1", "--agent", "claude")[0] == 0
+    change = cli(capsys, "design", "register", "--slug", "multi-room-bookings", "--idea", "I-1")[1]["data"]["change"]
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["title"] == "Let guests book several rooms at once"
+    folder = design.change_folder(working.root / ".factory" / "changes", change)
+    (folder / "design.md").write_text(f"# {change} — Multi room bookings\n\n## Goal and scope\n\nBook more rooms.\n")
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["title"] == "Multi room bookings"
+
+
+def test_idea_titles_are_short_masked_and_fall_back_to_the_folder():
+    assert board._idea_title({"text": "a" * 300}, "CHG-3-x").endswith("…")
+    assert len(board._idea_title({"text": "a" * 300}, "CHG-3-x")) == board.TITLE_CHARS
+    assert board._idea_title({"text": "  "}, "CHG-3-multi-room") == "Multi room"
+    assert board._idea_title(None, "CHG-3-multi-room") == "Multi room"
+    assert "sk-ant" not in board._idea_title({"text": "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"}, "CHG-3-x")
+
+
+def test_groups_are_alphabetical_whatever_changed_last(working, home, capsys):
+    (working.root / ".factory/changes/CHG-0013-room-capacity").mkdir()
+    assert cli(capsys, "design", "group", "CHG-0012", "beta")[0] == 0
+    assert cli(capsys, "design", "group", "CHG-0013", "Alpha")[0] == 0
+    assert cli(capsys, "design", "group", "CHG-0012", "zeta")[0] == 0
+    assert collect(working, home)["groups"] == ["Alpha", "zeta"]
+
+
+def test_a_snapshot_carries_each_design_masked(working, home, tmp_path, capsys):
+    out = tmp_path / "board.html"
+    assert cli(capsys, "board", "snapshot", str(out))[0] == 0
+    html = out.read_text()
+    assert '"designs": {' in html and "CHG-0012" in html.split('"designs": {')[1]
+    assert "const EMBEDDED = null;" not in html
+

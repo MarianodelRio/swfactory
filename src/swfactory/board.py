@@ -71,6 +71,7 @@ ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, APPRO
            ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
+TITLE_CHARS = 120
 
 
 # --- What the page shows --------------------------------------------------------------------------
@@ -118,9 +119,9 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     rows.sort(key=_order)
 
     groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
-    changes = _changes(ctx, rows, groups, cfg)
     designers = plan.get("designers")
     designers = designers if isinstance(designers, dict) else {}
+    changes = _changes(ctx, rows, groups, cfg, designers)
     for change in changes:  # a change that came from an idea: who designs it, while in design
         found = designers.get(change["id"])
         if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in ("claude", "codex"):
@@ -133,14 +134,14 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "sources": {"orca": "ok" if view["ok"] else "unavailable",
                     "hooks": "ok" if hooks["ok"] else "unavailable",
                     "claude": "ok" if (home / ".claude" / "projects").is_dir() else "unavailable",
-                    "codex": "unverified" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
+                    "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
         "orca_error": view["error"],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
                   for idea in plan.get("ideas") or [] if isinstance(idea, dict)],
         "planning_error": plan.get("error"),
-        "groups": list(dict.fromkeys(c["group"] for c in reversed(changes) if c["group"])),
+        "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
         "tasks": rows,
         "approval_categories": [{"name": name, "description": category.get("description")}
@@ -269,7 +270,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
 
 
 def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, str],
-             cfg: dict[str, Any]) -> list[dict[str, Any]]:
+             cfg: dict[str, Any], designers: dict[str, Any]) -> list[dict[str, Any]]:
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
     awaiting = set(tasks.awaiting_approval(ctx))
@@ -308,13 +309,23 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
             phase = "in_development"
         else:
             phase = "approved"
-        found.append({"id": change_id, "title": title.group(1).strip() if title else _folder_title(folder.name),
+        found.append({"id": change_id,
+                      "title": title.group(1).strip() if title else _idea_title(designers.get(change_id), folder.name),
                       "group": groups.get(change_id), "phase": phase,
                       "reapproval": phase == "awaiting_approval" and approval is not None,
                       "summary": _summary(text) if text else None, "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
+
+
+def _idea_title(designer: Any, folder_name: str) -> str:
+    """The title of a change whose design has none yet: the text of the idea it came from, else its folder's."""
+    text = designer.get("text") if isinstance(designer, dict) else None
+    line = " ".join(text.split()) if isinstance(text, str) else ""
+    if not line:
+        return _folder_title(folder_name)
+    return mask_secrets(line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…")
 
 
 def _folder_title(name: str) -> str:
@@ -362,7 +373,15 @@ def _script_json(value: Any) -> str:
 
 
 def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
-    out.write_text(page(collect(ctx, home)), encoding="utf-8")
+    data = collect(ctx, home)
+    designs = {}  # a snapshot has no server to read a design from: it carries them, masked
+    for change in data["changes"]:
+        try:
+            designs[change["id"]] = design_text(ctx, change["id"])
+        except FactoryError:  # no design.md yet
+            continue
+    data["designs"] = designs
+    out.write_text(page(data), encoding="utf-8")
     return {"snapshot": str(out)}
 
 
