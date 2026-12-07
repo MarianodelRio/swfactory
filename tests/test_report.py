@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -72,7 +73,7 @@ def test_json_shape(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     assert data["tools"]["uv"] == "0.5.1"
     assert set(data["orca"]) == {"installed", "version", "min_version", "meets_min", "running", "reachable",
                                  "local", "missing_commands"}
-    assert set(data["redacted"]) == {"home_paths", "repo_paths", "secrets"}
+    assert set(data["redacted"]) == {"home_paths", "repo_paths", "names", "secrets"}
 
 
 def test_orca_present(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
@@ -225,34 +226,13 @@ def test_report_changes_nothing(project: Any, capsys: pytest.CaptureFixture[str]
     assert snapshot(project.root) == before
 
 
-def test_redaction(project: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_orca: Any,
-                   capsys: pytest.CaptureFixture[str]) -> None:
-    home = tmp_path / "home" / "carlota_zz"
-    home.mkdir(parents=True)
-    set_home(monkeypatch, home)
-    monkeypatch.setenv("USER", "carlota_zz")
-    monkeypatch.setenv("LOGNAME", "carlota_zz")
-    # A problem message and a settings warning that carry the home, repo, user and a token.
-    (project.root / ".claude").mkdir()
-    (project.root / ".claude" / "settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
-    (home / ".claude").mkdir()
-    (home / ".claude" / "settings.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
-    (project.root / "docs").mkdir()
-    (project.root / "docs" / "notes.md").write_text("see /factory-implement\n")
-    fake_orca.fail("status", "boom", f"cannot reach {home}/orca for carlota_zz with token={FAKE_TOKEN} {FAKE_TOKEN}")
-
-    code, text = run_report(capsys)
-    code_json, as_json = run_report(capsys, "--json")
-    assert code == code_json == 0
-    for out in (text, as_json):
-        assert FAKE_TOKEN not in out
-        assert str(home) not in out and "carlota_zz" not in out
-        assert str(project.root) not in out and str(tmp_path) not in out
-        assert "~" in out and "<repo>" in out
-    data = json.loads(as_json)["data"]
-    assert data["redacted"]["home_paths"] >= 2
-    assert data["redacted"]["repo_paths"] >= 1
-    assert data["redacted"]["secrets"] >= 2
+def test_redactor_replaces_paths_names_and_secrets_in_values_only() -> None:
+    root = Path("/srv/work/proj_zz")
+    redactor = report.Redactor(root, frozenset())
+    redactor.names = [re.compile(r"(?<![\w-])carlota_zz(?![\w-])")]
+    out = redactor.apply({"carlota_zz": f"{root}/a by carlota_zz token={FAKE_TOKEN}"})
+    assert out == {"carlota_zz": "<repo>/a by <user> token=" + report.MASK}
+    assert redactor.counts["repo_paths"] == 1 and redactor.counts["names"] == 1 and redactor.counts["secrets"] == 1
 
 
 def test_markdown_shape(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
@@ -277,3 +257,212 @@ def test_usage_error_keeps_its_code(capsys: pytest.CaptureFixture[str]) -> None:
 def test_human_never_uses_stderr_for_a_report(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     main(["report"])
     assert capsys.readouterr().err == ""
+
+
+# --- the report is an allowlist: planted text never comes out ----------------------------------
+
+
+def leaks(capsys: pytest.CaptureFixture[str], *planted: str) -> dict[str, Any]:
+    """Run the report as markdown and as JSON (both exit 0); none of `planted` may be in either."""
+    code, text = run_report(capsys)
+    code_json, as_json = run_report(capsys, "--json")
+    assert code == code_json == 0
+    for out in (text, as_json):
+        for item in planted:
+            assert item not in out, item
+    data: dict[str, Any] = json.loads(as_json)["data"]
+    return data
+
+
+def write_state(project: Any, task: str, state: Any) -> None:
+    folder = project.root / ".factory" / "state"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{task}.json").write_text(json.dumps({"task": task, "state": state}))
+
+
+def write_config(project: Any, text: str) -> None:
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory" / "config.toml").write_text("schema_version = 1\n" + text)
+
+
+def test_unknown_task_states_count_as_other(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    write_state(project, "CHG-1.1", FAKE_TOKEN)
+    write_state(project, "CHG-1.2", "/home/planted_user/secret")
+    write_state(project, "CHG-1.3", ["planted_list"])
+    write_state(project, "CHG-1.4", "to_merge")
+    data = leaks(capsys, FAKE_TOKEN, "planted_user", "planted_list")
+    assert data["repo"]["tasks"] == {"other": 3, "to_merge": 1}
+
+
+def test_unknown_config_sections_keys_and_values_are_counted(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, """
+[planted_section]
+planted_key = "planted_value"
+[review]
+quality = "planted_value"
+planted_review_key = 1
+[checks]
+planted_check = "planted_command"
+[[environments]]
+name = "planted_env"
+[approvals.categories.planted_cat]
+paths = ["planted_glob"]
+[templates]
+"planted/path.md" = "sha256:planted_hash"
+[docs.adr]
+dir = "planted_dir"
+planted_adr_key = 1
+""")
+    data = leaks(capsys, "planted_section", "planted_key", "planted_value", "planted_review_key", "planted_check",
+                 "planted_command", "planted_env", "planted_cat", "planted_glob", "planted/path", "planted_hash",
+                 "planted_dir", "planted_adr_key")
+    assert data["repo"]["config"] == {"approvals": "1 entries", "checks": "1 entries", "docs": ["adr"],
+                                      "environments": "1 entries", "review": ["quality"], "templates": "1 entries",
+                                      "custom_keys": 2}
+
+
+def test_a_config_key_that_looks_like_a_token_is_not_listed(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, f'{FAKE_TOKEN} = 1\n[review]\n{FAKE_TOKEN} = "x"\n[{FAKE_TOKEN}_s]\nk = 1\n')
+    data = leaks(capsys, FAKE_TOKEN, FAKE_TOKEN[:8])
+    assert data["repo"]["config"]["custom_keys"] == 3
+
+
+@pytest.mark.parametrize("weird", [f"1.2 {FAKE_TOKEN}", "/home/planted_user/orca", "v1.2.3", "1.2.3\n", ""])
+def test_a_weird_min_version_is_invalid(project: Any, capsys: pytest.CaptureFixture[str], weird: str) -> None:
+    write_config(project, f"[orca]\nmin_version = {json.dumps(weird)}\n")
+    data = leaks(capsys, FAKE_TOKEN, "planted_user")
+    assert data["orca"]["min_version"] == "invalid"
+
+
+def test_a_good_min_version_is_shown(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, '[orca]\nmin_version = "1.4.100"\n')
+    assert leaks(capsys)["orca"]["min_version"] == "1.4.100"
+
+
+def test_a_version_that_prints_a_path_is_unknown(project: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    use_tool(monkeypatch, "uv", write_tool(tmp_path, "uv2", "/home/planted_user/bin/uv"))
+    use_tool(monkeypatch, "claude", write_tool(tmp_path, "claude2", f"tool {FAKE_TOKEN}"))
+    use_tool(monkeypatch, "codex", write_tool(tmp_path, "codex2", f"1.2.3+{FAKE_TOKEN}"))
+    data = leaks(capsys, "planted_user", FAKE_TOKEN)
+    assert data["tools"]["uv"] == "unknown"
+    assert data["agents"]["claude"] == {"found": True, "version": "unknown"}
+    assert data["agents"]["codex"]["version"] == "1.2.3"
+
+
+def test_orca_stderr_and_exceptions_never_reach_the_report(project: Any, tmp_path: Path, fake_orca: Any,
+                                                           monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home" / "planted_user"
+    home.mkdir(parents=True)
+    set_home(monkeypatch, home)
+    fake_orca.fail("status", "boom", f"cannot reach {home}/orca token={FAKE_TOKEN}")
+    data = leaks(capsys, str(home), "planted_user", FAKE_TOKEN, "cannot reach")
+    assert data["orca"]["running"] is False
+    assert data["doctor"]["problems"] == ["Orca: Orca is installed but not running"]
+    monkeypatch.setenv("SWFACTORY_ORCA", str(tmp_path / "missing" / "planted_user"))
+    data = leaks(capsys, "planted_user")
+    assert data["doctor"]["problems"] == ["Orca: Orca is not installed"]
+
+
+def test_orca_version_goes_through_the_parser(project: Any, fake_orca: Any, tmp_path: Path,
+                                              monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    script = write_tool(tmp_path, "orca2", f"/home/planted_user/orca {FAKE_TOKEN}")
+    use_tool(monkeypatch, "orca", script)
+    data = leaks(capsys, "planted_user", FAKE_TOKEN)
+    assert data["orca"]["version"] == "unknown"
+
+
+@pytest.mark.parametrize("name", ["git", "claude", "codex", "orca", "root", "admin", "test"])
+def test_a_user_named_like_a_label_does_not_corrupt_labels(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str], name: str) -> None:
+    monkeypatch.setenv("USER", name)
+    monkeypatch.setenv("USERNAME", name)
+    monkeypatch.setattr(report.platform, "node", lambda: name)
+    code, out = run_report(capsys)
+    assert code == 0 and "<user>" not in out
+    assert "claude.version: 2.0.1" in out and "git: " in out and "[orca]" in out
+    data = data_of(capsys)
+    assert "claude" in data["agents"] and "git" in data["tools"]
+    assert data["redacted"]["names"] == 0
+
+
+def test_only_real_names_are_searched_for() -> None:
+    labels = frozenset({"orca", "claude"})
+    assert report.usable_names({"abc", "carlota_zz", "Orca", "claude", ""}, labels) == {"carlota_zz"}
+
+
+def test_a_name_is_counted_when_replaced() -> None:
+    redactor = report.Redactor(None, frozenset())
+    redactor.names = [re.compile(r"(?<![\w-])carlota_zz(?![\w-])")]
+    assert redactor.text("carlota_zz and carlota_zz") == "<user> and <user>"
+    assert redactor.counts["names"] == 2
+
+
+def test_home_as_a_prefix_of_the_repo_path(project: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                           capsys: pytest.CaptureFixture[str]) -> None:
+    set_home(monkeypatch, tmp_path)  # the repository is inside the home folder
+    assert str(project.root).startswith(str(tmp_path))
+    redactor = report.Redactor(project.root, frozenset())
+    assert redactor.text(f"{project.root}/src and {tmp_path}/other") == "<repo>/src and ~/other"
+    assert redactor.counts["repo_paths"] == 1 and redactor.counts["home_paths"] == 1
+    leaks(capsys, str(project.root), str(tmp_path))
+
+
+def test_windows_paths_match_in_any_case_and_slash() -> None:
+    pattern = report.path_pattern("C:\\Users\\Ana", windows=True)
+    for spelling in ("C:\\Users\\Ana\\repo", "c:/users/ana/repo", "C:/Users\\ANA", "C:\\USERS/ana"):
+        assert pattern.sub("~", spelling).startswith("~"), spelling
+    assert pattern.sub("~", "C:\\Users\\Anabel") == "~bel"
+    assert pattern.sub("~", "D:\\Users\\Ana") == "D:\\Users\\Ana"
+    posix = report.path_pattern("/home/ana", windows=False)
+    assert posix.sub("~", "/HOME/ana") == "/HOME/ana" and posix.sub("~", "/home/ana/x") == "~/x"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs permissions that are enforced")
+def test_an_unreadable_template_file_still_exits_zero(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    from swfactory import init
+
+    (project.root / ".factory").mkdir()
+    rel = next(iter(init.shipped_template_marks()))
+    file = project.root / ".claude/skills" / rel
+    file.parent.mkdir(parents=True)
+    file.write_text("x")
+    file.chmod(0)
+    try:
+        data = leaks(capsys, str(project.root))
+    finally:
+        file.chmod(0o644)
+    assert data["repo"]["template_drift"]["unreadable"] == 1
+
+
+def test_a_section_that_fails_is_unavailable(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("planted_failure /home/planted_user")
+
+    monkeypatch.setattr(report, "_swfactory", boom)
+    monkeypatch.setattr(report, "_repo", boom)
+    monkeypatch.setattr(report.orca, "snapshot", boom)
+    data = leaks(capsys, "planted_failure", "planted_user")
+    assert data["swfactory"] == data["repo"] == data["orca"] == "unavailable"
+
+
+def test_doctor_warnings_are_counted_per_category(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    (project.root / "docs").mkdir()
+    (project.root / "docs" / "planted_note.md").write_text("see /factory-implement\n")
+    data = leaks(capsys, "planted_note", "factory-implement")
+    assert data["doctor"]["warnings_count"] == 1
+    assert data["doctor"]["warnings"]["stale_reference"] == 1
+
+
+def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    def boom(_root: Path) -> list[str]:
+        raise OSError("planted_failure")
+
+    monkeypatch.setitem(report.init.DOCTOR_FILE_CHECKS, "stale_reference", boom)
+    data = leaks(capsys, "planted_failure")
+    assert data["doctor"]["warnings"]["stale_reference"] == "unavailable"

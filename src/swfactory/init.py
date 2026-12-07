@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import tomllib
+from collections.abc import Callable
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
@@ -278,6 +279,14 @@ def _stale_references(root: Path) -> list[str]:
     return warnings
 
 
+# Doctor's file-reading warnings by fixed category. Public, so `swfactory report` can count them
+# per category without reaching into private helpers (their messages hold paths: free text).
+DOCTOR_FILE_CHECKS: dict[str, Callable[[Path], list[str]]] = {
+    "permission_prompts_skipped": _permission_warnings,
+    "stale_reference": _stale_references,
+}
+
+
 COMPOSE_DIRS = (".", "deploy", "deploy/compose", "docker", "infra", "ops")
 DATASTORE_WORD = r"(?:postgres|mysql|mariadb|mongo|redis)"
 DATASTORE_SERVICE = re.compile(
@@ -311,6 +320,9 @@ def _looks_like_datastore(path: Path) -> bool:
         return bool(DATASTORE_SERVICE.search(path.read_text(encoding="utf-8", errors="replace")))
     except OSError:
         return False
+
+
+DOCTOR_FILE_CHECKS["shared_test_environment"] = _shared_test_environment_warning
 
 
 # --- init: plan, apply, restore -------------------------------------------------
@@ -349,6 +361,22 @@ MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
 
 def _template(path: str) -> str:
     return resources.files("swfactory").joinpath(f"templates/{path}").read_text(encoding="utf-8")
+
+
+def shipped_template_marks() -> dict[str, int]:
+    """Shipped skill file (relative to a skills folder) -> its current `factory-template` mark."""
+    marks = {}
+    for rel, text in _skill_files().items():
+        found = MARK.search(text)
+        if found:
+            marks[rel] = int(found.group(2))
+    return marks
+
+
+def installed_template_mark(text: str) -> int | None:
+    """The `factory-template` mark number in an installed file's text, if it has one."""
+    found = MARK.search(text)
+    return int(found.group(2)) if found else None
 
 
 def _skill_files() -> dict[str, str]:

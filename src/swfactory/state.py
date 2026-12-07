@@ -29,6 +29,10 @@ from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_PRECONDITION, Facto
 
 State = dict[str, Any]
 
+# Every task state a task can show: the two computed ones (no state file yet) and those in
+# `tasks.TRANSITIONS`.
+TASK_STATES = ("pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done")
+
 
 def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -55,9 +55,10 @@ def version(timeout: float | None = None) -> str:
     return run(["--version"], None, timeout)
 
 
-def toplevel(cwd: Path | None = None) -> Path:
-    """Absolute root of the checkout (main or worktree) that contains `cwd`."""
-    return Path(run(["rev-parse", "--show-toplevel"], cwd)).resolve()
+def toplevel(cwd: Path | None = None, timeout: float | None = None) -> Path:
+    """Absolute root of the checkout (main or worktree) that contains `cwd`. With `timeout`
+    (seconds), a git that does not answer raises git_timeout."""
+    return Path(run(["rev-parse", "--show-toplevel"], cwd, timeout)).resolve()
 
 
 def worktree_paths(cwd: Path | None = None) -> list[Path]:

@@ -91,17 +91,15 @@ def tool_command(name: str, override_variable: str) -> list[str]:
     return [name]
 
 
-VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+[\w.+-]*")
+# A dotted number with, at most, a well-known pre-release tag: never free text after it.
+VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|dev|pre|preview)(?:\.?\d+)?)?")
 
 
-def parse_version(text: str) -> str | None:
+def parse_version(text: str) -> str:
     """The first version-like number in a tool's `--version` output ("git version 2.43.0" ->
-    "2.43.0"), else its first line cut short; None for no output."""
+    "2.43.0"), else "unknown": raw output is never returned (it may hold paths or secrets)."""
     found = VERSION_NUMBER.search(text)
-    if found:
-        return found.group(0)
-    lines = text.strip().splitlines()
-    return lines[0][:60] if lines else None
+    return found.group(0) if found else "unknown"
 
 
 def probe_version(name: str, override_variable: str | None = None, timeout: float = 3.0) -> dict[str, Any]:

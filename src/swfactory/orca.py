@@ -61,22 +61,24 @@ def unavailable(code: str, message: str) -> FactoryError:
     return FactoryError(code, message, EXIT_UNAVAILABLE)
 
 
-def _exec(args: list[str], cwd: Path | None, timeout: float = TIMEOUT) -> subprocess.CompletedProcess[str]:
+def _exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """Run orca. `timeout=None` is the default bound (`TIMEOUT`, a plain OrcaError on expiry); an
+    explicit `timeout` is a caller's own bound and raises OrcaTimeout."""
     command = system.tool_command("orca", "SWFACTORY_ORCA")
     system.check_batch_arguments(command, args)
     try:
         return subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout)
+                              errors="replace", timeout=TIMEOUT if timeout is None else timeout)
     except FileNotFoundError as exc:
         message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA)"
         raise unavailable("orca_unavailable", message) from exc
     except subprocess.TimeoutExpired as exc:
-        if timeout != TIMEOUT:
+        if timeout is not None:
             raise OrcaTimeout(f"orca {' '.join(args)} did not answer in {timeout:g}s") from exc
         raise OrcaError(f"orca {' '.join(args)} did not answer in {TIMEOUT}s") from exc
 
 
-def run(args: list[str], cwd: Path | None = None, timeout: float = TIMEOUT) -> Any:
+def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> Any:
     """Run `orca <args> --json` against the local Orca and return its `result` (or the whole
     answer if it has none)."""
     require_local()
@@ -106,7 +108,7 @@ def run_plain(args: list[str], cwd: Path | None = None) -> str:
     return done.stdout.strip()
 
 
-def version(timeout: float = TIMEOUT) -> str:
+def version(timeout: float | None = None) -> str:
     done = _exec(["--version"], None, timeout)
     if done.returncode != 0:
         raise OrcaError(f"orca --version failed: {done.stderr.strip()}")
@@ -175,24 +177,26 @@ def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float
 
     facts: dict[str, Any] = {"installed": None, "version": None, "min_version": min_version, "meets_min": None,
                              "running": None, "reachable": None, "local": None, "missing_commands": None}
+    # Problems are fixed sentences: never Orca's own text (stderr, exception messages, paths).
     problems: list[str] = []
     try:
         require_local()
-    except FactoryError as exc:
+    except FactoryError:
         facts["local"] = False
-        return {**facts, "problems": [exc.message]}
+        return {**facts, "problems": ["Orca is remote"]}
     facts["local"] = True
     try:
         installed = version(budget(probe_timeout))
     except OrcaTimeout:
-        return {**facts, "installed": True, "version": "timeout", "problems": ["`orca --version` timed out"]}
-    except OrcaError as exc:
-        return {**facts, "installed": True, "problems": [exc.message]}
-    except FactoryError as exc:
-        return {**facts, "installed": False, "problems": [exc.message]}
-    facts.update(installed=True, version=installed, meets_min=_version_tuple(installed) >= _version_tuple(min_version))
+        return {**facts, "installed": True, "version": "timeout", "problems": ["Orca did not answer in time"]}
+    except OrcaError:
+        return {**facts, "installed": True, "problems": ["Orca answered with an error"]}
+    except FactoryError:
+        return {**facts, "installed": False, "problems": ["Orca is not installed"]}
+    shown = system.parse_version(installed) or "unknown"
+    facts.update(installed=True, version=shown, meets_min=_version_tuple(installed) >= _version_tuple(min_version))
     if not facts["meets_min"]:
-        problems.append(f"Orca {installed} is older than the required {min_version}")
+        problems.append("Orca is older than the required version")
     try:
         status = run(["status"], timeout=budget(status_timeout))
         facts["running"] = True
@@ -200,16 +204,16 @@ def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float
         facts["local"] = status["target"]["kind"] == "local"
     except OrcaTimeout:
         facts["running"] = "timeout"
-        problems.append("`orca status` timed out")
-    except OrcaError as exc:
+        problems.append("Orca did not answer in time")
+    except OrcaError:
         facts["running"] = False
-        problems.append(f"Orca is not running: {exc.message}")
+        problems.append("Orca is installed but not running")
     except (KeyError, TypeError, AttributeError):
         problems.append("Orca answered `status` in an unexpected format")
     if not facts["reachable"] and facts["running"] is True:
         problems.append("the Orca runtime is not reachable")
     if facts["local"] is False:
-        problems.append("Orca reports a host that is not local")
+        problems.append("Orca is remote")
     if facts["reachable"] and facts["local"]:
         try:
             context = run(["agent-context"], timeout=budget(status_timeout))["commands"]
@@ -219,7 +223,7 @@ def snapshot(min_version: str, probe_timeout: float = 3.0, status_timeout: float
         except (FactoryError, KeyError, TypeError, AttributeError):
             problems.append("Orca's `agent-context` could not be read")
         if facts["missing_commands"] and facts["missing_commands"] != "timeout":
-            problems.append(f"this Orca lacks {', '.join(facts['missing_commands'])}")
+            problems.append("this Orca lacks commands the Factory needs")
     return {**facts, "problems": problems}
 
 

@@ -29,6 +29,7 @@ from typing import Any
 
 from swfactory import __version__, config, git, init, orca, paths, system
 from swfactory.output import MASK, FactoryError, mask_secrets
+from swfactory.state import TASK_STATES
 
 REPORT_VERSION = 1
 VERSION_TIMEOUT = 3.0
@@ -39,45 +40,88 @@ AGENTS = ("claude", "codex")
 MAX_LISTED = 10
 
 
+UNAVAILABLE = "unavailable"
+VERSION_FLOOR = re.compile(r"\d+(\.\d+)*")
+# swfactory's config schema: section -> the key names it knows. Anything else is only counted.
+KNOWN_KEYS: dict[str, tuple[str, ...]] = {
+    "orca": ("min_version",),
+    "review": ("quality", "conformance", "max_rounds", "max_failed_rounds"),
+    "git": ("pr_on_done", "integrate", "cleanup"),
+    "language": ("artifacts",),
+    "board": ("port", "idle_minutes"),
+    "agents": ("lead", "lead_model", "lead_effort", "reviewer", "reviewer_model", "reviewer_effort"),
+    "memory": ("paths", "behavior_paths"),
+    "docs": ("adr",),
+}
+# Known sections whose entries the person names (check names, environments, approval categories,
+# template paths): only counted, never listed.
+FREE_FORM = ("checks", "environments", "approvals", "templates")
+# Words that are labels in the report: a user or host name equal to one is not replaced.
+LABEL_WORDS = frozenset({"git", "gh", "uv", "claude", "codex", "orca", "root", "admin", "test", "user", "swfactory",
+                         "python", "linux", "darwin", "windows", "local", "none", "true", "false", "unknown"})
+MIN_NAME_LENGTH = 4
+
+
 def build(cwd: Path) -> dict[str, Any]:
-    """The report for the folder `cwd`, already redacted."""
+    """The report for the folder `cwd`, already redacted. A section that fails unexpectedly is
+    recorded as "unavailable": the report never crashes."""
     root = _repo_root(cwd)
-    min_version = _min_version(root)
+    floor, shown_floor = _min_version(root)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        orca_job = pool.submit(orca.snapshot, min_version, VERSION_TIMEOUT, ORCA_TIMEOUT, OVERALL_TIMEOUT)
-        git_job = pool.submit(_probe, lambda: _first_version(git.version(VERSION_TIMEOUT)))
+        orca_job = pool.submit(orca.snapshot, floor, VERSION_TIMEOUT, ORCA_TIMEOUT, OVERALL_TIMEOUT)
+        git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
         gh_job = pool.submit(_gh, root or cwd)
         uv_job = pool.submit(lambda: system.probe_version("uv", timeout=VERSION_TIMEOUT)["version"])
         agent_jobs = {name: pool.submit(system.probe_version, name, None, VERSION_TIMEOUT) for name in AGENTS}
         repo_job = pool.submit(_repo, root) if root else None
-        snapshot = orca_job.result()
+        snapshot = _guard(orca_job.result)
+        orca_facts: Any = UNAVAILABLE
+        problems: list[str] = []
+        if isinstance(snapshot, dict):
+            orca_facts = {k: v for k, v in snapshot.items() if k != "problems"}
+            orca_facts["min_version"] = shown_floor
+            problems = list(snapshot["problems"])
         data: dict[str, Any] = {
             "report_version": REPORT_VERSION,
-            "swfactory": _swfactory(),
-            "tools": {"git": git_job.result(), "gh": gh_job.result(), "uv": uv_job.result()},
-            "orca": {k: v for k, v in snapshot.items() if k != "problems"},
-            "agents": {name: job.result() for name, job in agent_jobs.items()},
-            "repo": repo_job.result() if repo_job else None,
+            "swfactory": _guard(_swfactory),
+            "tools": _guard(lambda: {"git": _guard(git_job.result), "gh": _guard(gh_job.result),
+                                     "uv": _guard(uv_job.result)}),
+            "orca": orca_facts,
+            "agents": _guard(lambda: {name: _guard(job.result) for name, job in agent_jobs.items()}),
+            "repo": _guard(repo_job.result) if repo_job else None,
         }
-    data["doctor"] = _doctor(root, snapshot["problems"]) if root else None
+    data["doctor"] = _guard(lambda: _doctor(root, problems)) if root else None
     return _redact(data, root)
+
+
+def _guard(fn: Callable[[], Any]) -> Any:
+    """`fn()`, or "unavailable" if it fails in any unexpected way: one broken probe must not cost
+    the person the rest of the report."""
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001 - the report must never crash
+        return UNAVAILABLE
 
 
 def _repo_root(cwd: Path) -> Path | None:
     try:
-        return git.toplevel(cwd)
-    except FactoryError:  # not a repository, or no git: the report records the rest
+        return git.toplevel(cwd, VERSION_TIMEOUT)
+    except Exception:  # noqa: BLE001 - not a repository, no git, a timeout: the report records the rest
         return None
 
 
-def _min_version(root: Path | None) -> str:
-    """The configured Orca floor (the default if there is no readable config)."""
-    try:
-        if root and (root / ".factory" / "config.toml").is_file():
-            return str(config.load_config(root / ".factory" / "config.toml")["orca"]["min_version"])
-    except FactoryError:
-        pass
-    return str(config.DEFAULTS["orca"]["min_version"])
+def _min_version(root: Path | None) -> tuple[str, str]:
+    """(the Orca floor to check against, the floor to show). The floor is configured text, so it
+    is shown only if it looks like a version number, else "invalid" (and the default is checked)."""
+    default = str(config.DEFAULTS["orca"]["min_version"])
+    raw = _raw_config(root / ".factory" / "config.toml") if root else {}
+    section = (raw or {}).get("orca")
+    if not isinstance(section, dict) or "min_version" not in section:
+        return default, default
+    value = section["min_version"]
+    if isinstance(value, str) and VERSION_FLOOR.fullmatch(value):
+        return value, value
+    return default, "invalid"
 
 
 def _probe(fn: Callable[[], Any]) -> Any:
@@ -88,12 +132,8 @@ def _probe(fn: Callable[[], Any]) -> Any:
         return "timeout" if exc.code.endswith("_timeout") else None
 
 
-def _first_version(text: str) -> str | None:
-    return system.parse_version(text)
-
-
 def _gh(cwd: Path) -> dict[str, Any]:
-    version = _probe(lambda: _first_version(git.gh_version(cwd, VERSION_TIMEOUT)))
+    version = _probe(lambda: system.parse_version(git.gh_version(cwd, VERSION_TIMEOUT)))
     if version is None:
         return {"version": None, "authenticated": None}
     authenticated = _probe(lambda: git.gh_authenticated(cwd, VERSION_TIMEOUT))
@@ -161,20 +201,31 @@ def _raw_config(path: Path) -> dict[str, Any] | None:
 
 
 def _config_keys(raw: dict[str, Any]) -> dict[str, Any]:
-    """Section -> key names (never values). `templates` is only counted: its keys are file paths."""
+    """Known sections -> known key names; free-form tables and unknown names only as counts."""
     found: dict[str, Any] = {}
+    custom = 0
     for section, value in sorted(raw.items()):
-        if section == "templates" and isinstance(value, dict):
-            found[section] = f"{len(value)} entries"
-        elif isinstance(value, dict):
-            found[section] = sorted(str(key) for key in value)
-        elif isinstance(value, list):
-            found[section] = f"{len(value)} entries"
+        if section == "schema_version":
+            continue
+        if section in FREE_FORM:
+            size = len(value.get("categories", {})) if section == "approvals" and isinstance(value, dict) \
+                and isinstance(value.get("categories"), dict) else len(value) if isinstance(value, (dict, list)) else 0
+            found[section] = f"{size} entries"
+            if section == "approvals" and isinstance(value, dict):
+                custom += len([key for key in value if key != "categories"])
+        elif section in KNOWN_KEYS and isinstance(value, dict):
+            known = [key for key in KNOWN_KEYS[section] if key in value]
+            found[section] = sorted(known)
+            custom += len(value) - len(known)
+        else:
+            custom += 1
+    found["custom_keys"] = custom
     return found
 
 
 def _task_counts() -> dict[str, int]:
-    """Recorded tasks per state, read straight from the state files (no rebuilds, no sync)."""
+    """Recorded tasks per state, read straight from the state files (no rebuilds, no sync). Only
+    known states are named; any other value counts as "other"."""
     counts: dict[str, int] = {}
     try:
         files = sorted(paths.state_dir().glob("CHG-*.json"))
@@ -184,8 +235,12 @@ def _task_counts() -> dict[str, int]:
         try:
             state = json.loads(file.read_text(encoding="utf-8")).get("state")
         except (OSError, ValueError, AttributeError):
-            state = "unreadable"
-        key = str(state) if state else "unstarted"
+            key = "unreadable"
+        else:
+            if not state:
+                key = "unstarted"
+            else:
+                key = state if isinstance(state, str) and state in TASK_STATES else "other"
         counts[key] = counts.get(key, 0) + 1
     return dict(sorted(counts.items()))
 
@@ -193,77 +248,130 @@ def _task_counts() -> dict[str, int]:
 def _template_drift(root: Path) -> dict[str, Any]:
     """Installed `factory-template` marks against the shipped ones, as `init` writes them."""
     outdated: list[str] = []
-    counts = {"checked": 0, "current": 0, "outdated": 0, "missing": 0}
+    counts = {"checked": 0, "current": 0, "outdated": 0, "missing": 0, "unreadable": 0}
     installed_any = any((root / base).is_dir() for base in init.SKILL_BASES)
-    for rel, shipped_text in init._skill_files().items():
-        shipped = init.MARK.search(shipped_text)
-        if not shipped or not installed_any:
+    for rel, shipped in init.shipped_template_marks().items():
+        if not installed_any:
             continue
         for base in init.SKILL_BASES:
             path = f"{base}/{rel}"
             counts["checked"] += 1
             file = root / path
-            if not file.is_file():
-                counts["missing"] += 1
+            try:
+                if not file.is_file():
+                    counts["missing"] += 1
+                    continue
+                found = init.installed_template_mark(file.read_text(encoding="utf-8", errors="ignore"))
+            except (OSError, ValueError):
+                counts["unreadable"] += 1
                 continue
-            found = init.MARK.search(file.read_text(encoding="utf-8", errors="ignore"))
-            if found and int(found.group(2)) >= int(shipped.group(2)):
+            if found is not None and found >= shipped:
                 counts["current"] += 1
             else:
                 counts["outdated"] += 1
-                outdated.append(f"{path}@{found.group(2) if found else 'none'} (shipped @{shipped.group(2)})")
+                outdated.append(f"{path}@{found if found is not None else 'none'} (shipped @{shipped})")
     return {**counts, "outdated_files": outdated[:MAX_LISTED]}
 
 
 def _doctor(root: Path, orca_problems: list[str]) -> dict[str, Any]:
     """Doctor's problems and warnings. `init.doctor` itself is not used: it asks Orca a dozen
     questions (each allowed 120 s), runs `git status` and `gh`, which this report already probes
-    with short timeouts. The problems are Orca's (the only kind doctor raises), from the bounded
-    snapshot; the warnings are doctor's own file-reading checks, run as they are."""
+    with short timeouts. The problems are Orca's (fixed sentences, from the bounded snapshot).
+    The warnings are doctor's own file-reading checks, run as they are, but only counted per fixed
+    category: their text names files and paths, which is free text a person must not paste."""
     problems = [f"Orca: {message}" for message in orca_problems]
-    warnings = (init._permission_warnings(root) + init._stale_references(root)
-                + init._shared_test_environment_warning(root))
-    return {"problems_count": len(problems), "warnings_count": len(warnings), "problems": problems,
-            "warnings": warnings}
+    warnings: dict[str, Any] = {}
+    for category, check in init.DOCTOR_FILE_CHECKS.items():
+        warnings[category] = _count_warnings(check, root)
+    total = sum(count for count in warnings.values() if isinstance(count, int))
+    return {"problems_count": len(problems), "warnings_count": total, "problems": problems, "warnings": warnings}
+
+
+def _count_warnings(check: Callable[[Path], list[str]], root: Path) -> Any:
+    def count() -> int:
+        return len(check(root))
+
+    return _guard(count)
 
 
 # --- redaction ---------------------------------------------------------------------------------
 
 
 class Redactor:
-    """Replaces the repo root, the home folder and the user/host names in every string, then masks
-    secrets, counting each kind."""
+    """Replaces the repo root, the home folder and the user/host names in free-text values, then
+    masks secrets, counting each kind. Keys and fixed labels are never touched."""
 
-    def __init__(self, root: Path | None) -> None:
-        self.counts = {"home_paths": 0, "repo_paths": 0, "secrets": 0}
-        self.paths: list[tuple[str, str, str]] = []  # (text to find, replacement, count key)
+    def __init__(self, root: Path | None, labels: frozenset[str] = LABEL_WORDS) -> None:
+        self.counts = {"home_paths": 0, "repo_paths": 0, "names": 0, "secrets": 0}
+        windows = os.name == "nt"
+        found: list[tuple[str, str, str]] = []  # (spelling, replacement, count key)
         if root:
-            self.paths += [(text, "<repo>", "repo_paths") for text in _spellings(root)]
-        self.paths += [(text, "~", "home_paths") for text in _spellings(Path.home())]
-        self.paths.sort(key=lambda item: -len(item[0]))
-        names = {getpass.getuser() if _has_user() else "", os.environ.get("USER", ""), os.environ.get("USERNAME", ""),
-                 platform.node(), socket.gethostname()}
-        self.names = [re.compile(rf"(?<![\w-]){re.escape(n)}(?![\w-])") for n in sorted(names, key=len) if len(n) >= 3]
+            found += [(text, "<repo>", "repo_paths") for text in _spellings(root)]
+        found += [(text, "~", "home_paths") for text in _spellings(Path.home())]
+        found.sort(key=lambda item: -len(item[0]))  # the repo inside the home goes first
+        self.paths = [(path_pattern(text, windows), replacement, key) for text, replacement, key in found]
+        self.names = [re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
+                      for name in sorted(usable_names(_account_names(), labels), key=len)]
 
     def text(self, value: str) -> str:
-        for find, replacement, key in self.paths:
-            self.counts[key] += value.count(find)
-            value = value.replace(find, replacement)
+        for pattern, replacement, key in self.paths:
+            value, count = pattern.subn(replacement, value)
+            self.counts[key] += count
         for pattern in self.names:
-            value = pattern.sub("<user>", value)
+            value, count = pattern.subn("<user>", value)
+            self.counts["names"] += count
         before = value.count(MASK)
         value = mask_secrets(value)
         self.counts["secrets"] += value.count(MASK) - before
         return value
 
     def apply(self, value: Any) -> Any:
+        """Free-text values only: dict keys are fixed labels and stay as they are."""
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, dict):
-            return {self.text(str(key)): self.apply(item) for key, item in value.items()}
+            return {key: self.apply(item) for key, item in value.items()}
         if isinstance(value, list):
             return [self.apply(item) for item in value]
         return value
+
+
+def path_pattern(text: str, windows: bool) -> re.Pattern[str]:
+    """A pattern for the folder `text`. With `windows`, either slash matches either slash and case
+    does not matter (as on a Windows file system); otherwise it is an exact match."""
+    if not windows:
+        return re.compile(re.escape(text))
+    parts = [re.escape(part) for part in re.split(r"[\\/]", text)]
+    return re.compile(r"[\\/]".join(parts), re.IGNORECASE)
+
+
+def usable_names(names: set[str], labels: frozenset[str]) -> set[str]:
+    """The user/host names safe to search for: not short, and not a word the report itself uses."""
+    return {name for name in names if len(name) >= MIN_NAME_LENGTH and name.lower() not in labels}
+
+
+def _account_names() -> set[str]:
+    names = {os.environ.get("USER", ""), os.environ.get("USERNAME", ""), platform.node(), socket.gethostname()}
+    if _has_user():
+        names.add(getpass.getuser())
+    return names
+
+
+def _label_words(data: Any) -> frozenset[str]:
+    """Every word of every key in the report, and the fixed label words."""
+    words = set(LABEL_WORDS)
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                words.update(part.lower() for part in re.split(r"[^A-Za-z0-9]+", str(key)) if part)
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(data)
+    return frozenset(words)
 
 
 def _has_user() -> bool:
@@ -286,7 +394,7 @@ def _spellings(path: Path) -> list[str]:
 
 
 def _redact(data: dict[str, Any], root: Path | None) -> dict[str, Any]:
-    redactor = Redactor(root)
+    redactor = Redactor(root, _label_words(data))
     clean: dict[str, Any] = redactor.apply(data)
     clean["redacted"] = dict(redactor.counts)
     return clean
