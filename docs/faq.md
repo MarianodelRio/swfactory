@@ -1,0 +1,39 @@
+# FAQ
+
+Short answers to the questions people ask first. The [user guide](guide.md) has the details.
+
+## Do I need Orca?
+
+Yes. [Orca](https://github.com/stablyai/orca) creates each task's workspace (a Git worktree with
+its own branch) and launches its agents; swfactory brings the method and keeps the record.
+
+## Does it send my code anywhere?
+
+No. swfactory runs locally and keeps everything in your repository; your code goes only where your
+agents and your Git remote already send it.
+
+## Can it merge or deploy by itself?
+
+It never deploys or force-pushes. It merges only when you chose it (`integrate: merge` in the
+design or in `.factory/config.toml`, or *Merge* in `/factory-quick`); otherwise it opens a pull
+request for you. See [safety rules](guide/safety.md).
+
+## Does it work on an existing repository?
+
+Yes. `/factory-init` analyses the repository, respects your docs and conventions, and shows one
+plan before changing anything, with backups. See [preparing a repository](guide/init.md).
+
+## How much does it cost in tokens?
+
+More than a bare agent session on the same task: designs, verification and independent reviews
+take extra turns. That is the trade for evidence; small changes can skip it with `/factory-quick`.
+
+## Which agents can build and review?
+
+Claude Code and Codex, in any combination: for example, Codex builds a task and Claude reviews it
+(`/factory-build CHG-1.1 with codex, review claude`).
+
+## How is it different from Spec Kit, OpenSpec or Superpowers?
+
+They focus on writing the spec or on how the agent writes code; swfactory focuses on what happens
+between your approval and the merge. See [how it compares](comparison.md).

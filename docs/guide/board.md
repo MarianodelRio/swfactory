@@ -71,8 +71,7 @@ and recovering an interrupted task with `/factory-status`. Ideas, groups and the
 - the agents' own session folders, for Claude's subagent descriptions and Codex sessions.
 
 The last two are internal formats of those tools. If one can't be read, the header marks it
-*unavailable* and the rest of the board keeps working. Codex is marked *unverified* (see the
-[current limits](limits.md)).
+*unavailable* and the rest of the board keeps working.
 
 ---
 

@@ -22,7 +22,7 @@ version; read the pages in order the first time, or jump to the question you hav
 10. [Safety rules](guide/safety.md) — what does swfactory never do without me?
 11. [When something goes wrong](guide/troubleshooting.md) — what does this error mean and what do
     I do?
-12. [Current limits](guide/limits.md) — what is not verified or not supported yet?
+12. [Current limits](guide/limits.md) — what is not supported yet?
 
 For contributors and advanced users, [internals](internals/index.md) describes the contracts behind
 reviews, verification and measurement.

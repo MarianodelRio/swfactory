@@ -220,7 +220,7 @@ _codex_index: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 
 def codex_sessions(home: Path, workspace: Path) -> list[dict[str, Any]]:
     """Recent Codex sessions run in `workspace`; those whose `source` names a subagent count as
-    subagents. Not verified against a real Codex: unreadable or unknown files are skipped."""
+    subagents. Unreadable or unknown files are skipped."""
     root = home / ".codex" / "sessions"
     cached = _codex_index.get(root)
     if cached is None or time.monotonic() - cached[0] > INDEX_SECONDS:

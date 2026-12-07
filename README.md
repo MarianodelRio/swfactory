@@ -14,33 +14,20 @@ verify each acceptance criterion with recorded evidence → independent review �
 
 ## Why
 
-Coding agents write code fast, but "done" often just means "it compiled". swfactory gives them a
-method and keeps the record:
-
-- **You stay in control.** A design is approved only by your explicit words, and nothing is merged
+- **You stay in control.** Designs are approved only by your explicit words; nothing is merged
   behind your back.
-- **"Done" means proven.** A task reaches a PR only when every acceptance criterion has evidence,
-  the checks pass and the reviews passed on the final commit.
-- **Parallel without collisions.** Every task gets its own workspace, branch and agent; a live board
-  shows them all.
-- **Your project learns.** Decisions and pitfalls are kept in `AGENTS.md` and `docs/`, so the next
-  agent starts where the last one stopped.
-- **Plain files, no lock-in.** Designs, task state and evidence are readable Markdown, YAML and
-  TOML in your repository.
-
-It fits a project at any stage: from scratch (it sets up the docs, checks and memory agents rely
-on), in progress (it adapts to your stack and migrates the workflow you have), or live in
-production (sensitive areas need their own approval, and it never deploys behind your back).
-
-## Requirements
-
-Git, [uv](https://docs.astral.sh/uv/), [Claude Code](https://claude.com/claude-code) and/or
-[Codex](https://developers.openai.com/codex), and [Orca](https://github.com/stablyai/orca) 1.4.229
-or later running locally — a free, open-source desktop app that gives each task its own worktree,
-terminal and agent. [`gh`](https://cli.github.com/) is optional, to open pull requests. Linux,
-macOS and Windows.
+- **"Done" means proven.** A task reaches a PR only when every acceptance criterion has evidence
+  and the checks and reviews passed on the final commit.
+- **Parallel without collisions.** Each task gets its own workspace, branch and agent, all on a
+  live board.
+- **Your project learns.** Decisions and pitfalls stay in `AGENTS.md` and `docs/`, in plain files.
 
 ## Get started
+
+You need Git, [uv](https://docs.astral.sh/uv/), [Claude Code](https://claude.com/claude-code)
+and/or [Codex](https://developers.openai.com/codex), and [Orca](https://github.com/stablyai/orca)
+1.4.229+ running locally (a free desktop app that gives each task its own worktree, terminal and
+agent). [`gh`](https://cli.github.com/) is optional, to open pull requests.
 
 ```bash
 uv tool install swfactory && swfactory install-skill
@@ -50,17 +37,17 @@ Then, in a Claude Code or Codex terminal in Orca, at the root of your repository
 
 ```text
 /factory-init                        # prepare the repo: one plan, one confirmation, backups
-/factory-design <what you want>      # the agent researches and writes a design with acceptance criteria
+/factory-design <what you want>      # a design with acceptance criteria and tasks
 approve CHG-1                        # only your explicit words approve a design
-/factory-build CHG-1.1               # an agent builds the task in its own workspace, proves it, gets it reviewed
+/factory-build CHG-1.1               # built in its own workspace, proven and reviewed
 /factory-board                       # watch everything live
 ```
 
-The task ends as a pull request with its evidence, ready for you to merge. For a small change
-without a design, use `/factory-quick fix the typo in the login page`. You can talk to the agents in
-English or Spanish; everything written to the repository is in English.
+The task ends as a pull request with its evidence, ready for you to merge. For a small change, use
+`/factory-quick fix the typo in the login page`. Talk to the agents in English or Spanish.
 
-### Install with your agent
+<details>
+<summary><b>Install with your agent</b></summary>
 
 Paste this into Claude Code or Codex, at the root of your repository:
 
@@ -75,16 +62,7 @@ Install swfactory (https://github.com/MarianodelRio/swfactory) for this reposito
 Never approve a design or merge anything on my behalf.
 ```
 
-## The board
-
-`/factory-board` opens a live board of the repository, in two tabs. **Planning** holds your ideas
-and every change as a feature, with its design, its approval and its tasks. **Development** is a
-kanban of the tasks being built, who builds each one, their acceptance criteria, reviews and pull
-requests, and a *Needs you* strip for whatever is waiting on you.
-
-| Planning | Development |
-|---|---|
-| ![Planning tab: ideas, features grouped by area, a design awaiting approval with its proposed tasks](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-planning.png) | ![Development tab: tasks in To do, In progress, In review and Done, with a Needs you strip](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-development.png) |
+</details>
 
 ## Skills
 
@@ -101,45 +79,12 @@ requests, and a *Needs you* strip for whatever is waiting on you.
 | `/factory-improve` | Evidence-based improvements to swfactory itself, from past sessions |
 | `/factory-help` | How it all works and what to do next |
 
-## How it compares
-
-Spec-driven tools such as [Spec Kit](https://github.com/github/spec-kit) and
-[OpenSpec](https://github.com/Fission-AI/OpenSpec) focus on writing the spec; skill packs such as
-[Superpowers](https://github.com/obra/superpowers) focus on how the agent writes code. swfactory
-focuses on what happens between your approval and the merge: isolated tasks, recorded evidence per
-acceptance criterion, independent reviews (optionally by a different agent) and a board to follow
-it all. It is heavier than a skill pack, by design: use `/factory-quick` for small changes. See the
-[comparison](https://github.com/MarianodelRio/swfactory/blob/main/docs/comparison.md).
-
-## FAQ
-
-**Do I need Orca?** Today, yes: Orca creates each task's workspace and launches its agents. Making
-it optional (plain git worktrees, tmux or your own terminal) is on the roadmap.
-
-**Does it send my code anywhere?** No. swfactory runs locally and keeps everything in your
-repository; your code goes only where your agents and your Git remote already send it.
-
-**Can it merge or deploy by itself?** It never deploys or force-pushes. It merges only when you
-chose it (`integrate: merge` in the design or in `.factory/config.toml`, or *Merge* in
-`/factory-quick`); otherwise it opens a pull request for you.
-
-**Does it work on an existing repository?** Yes. `/factory-init` analyses the repository, respects
-your docs and conventions, and shows one plan before changing anything (with backups).
-
-**How much does it cost in tokens?** More than a bare agent session on the same task: designs,
-verification and independent reviews take extra turns. That is the trade for evidence; small
-changes can skip it with `/factory-quick`.
-
-**Which agents and platforms are verified?** Claude Code on Linux is used daily. Codex support is
-implemented but not yet checked on a real machine, and macOS and Windows pass the CI but have not
-been used with a real Orca yet — see the
-[current limits](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/limits.md). Reports
-are very welcome.
-
 ## Learn more
 
 - [User guide](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide.md) — every step,
   task states, configuration, safety rules and troubleshooting.
+- [How it compares](https://github.com/MarianodelRio/swfactory/blob/main/docs/comparison.md) with
+  Spec Kit, OpenSpec, Superpowers and others · [FAQ](https://github.com/MarianodelRio/swfactory/blob/main/docs/faq.md)
 - [Changelog](https://github.com/MarianodelRio/swfactory/blob/main/CHANGELOG.md) ·
   [Contributing](https://github.com/MarianodelRio/swfactory/blob/main/CONTRIBUTING.md) ·
   [MIT license](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)

@@ -440,7 +440,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) 
     plan.migrate = report["instructions"]["migrate"]
     plan.detected_adr_location = [report["detected_adr_location"]] if report["detected_adr_location"] else []
     plan.warnings = report["warnings"] + [
-        f"Codex asks before approve/reject through {CODEX_RULES} (a prompt rule; not verified on a real Codex): "
+        f"Codex asks before approve/reject through {CODEX_RULES} (a prompt rule): "
         "it loads only if this project is trusted in Codex"
     ]
 

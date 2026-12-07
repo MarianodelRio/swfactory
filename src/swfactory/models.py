@@ -83,7 +83,7 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path) -> t
         given = re.sub(r"\s+", "-", wanted.strip())
         completed = {"claude": _claude_id, "codex": _gpt_id}.get(agent, lambda _: None)(wanted)
         if completed and completed != given:
-            return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}' (not checked)"]
+            return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"]
         return given, [f"{where}: passing the model '{given}' as given"]
     exact = [m for m in models if m["id"] == wanted.strip()]
     matches = exact or [m for m in models if _key(m["label"]) == _key(wanted)] or \
