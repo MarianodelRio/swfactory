@@ -1,0 +1,67 @@
+name: Tested on
+description: Tell us what worked (or not) on your platform and agent.
+title: "Tested on: "
+labels: [compat-report]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: swfactory version
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - WSL
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: agent-version
+    attributes:
+      label: Agent version
+  - type: input
+    id: orca-version
+    attributes:
+      label: Orca version
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: Steps that worked
+      options:
+        - label: Install + `swfactory report`
+        - label: /factory-init
+        - label: Design
+        - label: Approve
+        - label: Build
+        - label: Verify
+        - label: Review
+        - label: Publish PR
+        - label: Board
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: What broke or felt off, with any error text.
+      render: shell
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of `swfactory report` (optional)
+      description: Masked, but skim it before posting.
+      render: shell

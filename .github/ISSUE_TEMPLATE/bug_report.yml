@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in swfactory does not work as documented.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Run `swfactory report` and paste its output below. The output is masked, but skim it
+        before posting.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched existing issues
+          required: true
+        - label: I am on the latest release
+          required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of `swfactory report`
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Mention the step or skill where it went wrong (for example Design, Build or Review).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: false
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - Other
+    validations:
+      required: true

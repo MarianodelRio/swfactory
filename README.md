@@ -86,5 +86,6 @@ Never approve a design or merge anything on my behalf.
 - [How it compares](https://github.com/MarianodelRio/swfactory/blob/main/docs/comparison.md) with
   Spec Kit, OpenSpec, Superpowers and others · [FAQ](https://github.com/MarianodelRio/swfactory/blob/main/docs/faq.md)
 - [Changelog](https://github.com/MarianodelRio/swfactory/blob/main/CHANGELOG.md) ·
+  [Roadmap](https://github.com/MarianodelRio/swfactory/blob/main/ROADMAP.md) ·
   [Contributing](https://github.com/MarianodelRio/swfactory/blob/main/CONTRIBUTING.md) ·
   [MIT license](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)

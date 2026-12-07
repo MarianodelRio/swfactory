@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, ideas and "tried it" feedback
+    url: https://github.com/MarianodelRio/swfactory/discussions
+    about: Ask a question, share an idea, or tell us how it went.
+  - name: User guide
+    url: https://github.com/MarianodelRio/swfactory/blob/main/docs/guide.md
+    about: Every step, task states, configuration and troubleshooting.
+  - name: Security issue
+    url: https://github.com/MarianodelRio/swfactory/security/advisories/new
+    about: Report a vulnerability privately, not as a public issue.

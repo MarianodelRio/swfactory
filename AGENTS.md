@@ -37,3 +37,12 @@ through its own `/factory-build` (there is no meta-loop).
 
 See `docs/product.md`, `docs/architecture.md`, `docs/conventions.md`, `docs/working-agreements.md`,
 and the user guide, an index of short pages, in `docs/guide.md`.
+
+## Contributing (for agents working on a contribution)
+
+- Run `uv run pytest`, `uv run ruff check .` and `uv run mypy src` before proposing a PR.
+- A skill or role template change bumps its `@N` `factory-template` mark.
+- Don't hand-edit `.factory/state/`; use the `swfactory` CLI.
+- Name the agent and model in the PR description and add an `Assisted-by: <tool> (<model>)` commit trailer.
+- Features need an issue first.
+- See `CONTRIBUTING.md`.
