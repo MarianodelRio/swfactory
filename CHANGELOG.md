@@ -9,7 +9,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
-## [3.3.0] - 2026-12-06
+## [3.3.0] - 2026-12-07
 
 Run `/factory-init` in each repository after upgrading to install the new `/factory-swarm` and
 `/factory-deploy` skills and the updated `/factory-board`, `/factory-build` and `/factory-status`.
@@ -98,8 +98,13 @@ Run `/factory-init` in each repository after upgrading to install the new `/fact
 - The user guide is split into short pages under `docs/guide/` (`docs/guide.md` is now their
   index), with contributor-facing contracts under `docs/internals/`. A new `docs/comparison.md`
   maps swfactory against other agent workflow tools.
-- The package is classified as Beta: Codex, macOS and Windows are not yet verified on real
-  machines (see the guide's current limits).
+- The package is classified as Beta.
+- The board keeps one width in both tabs, lists groups alphabetically and features in lifecycle
+  order (awaiting approval, in design, approved, in development, done), titles a change reserved
+  from an idea with the idea's text until its design has a title, follows edits to the URL hash
+  on a loaded page, and shows project-check criteria as "Check: test". A snapshot embeds each
+  change's masked design, so its design reader works without a running board.
+- A shorter README; the FAQ moves to `docs/faq.md`.
 
 ## [3.2.0] - 2026-11-03
 
