@@ -1,10 +1,9 @@
-<!-- factory-template: docs/architecture.md@1 -->
 # Architecture
 
 ## Stack
 
 Python 3.11+, `argparse`-based CLI (`swfactory`), standard-library-only HTTP server for the board.
-No database — state is plain files under `.factory/state/`. Packaged with `uv`/`hatchling`,
+No database — state is plain files under `.factory/state/`. Packaged with `uv` (`uv_build` backend),
 published to PyPI via GitHub Actions trusted publishing.
 
 ## Modules

@@ -1,4 +1,3 @@
-<!-- factory-template: docs/product.md@1 -->
 # Product
 
 ## What it is
