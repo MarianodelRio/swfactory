@@ -6,4 +6,5 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
-.factory/state/
+# This repository does not run swfactory on itself (docs/decisions/0001).
+.factory/

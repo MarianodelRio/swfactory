@@ -2,12 +2,18 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_call:
 
 permissions:
   contents: read
+
+# A newer push to the same pull request cancels its run still in progress; runs on main and
+# release tags always finish, so every commit there keeps its result.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -35,3 +41,25 @@ jobs:
           # always names UTF-8, so this only affects the test fixtures on Windows.
           PYTHONUTF8: "1"
 
+  template-marks:
+    name: template marks
+    # A changed skill or role template must bump its factory-template @N mark (AGENTS.md).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: python3 .github/scripts/pr_checks.py marks "origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
+  build:
+    name: build
+    # Packaging problems show up here, not at release time: the wheel builds and ships every template.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv build --out-dir dist
+      - run: python3 .github/scripts/pr_checks.py wheel dist

@@ -1,28 +1,31 @@
-<!-- factory-template: docs/AGENTS.md@2 -->
 # AGENTS.md
 
 ## Project
 
 swfactory is a method and CLI for building software with coding agents (Claude Code, Codex) on
 Orca: design, approve, implement, review and publish with recorded evidence. This repository is
-swfactory's own source — its skills, roles and CLI are developed here directly on `main`, not
-through its own `/factory-build` (there is no meta-loop).
+swfactory's own source. It is not developed with swfactory itself: changes go through ordinary
+branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-pull-requests.md`).
 
 ## Repository map
 
 - `src/swfactory/` — the CLI and its logic (one module per concern; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
-  and file templates (`design/`, `board/`) installed into other repos by `/factory-init`.
+  and file templates (`design/`, `docs/`, `board/`) installed into other repos by `/factory-init`.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
-- `docs/` — product, architecture, conventions, working agreements, decisions, user guide, releasing.
+- `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
+  (index in `docs/index.md`).
+- `.github/` — CI, release and pull-request-title workflows, the checks they run
+  (`scripts/pr_checks.py`), issue forms and the pull request template.
 
 ## Commands
 
-- Install: `uv tool install --reinstall . && swfactory install-skill`
-- Test: `uv run pytest`
+- Setup: `uv sync`
+- Test: `uv run pytest` (about 1000 tests, a few minutes)
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
-- Build: `uv build` (ask before adding a dedicated check command)
+- Build: `uv build`
+- Install the command from this checkout: `uv tool install --reinstall . && swfactory install-skill`
 
 ## Critical rules
 
@@ -32,17 +35,24 @@ through its own `/factory-build` (there is no meta-loop).
   never a shell string, and `orca`/`gh` always with `--json`.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.
-- A skill or role template change bumps its `@N` `factory-template` mark.
-- Never push a version tag without the person's explicit OK (see `docs/releasing.md`).
+- A skill or role template change bumps its `@N` `factory-template` mark (CI checks it).
+- Never push a version tag without the maintainer's explicit OK (see `docs/releasing.md`).
 
-See `docs/product.md`, `docs/architecture.md`, `docs/conventions.md`, `docs/working-agreements.md`,
-and the user guide, an index of short pages, in `docs/guide.md`.
+## Workflow (everyone, maintainer included)
 
-## Contributing (for agents working on a contribution)
-
-- Run `uv run pytest`, `uv run ruff check .` and `uv run mypy src` before proposing a PR.
-- A skill or role template change bumps its `@N` `factory-template` mark.
-- Don't hand-edit `.factory/state/`; use the `swfactory` CLI.
-- Name the agent and model in the PR description and add an `Assisted-by: <tool> (<model>)` commit trailer.
-- Features need an issue first.
-- See `CONTRIBUTING.md`.
+- Every change is a branch and a pull request to `main`; nothing is pushed to `main` directly, and
+  PRs are squash-merged by the maintainer. Never force-push a shared branch.
+- One concern per PR. A bug or feature has an issue first; chores (docs, tests, CI) may go straight
+  to a PR. Link the issue with exactly `Closes #N` so merging closes it.
+- Branch `<type>/<issue>-<slug>`; PR title `type(area): summary` (Conventional Commits), since it
+  becomes the squash commit — see `docs/conventions.md` § Commits and branches.
+- Follow `.github/PULL_REQUEST_TEMPLATE.md`: what and why, and how it was verified — each
+  acceptance criterion of the issue or design with the test, command or check that proves it.
+- Before proposing a PR: tests, lint and typecheck pass; a `CHANGELOG.md` `[Unreleased]` line for
+  user-visible changes; docs updated where behavior changed.
+- PRs are reviewed for conformance (does it solve the issue, follow the design, stay in scope, prove
+  each criterion?) and quality (correctness, tests that would catch a regression, the critical rules
+  above).
+- Agent-written work: name the agent and model in the PR description and add an
+  `Assisted-by: <tool> (<model>)` commit trailer.
+- More: `CONTRIBUTING.md`, `docs/conventions.md`, and the user guide in `docs/guide.md`.

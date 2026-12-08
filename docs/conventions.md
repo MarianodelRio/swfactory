@@ -1,4 +1,3 @@
-<!-- factory-template: docs/conventions.md@2 -->
 # Conventions
 
 ## Code
@@ -16,10 +15,24 @@
 
 ## Commits and branches
 
-- Work happens directly on `main` (this repo has no `/factory-build` loop on itself).
-- Push `main` to `origin` after each commit (no force push).
-- Releases: bump `pyproject.toml`, add the `CHANGELOG.md` section, `uv lock`, commit, wait for CI,
-  then tag `vX.Y.Z` and push the tag — never without the person's explicit OK (`docs/releasing.md`).
+- Every change is a branch and a pull request to `main`, squash-merged by the maintainer; `main` is
+  never pushed to directly and shared branches are never force-pushed. See `AGENTS.md` § Workflow.
+- Types, shared by branches and pull request titles: `feat`, `fix`, `docs`, `test`, `refactor`,
+  `perf`, `build`, `ci`, `chore`, `release`.
+- Branch names: `<type>/<issue>-<short-kebab-words>`, or `<type>/<short-kebab-words>` without an
+  issue (`fix/21-drawer-status`, `docs/release-flow`). A convention, not checked: a contributor's
+  fork branch can be named freely.
+- Pull request titles follow Conventional Commits, `type(area): summary` — areas such as `board`,
+  `cli`, `skills`, `init`, `review`, `docs`, `ci` — with `!` before the colon for a breaking change
+  (`fix(board): show the task status once in the drawer`, `feat(cli)!: …`). The title becomes the
+  squash commit on `main`; the "Pull request title" check enforces the form.
+- Commit messages on a branch: English, imperative; they end up in the squash commit's body.
+  Agent-written commits end with `Assisted-by: <tool> (<model>)`.
+- CI on pull requests also checks that every changed skill or role template bumps its `@N` mark
+  (a file under a skill's folder counts as that skill's `SKILL.md`) and that the package builds with
+  every template.
+- Releases go through a `release/X.Y.Z` pull request; the tag `vX.Y.Z` is pushed only after it is
+  merged and never without the person's explicit OK (`docs/releasing.md`).
 
 ## Known pitfalls
 

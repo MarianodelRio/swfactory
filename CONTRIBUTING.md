@@ -33,7 +33,8 @@ idea before you spend time on it. The [roadmap](ROADMAP.md) shows where the proj
 ## Contributing a skill or role prompt (no Python needed)
 
 Skills and role prompts live in `src/swfactory/templates/`. When you change one, bump the
-`<!-- factory-template: ...@N -->` mark at its top: installed copies use it to update. In the PR,
+`<!-- factory-template: ...@N -->` mark at its top (for a file in a skill's folder, the mark of that
+skill's `SKILL.md`): installed copies use it to update, and CI checks it. In the PR,
 say how you tried the change with an agent. Then run:
 
 ```bash
@@ -43,8 +44,25 @@ uv run pytest tests/test_skills.py tests/test_templates.py
 ## Pull requests
 
 Keep them small, with one concern each. Add a [CHANGELOG.md](CHANGELOG.md) line for any
-user-visible change. The maintainer commits directly to `main` as the only reviewer; contributors
-open PRs from a fork, and CI plus review are the gate.
+user-visible change. Everyone works through pull requests, the maintainer included: contributors
+from a fork, the maintainer from a branch. CI on Linux, macOS and Windows plus review are the gate,
+and the maintainer squash-merges.
+
+- Title the PR `type(area): summary`, for example `fix(board): show the task status once in the
+  drawer` or `test(board): cover the agent source indicators`. Types: `feat`, `fix`, `docs`, `test`,
+  `refactor`, `perf`, `build`, `ci`, `chore`. The title becomes the commit on `main`, and a check
+  enforces the form; if it fails, edit the title, no new commit needed.
+- Link the issue with exactly `Closes #N` (GitHub does not link "Closes issue #N").
+- Fill in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md): what and why, and how you
+  verified it — each acceptance criterion of the issue with the test or check that proves it.
+- A first-time contributor's CI runs once the maintainer approves it; that is normal.
+
+### What a review looks at
+
+- **Conformance**: does it solve the issue, stay in its scope, and prove each acceptance criterion
+  with a test that would fail if the behavior were wrong?
+- **Quality**: correctness and edge cases (including macOS and Windows), meaningful tests, the
+  simplest solution consistent with the code around it, and the critical rules in `AGENTS.md`.
 
 ## What to expect
 

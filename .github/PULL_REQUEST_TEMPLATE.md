@@ -1,8 +1,18 @@
+<!-- Title: type(area): summary — for example "fix(board): show the task status once in the drawer". -->
+
 ## What and why
 
-## Evidence
+<!-- One concern per PR. If it fixes or implements an issue, keep exactly this form so it closes on merge. -->
+Closes #
 
-<!-- Paste check output, or say how you ran it end to end. -->
+## How it was verified
+
+<!-- For each acceptance criterion of the issue or design: the test, command or check that proves it.
+     Without criteria, say how you ran it end to end. -->
+
+| Criterion | Proven by | Result |
+|---|---|---|
+|  |  |  |
 
 - [ ] `uv run pytest`, `uv run ruff check .` and `uv run mypy src` pass
 - [ ] CHANGELOG updated, if the change is user-visible
