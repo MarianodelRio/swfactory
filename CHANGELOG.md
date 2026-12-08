@@ -9,6 +9,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-08
+
 ### Added
 - `swfactory report [--json]`: an environment report to paste into a bug report — swfactory,
   Python and OS versions, git/gh/uv, Orca (installed, version, running, local), the agents found,
@@ -344,7 +346,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/MarianodelRio/swfactory/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/MarianodelRio/swfactory/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/MarianodelRio/swfactory/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/MarianodelRio/swfactory/compare/v3.0.0...v3.1.0
