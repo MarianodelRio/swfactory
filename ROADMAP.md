@@ -17,6 +17,7 @@ Each theme links to its issue; 👍 it or comment there. "help wanted" marks the
 - **[Run in CI](https://github.com/MarianodelRio/swfactory/issues/8)** — check evidence and reviews on pull requests.
 - **[Less rework, fewer tokens](https://github.com/MarianodelRio/swfactory/issues/9)** — use past task data to trim the process.
 - **[Work in teams](https://github.com/MarianodelRio/swfactory/issues/10)** — more than one person on a repository.
+- **[Board on your phone](https://github.com/MarianodelRio/swfactory/issues/18)** — approve, unblock and review from Orca mobile.
 
 ## Not planned
 - Running or sandboxing agents (the agents and the environment do that).
