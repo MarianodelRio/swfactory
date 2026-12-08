@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from conftest import load_fixture, orca_error
 
-from swfactory import orca
+from swfactory import orca, state, tasks
 from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError
 
 
@@ -142,3 +142,46 @@ def test_session_liveness_without_terminal(repo, fake_orca):
 def test_session_liveness_orca_missing(repo, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     assert orca.session_liveness("term_1") == "unknown"
+
+
+def test_remove_workspace_sends_exact_arguments(repo, fake_orca):
+    workspace = orca.create_workspace("CHG-0012-14", "main", repo.root)
+    orca.remove_workspace(workspace["id"])
+    # `orca.run` appends `--json`; the remove is never forced and never takes
+    # anything but the workspace selector.
+    assert fake_orca.calls()[-1] == ["worktree", "rm", "--worktree", f"id:{workspace['id']}", "--json"]
+
+
+def test_remove_workspace_failure_is_reported(repo, fake_orca):
+    workspace = orca.create_workspace("CHG-0012-15", "main", repo.root)
+    fake_orca.fail("worktree rm", code="worktree_remove_failed", message="cannot remove the worktree")
+    with pytest.raises(FactoryError) as exc:
+        orca.remove_workspace(workspace["id"])
+    assert "worktree rm" in str(exc.value)
+
+
+def test_cleanup_failure_keeps_the_task_uncleaned(repo, fake_orca, monkeypatch):
+    workspace = orca.create_workspace("CHG-0012-16", "main", repo.root)
+    store = state.TaskStore(repo.root / ".factory" / "state")
+    store.update_task(
+        "CHG-0012-16",
+        lambda s: {
+            **s,
+            "state": "done",
+            "workspace": {
+                "orca_id": workspace["id"],
+                "path": workspace["path"],
+                "branch": "user/CHG-0012-16",
+            },
+        },
+        "seed",
+    )
+    # The catalog is covered by the integration tests; here the failure path is
+    # what matters: a failing `worktree rm` must not mark the task cleaned up.
+    monkeypatch.setattr(tasks, "_task", lambda task_id, ctx: {"id": task_id})
+    fake_orca.fail("worktree rm", code="worktree_remove_failed", message="cannot remove the worktree")
+    ctx = tasks.Context(repo.root, store)
+    with pytest.raises(FactoryError):
+        tasks.cleanup("CHG-0012-16", ctx)
+    record = store.read_task("CHG-0012-16")
+    assert record is not None and record.get("cleanup") != "done"
