@@ -42,7 +42,9 @@ DEFAULTS: dict[str, Any] = {
     "docs": {"adr": {}},
 }
 
-AGENTS = ("", "claude", "codex")
+# The coding agents swfactory can drive. Adding one starts here.
+AGENT_NAMES = ("claude", "codex")
+AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
 
 REVIEW_MODES = ("auto", "always", "never")
 PR_MODES = ("offer", "always", "never")

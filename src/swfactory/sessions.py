@@ -6,17 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, system
+from swfactory import activity, config, system
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 
-PROVIDERS = ("claude", "codex")
 ROLES = ("lead", "review", "validation", "subagent")
 
 
 def attach(task_id: str, provider: str, session_id: str, role: str, parent: str | None,
            store: TaskStore) -> dict[str, Any]:
-    if provider not in PROVIDERS or role not in ROLES:
+    if provider not in config.AGENT_NAMES or role not in ROLES:
         raise FactoryError("session_invalid", "unsupported provider or session role", EXIT_PRECONDITION)
     if store.read_task(task_id) is None:
         raise FactoryError("task_not_started", f"{task_id} has no recorded state", EXIT_PRECONDITION)
