@@ -28,7 +28,7 @@ jobs:
         # >=3.11; bump this if a version-specific bug ever shows up.
         python: ["3.13"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
@@ -47,7 +47,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: python3 .github/scripts/pr_checks.py marks "origin/$BASE_REF"
@@ -59,7 +59,7 @@ jobs:
     # Packaging problems show up here, not at release time: the wheel builds and ships every template.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv build --out-dir dist
       - run: python3 .github/scripts/pr_checks.py wheel dist
