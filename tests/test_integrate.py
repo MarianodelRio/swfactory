@@ -118,6 +118,15 @@ def test_cleanup_can_be_declined(finished, capsys):  # noqa: F811
     assert merge_status(capsys)["next_step"] == "nothing: merged into main"
 
 
+def test_cleanup_reports_a_failing_worktree_removal(finished, fake_orca, capsys):  # noqa: F811
+    merge(finished, capsys)
+    fake_orca.fail("worktree rm", code="worktree_remove_failed")
+    code, out = cli(capsys, "task", "cleanup", TASK)
+    assert (code, out["error"]["code"]) == (5, "orca_failed")
+    assert finished["workspace"].exists()
+    assert finished["store"].read_task(TASK).get("cleanup") != "done"
+
+
 def test_cleanup_never_loses_uncommitted_work(finished, capsys):  # noqa: F811
     merge(finished, capsys)
     (finished["workspace"] / "notes.txt").write_text("not committed\n")

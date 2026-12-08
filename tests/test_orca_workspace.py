@@ -41,6 +41,18 @@ def test_workspace_exists_other_errors_propagate(repo, fake_orca):
         orca.workspace_exists("repo::/x")
 
 
+def test_remove_workspace(repo, fake_orca):
+    workspace = orca.create_workspace("CHG-0012-01", "main", repo.root)
+    orca.remove_workspace(workspace["id"])
+    assert fake_orca.calls()[-1] == ["worktree", "rm", "--worktree", f"id:{workspace['id']}", "--json"]
+
+
+def test_remove_workspace_failure(repo, fake_orca):
+    fake_orca.fail("worktree rm", code="worktree_remove_failed")
+    with pytest.raises(orca.OrcaError):
+        orca.remove_workspace("repo::/x")
+
+
 def test_launch_agent(repo, fake_orca):
     launched = orca.launch_agent("repo::/w", "claude", "/factory-build CHG-0012-01", None, None)
     body = load_fixture("agent-launch")["result"]
