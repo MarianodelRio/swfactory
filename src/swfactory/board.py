@@ -124,7 +124,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     changes = _changes(ctx, rows, groups, cfg, designers)
     for change in changes:  # a change that came from an idea: who designs it, while in design
         found = designers.get(change["id"])
-        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in ("claude", "codex"):
+        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
             change["designer"] = found["agent"]
     return {
         "repo": ctx.main_checkout.name,
@@ -496,8 +496,9 @@ def _optional(body: dict[str, Any], field: str, limit: int = 2000) -> str | None
 
 def _agent(body: dict[str, Any], field: str) -> str | None:
     value = _optional(body, field)
-    if value is not None and value not in ("claude", "codex"):
-        raise FactoryError("usage_error", f"'{field}' must be claude or codex, not '{value}'", EXIT_USAGE)
+    if value is not None and value not in config.AGENT_NAMES:
+        names = " or ".join(config.AGENT_NAMES)
+        raise FactoryError("usage_error", f"'{field}' must be {names}, not '{value}'", EXIT_USAGE)
     return value
 
 

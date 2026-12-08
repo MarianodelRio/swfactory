@@ -35,8 +35,6 @@ REPORT_VERSION = 1
 VERSION_TIMEOUT = 3.0
 ORCA_TIMEOUT = 5.0
 OVERALL_TIMEOUT = 10.0
-# The agent CLIs whose presence is reported. Add one here and it appears in the report.
-AGENTS = ("claude", "codex")
 MAX_LISTED = 10
 
 
@@ -57,7 +55,7 @@ KNOWN_KEYS: dict[str, tuple[str, ...]] = {
 # template paths): only counted, never listed.
 FREE_FORM = ("checks", "environments", "approvals", "templates")
 # Words that are labels in the report: a user or host name equal to one is not replaced.
-LABEL_WORDS = frozenset({"git", "gh", "uv", "claude", "codex", "orca", "root", "admin", "test", "user", "swfactory",
+LABEL_WORDS = frozenset({"git", "gh", "uv", *config.AGENT_NAMES, "orca", "root", "admin", "test", "user", "swfactory",
                          "python", "linux", "darwin", "windows", "local", "none", "true", "false", "unknown"})
 MIN_NAME_LENGTH = 4
 
@@ -72,7 +70,8 @@ def build(cwd: Path) -> dict[str, Any]:
         git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
         gh_job = pool.submit(_gh, root or cwd)
         uv_job = pool.submit(lambda: system.probe_version("uv", timeout=VERSION_TIMEOUT)["version"])
-        agent_jobs = {name: pool.submit(system.probe_version, name, None, VERSION_TIMEOUT) for name in AGENTS}
+        agent_jobs = {name: pool.submit(system.probe_version, name, None, VERSION_TIMEOUT)
+                      for name in config.AGENT_NAMES}
         repo_job = pool.submit(_repo, root) if root else None
         snapshot = _guard(orca_job.result)
         orca_facts: Any = UNAVAILABLE

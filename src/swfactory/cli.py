@@ -414,7 +414,7 @@ def build_parser() -> Parser:
     command(groups, "doctor", "doctor", "analyze the repository without changing it")
     command(groups, "report", "report", "a redacted block to paste into a bug report (not doctor)")
     command(groups, "models", "models", "models Orca knows for each agent").add_argument(
-        "--agent", choices=["claude", "codex"])
+        "--agent", choices=config.AGENT_NAMES)
 
     init_cmd = command(groups, "init", "init", "prepare the repository for the Factory")
     mode = init_cmd.add_mutually_exclusive_group(required=True)
@@ -451,7 +451,7 @@ def build_parser() -> Parser:
     command(idea_cmds, "drop", "idea drop", "delete an idea").add_argument("idea")
     idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
     idea_design.add_argument("idea")
-    idea_design.add_argument("--agent", choices=["claude", "codex"], help="default: agents.lead in the config")
+    idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
     idea_design.add_argument("--model", help='model id or name as said ("opus 5.5")')
     idea_design.add_argument("--effort")
 
@@ -474,8 +474,8 @@ def build_parser() -> Parser:
 
     launch = command(task_cmds, "launch", "task launch", "launch the lead agent in the task workspace")
     launch.add_argument("task", type=task_id)
-    launch.add_argument("--agent", choices=["claude", "codex"], help="default: agents.lead in the config")
-    launch.add_argument("--reviewer", choices=["claude", "codex"], help="agent for the conformance review")
+    launch.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
+    launch.add_argument("--reviewer", choices=config.AGENT_NAMES, help="agent for the conformance review")
     launch.add_argument("--model", help='model id or name as said ("opus 5.5")')
     launch.add_argument("--effort")
     launch.add_argument("--reviewer-model", help="model of the conformance reviewer")
@@ -530,7 +530,7 @@ def build_parser() -> Parser:
 
     attach = command(task_cmds, "session-attach", "task session-attach", "associate an agent session with a task")
     attach.add_argument("task", type=task_id)
-    attach.add_argument("--provider", choices=sessions.PROVIDERS, required=True)
+    attach.add_argument("--provider", choices=config.AGENT_NAMES, required=True)
     attach.add_argument("--session", required=True, help="provider session id")
     attach.add_argument("--role", choices=sessions.ROLES, required=True)
     attach.add_argument("--parent", help="provider parent session id, if known")

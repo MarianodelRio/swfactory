@@ -87,8 +87,8 @@ def _agents() -> dict[str, bool | None]:
     try:
         statuses = {s["agent"]: s["state"] for s in orca.run(["agent", "hooks", "status"])["statuses"]}
     except (FactoryError, KeyError, TypeError):
-        return {"claude": None, "codex": None}
-    return {agent: statuses.get(agent) == "installed" for agent in ("claude", "codex")}
+        return dict.fromkeys(config.AGENT_NAMES)
+    return {agent: statuses.get(agent) == "installed" for agent in config.AGENT_NAMES}
 
 
 def _gh(root: Path) -> dict[str, bool]:
