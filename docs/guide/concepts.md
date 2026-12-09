@@ -4,8 +4,8 @@ What swfactory is, its key ideas, who does what, the life of a change and the ta
 
 ## What it is
 
-swfactory is a method for building software with coding agents (Claude Code, Codex), plus
-the tools that enforce it. Every change goes through the same steps:
+swfactory is a local software factory for coding agents (Claude Code, Codex): a method plus the
+tools that enforce it, steered from a live board. Every change goes through the same steps:
 
 **design → approve → implement in an isolated workspace → verify with evidence → review →
 publish → remember what was learned**
@@ -15,6 +15,9 @@ It is made of:
 - **Ten skills** you call in plain language from an agent terminal: `/factory-init`,
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
   `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
+- **The board**, a live page in Orca or any local browser: the control room. You turn ideas into
+  designs, approve them, start tasks with the agent and model you choose, answer agents that need
+  you and request changes. See [the board](board.md).
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
   claims, state and evidence. You don't need to use it, but you can.
 - **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,

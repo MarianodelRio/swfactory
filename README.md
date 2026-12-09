@@ -4,13 +4,33 @@
 [![CI](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml/badge.svg)](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)
 
-**Coding agents that design before they code, prove what they built, and never merge without you.**
+**A local software factory for coding agents.** Agents design before they code, prove what they
+built, and never merge without you — and you run it all from a live board.
 
-swfactory is a Python CLI and a set of Agent Skills for Claude Code and Codex. It runs every
-change through the same workflow: **design → your approval → build in an isolated workspace →
-verify each acceptance criterion with recorded evidence → independent review → pull request.**
+swfactory runs every change through the same workflow, for Claude Code and Codex: **design → your
+approval → build in an isolated workspace → verify each acceptance criterion with recorded
+evidence → independent review → pull request.** It is one system with three parts:
+
+- **Skills** (`/factory-*`) — how the agents work: they design, build and review.
+- **The board** — your control room in the browser: plan, approve, start and follow every task.
+- **The `swfactory` CLI** — the engine underneath: task state, checks and evidence.
 
 ![The swfactory board: plan features in one tab, follow every task and agent in the other](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board.gif)
+
+## The board: your control room
+
+![Planning tab: ideas, features and their phases](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-planning.png)
+
+![Development tab: a kanban of tasks with "Needs you" on top](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-development.png)
+
+- **From idea to approved design.** Write an idea, click **Design** to open an agent on it, read
+  the design and **Approve** it from the board.
+- **Start picks the agent.** **Start** asks for the agent, model and effort, creates the task's own
+  workspace and launches the agent there.
+- **"Needs you" on top.** Questions from blocked agents, work ready to merge and anything that
+  changed under you. **Request changes** sends your feedback back to the same task and PR.
+- **Local only.** It opens in Orca or in any browser on your machine, and listens on `127.0.0.1`
+  only. See [the board](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/board.md).
 
 ## Why
 
@@ -18,8 +38,8 @@ verify each acceptance criterion with recorded evidence → independent review �
   behind your back.
 - **"Done" means proven.** A task reaches a PR only when every acceptance criterion has evidence
   and the checks and reviews passed on the final commit.
-- **Parallel without collisions.** Each task gets its own workspace, branch and agent, all on a
-  live board.
+- **One screen for everything.** Every feature, task and agent, live on the board.
+- **Parallel without collisions.** Each task gets its own workspace, branch and agent.
 - **Your project learns.** Decisions and pitfalls stay in `AGENTS.md` and `docs/`, in plain files.
 
 ## Get started
@@ -43,7 +63,9 @@ approve CHG-1                        # only your explicit words approve a design
 /factory-board                       # watch everything live
 ```
 
-The task ends as a pull request with its evidence, ready for you to merge. For a small change, use
+You can keep going in the terminal, or open the board and do the rest from there: approve designs,
+start tasks, answer agents and request changes. The task ends as a pull request with its evidence,
+ready for you to merge. For a small change, use
 `/factory-quick fix the typo in the login page`. Talk to the agents in English or Spanish.
 
 <details>

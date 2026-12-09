@@ -1,7 +1,7 @@
 [project]
 name = "swfactory"
 version = "3.4.0"
-description = "A Python CLI and Agent Skills for Claude Code and Codex: design, approve, build in isolated workspaces, verify each acceptance criterion with evidence, review and open a PR."
+description = "A local software factory for coding agents (Claude Code, Codex) on Orca: design, your approval, isolated builds with evidence for each criterion, review and PR, all steered from a live board."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "MarianodelRio" }]
 keywords = [
     "agents", "ai-agents", "coding-agents", "claude-code", "codex", "agent-skills", "orca", "workflow", "cli",
-    "spec-driven-development", "code-review", "git-worktree", "software-factory",
+    "spec-driven-development", "code-review", "git-worktree", "software-factory", "dashboard", "kanban",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

@@ -7,6 +7,22 @@ Short answers to the questions people ask first. The [user guide](guide.md) has 
 Yes. [Orca](https://github.com/stablyai/orca) creates each task's workspace (a Git worktree with
 its own branch) and launches its agents; swfactory brings the method and keeps the record.
 
+## Is there a UI, or is it all terminal?
+
+Both. The live board (`/factory-board`) opens in Orca or any browser on your machine, on
+`127.0.0.1` only. From it you turn ideas into designs, approve them, start tasks with the agent and
+model you choose, see what needs you and request changes. Designing and answering an agent's
+question are conversations, so they happen in that agent's terminal, which the board opens for
+you. See [the board](guide/board.md).
+
+## Can it run unattended?
+
+Partly. Once you approve a design and start its tasks, each agent builds, verifies and gets its
+work reviewed on its own, and several tasks run in parallel. But it stops at the gates that are
+yours: a design starts only after your explicit approval, a blocked agent waits for your answer,
+and the result is a pull request for you to merge, unless you chose `integrate: merge`. See
+[safety rules](guide/safety.md).
+
 ## Does it send my code anywhere?
 
 No. swfactory runs locally and keeps everything in your repository; your code goes only where your

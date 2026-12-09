@@ -2,10 +2,16 @@
 
 ## What it is
 
-A method for building software with coding agents (Claude Code, Codex), plus the tools that
-enforce it: design → approve → implement in an isolated workspace → verify with evidence →
-review → publish → remember what was learned. See the [user guide](guide.md) for the full
-walkthrough.
+A local software factory for coding agents (Claude Code, Codex): a method and the tools that
+enforce it. Every change goes through design → approve → implement in an isolated workspace →
+verify with evidence → review → publish → remember what was learned. It is one system with three
+parts:
+
+- **Skills** (`/factory-*`) — how the agents work: they design, build and review.
+- **The board** — your control room in the browser: plan, approve, start and follow every task.
+- **The `swfactory` CLI** — the engine underneath: task state, checks and evidence.
+
+See the [user guide](guide.md) for the full walkthrough.
 
 ## Who it is for
 
@@ -26,6 +32,7 @@ reviews) rather than "the agent said so."
 - `/factory-init` — prepare or update a repository for the method.
 - `/factory-design` → `/factory-build` (or `/factory-quick`) — the change lifecycle in
   [the life of a change](guide/concepts.md#the-life-of-a-change).
-- `/factory-status` / `/factory-board` — see what needs attention.
+- `/factory-board` — the control room: plan, approve, start tasks and see what needs you;
+  `/factory-status` for the same from the terminal.
 - `/factory-improve` — evidence-based self-improvement of swfactory itself, from past task
   sessions (`swfactory improve extract`/`audit`).

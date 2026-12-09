@@ -1,7 +1,8 @@
 # Contributing
 
-Thanks for helping. swfactory is a Python CLI plus agent skills. `AGENTS.md` has the critical
-rules, and `docs/` explains the architecture and the conventions.
+Thanks for helping. swfactory is a local software factory for coding agents: agent skills, a live
+board and the `swfactory` CLI underneath both. `AGENTS.md` has the critical rules, and `docs/`
+explains the architecture and the conventions.
 
 ## Ways to help
 
