@@ -18,6 +18,8 @@ Common errors and situations, what they mean and what to do.
 | A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
 | A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
+| The [board](board.md#where-the-information-comes-from) shows an agent source as *unavailable* | That source's internal files (Orca, its hooks, `~/.claude/projects`, `~/.codex/sessions`) weren't found or couldn't be read; the rest of the board keeps working | Open Orca, or start that agent once so its folder exists, then `swfactory doctor` |
+| A model name is not completed to an id | [Orca's model catalog](limits.md) (`agent-model-catalog.json` in its settings folder) couldn't be read; Claude and GPT names still complete to their provider's id scheme, any other name is passed as written | `swfactory models` lists what Orca knows |
 
 ## Reporting a bug
 
