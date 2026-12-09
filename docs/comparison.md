@@ -20,6 +20,10 @@ own documentation, which changes fast, and open an issue if something here is wr
 - **Parallel-agent runners** such as [Orca](https://github.com/stablyai/orca) or
   [Claude Squad](https://github.com/smtg-ai/claude-squad): run many agents in their own worktrees;
   they bring the workspaces, not a method. swfactory runs on top of Orca.
+- **Autonomous software factories** such as [Symphony](https://github.com/openai/symphony)
+  (OpenAI): an orchestrator gives each ticket on a project board to an agent that works it to the
+  end in its own workspace, aiming to run unattended. swfactory is a software factory too, but it
+  keeps you at the approval and the merge, and you steer it from its own live board.
 
 ## What swfactory adds
 
@@ -32,7 +36,7 @@ swfactory focuses on what happens between your approval and the merge:
 | Isolated work | One workspace, branch and lead agent per task, several tasks in parallel |
 | Proof | The project's checks and every acceptance criterion run and recorded as evidence on the final commit |
 | Review | Independent quality and conformance reviews, optionally by a different agent than the builder |
-| Follow-up | A live board (Planning and Development tabs), notes and pauses, recovery of interrupted tasks |
+| Control room | A live board: turn ideas into designs, approve, start tasks with the agent and model you choose, answer what needs you, request changes; plus notes, pauses and recovery of interrupted tasks |
 | Memory | Decisions, agreements and pitfalls kept in `AGENTS.md` and `docs/`, checked mechanically |
 | Self-improvement | `/factory-improve` reads past task sessions to propose evidence-backed changes to the method |
 
