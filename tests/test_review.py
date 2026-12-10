@@ -83,8 +83,9 @@ def test_pause_before_submit_blocks_instead(working, store, capsys):
 
 
 def test_conformance_review_launches_an_orca_agent(working, store, fake_orca, capsys, tmp_path):
-    from review_support import plan
+    from review_support import commit_work, plan
 
+    commit_work(working)
     plan(tasks.Context(working.root, store), TASK, tmp_path / "plan.json")
     cli(capsys, "task", "submit", TASK)
     cli(capsys, "task", "review", TASK, "--record", review_file(tmp_path))
@@ -102,6 +103,9 @@ def test_conformance_review_launches_an_orca_agent(working, store, fake_orca, ca
 
 
 def test_quality_review_is_a_subagent_unless_an_agent_is_given(working, fake_orca, capsys):
+    from review_support import commit_work
+
+    commit_work(working)
     cli(capsys, "task", "submit", TASK)
     _, out = cli(capsys, "task", "review", TASK, "--type", "quality")
     assert out["data"]["launched"] is False

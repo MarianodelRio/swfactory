@@ -9,6 +9,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
+  Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
+- `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
+  verification ids; it records nothing.
+
+### Changed
+- Proof-plan errors name the missing and unexpected ids, and an unknown verification names the value
+  and lists the valid ones.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

@@ -865,6 +865,15 @@ def proof_plan(task_id: str, path: Path, evidence: list[Path], ctx: Context) -> 
     return ctx.store.update_task(task_id, apply, "proof_plan")["proof_plan"]  # type: ignore[no-any-return]
 
 
+def proof_plan_template(task_id: str, ctx: Context) -> dict[str, Any]:
+    """An empty proof plan keyed by exactly what `proof_plan` will require. Records nothing."""
+    task, _ = _started(task_id, ctx)
+    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
+    required = proof.requirements(text, task)
+    return {"task": task_id, "plan": {key: dict.fromkeys(proof.PLAN_FIELDS, "") for key in required},
+            "verifications": proof.verification_ids(proof.execution_ids(task, _config(ctx)["checks"]))}
+
+
 def verify(task_id: str, ctx: Context, plan_only: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run the project checks and each AC command in the task's workspace. An AC is
     `verified` only on exit code 0; a command that cannot run is `not_run`, never passed."""
@@ -1061,8 +1070,8 @@ def submit(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def review(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-           effort: str | None = None) -> tuple[dict[str, Any], list[str]]:
-    return reviews.start(task_id, kind, agent, ctx, model, effort)
+           effort: str | None = None, allow_empty_diff: bool = False) -> tuple[dict[str, Any], list[str]]:
+    return reviews.start(task_id, kind, agent, ctx, model, effort, allow_empty_diff)
 
 
 def record_review(task_id: str, path: Path, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:

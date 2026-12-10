@@ -3,6 +3,13 @@
 import json
 
 from swfactory import proof, tasks, verification
+from swfactory.state import TaskStore
+
+
+def commit_work(project, task_id="CHG-0012-01"):
+    """Give the task a real diff: reviews of an empty one are refused."""
+    record = TaskStore(project.root / ".factory/state").read_task(task_id)
+    project.commit("src/bookings/model.py", "WEEKLY = 4\n", "task work", cwd=tasks.workspace_path(record))
 
 
 def plan(ctx, task_id, path):

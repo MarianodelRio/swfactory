@@ -20,7 +20,9 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 - Read the approved design (`design` in `swfactory task show`), `docs/conventions.md` and
   `docs/working-agreements.md`, and the decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with
-  `swfactory task proof-plan <task> --file <plan.json> --json`. Key it by every assigned AC-NN
+  `swfactory task proof-plan <task> --file <plan.json> --json`. Start from
+  `swfactory task proof-plan <task> --template --json`, which records nothing and gives the exact
+  keys and the valid verification ids. Key it by every assigned AC-NN
   and every change-wide C-NN. Each entry has `code`, `scenario`, `assertion`, `verification`
   (an execution id from `task verify --plan`, `manual` or `inspection`) and `discrimination`
   (which old/incorrect behavior the test detects, or why inspection/manual proof applies).

@@ -168,7 +168,8 @@ def task_submit(args: argparse.Namespace) -> Result:
 def task_review(args: argparse.Namespace) -> Result:
     if args.record:
         return tasks.record_review(args.task, Path(args.record).resolve(), args.agent, task_context())
-    return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort)
+    return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort,
+                        args.allow_empty_diff)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -331,6 +332,8 @@ def task_verify(args: argparse.Namespace) -> Result:
 
 
 def task_proof_plan(args: argparse.Namespace) -> Result:
+    if args.template:
+        return tasks.proof_plan_template(args.task, task_context()), []
     return tasks.proof_plan(args.task, Path(args.file).resolve(),
                             [Path(p).resolve() for p in args.evidence], task_context()), []
 
@@ -509,10 +512,14 @@ def build_parser() -> Parser:
     review.add_argument("--agent")
     review.add_argument("--model", help="default: the reviewer model chosen at launch")
     review.add_argument("--effort")
+    review.add_argument("--allow-empty-diff", action="store_true",
+                        help="review even if the branch changes nothing against the base")
 
     proof_cmd = command(task_cmds, "proof-plan", "task proof-plan", "record requirement scenarios and assertions")
     proof_cmd.add_argument("task", type=task_id)
-    proof_cmd.add_argument("--file", required=True, help="proof plan JSON, keyed by AC-NN and C-NN")
+    proof_mode = proof_cmd.add_mutually_exclusive_group(required=True)
+    proof_mode.add_argument("--file", help="proof plan JSON, keyed by AC-NN and C-NN")
+    proof_mode.add_argument("--template", action="store_true", help="print an empty proof plan; records nothing")
     proof_cmd.add_argument("--evidence", action="append", default=[], help="attach focused UTF-8 test evidence")
 
     for name, handler in (("review-complete", "deliver a reserved review result"),
@@ -621,6 +628,10 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("design register --idea only goes with reserving a new change (no id)")
     if args.command == "design group" and (args.name is None) == (not args.clear):
         raise UsageError("swfactory design group: give a name or --clear")
+    if args.command == "task proof-plan" and args.template and args.evidence:
+        raise UsageError("proof-plan --template cannot be combined with --evidence")
+    if args.command == "task review" and args.record and args.allow_empty_diff:
+        raise UsageError("review --allow-empty-diff only goes with --type")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify" and (args.manual is None) != (args.evidence is None):

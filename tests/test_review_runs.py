@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from review_support import commit_work
 from test_claim_launch import TASK
 from test_review import MAJOR, cli
 from test_review import project as project  # noqa: F401
@@ -17,6 +18,8 @@ from swfactory.state import TaskStore
 
 @pytest.fixture
 def ctx(working, capsys):
+    # Reviews of an empty diff are refused, so the task has some work.
+    commit_work(working)
     assert main(["task", "submit", TASK]) == 0
     capsys.readouterr()
     return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
@@ -182,3 +185,39 @@ def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monke
     monkeypatch.setattr("swfactory.orca.launch_agent", launch)
     run = reserve(ctx, agent="codex")["run"]
     assert run["status"] == "completed" and run["terminal"] == "term-fast" and run["operation_id"] == "op-fast"
+
+
+@pytest.fixture
+def no_diff(working, capsys):
+    assert main(["task", "submit", TASK]) == 0
+    capsys.readouterr()
+    return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+
+
+def test_empty_diff_is_refused_without_reserving(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    assert code == 3 and out["error"]["code"] == "review_empty_diff"
+    assert "--allow-empty-diff" in out["error"]["message"]
+    assert not no_diff.store.read_task(TASK).get("review_runs")
+
+
+def test_allow_empty_diff_reserves_and_tells_the_reviewer(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--allow-empty-diff")
+    assert code == 0, out
+    assert out["data"]["run"]["empty_diff"] is True
+    prompt = out["data"]["prompt"]
+    assert "is empty" in prompt and "against the requirements" in prompt and "git diff " not in prompt.split(
+        "Reserved review contract")[0].split(f"Review task {TASK}")[1]
+    assert no_diff.store.read_task(TASK)["review_runs"][-1]["empty_diff"] is True
+
+
+def test_allow_empty_diff_flag_does_not_mark_a_real_diff(ctx, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--allow-empty-diff")
+    assert code == 0, out
+    assert "empty_diff" not in out["data"]["run"]
+    assert "git diff " + out["data"]["run"]["base_commit"] in out["data"]["prompt"]
+
+
+def test_allow_empty_diff_is_not_for_recorded_reports(ctx, tmp_path, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--record", str(tmp_path / "r.json"), "--allow-empty-diff")
+    assert code == 2 and out["error"]["code"] == "usage_error"
