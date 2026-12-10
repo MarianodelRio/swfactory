@@ -9,6 +9,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory task cleanup --ignore-hook-failure`: remove a workspace although the repository's
+  archive hook failed; it is reported as a warning and as `archive_hook_failed: true`.
+
+### Fixed
+- `task cleanup`, including the automatic one after a merge, now runs the repository's `orca.yaml`
+  archive hooks, so per-task resources are no longer left behind. A failing hook keeps the workspace
+  (`archive_hook_failed`).
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

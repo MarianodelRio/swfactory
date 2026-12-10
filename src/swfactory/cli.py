@@ -200,7 +200,7 @@ def task_publish(args: argparse.Namespace) -> Result:
 
 
 def task_cleanup(args: argparse.Namespace) -> Result:
-    return tasks.cleanup(args.task, task_context(), args.keep)
+    return tasks.cleanup(args.task, task_context(), args.keep, args.ignore_hook_failure)
 
 
 def task_merged(args: argparse.Namespace) -> Result:
@@ -550,7 +550,10 @@ def build_parser() -> Parser:
 
     cleanup = command(task_cmds, "cleanup", "task cleanup", "remove a merged task's workspace and local branch")
     cleanup.add_argument("task", type=task_id)
-    cleanup.add_argument("--keep", action="store_true", help="keep them, and stop offering it")
+    removal = cleanup.add_mutually_exclusive_group()
+    removal.add_argument("--keep", action="store_true", help="keep them, and stop offering it")
+    removal.add_argument("--ignore-hook-failure", action="store_true",
+                         help="remove them even if the repo's archive hook fails")
 
     recover = command(task_cmds, "recover", "task recover", "inspect an interrupted or blocked task")
     recover.add_argument("task", type=task_id)
