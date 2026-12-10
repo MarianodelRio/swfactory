@@ -21,6 +21,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   id such as `CHG-1.1` no longer counts as naming `CHG-1`.
 - `design approve` run in a task worktree now says that the person approves from the main checkout,
   and names its path, instead of suggesting `git switch`.
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
 
 ## [3.4.0] - 2026-12-08
 
