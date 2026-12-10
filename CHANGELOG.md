@@ -10,6 +10,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
+  older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
+  `swfactory report` counts it as `skills_outdated`.
 - `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
   checkout; lead agents read the approved design from there.
 
