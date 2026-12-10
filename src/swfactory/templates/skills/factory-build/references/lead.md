@@ -17,8 +17,9 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   verify, submit, run the reviews `task show` reports as not passed (they are stale after new
   commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
   design change, block with the reason instead.
-- Read the approved design (`design` in `swfactory task show`), `docs/conventions.md` and
-  `docs/working-agreements.md`, and the decisions it cites.
+- Read the approved design from `design_path` in `swfactory task show` (the main checkout's copy;
+  your workspace's may be older), `docs/conventions.md` and `docs/working-agreements.md`, and the
+  decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with
   `swfactory task proof-plan <task> --file <plan.json> --json`. Key it by every assigned AC-NN
   and every change-wide C-NN. Each entry has `code`, `scenario`, `assertion`, `verification`
@@ -47,8 +48,11 @@ explicitly partial in `/factory-improve`.
 - **Checkpoint** after each significant step: `swfactory task checkpoint <task> --done "..." --next "..." --json`.
   Read the `notes` it returns. If `paused` is true, stop immediately and say so.
 - **Commit** each coherent step on the task branch with a clear message.
-- If something forces a design change (new requirement, architecture), stop:
-  `swfactory task block <task> --reason "..." --json`. Do not improvise architecture.
+- If you find a problem in the design, or something forces a change to it (new requirement,
+  architecture), stop: `swfactory task block <task> --reason "..." --json` and tell the person. Do
+  not improvise architecture, and never try to approve or reject: the person does that from the
+  main checkout. After a re-approval and `swfactory task unblock <task> --json`, read
+  `design_path` again.
 - If the task needs another task's work that is not in the base branch yet (a dependency the design
   missed), block it with `--reason "missing dependency: <task>"` and tell the person: the design
   is adjusted (`depends_on`) and approved again.
