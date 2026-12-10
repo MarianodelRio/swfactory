@@ -3,6 +3,7 @@
 import json
 
 from swfactory import proof, tasks, verification
+from swfactory.cli import main
 
 
 def plan(ctx, task_id, path):
@@ -18,6 +19,13 @@ def plan(ctx, task_id, path):
     path.write_text(json.dumps(data))
     tasks.proof_plan(task_id, path, [], ctx)
     return data
+
+
+def manual_evidence(task_id, tmp_path):
+    """Record fresh evidence for the fixture's manual AC, which a conformance review requires."""
+    path = tmp_path / "manual-note.txt"
+    path.write_text("calendar shows the required occurrences")
+    assert main(["task", "verify", task_id, "--manual", "AC-02", "--evidence", str(path)]) == 0
 
 
 def coverage(run):

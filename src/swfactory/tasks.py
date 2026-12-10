@@ -13,6 +13,8 @@ Raises FactoryError with these codes:
 - approval_not_valid (EXIT_PRECONDITION): unblock while the change's approval is not valid.
 - evidence_not_found / ac_not_in_task / ac_not_manual / secret_file_refused (EXIT_PRECONDITION): bad
   `verify --manual`.
+- manual_evidence_stale (EXIT_PRECONDITION): a conformance review while a `manual` AC's evidence is
+  missing or stale; `details` lists the ids (from swfactory.reviews).
 - review_invalid (EXIT_PRECONDITION): the reviewer JSON does not follow the reviewer JSON contract.
 - agent_missing (EXIT_USAGE): `task launch` without `--agent` and without `agents.lead` in the config.
 - review_agent_missing (EXIT_USAGE): a conformance review without `--agent` or a recorded reviewer.
@@ -988,8 +990,8 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results}, []
 
 
-def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Record a `manual` AC with the person's or agent's evidence file."""
+def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
+    """The record of a started task whose `ac` is a `manual` one that can be recorded now."""
     task, record = _started(task_id, ctx)
     if record["state"] not in ("in_progress", "in_review"):
         _reject(record, "verify", f"it is {record['state']}")
@@ -998,6 +1000,30 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context) -> tuple[
     if task["acceptance"][ac] != "manual":
         message = f"{ac} is verified by its command; run swfactory task verify"
         raise FactoryError("ac_not_manual", message, EXIT_PRECONDITION)
+    return record
+
+
+def covers_behavior(entry: State, code_commit: str, cwd: Path) -> bool:
+    """Whether an AC's evidence was taken on committed code at or after the last behavioral change."""
+    return bool(entry.get("commit")) and not entry.get("dirty") and git.is_ancestor(code_commit, entry["commit"], cwd)
+
+
+def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
+                             ctx: Context) -> list[str]:
+    """The task's `manual` ACs whose evidence is missing or stale."""
+    outdated = []
+    for ac, how in task["acceptance"].items():
+        entry = record["acceptance"].get(ac) or {}
+        if how == "manual" and not (entry.get("status") == "verified" and _evidence_exists(entry.get("evidence"), ctx)
+                                    and covers_behavior(entry, code_commit, cwd)):
+            outdated.append(ac)
+    return outdated
+
+
+def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
+                  by: str = "agent") -> tuple[dict[str, Any], list[str]]:
+    """Record a `manual` AC with the person's or agent's evidence file."""
+    record = _manual_ac(task_id, ac, ctx)
     if not evidence.is_file():
         raise FactoryError("evidence_not_found", f"{evidence} does not exist", EXIT_PRECONDITION)
     if is_secret_file(str(evidence)):
@@ -1013,12 +1039,36 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context) -> tuple[
     def apply(state: State) -> State:
         if state["state"] not in ("in_progress", "in_review"):
             _reject(state, "verify", "the task changed while attaching evidence")
-        state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit,
+        state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit, "by": by,
                                    "dirty": bool(changed) or git.run(["rev-parse", "HEAD"], cwd) != commit}
         return state
 
     ctx.store.update_task(task_id, apply, "verify_manual")
     return {"task": task_id, "acceptance": {ac: {"status": "verified", "evidence": relative}}}, []
+
+
+def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Bind a `manual` AC's existing evidence to the current `HEAD`, recording why it still holds."""
+    cwd = workspace_path(_manual_ac(task_id, ac, ctx))
+    commit = git.run(["rev-parse", "HEAD"], cwd)
+    changed, _ = git.uncommitted(cwd)
+    dirty = bool(changed)
+    refreshed: State = {}
+
+    def apply(state: State) -> State:
+        if state["state"] not in ("in_progress", "in_review"):
+            _reject(state, "verify", "the task changed while refreshing evidence")
+        entry = state["acceptance"].get(ac) or {}
+        if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):
+            message = f"{ac} has no earlier evidence to refresh: record it with --evidence"
+            raise FactoryError("evidence_not_found", message, EXIT_PRECONDITION)
+        entry.update(commit=commit, dirty=dirty, previous_commit=entry["commit"], reason=reason, refreshed_at=now())
+        refreshed.update(entry)
+        return state
+
+    ctx.store.update_task(task_id, apply, "refresh_manual")
+    data = {"task": task_id, "acceptance": {ac: json.loads(mask_secrets(json.dumps(refreshed)))}}
+    return data, [UNCOMMITTED_VERIFY] if dirty else []
 
 
 REVIEW_TYPES = ("quality", "conformance")
@@ -1184,9 +1234,13 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
             problems.append(f"{ac} is {status}, not verified")
         elif not _evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
-        elif (not entry.get("commit") or entry.get("dirty")
-              or not git.is_ancestor(code_commit, entry["commit"], cwd)):
-            problems.append(f"the evidence of {ac} does not cover current committed behavior: verify it again")
+        elif not covers_behavior(entry, code_commit, cwd):
+            if task["acceptance"][ac] == "manual":
+                problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
+                                "behavior; renew it with task verify --manual (--refresh --reason, or new "
+                                "--evidence)")
+            else:
+                problems.append(f"the evidence of {ac} does not cover current committed behavior: verify it again")
     changed, untracked = git.uncommitted(cwd)
     if changed:
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"

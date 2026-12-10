@@ -65,9 +65,21 @@ Along the way it:
 `swfactory task verify` runs the project checks and each AC command **in the task's workspace**,
 and saves the output as evidence, in a new folder for each run (`evidence/<task>/<time>/`), so the
 output of an earlier run is never overwritten. Commit before verifying: checks run while the
-workspace had uncommitted changes do not count for finishing. For a `manual` criterion, the agent
-produces real evidence (a note, a screenshot, a page snapshot) and records it. Secret files are
-never accepted as evidence.
+workspace had uncommitted changes do not count for finishing.
+
+### Manual criteria
+
+For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
+and records the evidence. When it needs you (a UI to look at, a message on your phone, a production
+check), the agent tells you what to look at and how, and records your answer. Each entry says whose
+observation it is (`--by person` or `--by agent`, the default). Secret files are never accepted as
+evidence.
+
+Manual evidence belongs to the commit it was taken on: a later change in behavior makes it stale,
+and a conformance review does not start until it is renewed. When the later commits cannot affect
+what was checked, the agent renews it with `swfactory task verify <task> --manual AC-NN --refresh
+--reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
+check is done again.
 
 For proof plans and shared verifications, see
 [Verification internals](../internals/verification.md).

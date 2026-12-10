@@ -325,8 +325,11 @@ def task_finish(args: argparse.Namespace) -> Result:
 
 
 def task_verify(args: argparse.Namespace) -> Result:
+    if args.refresh:
+        return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
     if args.manual:
-        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context())
+        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
+                                   args.by or "agent")
     return tasks.verify(args.task, task_context(), args.plan)
 
 
@@ -500,6 +503,11 @@ def build_parser() -> Parser:
     verify.add_argument("--plan", action="store_true", help="show executions and their obligations without running")
     verify.add_argument("--manual", metavar="AC", help="acceptance criterion verified by hand")
     verify.add_argument("--evidence", metavar="FILE", help="evidence file for --manual")
+    verify.add_argument("--by", choices=["person", "agent"],
+                        help="whose observation the --evidence is (default: agent)")
+    verify.add_argument("--refresh", action="store_true",
+                        help="bind the earlier --manual evidence to the current HEAD")
+    verify.add_argument("--reason", help="why the evidence still holds, for --refresh")
 
     review = command(task_cmds, "review", "task review", "launch or record a review")
     review.add_argument("task", type=task_id)
@@ -623,8 +631,24 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("swfactory design group: give a name or --clear")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
-    if args.command == "task verify" and (args.manual is None) != (args.evidence is None):
+    if args.command == "task verify":
+        _check_manual_flags(args)
+
+
+def _check_manual_flags(args: argparse.Namespace) -> None:
+    if args.refresh:
+        if args.manual is None or not (args.reason or "").strip():
+            raise UsageError("swfactory task verify: --refresh needs --manual and --reason")
+        if args.evidence is not None or args.by is not None:
+            raise UsageError("swfactory task verify: --refresh keeps the earlier evidence; "
+                             "it cannot be combined with --evidence or --by")
+        return
+    if args.reason is not None:
+        raise UsageError("swfactory task verify: --reason only goes with --refresh")
+    if (args.manual is None) != (args.evidence is None):
         raise UsageError("swfactory task verify: --manual and --evidence go together")
+    if args.by is not None and args.manual is None:
+        raise UsageError("swfactory task verify: --by only goes with --manual")
 
 
 def main(argv: list[str] | None = None) -> int:

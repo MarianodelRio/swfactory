@@ -71,13 +71,14 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
 
 
 def test_conformance_waits_for_current_quality_pass(ctx, tmp_path):
-    from review_support import plan
+    from review_support import manual_evidence, plan
 
     with pytest.raises(FactoryError, match="quality"):
         reserve(ctx, "conformance")
     quality = reserve(ctx)
     reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
     plan(ctx, TASK, tmp_path / "plan.json")
+    manual_evidence(TASK, tmp_path)
     assert reserve(ctx, "conformance")["launched"]
 
 
@@ -182,3 +183,34 @@ def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monke
     monkeypatch.setattr("swfactory.orca.launch_agent", launch)
     run = reserve(ctx, agent="codex")["run"]
     assert run["status"] == "completed" and run["terminal"] == "term-fast" and run["operation_id"] == "op-fast"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_manual_evidence_stale_refuses_conformance_until_manual_refresh(ctx, working, tmp_path, capsys, recorded):
+    from review_support import plan
+
+    evidence = tmp_path / "note.txt"
+    evidence.write_text("calendar shows the occurrences")
+    manual = ["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(evidence)]
+    if recorded:
+        assert main(manual) == 0
+    workspace = tasks.workspace_path(ctx.store.read_task(TASK))
+    working.commit("src/bookings/model.py", "RULE = 'monthly'\n", "change behavior", cwd=workspace)
+    quality = reserve(ctx)
+    reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
+    plan(ctx, TASK, tmp_path / "plan.json")
+    runs = ctx.store.read_task(TASK)["review_runs"]
+    capsys.readouterr()
+
+    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+    assert (code, out["error"]["code"]) == (3, "manual_evidence_stale")
+    assert out["error"]["details"] == ["AC-02"] and "AC-02" in out["error"]["message"]
+    assert ctx.store.read_task(TASK)["review_runs"] == runs
+
+    if not recorded:
+        assert main(manual) == 0
+    else:
+        assert main(["task", "verify", TASK, "--manual", "AC-02", "--refresh",
+                     "--reason", "only tests changed"]) == 0
+    capsys.readouterr()
+    assert reserve(ctx, "conformance")["launched"]

@@ -9,6 +9,20 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+Run `/factory-init` in each repository after upgrading to install the updated `/factory-build`
+skill.
+
+### Added
+- `swfactory task verify <task> --manual AC-NN --refresh --reason "…"` renews manual evidence for
+  the current commit without a new file, recording the reason and the previous commit.
+- `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
+  evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
+
+### Changed
+- A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
+  evidence is missing or stale, instead of failing during the review. `task finish` says which
+  manual evidence is stale.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

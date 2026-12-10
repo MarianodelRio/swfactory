@@ -176,6 +176,12 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
                                   or proof_plan["plan_digest"] != plan_digest):
         raise FactoryError("proof_plan_required", "record a current task proof-plan before conformance",
                            EXIT_PRECONDITION)
+    if kind == "conformance":
+        outdated = tasks.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
+        if outdated:
+            message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
+                       "--manual (--refresh --reason, or new --evidence) before conformance")
+            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated)
     evidence = {p for p in (record.get("checks") or {}).get("evidence", {}).values()}
     evidence.update(e["evidence"] for e in record.get("acceptance", {}).values() if e.get("evidence"))
     evidence.update((proof_plan or {}).get("evidence", []))
@@ -190,8 +196,7 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
            "proof_plan": proof_plan, "evidence": sorted(evidence),
            "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
            "acceptance_status": {
-               key: value.get("status") if value.get("commit") and not value.get("dirty")
-               and git.is_ancestor(last_behavior, value["commit"], cwd) else "stale"
+               key: value.get("status") if tasks.covers_behavior(value, last_behavior, cwd) else "stale"
                for key, value in record["acceptance"].items()},
            "previous_findings": review_policy.findings(record, kind), "period": record.get("review_period", 0)}
     run["evidence"].append(f"git:{run['commit']}")
