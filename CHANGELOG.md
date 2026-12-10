@@ -10,6 +10,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
+  older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
+  `swfactory report` counts it as `skills_outdated`.
 - `swfactory task cleanup --ignore-hook-failure`: remove a workspace although the repository's
   archive hook failed; it is reported as a warning and as `archive_hook_failed: true`.
 
