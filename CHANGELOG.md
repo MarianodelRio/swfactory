@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
