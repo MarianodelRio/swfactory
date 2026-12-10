@@ -9,6 +9,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
+  checkout; lead agents read the approved design from there.
+
+### Fixed
+- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
+  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
+- `design approve` run in a task worktree now says that the person approves from the main checkout,
+  and names its path, instead of suggesting `git switch`.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
