@@ -9,7 +9,18 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
+  older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
+  `swfactory report` counts it as `skills_outdated`.
+- `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
+  checkout; lead agents read the approved design from there.
+
 ### Fixed
+- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
+  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
+- `design approve` run in a task worktree now says that the person approves from the main checkout,
+  and names its path, instead of suggesting `git switch`.
 - After `swfactory task rework`, reviews keep the agents, models and efforts chosen before: the new
   attempt copies them until a new `task launch` chooses again.
 - A quality subagent review is recorded with the lead's model and effort when none is given.

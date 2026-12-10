@@ -87,6 +87,49 @@ def test_approve_on_another_branch_is_refused(project, capsys):
     assert not (project.root / FOLDER / "approval.json").exists()
 
 
+def test_base_branch_refusal_from_a_task_worktree_points_to_the_main_checkout(project, capsys, monkeypatch):
+    project.commit(f"{FOLDER}/design.md", DESIGN, "design")
+    worktree = project.add_worktree("task")
+    monkeypatch.chdir(worktree)
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
+    assert code == 3
+    assert out["error"]["code"] == "not_on_base_branch"
+    message = out["error"]["message"]
+    assert str(project.root.resolve()) in message
+    assert "'main'" in message
+    assert "person" in message
+    assert f"swfactory design approve {CHANGE}" in message
+    assert "git switch" not in message
+    assert not (worktree / FOLDER / "approval.json").exists()
+    assert not (project.root / FOLDER / "approval.json").exists()
+
+
+def test_base_branch_refusal_on_the_main_checkout_says_git_switch(project, capsys):
+    git("checkout", "-q", "-b", "feature", cwd=project.root)
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
+    assert code == 3
+    assert "run `git switch main`" in out["error"]["message"]
+
+
+@pytest.mark.parametrize("message", [
+    "apruebo CHG 12", "CHG12", "chg-12", "CHG-012", "CHG_12", "apruebo CHG-0012", "Approve CHG-12.",
+])
+def test_explicit_message_accepts_the_id_written_loosely(project, capsys, message):
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", message)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("message", [
+    "approve CHG-12.1", "approve CHG 12.1", "approve CHG-0012.1", "approve CHG-121", "approve CHG-1",
+    "approve CHG - 12", "approve XCHG-12", "approve 12",
+])
+def test_explicit_message_refuses_other_ids(project, capsys, message):
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", message)
+    assert code == 3
+    assert out["error"]["code"] == "approval_not_explicit"
+    assert not (project.root / FOLDER / "approval.json").exists()
+
+
 @pytest.mark.parametrize("message", ["vale", "apruebo CHG-0013", ""])
 def test_message_must_name_the_change(project, capsys, message):
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", message)
