@@ -249,26 +249,18 @@ def _template_drift(root: Path) -> dict[str, Any]:
     outdated: list[str] = []
     counts = {"checked": 0, "current": 0, "outdated": 0, "missing": 0, "unreadable": 0}
     installed_any = any((root / base).is_dir() for base in init.SKILL_BASES)
-    for rel, shipped in init.shipped_template_marks().items():
-        if not installed_any:
-            continue
-        for base in init.SKILL_BASES:
-            path = f"{base}/{rel}"
-            counts["checked"] += 1
-            file = root / path
-            try:
-                if not file.is_file():
-                    counts["missing"] += 1
-                    continue
-                found = init.installed_template_mark(file.read_text(encoding="utf-8", errors="ignore"))
-            except (OSError, ValueError):
-                counts["unreadable"] += 1
-                continue
-            if found is not None and found >= shipped:
-                counts["current"] += 1
-            else:
-                counts["outdated"] += 1
-                outdated.append(f"{path}@{found if found is not None else 'none'} (shipped @{shipped})")
+    for file in init.skill_files_status(root) if installed_any else []:
+        counts["checked"] += 1
+        if file.missing:
+            counts["missing"] += 1
+        elif file.unreadable:
+            counts["unreadable"] += 1
+        elif file.installed is not None and file.installed >= file.shipped:
+            counts["current"] += 1
+        else:
+            counts["outdated"] += 1
+            found = file.installed if file.installed is not None else "none"
+            outdated.append(f"{file.path}@{found} (shipped @{file.shipped})")
     return {**counts, "outdated_files": outdated[:MAX_LISTED]}
 
 
