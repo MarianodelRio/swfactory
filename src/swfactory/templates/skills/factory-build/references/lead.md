@@ -12,7 +12,7 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   only the reviews whose latest verdict is not `pass` on the current commit.
 - If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
   attempt id, this attempt exists because the person reviewed the finished work and requested
-  changes. The feedback is the job: read it, read what the branch already has (`git log <base>..HEAD`,
+  changes. The feedback is the job: read it, read what the branch already has (`git log origin/<base>..HEAD`,
   and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
   verify, submit, run the reviews `task show` reports as not passed (they are stale after new
   commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
@@ -89,7 +89,14 @@ environment's flags allow still applies.
    `task show` exposes `memory_policy`; configured package docs are valid destinations too.
    Commit the memory with this task. Do not revert a lesson just because it is outside product
    scope; inspect the policy. Instructions, ADRs and executable docs may require fresh review.
-2. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
+2. Before `verify`, and again before `finish`, check that the base has not moved: if `behind` in
+   `swfactory task show <task> --json` is not 0, commit your work and run
+   `swfactory task update <task> --json`. It fetches and merges the base into the task branch (never
+   a rebase). If it returns `conflicts`, the merge is in progress: resolve those files, `git add`
+   them and `git commit`; if you cannot resolve them with what the task knows, stop and tell the
+   person. Then verify, and repeat the reviews `task show` no longer reports as `passed`. It never
+   needs the design approved again.
+3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
    Use focused tests while developing. For final acceptance run
    `swfactory task verify <task> --json` directly, without launching the same full suite first.
@@ -99,8 +106,8 @@ environment's flags allow still applies.
    `manual` AC, produce real evidence (a note, `orca screenshot`, `orca snapshot`)
    and record it: `swfactory task verify <task> --manual AC-NN --evidence <file> --json`. Use
    computer use only when there is no programmatic way. Never record a secret file as evidence.
-3. Re-read your whole diff (`git diff <base>...HEAD`).
-4. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
+4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
+5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run
    `swfactory task submit <task> --json`: it hands over pending notes first (stop if `paused`) and
    lists the reviews the task needs.
@@ -146,7 +153,8 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
 
 1. Memory was prepared before reviews. If a new lesson appears now, commit it and refresh the
    reviews indicated by `task show`; behavioral checks only need repeating when their inputs changed.
-2. `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
+2. Check `behind` (step 2 of "Verify and submit"; update, verify and review again if it is not 0),
+   then `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
    `--memory none`): the task becomes `to_merge`, and `done` once its work is merged. It hands over pending notes first: stop if `paused`. If it answers
    `gates_not_met`, fix each item in `error.details`. Mention any "changed outside the task scope"
    warning to the person; the conformance review decides whether it is a deviation.

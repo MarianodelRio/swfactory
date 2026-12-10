@@ -72,6 +72,23 @@ never accepted as evidence.
 For proof plans and shared verifications, see
 [Verification internals](../internals/verification.md).
 
+## Keeping a task up to date
+
+Other tasks and quick changes keep merging while a task runs. `swfactory task show` reports
+`behind`: the number of commits of the base branch that the task's branch does not contain, as of
+the last fetch. The base is `origin/<base>`, or your local `<base>` when it already contains it
+(local ahead, or no remote); the task's commits, scope warnings and reviews are compared with the
+same one, so merging it never counts other tasks' work as this task's.
+
+`swfactory task update <task>` fetches and merges the base into the task branch (never a rebase,
+never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
+leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
+neither the task's state nor the design's approval. Code that arrives with the merge makes the
+evidence and reviews stale, so verify and review again.
+
+The lead agent does this before verifying and before finishing. If the task is still behind at
+`finish`, it finishes anyway with a warning.
+
 ## Reviews
 
 After verifying, the agent re-reads its own diff and **submits** the task (`in_review`).

@@ -9,6 +9,19 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+Run `/factory-init` in each repository after upgrading to install the updated `/factory-build`.
+
+### Added
+- `swfactory task update <task>`: fetches and merges the base branch into the task branch (never a
+  rebase). Conflicts are left in progress and listed; approvals and task state are not touched.
+- `swfactory task show` reports `behind`, the base commits the task's branch lacks, and
+  `task finish` warns when it is not 0. The lead agent updates the task before verifying and
+  finishing.
+
+### Fixed
+- A task that merged a newer `origin/<base>` while the local base branch was behind no longer
+  counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

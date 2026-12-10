@@ -136,6 +136,10 @@ def task_show(args: argparse.Namespace) -> Result:
     return tasks.show_task(args.task, task_context()), []
 
 
+def task_update(args: argparse.Namespace) -> Result:
+    return tasks.update(args.task, task_context())
+
+
 def task_claim(args: argparse.Namespace) -> Result:
     return tasks.claim(args.task, task_context())
 
@@ -349,6 +353,7 @@ HANDLERS: dict[str, Handler] = {
     "task todo": task_todo,
     "task list": task_list,
     "task show": task_show,
+    "task update": task_update,
     "task claim": task_claim,
     "task launch": task_launch,
     "task checkpoint": task_checkpoint,
@@ -463,6 +468,7 @@ def build_parser() -> Parser:
         ("claim", "claim a task and create its Orca workspace"),
         ("unblock", "return a blocked task to its previous state"),
         ("submit", "move a task to in_review"),
+        ("update", "merge the base branch into the task branch"),
         ("publish", "push the task branch and open a PR"),
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),
     ):

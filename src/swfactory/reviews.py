@@ -182,7 +182,7 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     evidence = {p for p in evidence if (ctx.store.root / p).is_file()}
     run = {"id": uuid.uuid4().hex, "type": kind, "agent": agent or f"{attempt.get('agent')}-subagent",
            "model": model, "effort": effort, "attempt": attempt["id"], "commit": git.run(["rev-parse", "HEAD"], cwd),
-           "base_commit": git.run(["merge-base", base, "HEAD"], cwd), "design_digest": digest(task, ctx),
+           "base_commit": git.merge_base(base, cwd), "design_digest": digest(task, ctx),
            "status": "reserved", "requested_at": now(), "terminal": None, "operation_id": None,
            "report_version": 2, "design_text": text, "requirements": required,
            "task_definition": definition,
