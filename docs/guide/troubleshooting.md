@@ -4,7 +4,7 @@ Common errors and situations, what they mean and what to do.
 
 | You see | What it means | What to do |
 |---|---|---|
-| The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`) |
+| The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`). From a task workspace, approve or reject yourself in the main checkout (the message gives its path): agents there only block the task and tell you |
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
