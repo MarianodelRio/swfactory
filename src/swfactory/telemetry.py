@@ -16,8 +16,10 @@ from swfactory.output import mask_secrets
 TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
                 "output_tokens", "reasoning_output_tokens", "total_tokens")
 EXEC_NAMES = {"exec", "shell", "exec_command", "functions.exec", "functions.exec_command"}
+# One branch per quote, with disjoint alternatives inside: overlapping ones backtrack exponentially.
 JS_COMMAND = re.compile(
-    r"tools\.exec_command\(\s*\{\s*cmd\s*:\s*(['\"])(?P<cmd>(?:\\.|(?!\1).)*)\1(?=\s*[,}])", re.DOTALL)
+    r"""tools\.exec_command\(\s*\{\s*cmd\s*:\s*(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>(?:[^'\\]|\\.)*)')(?=\s*[,}])""",
+    re.DOTALL)
 
 
 def command(payload: dict[str, Any]) -> str | None:
@@ -38,7 +40,8 @@ def command(payload: dict[str, Any]) -> str | None:
         if isinstance(script, str):
             matches = list(JS_COMMAND.finditer(script))
             if len(matches) == 1 and script.count("tools.exec_command(") == 1:
-                return mask_secrets(matches[0].group("cmd").replace('\\"', '"').replace("\\'", "'"))
+                quoted = matches[0]["dq"] if matches[0]["dq"] is not None else matches[0]["sq"]
+                return mask_secrets(quoted.replace('\\"', '"').replace("\\'", "'"))
     return None
 
 
