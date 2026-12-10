@@ -135,11 +135,15 @@ Each task says how its work reaches the base branch, `integrate` in the design (
 the agent shows the outline; without it, `git.integrate` applies, `pr` by default):
 
 - **`pr`**: the agent offers to **push the branch and open the PR**. You review and merge it.
-- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it right
-  away with a merge commit, so the history and the evidence stay on GitHub. If GitHub refuses
-  (required checks, conflicts), the PR stays open for you.
+- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it with a
+  merge commit, so the history and the evidence stay on GitHub. It first reads the PR's CI: with a
+  failed or still running check it does not merge, and the task stays `to_merge`.
+  `swfactory task publish <task> --wait-ci <minutes>` waits for pending checks (the agent uses 30).
+  A PR with no checks is merged right away. If GitHub refuses (conflicts, branch protection), the
+  PR stays open for you.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
+`swfactory task show <task>` reports the CI of a published task (`ci`).
 The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
 the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.

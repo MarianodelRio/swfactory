@@ -155,18 +155,26 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
    - `pr`: `offer` (default) → offer "push the branch and open the PR?"; `always` → do it;
      `never` → do not. The person merges the PR.
    - `merge`: `offer` → offer "push and merge into <base>?"; `always` → do it; `never` → do not.
-     The publish opens the PR and merges it right away (a merge commit); if GitHub refuses (checks,
-     conflicts), the PR stays open for the person.
-   Run `swfactory task publish <task> --json` (also directly if the person asks). Running it again
+     The publish opens the PR and merges it (a merge commit) once its CI is green or it has none;
+     with failed or still running checks, or if GitHub refuses (conflicts, protection), the PR
+     stays open.
+   Run `swfactory task publish <task> --wait-ci 30 --json` (also directly if the person asks). It
+   can wait 30 minutes, so run it as a long command (see above). Running it again
    pushes later commits to the same PR. If `gh` is missing or the push is rejected, report it: the
    branch stays intact and the PR (or merge) is left to the person. Never merge any other way,
    never force push, never delete branches or workspaces yourself.
-4. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`
+4. If the publish answer has `ci.status` = `failed`, read the failing checks
+   (`gh pr checks <number>`) and fix the task: `swfactory task rework <task> --feedback "<the
+   failing checks and why>" --json`, then continue in this session as the new attempt (make the
+   fix, verify, submit, reviews, finish, publish again: same PR). If it is `pending`, the wait ran
+   out: publish again with `--wait-ci 30`, or tell the person. Never merge a PR by hand while its
+   CI is red or running.
+5. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`
    (the number is `pull_request.number` from the publish answer). If `mergeable` is `UNKNOWN`,
    GitHub is still computing it: wait a few seconds and check again. If it is `CONFLICTING`,
    `git fetch origin <base>` and `git merge origin/<base>` in the workspace (never rebase: it would
    need a force push), resolve the conflicts yourself, commit, re-run
    `swfactory task verify <task> --json` (merging the base can change behavior), then
-   `swfactory task publish <task> --json` again to push the resolved branch. If the merge itself
+   `swfactory task publish <task> --wait-ci 30 --json` again to push the resolved branch. If the merge itself
    has conflicts you cannot resolve with what the task knows, stop and tell the person instead of
    guessing at the base's intent.

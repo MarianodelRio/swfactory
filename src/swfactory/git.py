@@ -218,7 +218,7 @@ def delete_remote_branch(branch: str, cwd: Path) -> None:
     run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd)
 
 
-def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
+def _gh_done(args: list[str], cwd: Path, timeout: float | None) -> subprocess.CompletedProcess[str]:
     command = system.tool_command("gh", "SWFACTORY_GH")
     system.check_batch_arguments(command, args)
     try:
@@ -229,8 +229,17 @@ def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
                            EXIT_UNAVAILABLE) from exc
     except FileNotFoundError as exc:
         raise FactoryError("gh_unavailable", "gh is not installed", EXIT_UNAVAILABLE) from exc
+    return done
+
+
+def _gh_failure(args: list[str], done: subprocess.CompletedProcess[str]) -> FactoryError:
+    return FactoryError("gh_failed", f"gh {' '.join(args[:2])} failed: {done.stderr.strip()}", EXIT_UNAVAILABLE)
+
+
+def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
+    done = _gh_done(args, cwd, timeout)
     if done.returncode != 0:
-        raise FactoryError("gh_failed", f"gh {' '.join(args[:2])} failed: {done.stderr.strip()}", EXIT_UNAVAILABLE)
+        raise _gh_failure(args, done)
     return done.stdout.strip()
 
 
@@ -248,6 +257,24 @@ def pr_state(number: int, cwd: Path) -> dict[str, Any]:
     """`state` (OPEN, CLOSED or MERGED) and `mergedAt` of a pull request."""
     found: dict[str, Any] = json.loads(_gh(["pr", "view", str(number), "--json", "state,mergedAt"], cwd))
     return found
+
+
+def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
+    "pending": [names]}. A failed check wins over a pending one."""
+    args = ["pr", "checks", str(number), "--json", "name,bucket"]
+    done = _gh_done(args, cwd, timeout)
+    # gh also exits non-zero to report the outcome (8: pending), with the answer still on stdout.
+    if done.returncode != 0 and not done.stdout.strip():
+        if "no checks reported" in done.stderr:
+            return {"status": "none", "failed": [], "pending": []}
+        raise _gh_failure(args, done)
+    checks = json.loads(done.stdout.strip() or "[]")
+    failed = [str(c["name"]) for c in checks if c["bucket"] in ("fail", "cancel")]
+    # A bucket this code does not know is not proof of success.
+    pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
+    status = "failed" if failed else "pending" if pending else "passed" if checks else "none"
+    return {"status": status, "failed": failed, "pending": pending}
 
 
 def pr_merge(number: int, cwd: Path) -> None:

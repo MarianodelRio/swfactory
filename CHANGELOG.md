@@ -9,6 +9,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory task publish --wait-ci <minutes>`: with `integrate = "merge"`, wait for the PR's
+  pending checks before deciding whether to merge.
+- `ci` (status and failing or pending check names) in `task show --json` for a published task and
+  in `task publish --json`.
+
+### Changed
+- `swfactory task publish` never merges a PR whose CI failed, is still running or cannot be read:
+  the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

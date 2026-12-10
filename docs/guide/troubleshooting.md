@@ -8,6 +8,7 @@ Common errors and situations, what they mean and what to do.
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
+| A published task stays `to_merge` and `publish` warns that CI failed or is still running | With `integrate = "merge"`, swfactory never merges on red or pending CI | Failed: the agent fixes the task (`rework`) and publishes again. Still running: publish again, or wait with `swfactory task publish <task> --wait-ci <minutes>` |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
