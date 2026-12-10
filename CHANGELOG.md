@@ -9,6 +9,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+- After `swfactory task rework`, reviews keep the agents, models and efforts chosen before: the new
+  attempt copies them until a new `task launch` chooses again.
+- A quality subagent review is recorded with the lead's model and effort when none is given.
+- `swfactory task review --agent` refuses an unknown agent before reserving anything
+  (`review_agent_unknown`). `<agent>-subagent` means the native quality review.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added

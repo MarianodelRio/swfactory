@@ -516,6 +516,10 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {}}
 
 
+# What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
+AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
+
+
 def new_attempt(number: int) -> dict[str, Any]:
     return {
         "id": number,
@@ -621,14 +625,18 @@ def launch(
     assert agent is not None  # launch_choices refuses a missing lead
     orca.check(_min_version(ctx))
 
+    before: dict[str, Any] = {}
+
     def mark(state: State) -> State:
         """Take the attempt for this launch inside the task lock, so two launches never both start."""
         if state["state"] != "in_progress":
             _reject(state, "launch", f"it is {state['state']}; claim it first")
         attempt = state["attempts"][-1]
-        if attempt["agent"] is not None:
+        if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
             raise FactoryError("already_launched", message, EXIT_CONFLICT)
+        before.update({key: attempt.get(key) for key in (*AGENT_CHOICES, "inherited") if key in attempt})
+        attempt.pop("inherited", None)
         attempt.update(agent=agent, reviewer=reviewer, model=model, effort=effort,
                        reviewer_model=reviewer_model if reviewer else None,
                        reviewer_effort=reviewer_effort if reviewer else None)
@@ -644,10 +652,10 @@ def launch(
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace in Orca; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        _set_attempt(ctx, task_id, {"agent": None, "reviewer": None, "model": None}, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed")
         raise
     except FactoryError:
-        _set_attempt(ctx, task_id, {"agent": None, "reviewer": None, "model": None}, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed")
         raise
     _set_attempt(ctx, task_id, {"operation_id": launched["operation_id"], "terminal": launched["terminal"]},
                  "launched")
@@ -1617,8 +1625,10 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     def apply(state: State) -> State:
         if state["state"] != "to_merge":
             _reject(state, "request changes on", f"it is {state['state']}")
-        state["attempts"][-1].update(ended_at=now(), result="rework")
-        state["attempts"].append(new_attempt(number))
+        last = state["attempts"][-1]
+        last.update(ended_at=now(), result="rework")
+        inherited = {key: last.get(key) for key in AGENT_CHOICES}
+        state["attempts"].append({**new_attempt(number), **inherited, "inherited": True})
         rounds = state.get("rework") or []
         commits = state.get("commits") or []
         rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
