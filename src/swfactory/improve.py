@@ -284,14 +284,14 @@ def _label_sources(sources: list[dict[str, Any]], provider: str, record: State) 
         if known:
             source["role"], source["attribution"] = known, "registered"
         elif source.get("parent"):
-            source["role"], source["attribution"] = "subagent", "unknown"
+            source["role"], source["attribution"] = "subagent", source.get("attribution") or "unknown"
         else:
             start = _when(source.get("start") or source.get("timestamp"))
             role = next((name for name, begin, end in windows
                          if start and begin and start >= begin and (end is None or start <= end)), None)
             source["role"], source["attribution"] = (role, "time_window") if role else ("unknown", "unknown")
     for source in sources:
-        if source["role"] == "subagent" and source["attribution"] == "unknown":
+        if source["role"] == "subagent" and source["attribution"] == "unknown":  # Codex says `descendant`
             source["attribution"] = by_id.get(source.get("parent"), {}).get("attribution", "unknown")
 
 

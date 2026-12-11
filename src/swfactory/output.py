@@ -241,8 +241,8 @@ def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
     tasks = [{**{k: v for k, v in task.items() if k != "evidence"},
               **({"evidence": {name: provider(entry) for name, entry in task["evidence"].items()}}
                  if "evidence" in task else {})}
-             for task in data["tasks"]]
-    return {**data, "tasks": tasks}
+             for task in data.get("tasks", [])]
+    return {**data, "tasks": tasks} if "tasks" in data else data
 
 
 class Compact(NamedTuple):
