@@ -7,7 +7,8 @@ Raises FactoryError with these codes:
 - commit_failed (EXIT_PRECONDITION): `git commit` was refused (e.g. by a hook); nothing is committed.
 - push_rejected (EXIT_UNAVAILABLE): the remote refused the push; the local branch is intact.
 - gh_unavailable / gh_failed (EXIT_UNAVAILABLE): `gh` is not installed, or it failed.
-- git_timeout / gh_timeout (EXIT_UNAVAILABLE): only when a caller passed a `timeout` and it ran out.
+- no_remote (EXIT_PRECONDITION): pushing a branch when the repository has no `origin` remote.
+- git_timeout / gh_timeout (EXIT_UNAVAILABLE): a `timeout` ran out (network commands have NETWORK_TIMEOUT).
 """
 
 from __future__ import annotations
@@ -23,20 +24,26 @@ from swfactory import system
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import iso
 
+# Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
+NETWORK_TIMEOUT = 120
+
 
 def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
     """Run `git <args>` in `cwd` and return its stripped stdout. With `timeout` (seconds), a git that
-    does not answer in time raises git_timeout (EXIT_UNAVAILABLE)."""
+    does not answer in time raises git_timeout (EXIT_UNAVAILABLE). Git never waits for input."""
     command = ["git", *args]
     # Untranslated messages so failures can be classified by their text; no optional locks, so read
-    # commands such as `status` never rewrite the index.
-    env = {**os.environ, "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
+    # commands such as `status` never rewrite the index; never a credential prompt.
+    env = {**os.environ, "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     try:
-        result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+        # quotepath=false: file names come back as they are, not C-quoted ("caf\303\251.txt")
+        result = subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=cwd, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise FactoryError("git_timeout", f"git {args[0] if args else ''} did not answer in {timeout}s",
-                           EXIT_UNAVAILABLE) from error
+                           EXIT_UNAVAILABLE, next="check the network and the remote's credentials, then retry"
+                           ) from error
     except FileNotFoundError as error:
         if cwd is not None and not cwd.is_dir():
             raise FactoryError("git_failed", f"directory does not exist: {cwd}", EXIT_ERROR) from error
@@ -166,7 +173,7 @@ def has_remote(name: str, cwd: Path) -> bool:
 
 def fetch(cwd: Path) -> None:
     """Update the `origin/*` refs (and drop those deleted on the remote); the branches are not touched."""
-    run(["fetch", "-q", "--prune", "origin"], cwd)
+    run(["fetch", "-q", "--prune", "origin"], cwd, NETWORK_TIMEOUT)
 
 
 def commits_in(revision_range: str, cwd: Path) -> list[str]:
@@ -324,8 +331,11 @@ def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
 
 def push_branch(branch: str, cwd: Path) -> None:
     """Push only `branch` to origin, never forced."""
+    if not has_remote("origin", cwd):
+        raise FactoryError("no_remote", f"the repository has no `origin` remote to push {branch} to",
+                           EXIT_PRECONDITION, next="git remote add origin <url>, then run swfactory task publish again")
     try:
-        run(["push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"], cwd)
+        run(["push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"], cwd, NETWORK_TIMEOUT)
     except FactoryError as exc:
         if exc.code != "git_failed":
             raise
@@ -335,18 +345,19 @@ def push_branch(branch: str, cwd: Path) -> None:
 
 def delete_remote_branch(branch: str, cwd: Path) -> None:
     """Delete `branch` on origin (after its work was merged)."""
-    run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd)
+    run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd, NETWORK_TIMEOUT)
 
 
 def _gh_done(args: list[str], cwd: Path, timeout: float | None) -> subprocess.CompletedProcess[str]:
     command = system.tool_command("gh", "SWFACTORY_GH")
     system.check_batch_arguments(command, args)
     try:
-        done = subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout)
+        done = subprocess.run([*command, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout,
+                              env={**os.environ, "GH_PROMPT_DISABLED": "1"})
     except subprocess.TimeoutExpired as exc:
         raise FactoryError("gh_timeout", f"gh {' '.join(args[:2])} did not answer in {timeout}s",
-                           EXIT_UNAVAILABLE) from exc
+                           EXIT_UNAVAILABLE, next="check the network and `gh auth status`, then retry") from exc
     except FileNotFoundError as exc:
         raise FactoryError("gh_unavailable", "gh is not installed", EXIT_UNAVAILABLE) from exc
     return done
@@ -384,13 +395,15 @@ def branch_rules(repo: str, branch: str, cwd: Path, timeout: float | None = None
 
 def pr_for_branch(branch: str, cwd: Path) -> dict[str, Any] | None:
     """The open pull request whose head is `branch`, if any."""
-    found = json.loads(_gh(["pr", "list", "--head", branch, "--json", "number,url"], cwd) or "[]")
+    found = json.loads(_gh(["pr", "list", "--head", branch, "--json", "number,url"], cwd,
+                         NETWORK_TIMEOUT) or "[]")
     return {"number": int(found[0]["number"]), "url": found[0]["url"]} if found else None
 
 
 def pr_state(number: int, cwd: Path) -> dict[str, Any]:
     """`state` (OPEN, CLOSED or MERGED) and `mergedAt` of a pull request."""
-    found: dict[str, Any] = json.loads(_gh(["pr", "view", str(number), "--json", "state,mergedAt"], cwd))
+    found: dict[str, Any] = json.loads(_gh(["pr", "view", str(number), "--json", "state,mergedAt"], cwd,
+                                  NETWORK_TIMEOUT))
     return found
 
 
@@ -414,18 +427,23 @@ def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str,
 
 def pr_merge(number: int, cwd: Path) -> None:
     """Merge a pull request with a merge commit (its commits stay in the base branch's history)."""
-    _gh(["pr", "merge", str(number), "--merge"], cwd)
+    _gh(["pr", "merge", str(number), "--merge"], cwd, NETWORK_TIMEOUT)
 
 
 def pr_create(base: str, head: str, title: str, body: str, cwd: Path) -> dict[str, Any]:
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as file:
         file.write(body)
     try:
-        url = _gh(["pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", file.name],
-                  cwd).splitlines()[-1]
+        output = _gh(["pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", file.name],
+                     cwd, NETWORK_TIMEOUT)
     finally:
         os.unlink(file.name)
-    return {"number": int(url.rstrip("/").rsplit("/", 1)[1]), "url": url}
+    try:
+        url = output.splitlines()[-1]
+        return {"number": int(url.rstrip("/").rsplit("/", 1)[1]), "url": url}
+    except (IndexError, ValueError) as exc:
+        raise FactoryError("gh_failed", f"gh pr create answered no pull request URL: {output[:200]!r}",
+                           EXIT_UNAVAILABLE) from exc
 
 
 def branch_commits(base: str, cwd: Path) -> list[str]:
