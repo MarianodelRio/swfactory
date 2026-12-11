@@ -73,6 +73,7 @@ def test_publish_ci_failed_is_not_merged(opened, fake_gh, capsys, clock, bucket)
     assert not clock.slept
 
 
+@pytest.mark.real_fakes  # gh's exit 8 and its stdout, from a real process
 def test_publish_ci_pending_without_wait_is_not_merged(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=RUNNING)
     out = publish(capsys)

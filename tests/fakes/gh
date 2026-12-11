@@ -13,6 +13,8 @@ prs.json). A list of lists is a sequence, one per call, the last one repeating. 
 fails as gh does ("no checks reported"); exit 8 while any is pending. `checks_error` fails with it.
 `gh repo view --json ...` and `gh api repos/<name>/rules/branches/<branch>` print repo.json and
 rules.json; without the file they fail.
+
+The tests call `main(argv, cwd)` in their own process; run as a script it is a real executable.
 """
 
 import json
@@ -20,10 +22,6 @@ import os
 import sys
 from pathlib import Path
 
-if "FAKE_GH_DIR" not in os.environ:
-    print("fake gh: use the fake_gh fixture (FAKE_GH_DIR is not set)", file=sys.stderr)
-    sys.exit(1)
-STATE = Path(os.environ["FAKE_GH_DIR"])
 
 
 def flag(argv, name):
@@ -34,25 +32,27 @@ def flag(argv, name):
     return None
 
 
-def main():
-    argv = sys.argv[1:]
-    STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / "calls.jsonl").open("a") as log:
-        log.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
-    fail = STATE / "fail"
+def main(argv, cwd):
+    """Answer one `gh` call as (exit code, stdout, stderr)."""
+    if "FAKE_GH_DIR" not in os.environ:
+        return 1, "", "fake gh: use the fake_gh fixture (FAKE_GH_DIR is not set)\n"
+    state = Path(os.environ["FAKE_GH_DIR"])
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "calls.jsonl").open("a") as log:
+        log.write(json.dumps({"argv": argv, "cwd": cwd}) + "\n")
+    fail = state / "fail"
     if fail.exists() and argv[:1] != ["--version"]:
-        print(fail.read_text(), file=sys.stderr)
-        sys.exit(1)
+        return 1, "", fail.read_text() + "\n"
 
-    prs_file = STATE / "prs.json"
+    prs_file = state / "prs.json"
     prs = json.loads(prs_file.read_text()) if prs_file.exists() else []
     if argv[:1] == ["--version"]:
-        print("gh version 2.0.0 (fake)")
-    elif argv[:2] == ["auth", "status"]:
-        print("Logged in to github.com (fake)")
-    elif argv[:2] == ["pr", "create"]:
+        return 0, "gh version 2.0.0 (fake)\n", ""
+    if argv[:2] == ["auth", "status"]:
+        return 0, "Logged in to github.com (fake)\n", ""
+    if argv[:2] == ["pr", "create"]:
         if flag(argv, "--body-file"):
-            body = Path(flag(argv, "--body-file")).read_text()
+            body = (Path(cwd) / flag(argv, "--body-file")).read_text()
         else:
             body = flag(argv, "--body") or ""
         number = len(prs) + 1
@@ -66,18 +66,17 @@ def main():
         }
         prs.append(pr)
         prs_file.write_text(json.dumps(prs, indent=2))
-        print(pr["url"])
-    elif argv[:2] == ["pr", "view"]:
+        return 0, pr["url"] + "\n", ""
+    if argv[:2] == ["pr", "view"]:
         found = [p for p in prs if str(p["number"]) == argv[2]]
         if not found:
-            print(f"no pull requests found for {argv[2]}", file=sys.stderr)
-            sys.exit(1)
-        print(json.dumps({"state": found[0].get("state", "OPEN"), "mergedAt": found[0].get("mergedAt")}))
-    elif argv[:2] == ["pr", "checks"]:
+            return 1, "", f"no pull requests found for {argv[2]}\n"
+        view = {"state": found[0].get("state", "OPEN"), "mergedAt": found[0].get("mergedAt")}
+        return 0, json.dumps(view) + "\n", ""
+    if argv[:2] == ["pr", "checks"]:
         found = [p for p in prs if str(p["number"]) == argv[2]]
         if not found or found[0].get("checks_error"):
-            print(found[0]["checks_error"] if found else "no pull requests found", file=sys.stderr)
-            sys.exit(1)
+            return 1, "", (found[0]["checks_error"] if found else "no pull requests found") + "\n"
         checks = found[0].get("checks") or []
         if checks and isinstance(checks[0], list):
             if len(checks) > 1:
@@ -85,30 +84,30 @@ def main():
                 prs_file.write_text(json.dumps(prs, indent=2))
             checks = checks[0]
         if not checks:
-            print(f"no checks reported on the '{found[0]['head']}' branch", file=sys.stderr)
-            sys.exit(1)
-        print(json.dumps(checks))
-        if any(c["bucket"] == "pending" for c in checks):
-            sys.exit(8)
-    elif argv[:2] == ["pr", "merge"]:
+            return 1, "", f"no checks reported on the '{found[0]['head']}' branch\n"
+        pending = any(c["bucket"] == "pending" for c in checks)
+        return 8 if pending else 0, json.dumps(checks) + "\n", ""
+    if argv[:2] == ["pr", "merge"]:
         found = [p for p in prs if str(p["number"]) == argv[2]]
         if not found or found[0].get("unmergeable"):
-            print("Pull request is not mergeable", file=sys.stderr)
-            sys.exit(1)
+            return 1, "", "Pull request is not mergeable\n"
         found[0].update(state="MERGED", mergedAt="2026-10-20T12:00:00Z", method=argv[3] if len(argv) > 3 else None)
         prs_file.write_text(json.dumps(prs, indent=2))
-    elif argv[:2] == ["pr", "list"]:
+        return 0, "", ""
+    if argv[:2] == ["pr", "list"]:
         head = flag(argv, "--head")
-        print(json.dumps([{"number": p["number"], "url": p["url"]} for p in prs if p["head"] == head]))
-    elif argv[:2] == ["repo", "view"] or argv[:1] == ["api"]:
-        answer = STATE / ("repo.json" if argv[0] == "repo" else "rules.json")
+        listed = [{"number": p["number"], "url": p["url"]} for p in prs if p["head"] == head]
+        return 0, json.dumps(listed) + "\n", ""
+    if argv[:2] == ["repo", "view"] or argv[:1] == ["api"]:
+        answer = state / ("repo.json" if argv[0] == "repo" else "rules.json")
         if not answer.exists():
-            print("no git remotes found" if argv[0] == "repo" else "HTTP 403: Forbidden", file=sys.stderr)
-            sys.exit(1)
-        print(answer.read_text())
-    else:
-        print(f"fake gh: unsupported command {argv}", file=sys.stderr)
-        sys.exit(1)
+            return 1, "", ("no git remotes found" if argv[0] == "repo" else "HTTP 403: Forbidden") + "\n"
+        return 0, answer.read_text() + "\n", ""
+    return 1, "", f"fake gh: unsupported command {argv}\n"
 
 
-main()
+if __name__ == "__main__":
+    code, out, err = main(sys.argv[1:], os.getcwd())
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    sys.exit(code)

@@ -18,6 +18,8 @@ the repo's archive hook fail: with --run-hooks the removal is refused, unless
 A file $FAKE_ORCA_DIR/setup-hook (the hook's exit code, or "never" for one that does not end) gives
 `worktree create` a setup hook: its runner script is written in the worktree's Git folder, and
 `terminal list/read` show a "Setup" terminal that answers a typed `echo ...$?` with that code.
+
+The tests call `main(argv, cwd)` in their own process; run as a script it is a real executable.
 """
 
 import json
@@ -28,11 +30,8 @@ import time
 from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "orca"
-if "FAKE_ORCA_DIR" not in os.environ:
-    print("fake orca: use the fake_orca fixture (FAKE_ORCA_DIR is not set)", file=sys.stderr)
-    sys.exit(1)
-STATE = Path(os.environ["FAKE_ORCA_DIR"])
-REPO = os.environ.get("FAKE_ORCA_REPO")
+STATE: Path  # both set by main(), from the environment of that call
+REPO: str | None
 
 DEFAULTS = {
     "status": "status",
@@ -72,12 +71,12 @@ def command_of(argv):
     return " ".join(words)
 
 
+class Answer(Exception):
+    """The answer to the call: ends it wherever it is decided."""
+
+
 def answer(exit_code, stdout):
-    if isinstance(stdout, str):
-        print(stdout)
-    else:
-        print(json.dumps(stdout, indent=2))
-    sys.exit(exit_code)
+    raise Answer(exit_code, (stdout if isinstance(stdout, str) else json.dumps(stdout, indent=2)) + "\n")
 
 
 def error(code, message):
@@ -202,11 +201,10 @@ def override(command, target):
     return None
 
 
-def main():
-    argv = sys.argv[1:]
+def respond(argv, cwd):
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / "calls.jsonl").open("a") as log:
-        log.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
+        log.write(json.dumps({"argv": argv, "cwd": cwd}) + "\n")
 
     command = "version" if argv[:1] == ["--version"] else command_of(argv)
     spec = override(command, flag(argv, "--terminal") or flag(argv, "--worktree"))
@@ -269,4 +267,23 @@ def main():
     answer(1, error("unknown_command", f"fake orca has no answer for '{command}'"))
 
 
-main()
+def main(argv, cwd):
+    """Answer one `orca` call as (exit code, stdout, stderr)."""
+    global STATE, REPO
+    if "FAKE_ORCA_DIR" not in os.environ:
+        return 1, "", "fake orca: use the fake_orca fixture (FAKE_ORCA_DIR is not set)\n"
+    STATE = Path(os.environ["FAKE_ORCA_DIR"])
+    REPO = os.environ.get("FAKE_ORCA_REPO")
+    try:
+        respond(argv, cwd)
+    except Answer as done:
+        code, out = done.args
+        return code, out, ""
+    return 1, "", "fake orca: no answer\n"
+
+
+if __name__ == "__main__":
+    code, out, err = main(sys.argv[1:], os.getcwd())
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    sys.exit(code)
