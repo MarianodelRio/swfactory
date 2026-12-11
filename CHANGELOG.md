@@ -9,15 +9,29 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
-Run `/factory-init` in each repository after upgrading to install the updated `/factory-init`.
-
 ### Added
+- `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
+  older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
+  `swfactory report` counts it as `skills_outdated`.
+- `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
+  checkout; lead agents read the approved design from there.
 - A `[checks]` entry can name its folder: `lint = { command = "ruff check .", cwd = "apps/backend" }`.
   Plain command strings work as before, and their verification plan digest does not change.
 - `swfactory doctor` (and so `init --plan`) warns about check commands that can never run without a
   shell; `swfactory report` counts them as `check_commands`.
 
+### Fixed
+- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
+  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
+- `design approve` run in a task worktree now says that the person approves from the main checkout,
+  and names its path, instead of suggesting `git switch`.
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
+
 ### Changed
+- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
+  and against persisted data, stored configuration and deployed contracts; the designer and the
+  design critic ask about them too.
 - A check or acceptance command that starts with `cd` or has an unquoted shell operator as a word of
   its own is no longer run (it failed in confusing ways): it is `not_run`, and says what to do.
 

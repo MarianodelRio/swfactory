@@ -458,6 +458,15 @@ def test_doctor_warnings_are_counted_per_category(project: Any, capsys: pytest.C
     assert data["doctor"]["warnings"]["stale_reference"] == 1
 
 
+def test_outdated_skills_are_counted_by_doctor(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    file = project.root / ".claude/skills/factory-build/SKILL.md"
+    file.parent.mkdir(parents=True)
+    file.write_text("<!-- factory-template: skills/factory-build@0 -->\n")
+    data = data_of(capsys)
+    # one warning for the customized file (no recorded hash) and one for the missing ones
+    assert data["doctor"]["warnings"]["skills_outdated"] == 2
+
+
 def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest.MonkeyPatch,
                                                capsys: pytest.CaptureFixture[str]) -> None:
     def boom(_root: Path) -> list[str]:
