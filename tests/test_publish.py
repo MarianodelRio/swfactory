@@ -119,3 +119,29 @@ def test_pr_body_is_masked(done, fake_gh, capsys):
     store.update_task(TASK, lambda s: {**s, "memory": f"rotated {secret}"}, "x")
     publish(capsys)
     assert secret not in fake_gh.prs()[0]["body"]
+
+
+def test_publish_runs_once_at_a_time(done, fake_gh, capsys):
+    from swfactory import system
+
+    with system.try_lock(done["store"].root / "locks" / f"publish-{TASK}.lock") as free:
+        assert free
+        code, out = publish(capsys)
+    assert code == 3 and out["error"]["code"] == "publish_running"
+    assert fake_gh.prs() == []
+
+
+def test_publish_without_origin_says_no_remote(done, fake_gh, capsys):
+    git("remote", "rename", "origin", "upstream", cwd=done["repo"].root)
+    code, out = publish(capsys)
+    assert code == 3 and out["error"]["code"] == "no_remote"
+    assert "git remote add origin" in out["error"]["next"]
+
+
+def test_publish_with_a_gh_that_prints_no_pr_url_leaves_the_pr_to_the_person(done, monkeypatch, capsys):
+    from swfactory import git as swgit
+
+    monkeypatch.setattr(swgit, "_gh", lambda args, cwd, timeout=None: "")
+    code, out = publish(capsys)
+    assert code == 0, out
+    assert any("open the PR" in w for w in out["warnings"])

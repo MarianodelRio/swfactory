@@ -664,13 +664,19 @@ class Snapshot:
 
     def _refresh(self, seen: int) -> None:
         try:
-            data = self._compute(True)
-            shown = data
-        except Exception as exc:  # keep the last good board and say why it is old
-            data = self._data or {}
-            shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
-        with self._done:
-            self._store(data, shown, seen)
+            try:
+                data = self._compute(True)
+                shown = data
+            except Exception as exc:  # keep the last good board and say why it is old
+                data = self._data or {}
+                shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
+            with self._done:
+                self._store(data, shown, seen)
+        finally:  # whatever happened, `get()` must not wait for a refresh that is gone
+            with self._done:
+                if self._running:
+                    self._running, self._built = False, seen  # the old board stays; no retry loop
+                    self._done.notify_all()
 
     def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
         """Called holding the condition."""
@@ -724,6 +730,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     snapshot_cache = Snapshot(compute)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # an idle connection must not hold a thread forever
+
         def _allowed(self) -> bool:
             bound = self.server.server_port  # type: ignore[attr-defined]
             if self.headers.get("Host") in (f"127.0.0.1:{bound}", f"localhost:{bound}"):
@@ -778,7 +786,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # `/stop` takes the token in board.json (the CLI's); the page's actions take the action
             # token embedded in the live page. Neither one opens the other's door.
             expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
-            if expected is None or not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), expected):
+            sent = self.headers.get(TOKEN_HEADER, "")
+            if expected is None or not sent.isascii() or not secrets.compare_digest(sent, expected):
                 self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             if self.path in ACTIONS:
@@ -830,6 +839,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
                 for name, value in (headers or {"Cache-Control": "no-store"}).items():
                     self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))

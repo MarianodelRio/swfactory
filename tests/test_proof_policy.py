@@ -95,3 +95,11 @@ def test_duplicate_ac_ids_are_rejected_before_approval():
     text = VALID.replace("## Approach", "- AC-01: a second conflicting definition\n\n## Approach")
     with pytest.raises(FactoryError, match="problem"):
         parse_design(text, "CHG-0012", KNOWN)
+
+
+def test_requirements_read_the_lines_the_design_check_accepts():
+    task = {"acceptance": {"AC-01": "manual", "AC-02": "manual"}}
+    text = "## Acceptance criteria\n- AC-01:\n- AC-02: has text\n"
+    with pytest.raises(FactoryError) as error:
+        proof.requirements(text, task)
+    assert "AC-01" in str(error.value.message)  # an empty line is no requirement, not the next line's text

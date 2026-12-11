@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@17 -->
+<!-- factory-template: skills/factory-init@18 -->
 
 # /factory-init
 
@@ -39,7 +39,7 @@ the only one that writes. Show every proposal with its reason and change it as t
    apply once more (ask first if it brings anything else). Validate with `swfactory doctor --json`.
 6. **Try**: `swfactory init --trial --json --full` runs setup and checks in a throwaway workspace. A
    failed check still exits 0: read `passed`, `setup`, `ready` and each check's `status`, `seconds`
-   and `output`. Diagnose each failure, fix with their OK and try again. A changed `orca.yaml` hook
+   and `output`. Diagnose each failure, fix with their OK and try again; after three failed tries, report and ask. A changed `orca.yaml` hook
    is untested until committed. Ask whether a slow check goes to CI (`ci = true`) or gets its own
    `timeout_minutes`.
 7. **Write the docs** from evidence: fill `AGENTS.md` (60–120 lines) and `docs/` following their

@@ -2,7 +2,7 @@
 name: factory-help
 description: Explain the Software Factory to the person — what each skill does, how a change goes from design to merge, task states, what to say to the agent, configuration — and what to do next in this repository. Use for "/factory-help", "/factory-help <topic>", "how does the factory work?" / "¿cómo funciona la factory?", "what skills are there?" / "¿qué skills hay?", "what does to_merge mean?" / "¿qué significa to_merge?", "what should I do next?".
 ---
-<!-- factory-template: skills/factory-help@8 -->
+<!-- factory-template: skills/factory-help@9 -->
 
 # /factory-help
 

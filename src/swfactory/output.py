@@ -313,11 +313,25 @@ SECRET_PATTERNS = [
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bAIza[A-Za-z0-9_-]{35}"),
+    re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"),  # JWT
 ]
+# The password of `scheme://user:password@host`, and the credential of `Bearer x` / `Authorization: Basic x`.
+URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]+:)[^@\s/\"'\\]+(?=@)")
+AUTHORIZATION = re.compile(r"(?i)\b(bearer\s+|authorization\s*[:=]\s*(?:basic\s+)?)[A-Za-z0-9._~+/=-]{8,}")
+# `--password x` (a space instead of `=`).
+SECRET_FLAG = re.compile(
+    r"(?i)(--?(?:password|passwd|passphrase|token|secret|api[_-]?key)\s+)[^\s\-\"',\\][^\s\"',\\]*")
+SECRET_NAME = (r"(?:password|passwd|passphrase|secret[_-]?access[_-]?key|secret|token|api[_-]?key|access[_-]?key"
+               r"|credentials|private[_-]?key)")
 # Also a prefixed name such as `DB_PASSWORD=` or `API_TOKEN:` (`_` is a word character, so `\b` alone misses it).
-SECRET_ASSIGNMENT = re.compile(r"(?i)\b([\w-]*?(?:password|passwd|secret|token|api[_-]?key))(\s*[=:]\s*)[^\s\"',\\]+")
+# The value is quoted (possibly with spaces, possibly inside escaped JSON) or runs to a space, quote or comma.
+SECRET_ASSIGNMENT = re.compile(
+    r"(?i)\b([\w-]*?" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|[^\s\"',\\]+)")
 SECRET_FILES = (".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519", ".env.*")
 MASK = "[redacted]"
 
@@ -325,7 +339,15 @@ MASK = "[redacted]"
 def mask_secrets(text: str) -> str:
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(MASK, text)
-    return SECRET_ASSIGNMENT.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK}", text)
+    text = URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    text = AUTHORIZATION.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    text = SECRET_FLAG.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    return SECRET_ASSIGNMENT.sub(_mask_assignment, text)
+
+
+def _mask_assignment(match: re.Match[str]) -> str:
+    quote = match.group(2) or ""  # kept, so that masked JSON stays valid
+    return f"{match.group(1)}{quote}{MASK}{quote}"
 
 
 def is_secret_file(path: str) -> bool:

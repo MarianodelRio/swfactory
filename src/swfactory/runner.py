@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
@@ -14,6 +15,8 @@ from swfactory.output import mask_secrets
 SECONDS_PER_MINUTE = 60
 POLL_SECONDS = 0.1  # short waits keep Ctrl-C working on Windows
 DRAIN_SECONDS = 5.0  # for the last output of a killed tree
+TAIL_CHARS = 200_000  # of the output kept in memory; the log has all of it
+OUTPUT_MARK = "\n--- output ---\n"
 
 
 class Run(NamedTuple):
@@ -25,7 +28,8 @@ class Run(NamedTuple):
 
 def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) -> Run:
     """Run `command` (an argument list, never a shell) in `root/subdir` and write `log`: each line
-    as it arrives, then the whole output again, masked as a whole. After `timeout_minutes` the
+    as it arrives, then the whole log again, masked as a whole (also when interrupted); `Run.output` is the
+    tail of the output. After `timeout_minutes` the
     command and everything it started are killed and it is `failed`."""
     header = f"command: {command}\n" + (f"cwd: {subdir}\n" if subdir else "")
     if reason := system.shell_only(command):
@@ -40,27 +44,41 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) 
         except (ValueError, OSError) as exc:
             return _not_run(log, header, str(exc))
         try:
-            output, timed_out = _follow(process, log, header, timeout_minutes * SECONDS_PER_MINUTE)
+            tail, timed_out = _follow(process, log, header, timeout_minutes * SECONDS_PER_MINUTE)
         except BaseException:
             system.kill_tree(process)
             raise
+        finally:
+            _remask(log)
+    output = mask_secrets(tail)
     if timed_out:
-        if output and not output.endswith("\n"):
-            output += "\n"
-        output += f"timed out after {timeout_minutes} minute{'s' if timeout_minutes != 1 else ''}\n"
+        note = f"timed out after {timeout_minutes} minute{'s' if timeout_minutes != 1 else ''}\n"
+        lead = "" if not output or output.endswith("\n") else "\n"
+        output += lead + note
         status, result = "failed", ""
+        with log.open("a", encoding="utf-8") as handle:  # after the last line of the output, which may lack its own
+            handle.write(lead + note)
     else:
         status = "passed" if process.returncode == 0 else "failed"
         result = f"exit code: {process.returncode}\n"
-    output = mask_secrets(output)
-    log.write_text(mask_secrets(f"{header}{result}\n--- output ---\n") + output, encoding="utf-8")
+    head, mark, body = log.read_text(encoding="utf-8", errors="replace").partition(OUTPUT_MARK)
+    log.write_text(f"{head}{result}{mark}{body}", encoding="utf-8")
     return Run(status, output, timed_out, None if timed_out else process.returncode)
 
 
+def _remask(log: Path) -> None:
+    """The log was masked line by line as it arrived; mask it again as a whole (a key spans lines)."""
+    try:
+        log.write_text(mask_secrets(log.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: float) -> tuple[str, bool]:
-    """Copy the output to `log` while the command runs; (the whole output, whether it timed out).
+    """Copy the output to `log` while the command runs; (the tail of the output, whether it timed out).
     The command ends when it has exited and nothing it started still holds its output."""
-    lines: list[str] = []
+    lines: deque[str] = deque()
+    kept = 0
     done = threading.Lock()  # held while writing, so nothing is written after we stop listening
     listening = True
     with log.open("w", encoding="utf-8") as handle:
@@ -68,11 +86,15 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
         handle.flush()
 
         def read(stream: TextIO) -> None:
+            nonlocal kept
             for line in stream:
                 with done:
                     if not listening:
                         return
-                    lines.append(line)
+                    lines.append(line[-TAIL_CHARS:])
+                    kept += len(lines[-1])
+                    while kept > TAIL_CHARS:
+                        kept -= len(lines.popleft())
                     handle.write(mask_secrets(line))
                     handle.flush()
 

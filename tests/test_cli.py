@@ -83,6 +83,19 @@ def test_usage_error_with_json_is_an_envelope(capsys):
     assert code == 2
 
 
+@pytest.mark.parametrize("argv, command", [
+    (["task", "launch", "CHG-1.1", "--agent", "gemini"], "swfactory task launch"),
+    (["task", "review", "CHG-1.1", "--agent", "gemini"], "swfactory task review"),
+    (["improve", "extract"], "swfactory improve extract"),
+    (["init", "--plan", "--timeout-minutes", "5"], "swfactory init"),
+])
+def test_usage_errors_point_to_the_commands_help(capsys, argv, command):
+    code, out, _ = run(capsys, [*argv, "--json"])
+    error = json.loads(out)["error"]
+    assert code == 2 and error["code"] == "usage_error"
+    assert error["next"] == f"{command} --help"
+
+
 def test_usage_error_without_json_goes_to_stderr(capsys):
     code, out, err = run(capsys, ["task", "nope"])
     assert code == 2

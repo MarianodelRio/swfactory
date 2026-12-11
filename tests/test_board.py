@@ -791,3 +791,15 @@ def test_a_board_that_dies_while_answering_its_health_check_is_not_running():
     finally:
         thread.join(timeout=5)
         listener.close()
+
+
+def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(live):
+    url, _, _ = live
+    request = urllib.request.Request(url + "stop", data=b"", method="POST", headers={board.TOKEN_HEADER: "café"})
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=5)
+    assert refused.value.code == 403
+    with urllib.request.urlopen(url, timeout=5) as reply:
+        assert reply.headers["X-Frame-Options"] == "DENY"
+        assert reply.headers["X-Content-Type-Options"] == "nosniff"
+        assert reply.headers["Content-Security-Policy"] == "frame-ancestors 'none'"

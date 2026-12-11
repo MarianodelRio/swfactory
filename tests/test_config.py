@@ -7,7 +7,7 @@ DEFAULTS = {
     "schema_version": 1,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"mode": "auto", "max_rounds": 2},
+    "review": {"mode": "auto", "max_failed_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -44,7 +44,7 @@ def test_empty_file_returns_defaults(tmp_path):
 
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
-    assert cfg["review"] == {"mode": "always", "quality": "always", "max_rounds": 2}
+    assert cfg["review"] == {"mode": "always", "quality": "always", "max_failed_rounds": 2}
     assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"}
 
 
@@ -414,3 +414,13 @@ def test_review_instructions_are_repository_paths(tmp_path):
 def test_review_instructions_outside_the_repository_are_refused(tmp_path, value):
     with pytest.raises(FactoryError, match="review.instructions"):
         load_config(write(tmp_path, f"[review]\ninstructions = {value}\n"))
+
+
+def test_the_older_max_rounds_name_is_still_the_limit(tmp_path):
+    from swfactory import review_policy
+
+    assert load_config(write(tmp_path, ""))["review"]["max_failed_rounds"] == 2
+    old = load_config(write(tmp_path, "[review]\nmax_rounds = 5\n"))
+    assert "max_failed_rounds" not in old["review"] and review_policy.limit(old) == 5
+    both = load_config(write(tmp_path, "[review]\nmax_rounds = 5\nmax_failed_rounds = 3\n"))
+    assert review_policy.limit(both) == 3

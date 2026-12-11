@@ -259,3 +259,24 @@ def test_a_folder_is_listed_again_only_when_it_changes(tmp_path, monkeypatch):
     assert sorted(activity.codex_rollouts(tmp_path)) == [first, second] and len(scans) == 5
     assert activity.codex_meta(second) is None
     assert activity.codex_rollouts(tmp_path / "missing") == []
+
+
+def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)  # the dying thread is the point
+    clock, compute = [0.0], Computing()
+    snapshot = board.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    body, _ = snapshot.get()
+    clock[0] = 100.0
+
+    def die(_jobs):
+        raise SystemExit  # not an Exception: the refresh thread ends without storing anything
+
+    snapshot._compute = die
+    snapshot.get()  # starts the refresh
+    snapshot.close()
+    snapshot.invalidate()  # an action: `get()` now waits for a refresh
+    result: list[bytes] = []
+    reader = threading.Thread(target=lambda: result.append(snapshot.get()[0]), daemon=True)
+    reader.start()
+    reader.join(5)
+    assert not reader.is_alive() and result == [body]

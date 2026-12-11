@@ -36,7 +36,8 @@ def test_inherited_calls_deduplicate_and_external_child_is_included(tmp_path):
     assert sum(c["raw_tool_calls"].values()) == 3
     assert sum(c["tool_calls"].values()) == 2 and c["duplicate_tool_records"] == 1
     assert c["command_outcomes"] == {"success": 0, "failure": 1, "unknown": 1, "pending": 0}
-    assert next(s for s in c["sources"] if s["id"] == "child")["attribution"] == "descendant"
+    child = next(s for s in c["sources"] if s["id"] == "child")
+    assert child["attribution"] == "unknown"  # its parent's, not the provider's `descendant`
 
 
 def test_cumulative_usage_is_not_summed_and_inherited_child_usage_is_separate(tmp_path):

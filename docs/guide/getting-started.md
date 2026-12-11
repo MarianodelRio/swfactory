@@ -83,7 +83,24 @@ warns about docs that still name an old skill or command (`/factory-implement`),
    `--reviewer-model`, `--reviewer-effort`, `task verify --failed` and `--plan`, `task submit`,
    `task proof-plan` and `task review --record` are gone. Output is compact by default: add `--full`
    where you parse more than that, and re-check parsers of `task verify --json`.
-7. Nothing in `.factory/` is migrated: the schema is unchanged and old records still load.
+7. Reviews and publish refuse more. Each refusal says what to do; the codes and the way out:
+   - `review_empty_diff`: the branch changes nothing against the base. Commit the work, or
+     `task review --allow-empty-diff`.
+   - `verify_needed`: the checks are not proven for the current code. Run `task verify`, then review
+     (a review on an in-progress task also moves it to `in_review` and hands over the person's notes).
+   - `manual_evidence_stale`: a `manual` criterion has no evidence or the code changed after it.
+     Renew it with `task verify --manual AC-NN --refresh --reason "…"`, or take it again.
+   - `agent_limited`: the reviewer's provider is at its usage limit. Wait for the reset, or review
+     with another `--agent`.
+   - `task publish` never merges a PR whose CI failed, is running or cannot be read: the task stays
+     `to_merge`; fix it, or `--wait-ci <minutes>`.
+   - `task show` and `task list` no longer look for merges, CI or limits: use `swfactory sync`,
+     `status` or `task show --full`.
+   - `task review --full` only prints more; `--whole` reviews the whole task diff.
+   - `task verify` reuses what is already proven; `--force` runs everything again.
+   - Review reports: each finding has a `kind` (no `type` or `deviations`), and runs name the
+     approved design in `design_snapshot` instead of storing it.
+8. Nothing in `.factory/` is migrated: the schema is unchanged and old records still load.
 
 ## Your first change
 
