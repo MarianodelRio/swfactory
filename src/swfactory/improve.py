@@ -21,8 +21,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib import resources
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,7 @@ from swfactory import activity, config, git, init, sessions, system, telemetry
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
+from swfactory.telemetry import BAD, jsonl
 
 REPEATED_LIMIT = 20
 
@@ -307,43 +311,46 @@ def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict
 # --- Claude Code sessions --------------------------------------------------------------------------
 
 
+@dataclass
+class _Tally:
+    """What the Claude transcripts of one report accumulate. A resumed session repeats what it continues,
+    so `seen_tools`, `seen_usage` and `pending` can be shared between tallies; `damaged` collects gaps."""
+    damaged: list[str]
+    tool_calls: Counter[str] = field(default_factory=Counter)
+    command_counts: Counter[str] = field(default_factory=Counter)
+    command_failures: Counter[str] = field(default_factory=Counter)
+    raw_calls: Counter[str] = field(default_factory=Counter)
+    seen_tools: set[tuple[str, str]] = field(default_factory=set)
+    seen_usage: dict[tuple[str, str], dict[str, float]] = field(default_factory=dict)
+    pending: dict[str, str] = field(default_factory=dict)
+    errors: dict[str, Counter[str]] = field(default_factory=dict)
+
+
 def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
                      registered: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
     roots, subagent_files = sessions.claude_files(home, workspace, registered, gaps, folders)
 
-    tool_calls: Counter[str] = Counter()
-    command_counts: Counter[str] = Counter()
-    command_failures: Counter[str] = Counter()
+    tally = _Tally(damaged=[])
+    tool_calls, command_counts, command_failures = tally.tool_calls, tally.command_counts, tally.command_failures
+    raw_calls, pending, damaged, errors = tally.raw_calls, tally.pending, tally.damaged, tally.errors
     cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
     usage_only: dict[str, float] = {}
-    files_with_cost_state = 0
     files_usage_only = 0
     root_cost_files = 0
     child_costs: list[dict[str, Any]] = []
-    raw_calls: Counter[str] = Counter()
-    seen_tools: set[tuple[str, str]] = set()
-    seen_usage: dict[tuple[str, str], dict[str, float]] = {}
-    pending: dict[str, str] = {}
-    damaged: list[str] = []
-    errors: dict[str, Counter[str]] = {}
     facts = {path: _claude_facts(path) for path in roots}
     continues, origin = _chains(facts)
     root_costs: dict[Path, dict[str, Any]] = {}
     for path in [*roots, *subagent_files]:
         family = path.parent.parent.name if path in subagent_files else origin.get(path, path).stem
         file_cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
-        has_cost_state, file_usage = _parse_claude_transcript(
-            path, tool_calls, command_counts, command_failures, file_cost,
-            family, raw_calls, seen_tools, seen_usage, pending, damaged, errors,
-        )
+        has_cost_state, file_usage = _parse_claude_transcript(path, tally, file_cost, family)
         if has_cost_state:
             if path in subagent_files:
                 child_costs.append({"file": str(path), **file_cost})
             else:
                 root_cost_files += 1
                 root_costs[path] = file_cost
-        if has_cost_state:
-            files_with_cost_state += 1
         else:
             files_usage_only += 1
             for key, value in file_usage.items():
@@ -363,6 +370,7 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
             for key, value in values.items():
                 target[key] = target.get(key, 0) + value
 
+    files_with_cost_state = len(roots) + len(subagent_files) - files_usage_only
     if (roots or subagent_files) and files_usage_only:
         if files_with_cost_state:
             gaps.append(
@@ -419,27 +427,22 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
 
 
 def _parse_claude_transcript(
-    path: Path, tool_calls: Counter[str], command_counts: Counter[str], command_failures: Counter[str],
-    cost: dict[str, Any], family: str, raw_calls: Counter[str], seen_tools: set[tuple[str, str]],
-    seen_usage: dict[tuple[str, str], dict[str, float]], pending: dict[str, str], damaged: list[str],
-    errors: dict[str, Counter[str]],
+    path: Path, tally: _Tally, cost: dict[str, Any], family: str,
 ) -> tuple[bool, dict[str, float]]:
     """Parse one Claude Code transcript (a session or a subagent's). Returns whether a `cost-state`
     entry was found, and this file's own per-message usage (meaningful only when it wasn't — a file
     with a cost-state entry has its cost added to `cost` instead, never both, to avoid double-counting).
     Any unreadable or malformed line is skipped, never raised."""
-    empty_usage: dict[str, float] = {}
+    damaged = tally.damaged
+    last_cost_state: dict[str, Any] | None = None
+    file_usage: dict[str, float] = {}
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        stream = jsonl(path)
     except OSError:
         damaged.append(f"cannot read Claude file {path.name}")
-        return False, empty_usage
-    last_cost_state: dict[str, Any] | None = None
-    file_usage = dict(empty_usage)
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
+        return False, {}
+    for event in stream:
+        if event is BAD:
             damaged.append(f"malformed line in Claude file {path.name}")
             continue
         if not isinstance(event, dict):
@@ -453,16 +456,16 @@ def _parse_claude_transcript(
             if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_use"
                                                  and not b.get("id") for b in content):
                 damaged.append(f"Claude file {path.name} has calls without ids; deduplication is partial")
-            _accumulate_assistant(event, tool_calls, file_usage, pending, family, raw_calls, seen_tools, seen_usage)
+            _accumulate_assistant(event, tally, file_usage, family)
         elif etype == "user":
-            _accumulate_user_result(event, pending, command_counts, command_failures, family, errors)
+            _accumulate_user_result(event, tally, family)
     if last_cost_state is not None:
         if (type(last_cost_state.get("totalCostUSD")) not in (int, float)
                 or last_cost_state.get("hasUnknownModelCost")):
             damaged.append(f"Claude file {path.name} has incomplete cost-state data")
             return False, file_usage
         _accumulate_cost_state(last_cost_state, cost)
-        return True, empty_usage
+        return True, {}
     return False, file_usage
 
 
@@ -484,11 +487,7 @@ def _accumulate_cost_state(event: dict[str, Any], cost: dict[str, Any]) -> None:
                 entry[key] = entry.get(key, 0) + value
 
 
-def _accumulate_assistant(
-    event: dict[str, Any], tool_calls: Counter[str], fallback: dict[str, float], pending: dict[str, str],
-    family: str, raw_calls: Counter[str], seen_tools: set[tuple[str, str]],
-    seen_usage: dict[tuple[str, str], dict[str, float]],
-) -> None:
+def _accumulate_assistant(event: dict[str, Any], tally: _Tally, fallback: dict[str, float], family: str) -> None:
     message = event.get("message")
     if not isinstance(message, dict):
         return
@@ -496,7 +495,7 @@ def _accumulate_assistant(
     if isinstance(usage, dict):
         message_id = message.get("id") or event.get("uuid")
         usage_key = (family, str(message_id)) if message_id else None
-        previous = seen_usage.setdefault(usage_key, {}) if usage_key else {}
+        previous = tally.seen_usage.setdefault(usage_key, {}) if usage_key else {}
         fields = (("input_tokens", "input"), ("output_tokens", "output"),
                   ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_creation"))
         for key, target in fields:
@@ -512,22 +511,19 @@ def _accumulate_assistant(
         if not isinstance(block, dict) or block.get("type") != "tool_use":
             continue
         name = block.get("name") or "unknown"
-        raw_calls[name] += 1
+        tally.raw_calls[name] += 1
         tool_id, block_input = block.get("id"), block.get("input")
         if tool_id:
             tool_key = (family, str(tool_id))
-            if tool_key in seen_tools:
+            if tool_key in tally.seen_tools:
                 continue
-            seen_tools.add(tool_key)
-        tool_calls[name] += 1
+            tally.seen_tools.add(tool_key)
+        tally.tool_calls[name] += 1
         if name == "Bash" and tool_id and isinstance(block_input, dict) and block_input.get("command"):
-            pending[f"{family}:{tool_id}"] = mask_secrets(str(block_input["command"]))
+            tally.pending[f"{family}:{tool_id}"] = mask_secrets(str(block_input["command"]))
 
 
-def _accumulate_user_result(
-    event: dict[str, Any], pending: dict[str, str], command_counts: Counter[str], command_failures: Counter[str],
-    family: str, errors: dict[str, Counter[str]],
-) -> None:
+def _accumulate_user_result(event: dict[str, Any], tally: _Tally, family: str) -> None:
     message = event.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
@@ -538,18 +534,34 @@ def _accumulate_user_result(
         tool_use_id = block.get("tool_use_id")
         if not isinstance(tool_use_id, str):
             continue
-        command = pending.pop(f"{family}:{tool_use_id}", None)
+        command = tally.pending.pop(f"{family}:{tool_use_id}", None)
         if not command:
             continue
-        command_counts[command] += 1
+        tally.command_counts[command] += 1
         if block.get("is_error"):
-            command_failures[command] += 1
+            tally.command_failures[command] += 1
         if named := SWFACTORY_COMMAND.search(command):
             text = block.get("content")
             if isinstance(text, list):
                 text = " ".join(str(b.get("text", "")) for b in text if isinstance(b, dict))
-            for code in {m[1] or m[2] for m in ERROR_CODE.finditer(text if isinstance(text, str) else "")}:
-                errors.setdefault(" ".join(named[1].split()), Counter())[code] += 1
+            if not isinstance(text, str) or not ('"code":' in text or "error (" in text):
+                continue  # both ERROR_CODE alternatives need one of these literals
+            for code in {m[1] or m[2] for m in ERROR_CODE.finditer(text)}:
+                tally.errors.setdefault(" ".join(named[1].split()), Counter())[code] += 1
+
+
+def _prompt(text: str) -> str:
+    return " ".join(mask_secrets(text).split())[:PROMPT_CHARS]
+
+
+def _events(path: Path, skip: int = 0) -> Iterator[dict[str, Any]]:
+    """The JSON objects of a transcript, after its first `skip` lines; malformed lines and an unreadable
+    file give nothing."""
+    try:
+        stream = jsonl(path)
+    except OSError:
+        return
+    yield from (e for e in islice(stream, skip, None) if isinstance(e, dict))
 
 
 def _claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
@@ -560,17 +572,7 @@ def _claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
     skills: list[str] = []
     files: set[str] = set()
     ids: list[str] = []
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in _events(path):
         if isinstance(event.get("timestamp"), str):
             start, end = start or event["timestamp"], event["timestamp"]
         kind = event.get("type")
@@ -582,7 +584,7 @@ def _claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
             text = content if isinstance(content, str) else " ".join(
                 b["text"] for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
             if text.strip():
-                prompt = prompt or " ".join(mask_secrets(text).split())[:PROMPT_CHARS]
+                prompt = prompt or _prompt(text)
                 skills += [name for name in SLASH_COMMAND.findall(text) if name not in skills]
         elif kind == "assistant" and isinstance(content, list):
             for block in content:
@@ -628,21 +630,13 @@ def _codex_facts(row: dict[str, Any], root: Path) -> dict[str, Any]:
     start, end, prompt = row.get("timestamp"), None, None
     skills: list[str] = []
     files: set[str] = set()
-    try:
-        lines = row["path"].read_text(encoding="utf-8").splitlines()[1:]
-    except (OSError, UnicodeError):
-        lines = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        payload = event.get("payload") if isinstance(event, dict) else None
+    for event in _events(row["path"], skip=1):
+        payload = event.get("payload")
         if not isinstance(payload, dict):
             continue
         end = event.get("timestamp") or end
         if payload.get("type") == "user_message" and prompt is None and isinstance(payload.get("message"), str):
-            prompt = " ".join(mask_secrets(payload["message"]).split())[:PROMPT_CHARS]
+            prompt = _prompt(payload["message"])
         elif payload.get("type") in ("function_call", "custom_tool_call"):
             texts = [t for t in (payload.get("input"), payload.get("arguments")) if isinstance(t, str)]
             for text in texts:
@@ -671,25 +665,19 @@ def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders:
     continues, origin = _chains(facts)
     superseded = set(continues.values())
     items: list[dict[str, Any]] = []
-    seen_tools: set[tuple[str, str]] = set()  # shared: a resumed session repeats what it continues
-    seen_usage: dict[tuple[str, str], dict[str, float]] = {}
-    pending: dict[str, str] = {}
+    shared = _Tally(damaged=gaps)  # a resumed session repeats what it continues: its seen_* and pending carry over
     for path in sorted(facts, key=lambda p: (facts[p]["end"] or "", p.name)):  # a chain in order
         fact = facts[path]
         if not _inside(_when(fact["start"]), since, until):
             if not fact["start"]:
                 gaps.append(f"Claude session {path.stem} has no timestamps; left out")
             continue
-        tools: Counter[str] = Counter()
-        commands: Counter[str] = Counter()
-        failed: Counter[str] = Counter()
+        tally = _Tally(gaps, seen_tools=shared.seen_tools, seen_usage=shared.seen_usage, pending=shared.pending)
         cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
-        errors: dict[str, Counter[str]] = {}
-        has_cost, usage = _parse_claude_transcript(path, tools, commands, failed, cost, origin.get(path, path).stem,
-                                                   Counter(), seen_tools, seen_usage, pending, gaps, errors)
-        items.append(_repo_item("claude", path.stem, fact, dict(tools), sum(failed.values()),
+        has_cost, usage = _parse_claude_transcript(path, tally, cost, origin.get(path, path).stem)
+        items.append(_repo_item("claude", path.stem, fact, dict(tally.tool_calls), sum(tally.command_failures.values()),
                                 cost["cost_usd"] if has_cost else None, None if has_cost else usage or None,
-                                {c: dict(v) for c, v in errors.items()},
+                                {c: dict(v) for c, v in tally.errors.items()},
                                 continues[path].stem if path in continues else None, path in superseded))
     for row in index:
         if row["parent"] or not system.same_path(row["cwd"], main) or not _written_since(row["path"], since):

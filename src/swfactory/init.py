@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import difflib
+import functools
 import hashlib
 import json
 import re
@@ -70,7 +71,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         },
         "orca": _orca(main_checkout, configured, problems),
         "agents": _agents(),
-        "gh": _gh(root),
+        "gh": git.gh_state(root),
         "stack": _stack(root, projects),
         "projects": projects,
         "commands": facts.commands(root, projects),
@@ -112,15 +113,13 @@ def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list
         problems.append(f"Orca: {exc.message}")
         return {"ok": False, "problem": exc.message}
     result: dict[str, Any] = {"ok": True, "version": info["version"]}
+    result["repo_registered"], result["base_branch"] = False, None
     try:
-        orca.run(["repo", "show", "--repo", f"path:{main_checkout}"])
+        repo = orca.run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
         result["repo_registered"] = True
+        result["base_branch"] = orca.base_branch(main_checkout, repo)
     except FactoryError:
-        result["repo_registered"] = False
-    try:
-        result["base_branch"] = orca.base_branch(main_checkout)
-    except FactoryError:
-        result["base_branch"] = None
+        pass  # not registered, or registered without a base branch
     try:
         skills = orca.run(["skills", "installed"])["skills"]
         result["orca_skills_installed"] = any(s.get("name") == "orca-cli" for s in skills)
@@ -135,14 +134,6 @@ def _agents() -> dict[str, bool | None]:
     except (FactoryError, KeyError, TypeError):
         return dict.fromkeys(config.AGENT_NAMES)
     return {agent: statuses.get(agent) == "installed" for agent in config.AGENT_NAMES}
-
-
-def _gh(root: Path) -> dict[str, bool]:
-    try:
-        git.gh_version(root)
-    except FactoryError:
-        return {"installed": False, "authenticated": False}
-    return {"installed": True, "authenticated": git.gh_authenticated(root)}
 
 
 def _stack(root: Path, projects: list[dict[str, Any]]) -> list[str]:
@@ -247,7 +238,7 @@ def _agent_settings(root: Path, configured: dict[str, Any] | None, installed: di
 
 def _instructions(root: Path) -> dict[str, Any]:
     skills = []
-    for base in (".claude/skills", ".agents/skills"):
+    for base in SKILL_BASES:
         if (root / base).is_dir():
             skills += sorted(p.relative_to(root).as_posix() for p in (root / base).iterdir() if p.is_dir())
     return {
@@ -439,7 +430,7 @@ def _shared_test_environment_warning(root: Path) -> list[str]:
 def _verify_ready_warning(root: Path) -> list[str]:
     """A shared datastore, no setup hook and no `[verify] ready`: a stopped service would read as
     a failing check."""
-    if (facts.worktree_hooks(root)["setup"] or not _shared_test_environment_warning(root)
+    if (not _shared_test_environment_warning(root)  # which is empty when there is a setup hook
             or "ready" in config.load_config(root / ".factory" / "config.toml")["verify"]):
         return []
     return ["[verify] ready is not set: if your checks need that Compose datastore, set it to a command that "
@@ -453,9 +444,6 @@ def _looks_like_datastore(path: Path) -> bool:
     except OSError:
         return False
 
-
-DOCTOR_FILE_CHECKS["shared_test_environment"] = _shared_test_environment_warning
-DOCTOR_FILE_CHECKS["verify_ready_unset"] = _verify_ready_warning
 
 MAX_EXAMPLES = 5
 
@@ -492,7 +480,8 @@ def _describe(file: SkillFile) -> str:
     return f"{file.path} {installed}, shipped @{file.shipped}"
 
 
-DOCTOR_FILE_CHECKS["skills_outdated"] = _skill_drift_warnings
+DOCTOR_FILE_CHECKS |= {"shared_test_environment": _shared_test_environment_warning,
+                       "verify_ready_unset": _verify_ready_warning, "skills_outdated": _skill_drift_warnings}
 
 
 # --- init: plan, apply, restore -------------------------------------------------
@@ -585,12 +574,6 @@ def _template(path: str) -> str:
     return resources.files("swfactory").joinpath(f"templates/{path}").read_text(encoding="utf-8")
 
 
-def installed_template_mark(text: str) -> int | None:
-    """The `factory-template` mark number in an installed file's text, if it has one."""
-    found = MARK.search(text)
-    return int(found.group(2)) if found else None
-
-
 @dataclass(frozen=True)
 class SkillFile:
     """One shipped skill file in one skills folder of a repository, against this CLI's template."""
@@ -625,12 +608,16 @@ def skill_files_status(root: Path, recorded: Mapping[str, str] | None = None) ->
                 found.append(SkillFile(path, shipped, unreadable=True))
                 continue
             customized = text != template and recorded.get(path) != _sha(text)
-            found.append(SkillFile(path, shipped, installed_template_mark(text), customized=customized))
+            installed = MARK.search(text)
+            found.append(SkillFile(path, shipped, int(installed.group(2)) if installed else None,
+                                   customized=customized))
     return found
 
 
+@functools.cache
 def _skill_files() -> dict[str, str]:
-    """Relative path inside a skills folder -> content, for the skills and what they reference."""
+    """Relative path inside a skills folder -> content, for the skills and what they reference.
+    Read once per process: the templates do not change while it runs, and callers do not modify it."""
     files: dict[str, str] = {}
     base = resources.files("swfactory").joinpath("templates/skills")
     for skill in sorted(p.name for p in base.iterdir() if p.is_dir()):
@@ -719,11 +706,12 @@ class Plan:
 
 
 def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], use_candidate: bool = True,
-               use_agent_settings: bool = True) -> Plan:
+               use_agent_settings: bool = True, report: dict[str, Any] | None = None) -> Plan:
     """What `/factory-init` would do in this repo, without changing anything. A detected `[docs.adr]`
     candidate counts as the repo's setting unless `use_candidate` is False (the person excluded it);
-    `use_agent_settings` is the same for the agent settings."""
-    report = doctor(root, main_checkout)
+    `use_agent_settings` is the same for the agent settings. `report` is a doctor report the caller
+    already has for this repo."""
+    report = report or doctor(root, main_checkout)
     configured = config.load_config(root / ".factory" / "config.toml") if (root / ".factory").is_dir() else None
     recorded: dict[str, str] = dict((configured or {}).get("templates", {}))
     plan = Plan()
@@ -1300,7 +1288,8 @@ def apply_init(
     if plan.agent_settings and not all(excluded(path) for path in plan.agent_settings[0]["files"]):
         record = record or "applied"
     if skip_adr or declined:
-        plan = build_plan(root, main_checkout, deletes, use_candidate=not skip_adr, use_agent_settings=not declined)
+        plan = build_plan(root, main_checkout, deletes, use_candidate=not skip_adr,
+                          use_agent_settings=not declined, report=plan.report)
 
     # The [templates] table keeps the old hash of an excluded skill file, so it is not seen as customized later.
     def file_of(key: str) -> str:
@@ -1399,13 +1388,13 @@ def install_skill(home: Path) -> dict[str, Any]:
     a repository that has no Factory yet, with `factory-swarm`, which it investigates with."""
     files = {rel: content for rel, content in _skill_files().items() if rel.startswith(USER_SKILLS)}
     written = []
-    for base in (".claude/skills", ".agents/skills"):
+    for base in SKILL_BASES:
         for rel, content in files.items():
             target = home / base / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.exists() or target.read_text(encoding="utf-8") != content:
                 target.write_text(content, encoding="utf-8", newline="\n")
                 written.append(str(target))
-    return {"installed": [str(home / base / skill.rstrip("/")) for base in (".claude/skills", ".agents/skills")
+    return {"installed": [str(home / base / skill.rstrip("/")) for base in SKILL_BASES
                           for skill in USER_SKILLS],
             "written": written}

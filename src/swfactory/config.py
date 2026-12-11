@@ -6,7 +6,6 @@ schema_version or a known key with a bad value. Unknown sections and keys are ke
 
 from __future__ import annotations
 
-import copy
 import re
 import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -16,39 +15,45 @@ from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 SCHEMA_VERSION = 1
 
-DEFAULTS: dict[str, Any] = {
-    "schema_version": SCHEMA_VERSION,
-    "orca": {"min_version": "1.4.229"},
-    "checks": {},
-    "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
-    "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
-    "language": {"artifacts": "en"},
-    "board": {"port": 8765, "idle_minutes": 30},
-    # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
-    # means the lead's own provider.
-    "agents": {"lead": "", "reviewer": ""},
-    # `[models.<provider>]`: the model and effort of each role (`MODEL_ROLES`), named as the person
-    # says them ("opus 5.5") or by id. Empty or absent means the agent's own default.
-    "models": {},
-    # Named environments this repo actually has (0..N; absent means none declared). Each is a
-    # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
-    # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
-    # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
-    # `stop_command`/`reset_command` (free-form commands this repo provides) and
-    # `deploy_command` (how the person deploys; handed to them, never run).
-    "environments": [],
-    # Repo-declared change categories that always need an explicit extra approval at
-    # `task finish`, independent of and in addition to the task's design approval.
-    "approvals": {"categories": {}},
-    # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
-    # swfactory should read instead of assuming `docs/decisions/`.
-    "docs": {"adr": {}},
-    # `task verify`: `exclusive` runs one task's verify at a time (for a shared service), the
-    # optional `ready` command (written like a check) says whether the environment is up,
-    # `timeout_minutes` is how long one check or acceptance command may run before it is killed, and
-    # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too.
-    "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
-}
+
+def _defaults() -> dict[str, Any]:
+    """A fresh copy of the defaults, so a load can fill them in without copying."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "orca": {"min_version": "1.4.229"},
+        "checks": {},
+        "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
+        "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
+        "language": {"artifacts": "en"},
+        "board": {"port": 8765, "idle_minutes": 30},
+        # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
+        # means the lead's own provider.
+        "agents": {"lead": "", "reviewer": ""},
+        # `[models.<provider>]`: the model and effort of each role (`MODEL_ROLES`), named as the person
+        # says them ("opus 5.5") or by id. Empty or absent means the agent's own default.
+        "models": {},
+        # Named environments this repo actually has (0..N; absent means none declared). Each is a
+        # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
+        # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
+        # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
+        # `stop_command`/`reset_command` (free-form commands this repo provides) and
+        # `deploy_command` (how the person deploys; handed to them, never run).
+        "environments": [],
+        # Repo-declared change categories that always need an explicit extra approval at
+        # `task finish`, independent of and in addition to the task's design approval.
+        "approvals": {"categories": {}},
+        # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
+        # swfactory should read instead of assuming `docs/decisions/`.
+        "docs": {"adr": {}},
+        # `task verify`: `exclusive` runs one task's verify at a time (for a shared service), the
+        # optional `ready` command (written like a check) says whether the environment is up,
+        # `timeout_minutes` is how long one check or acceptance command may run before it is killed, and
+        # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too.
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
+    }
+
+
+DEFAULTS = _defaults()  # for readers; `load_config` starts from its own copy
 
 # The coding agents swfactory can drive. Adding one starts here.
 AGENT_NAMES = ("claude", "codex")
@@ -89,7 +94,7 @@ def load_config(path: Path) -> dict[str, Any]:
     except tomllib.TOMLDecodeError as exc:
         raise _invalid(f"{path} is not valid TOML: {exc}") from exc
 
-    config = copy.deepcopy(DEFAULTS)
+    config = _defaults()
     for key, value in raw.items():
         if isinstance(DEFAULTS.get(key), dict):
             if not isinstance(value, dict):
@@ -142,11 +147,9 @@ def _validate(config: dict[str, Any]) -> None:
     version = config["schema_version"]
     if type(version) is not int or version != SCHEMA_VERSION:
         raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
-    if not isinstance(config["orca"]["min_version"], str):
-        raise _invalid(f"orca.min_version must be a string, got {config['orca']['min_version']!r}")
+    _str("orca.min_version", config["orca"]["min_version"])
     config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
-    if not isinstance(config["verify"]["exclusive"], bool):
-        raise _invalid(f"verify.exclusive must be true or false, got {config['verify']['exclusive']!r}")
+    _bool("verify.exclusive", config["verify"]["exclusive"])
     if "ready" in config["verify"]:
         ready = _check("verify.ready", config["verify"]["ready"])
         if "timeout_minutes" in ready:
@@ -162,9 +165,7 @@ def _validate(config: dict[str, Any]) -> None:
     # Validate the explicit limit and its legacy alias through the same rule.
     for key in ("max_rounds", "max_failed_rounds"):
         if key in config["review"]:
-            rounds = config["review"][key]
-            if type(rounds) is not int or rounds < 1:
-                raise _invalid(f"review.{key} must be a positive integer, got {rounds!r}")
+            _positive(f"review.{key}", config["review"][key])
     instructions = config["review"].get("instructions", [])
     if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
         raise _invalid("review.instructions must be a list of repository-relative file paths, "
@@ -175,14 +176,12 @@ def _validate(config: dict[str, Any]) -> None:
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
     for key in OLD_MODEL_KEYS:
-        if not isinstance(config["agents"].get(key, ""), str):
-            raise _invalid(f"agents.{key} must be a string, got {config['agents'][key]!r}")
+        _str(f"agents.{key}", config["agents"].get(key, ""))
     _validate_models(config["models"])
-    port, idle = config["board"]["port"], config["board"]["idle_minutes"]
+    port = config["board"]["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
-    if type(idle) is not int or idle < 1:
-        raise _invalid(f"board.idle_minutes must be a positive integer, got {idle!r}")
+    _positive("board.idle_minutes", config["board"]["idle_minutes"])
     _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
     _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
     _validate_environments(config["environments"])
@@ -217,8 +216,7 @@ def _check(key: str, value: Any) -> Check:
     if "timeout_minutes" in value:
         check["timeout_minutes"] = _positive(f"{key}.timeout_minutes", value["timeout_minutes"])
     if "ci" in value:
-        if not isinstance(value["ci"], bool):
-            raise _invalid(f"{key}.ci must be true or false, got {value['ci']!r}")
+        _bool(f"{key}.ci", value["ci"])
         if value["ci"]:
             check["ci"] = True
     return check
@@ -245,11 +243,11 @@ def _validate_environments(environments: Any) -> None:
         seen.add(name)
         _choice(f"environments[{name}].tier", env.get("tier", "other"), ENVIRONMENT_TIERS)
         for flag in ("isolated_from_production", "agent_may_act_freely"):
-            if flag in env and not isinstance(env[flag], bool):
-                raise _invalid(f"environments[{name}].{flag} must be true or false, got {env[flag]!r}")
+            if flag in env:
+                _bool(f"environments[{name}].{flag}", env[flag])
         for command in ("deploy_check", "deploy_command", "start_command", "stop_command", "reset_command"):
-            if command in env and not isinstance(env[command], str):
-                raise _invalid(f"environments[{name}].{command} must be a string command, got {env[command]!r}")
+            if command in env:
+                _str(f"environments[{name}].{command}", env[command], "a string command")
         for placeholder in _PLACEHOLDER.findall(env.get("deploy_command", "")):
             if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
                 raise _invalid(f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
@@ -263,8 +261,7 @@ def _validate_models(models: dict[str, Any]) -> None:
             raise _invalid(f"models.{agent} must be a table, got {table!r}")
         for role in MODEL_ROLES:
             for key in (role, f"{role}_effort"):
-                if not isinstance(table.get(key, ""), str):
-                    raise _invalid(f"models.{agent}.{key} must be a string, got {table[key]!r}")
+                _str(f"models.{agent}.{key}", table.get(key, ""))
 
 
 def _validate_approval_categories(categories: Any) -> None:
@@ -289,8 +286,8 @@ def _validate_adr_config(adr: Any) -> None:
     if not isinstance(adr, dict):
         raise _invalid(f"docs.adr must be a table, got {adr!r}")
     for field in ("dir", "filename_regex", "superseded_marker"):
-        if field in adr and not isinstance(adr[field], str):
-            raise _invalid(f"docs.adr.{field} must be a string, got {adr[field]!r}")
+        if field in adr:
+            _str(f"docs.adr.{field}", adr[field])
     if "dir" in adr and (adr["dir"].startswith("/") or ".." in adr["dir"].split("/")):
         raise _invalid(f"docs.adr.dir must be a relative repository path, got {adr['dir']!r}")
     for field in ("filename_regex", "superseded_marker"):
@@ -303,6 +300,16 @@ def _regex(key: str, pattern: str) -> None:
         re.compile(pattern)
     except re.error as exc:
         raise _invalid(f"{key} has an invalid regular expression {pattern!r}: {exc}") from exc
+
+
+def _str(key: str, value: Any, what: str = "a string") -> None:
+    if not isinstance(value, str):
+        raise _invalid(f"{key} must be {what}, got {value!r}")
+
+
+def _bool(key: str, value: Any) -> None:
+    if not isinstance(value, bool):
+        raise _invalid(f"{key} must be true or false, got {value!r}")
 
 
 def _positive(key: str, value: Any) -> int:

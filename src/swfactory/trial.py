@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, orca, runner, system
+from swfactory import config, facts, git, orca, runner, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 NAME_PREFIX = "swfactory-trial-"
@@ -32,7 +32,6 @@ SETUP_LINES = 40
 SETUP_MARKER = "swfactory-setup"
 # `$?` is a number in a POSIX shell and True or False in PowerShell.
 SETUP_STATUS = re.compile(rf"^{SETUP_MARKER}=(\d+|True|False)\s*$")
-ORCA_YAML = ("orca.yaml", "orca.yml")
 
 
 def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -81,7 +80,7 @@ def _base_warnings(main_checkout: Path, base: str, pending: list[str]) -> list[s
     if branch != base:
         warnings.append(f"the main checkout is on {branch or 'a detached HEAD'}, not {base}: the trial starts "
                         "from the base branch and only its uncommitted changes are copied")
-    if any(p in ORCA_YAML for p in pending):
+    if any(p in facts.ORCA_YAML for p in pending):
         warnings.append("orca.yaml has uncommitted changes: the new setup hook only runs once committed")
     return warnings
 

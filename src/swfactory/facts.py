@@ -24,6 +24,7 @@ MAX_DEPTH = 3  # folders below the root where a manifest is still looked for
 MAX_RUN_LINES = 20
 GH_TIMEOUT = 30.0
 COMPOSE_PATTERNS = ("compose*.y*ml", "docker-compose*.y*ml")
+ORCA_YAML = ("orca.yaml", "orca.yml")
 JUSTFILES = ("justfile", "Justfile", ".justfile")
 # File name pattern -> the stack it shows, None for a manifest that does not name one.
 MANIFESTS: tuple[tuple[str, str | None], ...] = (
@@ -42,12 +43,13 @@ def projects(root: Path) -> list[dict[str, Any]]:
     """Every folder, up to `MAX_DEPTH`, with a manifest tracked by git: `{path, stack, files}`."""
     found: dict[str, dict[str, str | None]] = {}
     for tracked in git.tracked_files(root):
-        path = PurePosixPath(tracked)
-        if len(path.parts) - 1 > MAX_DEPTH or not (root / tracked).is_file():
+        name = tracked.rpartition("/")[2]  # the cheap checks first: most files are no manifest
+        if tracked.count("/") > MAX_DEPTH:
             continue
         for pattern, stack in MANIFESTS:
-            if fnmatch(path.name, pattern):
-                found.setdefault(path.parent.as_posix(), {})[path.name] = stack
+            if fnmatch(name, pattern):
+                if (root / tracked).is_file():
+                    found.setdefault(PurePosixPath(tracked).parent.as_posix(), {})[name] = stack
                 break
     return [{"path": folder, "stack": [s for s in STACKS if s in files.values()], "files": sorted(files)}
             for folder, files in sorted(found.items())]
@@ -98,6 +100,13 @@ def _yaml_mapping(path: Path) -> dict[Any, Any]:
     return data
 
 
+def _sub_mapping(data: dict[Any, Any], key: str) -> dict[Any, Any]:
+    value = data.get(key) or {}
+    if not isinstance(value, dict):
+        raise ValueError(f"`{key}` is not a mapping")
+    return value
+
+
 def _error(exc: Exception) -> str:
     return mask_secrets(" ".join(str(exc).split()))
 
@@ -113,9 +122,7 @@ def ci_jobs(root: Path) -> list[dict[str, Any]]:
         file = path.relative_to(root).as_posix()
         try:
             data = _yaml_mapping(path)
-            jobs = data.get("jobs") or {}
-            if not isinstance(jobs, dict):
-                raise ValueError("`jobs` is not a mapping")
+            jobs = _sub_mapping(data, "jobs")
         except YAML_ERRORS as exc:
             result.append({"file": file, "error": _error(exc)})
             continue
@@ -153,9 +160,7 @@ def compose(root: Path, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             path = (PurePosixPath(project["path"]) / file).as_posix()
             try:
-                services = _yaml_mapping(root / path).get("services") or {}
-                if not isinstance(services, dict):
-                    raise ValueError("`services` is not a mapping")
+                services = _sub_mapping(_yaml_mapping(root / path), "services")
             except YAML_ERRORS as exc:
                 result.append({"path": path, "services": [], "error": _error(exc)})
                 continue
@@ -169,7 +174,7 @@ def worktree_hooks(root: Path) -> dict[str, bool]:
     """Which scripts the repo's `orca.yaml` runs for a worktree (hooks set in Orca's UI are not
     read). A file that cannot be read or parsed counts as no hook."""
     hooks = {"setup": False, "archive": False}
-    for name in ("orca.yaml", "orca.yml"):
+    for name in ORCA_YAML:
         try:
             scripts = _yaml_mapping(root / name).get("scripts")
         except YAML_ERRORS:

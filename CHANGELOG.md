@@ -105,6 +105,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   `[init] swfactory_version` (#46).
 
 ### Changed
+- `swfactory improve` reads transcripts as a stream (lower memory on large sessions) and skips a regex scan that matched nothing (about half of a Claude transcript parse); `init` and `doctor` make fewer `orca` and `gh` calls, and `init --apply` no longer re-runs doctor when `--exclude` names the ADR or agent settings.
 - **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
   `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
   reviewer model of its provider (the lead's provider when `agents.reviewer` is empty; the native

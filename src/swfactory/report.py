@@ -208,9 +208,9 @@ def _config_keys(raw: dict[str, Any]) -> dict[str, Any]:
         if section == "schema_version":
             continue
         if section in FREE_FORM:
-            size = len(value.get("categories", {})) if section == "approvals" and isinstance(value, dict) \
-                and isinstance(value.get("categories"), dict) else len(value) if isinstance(value, (dict, list)) else 0
-            found[section] = f"{size} entries"
+            members = value.get("categories") if section == "approvals" and isinstance(value, dict) else None
+            members = members if isinstance(members, dict) else value
+            found[section] = f"{len(members) if isinstance(members, dict | list) else 0} entries"
             if section == "approvals" and isinstance(value, dict):
                 custom += len([key for key in value if key != "categories"])
         elif section in KNOWN_KEYS and isinstance(value, dict):
@@ -280,10 +280,7 @@ def _doctor(root: Path, orca_problems: list[str]) -> dict[str, Any]:
 
 
 def _count_warnings(check: Callable[[Path], list[str]], root: Path) -> Any:
-    def count() -> int:
-        return len(check(root))
-
-    return _guard(count)
+    return _guard(lambda: len(check(root)))
 
 
 # --- redaction ---------------------------------------------------------------------------------
@@ -293,7 +290,7 @@ class Redactor:
     """Replaces the repo root, the home folder and the user/host names in free-text values, then
     masks secrets, counting each kind. Keys and fixed labels are never touched."""
 
-    def __init__(self, root: Path | None, labels: frozenset[str] = LABEL_WORDS) -> None:
+    def __init__(self, root: Path | None, labels: frozenset[str]) -> None:
         self.counts = {"home_paths": 0, "repo_paths": 0, "names": 0, "secrets": 0}
         windows = os.name == "nt"
         found: list[tuple[str, str, str]] = []  # (spelling, replacement, count key)

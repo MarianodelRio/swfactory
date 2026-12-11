@@ -452,6 +452,15 @@ def branch_commits(base: str, cwd: Path) -> list[str]:
     return run(["log", "--reverse", "--format=%H", f"{start}..HEAD"], cwd).splitlines()
 
 
+def gh_state(cwd: Path) -> dict[str, bool]:
+    """Whether gh is installed and logged in, from one `gh auth status`."""
+    try:
+        _gh(["auth", "status"], cwd)
+    except FactoryError as exc:
+        return {"installed": exc.code != "gh_unavailable", "authenticated": False}
+    return {"installed": True, "authenticated": True}
+
+
 def gh_authenticated(cwd: Path, timeout: float | None = None) -> bool:
     """Whether `gh auth status` succeeds. With `timeout`, a gh that does not answer raises gh_timeout."""
     try:
