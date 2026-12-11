@@ -11,7 +11,8 @@ import json
 import re
 import shutil
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
@@ -55,6 +56,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
+    warnings += _skill_drift_warnings(root)
     report["problems"] = problems
     report["warnings"] = warnings
     return report
@@ -342,6 +344,43 @@ def _looks_like_datastore(path: Path) -> bool:
 
 DOCTOR_FILE_CHECKS["shared_test_environment"] = _shared_test_environment_warning
 
+MAX_EXAMPLES = 5
+
+
+def _skill_drift_warnings(root: Path) -> list[str]:
+    """Installed Factory skills that don't match this CLI: at most one warning for the older (or
+    missing) files, one for the newer ones and one for those edited by hand."""
+    if not any((root / base).is_dir() for base in SKILL_BASES):
+        return []
+    path = root / ".factory" / "config.toml"
+    recorded = config.load_config(path).get("templates", {}) if (root / ".factory").is_dir() else {}
+    files = skill_files_status(root, recorded)
+    if all(f.missing for f in files):  # only other skills here: the Factory is not installed
+        return []
+    readable = [f for f in files if not f.unreadable]
+    kept = [f for f in readable if not f.customized]
+    cases = (
+        ([f for f in kept if f.installed is None or f.installed < f.shipped],
+         "older than this swfactory ships, or missing: run /factory-init from the base branch with no "
+         "task in progress (running tasks keep their own copy)"),
+        ([f for f in kept if f.installed is not None and f.installed > f.shipped],
+         "newer than this swfactory ships: this swfactory is older than the repository's skills, "
+         "upgrade it (uv tool upgrade swfactory)"),
+        ([f for f in readable if f.customized],
+         "customized: /factory-init won't overwrite them, review them by hand"),
+    )
+    return [f"{len(drifted)} Factory skill file(s) {what}. For example: "
+            + "; ".join(_describe(f) for f in drifted[:MAX_EXAMPLES])
+            for drifted, what in cases if drifted]
+
+
+def _describe(file: SkillFile) -> str:
+    installed = "missing" if file.missing else "no mark" if file.installed is None else f"@{file.installed}"
+    return f"{file.path} {installed}, shipped @{file.shipped}"
+
+
+DOCTOR_FILE_CHECKS["skills_outdated"] = _skill_drift_warnings
+
 
 # --- init: plan, apply, restore -------------------------------------------------
 
@@ -395,6 +434,44 @@ def installed_template_mark(text: str) -> int | None:
     """The `factory-template` mark number in an installed file's text, if it has one."""
     found = MARK.search(text)
     return int(found.group(2)) if found else None
+
+
+@dataclass(frozen=True)
+class SkillFile:
+    """One shipped skill file in one skills folder of a repository, against this CLI's template."""
+
+    path: str
+    shipped: int
+    installed: int | None = None  # its mark; None if it is missing, unreadable or has none
+    missing: bool = False
+    unreadable: bool = False
+    customized: bool = False  # edited by hand: `init` keeps it (the same rule as `build_plan`)
+
+
+def skill_files_status(root: Path, recorded: Mapping[str, str] | None = None) -> list[SkillFile]:
+    """Every marked skill file this CLI ships, in each of `SKILL_BASES`, as it is in the repository.
+    `recorded` is `[templates]` from the config: the hashes `init` installed."""
+    recorded = recorded or {}
+    found = []
+    for rel, template in _skill_files().items():
+        mark = MARK.search(template)
+        if not mark:
+            continue
+        shipped = int(mark.group(2))
+        for base in SKILL_BASES:
+            path = f"{base}/{rel}"
+            file = root / path
+            try:
+                if not file.is_file():
+                    found.append(SkillFile(path, shipped, missing=True))
+                    continue
+                text = file.read_text(encoding="utf-8", errors="ignore")
+            except (OSError, ValueError):
+                found.append(SkillFile(path, shipped, unreadable=True))
+                continue
+            customized = text != template and recorded.get(path) != _sha(text)
+            found.append(SkillFile(path, shipped, installed_template_mark(text), customized=customized))
+    return found
 
 
 def _skill_files() -> dict[str, str]:
