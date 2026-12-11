@@ -4,7 +4,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, set_home
+from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
 from swfactory import __version__, config, init
@@ -19,11 +19,6 @@ def project(repo, fake_orca, fake_gh, monkeypatch):
     monkeypatch.chdir(repo.root)
     (repo.root / "pyproject.toml").write_text('[project]\nname = "x"\n[tool.pytest.ini_options]\n[tool.ruff]\n')
     return repo
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def plan(capsys, *extra):

@@ -3,9 +3,9 @@
 import json
 
 import pytest
-from test_claim_launch import TASK
+from conftest import TASK, cli
 from test_shared_verification import define
-from test_verify import claimed, cli, configure, store  # noqa: F401  (fixtures)
+from test_verify import claimed, configure, store  # noqa: F401  (fixtures)
 
 from swfactory import system, verification
 from swfactory.config import load_config

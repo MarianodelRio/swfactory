@@ -2,7 +2,8 @@
 import json
 
 import pytest
-from test_claim_launch import TASK, cli, orca_calls, project  # noqa: F401
+from conftest import TASK, cli
+from test_claim_launch import orca_calls
 
 from swfactory import orca, planning
 from swfactory.output import FactoryError

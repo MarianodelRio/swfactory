@@ -3,12 +3,10 @@
 import json
 
 import pytest
-from conftest import git
+from conftest import TASK, cli, git
 from review_support import prove
-from test_claim_launch import TASK
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_review import MAJOR, cli
-from test_review import project as project  # noqa: F401
+from test_review import MAJOR
 from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401
@@ -41,7 +39,7 @@ def test_delta_review_names_the_change_and_the_previous_findings(ctx, working, t
     first = review(ctx, tmp_path, verdict="fail", findings=[MAJOR])
     assert "delta" not in first["run"] and "delta review" not in first["prompt"]
     change(working, ctx)
-    code, out = cli(capsys, "task", "review", TASK)
+    code, out = cli(capsys, "task", "review", TASK, "--full")
     assert code == 0, out
     data, run = out["data"], out["data"]["run"]
     expected = {"from_run": first["review_id"], "from_commit": first["run"]["commit"]}
@@ -145,7 +143,7 @@ def test_delta_review_full_after_an_empty_diff_review(working, capsys, tmp_path)
 def test_delta_review_whole_diff_when_asked(ctx, working, tmp_path, capsys):
     review(ctx, tmp_path)
     change(working, ctx)
-    code, out = cli(capsys, "task", "review", TASK, "--whole")
+    code, out = cli(capsys, "task", "review", TASK, "--whole", "--full")
     assert code == 0, out
     assert "delta" not in out["data"] and "delta" not in out["data"]["run"]
     assert f"git diff {out['data']['run']['base_commit']}.." in out["data"]["prompt"]

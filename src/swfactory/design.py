@@ -26,8 +26,6 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from swfactory import config, git, orca, sync, system, tasks, verification
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
@@ -57,32 +55,35 @@ COMPLEXITIES = ("trivial", "normal", "complex")
 OLD_REVIEW_TYPES = ("quality", "conformance")
 
 
-# The C loader parses several times faster; PyYAML built without libyaml has only the Python one.
-_SAFE_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+@functools.cache
+def _loader() -> type:
+    """The safe YAML loader, built on first use: importing `yaml` costs about 50 ms. The C loader parses
+    several times faster; PyYAML built without libyaml has only the Python one."""
+    import yaml
 
+    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
+        """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
 
-class _UniqueKeyLoader(_SAFE_LOADER):  # type: ignore[misc]
-    """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            seen: set[Any] = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=True)
+                if isinstance(key, Hashable) and key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"found duplicate key {key!r}", key_node.start_mark)
+                seen.add(key)
+            return super().construct_mapping(node, deep)
 
-    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
-        seen: set[Any] = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=True)
-            if isinstance(key, Hashable) and key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"found duplicate key {key!r}", key_node.start_mark)
-            seen.add(key)
-        return super().construct_mapping(node, deep)
-
-
-YAML_LOADER: type = _UniqueKeyLoader
+    return UniqueKeyLoader
 
 
 @functools.lru_cache(maxsize=256)
 def load_yaml(text: str) -> Any:
     """The parsed YAML of `text`, once per content: the board reads the same files every few seconds.
     The result is shared between callers: read it, never change it."""
-    return yaml.load(text, Loader=YAML_LOADER)  # noqa: S506 - a safe loader
+    import yaml
+
+    return yaml.load(text, Loader=_loader())  # noqa: S506 - a safe loader
 
 
 def normalize(text: str) -> str:
@@ -187,6 +188,8 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
 
 
 def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
+    import yaml
+
     body = section(text, "Tasks")
     if body is None:
         errors.append("missing section '## Tasks'")
@@ -617,6 +620,8 @@ def approve(
         "method": method,
         "message": message,
     }
+    import yaml
+
     tasks_yaml = {"change": change_id, "design_digest": current, "tasks": parsed["tasks"]}
     files = {
         "approval.json": json.dumps(approval, indent=2, ensure_ascii=False) + "\n",

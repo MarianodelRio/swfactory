@@ -17,9 +17,15 @@ def repo_root(cwd: Path | None = None) -> Path:
     return git.toplevel(cwd)
 
 
+_MAIN: dict[Path, Path] = {}  # the main checkout never changes, so ask git once per process and cwd
+
+
 def main_checkout(cwd: Path | None = None) -> Path:
     """The main checkout of the clone: first entry of `git worktree list --porcelain`."""
-    return git.worktree_paths(cwd)[0]
+    key = (cwd or Path.cwd()).resolve()
+    if key not in _MAIN:
+        _MAIN[key] = git.worktree_paths(cwd)[0]
+    return _MAIN[key]
 
 
 def state_dir(cwd: Path | None = None) -> Path:

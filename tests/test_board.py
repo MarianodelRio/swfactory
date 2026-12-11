@@ -8,9 +8,8 @@ import time
 import urllib.request
 
 import pytest
-from conftest import set_home
-from test_claim_launch import TASK, cli, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import TASK, cli, set_home
+from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401

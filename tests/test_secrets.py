@@ -3,9 +3,10 @@
 import json
 
 import pytest
-from test_claim_launch import TASK, orca_calls
+from conftest import TASK, cli
+from test_claim_launch import orca_calls
 from test_verify import claimed as claimed  # noqa: F401
-from test_verify import cli, configure
+from test_verify import configure
 
 from swfactory.output import is_secret_file, mask_secrets
 from swfactory.state import TaskStore

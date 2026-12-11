@@ -1,18 +1,10 @@
 """Keeping the main checkout in step with origin: fetch, fast-forward, approvals pushed."""
 
-import json
 
 import pytest
-from conftest import git
-from test_approve import CHANGE, DESIGN, FOLDER
+from conftest import CHANGE, DESIGN, FOLDER, cli, git
 
 from swfactory import sync
-from swfactory.cli import main
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 @pytest.fixture

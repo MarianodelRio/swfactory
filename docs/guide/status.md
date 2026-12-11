@@ -23,7 +23,7 @@ step. `--full` (next to `--json`, on every command) returns everything.
 
 | Command | Compact output |
 |---|---|
-| `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, an open rework, the usage limit that blocks it |
+| `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, and for a claimed, unfinished task its models and `behind` (base commits the branch lacks), an open rework, the usage limit that blocks it |
 | `status` | summary counts; each task's id, state, next step and, when there is something, attention |
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |
@@ -40,7 +40,7 @@ deploys, usage limits, CI), and `task show --full` does. The one exception is a 
 unfinished task, for which `task show` asks git (and Orca for the base branch), read-only, whether
 its reviews and checks still cover the code. `status` looks for merges, deploys and usage limits at
 most once a minute (`status --full`: every time); `swfactory sync` fetches and records merges and
-deploys now. `task review --full` only prints everything; `task review --whole` reviews the whole task
+deploys now. `task review --full` prints everything (the reviewer's prompt and the reserved run; `task review-complete --full`, the submitted report and the diagnosis); `task review --whole` reviews the whole task
 diff instead of only the change since the last review.
 
 ## Staying in sync with the remote

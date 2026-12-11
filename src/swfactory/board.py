@@ -51,7 +51,6 @@ CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next 
 START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
-BASE_SECONDS = 60.0  # how long the base branch's name is reused
 CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
@@ -90,7 +89,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
-    base = _base(ctx)
+    base = ctx.base()
     try:
         plan = planning.read(ctx.store.root)
     except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
@@ -113,12 +112,13 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
               if base and any(records.values()) else "")
     for task in catalog.values():
         record = records[task["id"]]
+        stamp = stamps[task["id"]]
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, view) if working and record else None
         missing = activity.workspace_missing(record, view) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
-        row = _row(task, record, live, missing, cfg, ctx, (stamps[task["id"]], *shared))
+        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
@@ -131,7 +131,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["attention"] = _attention(row)
         row["lead_terminal"] = (tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
-        row["updated_at"] = iso(_state_mtime(ctx, task["id"])) if record else None
+        row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in (record or {}).get("category_approvals") or []]
@@ -165,7 +165,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
-        "tasks": rows,
+        "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
         "providers": {"installed": [a for a in config.AGENT_NAMES if shutil.which(a)] or list(config.AGENT_NAMES),
@@ -174,21 +174,19 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 
 
 # What the board reuses between collects: all of it bounded by the repository's tasks.
-_bases: dict[Path, tuple[float, str]] = {}
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 
 
-def _base(ctx: tasks.Context) -> str | None:
-    """The base branch, asked to Orca once per `BASE_SECONDS`; a failure is asked again at once."""
-    cached = _bases.get(ctx.main_checkout)
-    if cached and time.monotonic() - cached[0] < BASE_SECONDS:
-        ctx.use_base(cached[1])
-        return cached[1]
-    base = ctx.base()
-    if base:
-        _bases[ctx.main_checkout] = (time.monotonic(), base)
-    return base
+# What the page never reads of a task row (`status --json` keeps them) and of its runs.
+UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
+UNREAD_RUN = {"started", "detail"}
+
+
+def _shown(row: dict[str, Any]) -> dict[str, Any]:
+    shown = {k: v for k, v in row.items() if k not in UNREAD_ROW}
+    shown["runs"] = [{k: v for k, v in run.items() if k not in UNREAD_RUN} for run in row["runs"]]
+    return shown
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -512,9 +510,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         try:
             data, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
-            if exc.code != "launch_unconfirmed":  # that one says itself: check Orca, never launch again
-                exc.message = (f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
-                               f"Launch it with /factory-build {task_id} or recover it with /factory-status")
+            _unless_unconfirmed(exc, f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
+                                     f"Launch it with /factory-build {task_id} or recover it with /factory-status")
             raise
         return data, warnings + more
     if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
@@ -529,9 +526,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         try:
             launched, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
-            if exc.code != "launch_unconfirmed":
-                exc.message = (f"changes were requested on {task_id} but its lead agent did not start: {exc.message}. "
-                               f"Launch it with /factory-build {task_id}")
+            _unless_unconfirmed(exc, f"changes were requested on {task_id} but its lead agent did not start: "
+                                     f"{exc.message}. Launch it with /factory-build {task_id}")
             raise
         return {**data, "launch": launched}, warnings + more
     if route == RESUME_TASK:
@@ -551,6 +547,13 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
+    """A failed launch says what happened, except `launch_unconfirmed`, which says itself: check
+    Orca, never launch again."""
+    if exc.code != "launch_unconfirmed":
+        exc.message = message
 
 
 def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
@@ -604,6 +607,17 @@ def _http_status(error: FactoryError) -> int:
 
 
 # --- The server -----------------------------------------------------------------------------------
+
+
+UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active"}  # the page never prints them
+
+
+def _without(value: Any, keys: set[str]) -> Any:
+    """`value` without those keys at any depth: what the ETag is made of, so a clock or a terminal
+    write alone does not make the page download and parse the board again."""
+    if isinstance(value, dict):
+        return {k: _without(v, keys) for k, v in value.items() if k not in keys}
+    return [_without(v, keys) for v in value] if isinstance(value, list) else value
 
 
 class Snapshot:
@@ -680,7 +694,7 @@ class Snapshot:
 
     def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
         """Called holding the condition."""
-        stable = json.dumps({k: v for k, v in shown.items() if k != "generated_at"})
+        stable = json.dumps(_without(shown, UNSHOWN))
         self._data, self._body = data, json.dumps(shown).encode("utf-8")
         self._etag = f'"{hashlib.sha256(stable.encode("utf-8")).hexdigest()[:32]}"'
         self._at, self._built, self._running = self._clock(), seen, False
@@ -710,7 +724,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     action_token = secrets.token_urlsafe(24)
     acting = threading.Lock()
     stopping = threading.Event()
-    usage: dict[str, Any] = {"at": 0.0, "accounts": None}
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None}
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
@@ -723,8 +737,10 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
         if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
-            usage.update(at=time.monotonic(), accounts=ctx.accounts())
+            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base())
         ctx.use_accounts(usage["accounts"])
+        if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
+            ctx.use_base(usage["base"])
         return collect(ctx, home)
 
     snapshot_cache = Snapshot(compute)

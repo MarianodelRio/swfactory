@@ -4,7 +4,7 @@ Role: `roles/lead.md`. Follow each answer's `next_step` or `next`.
 
 ## Start
 
-1. `swfactory task show <task> --json --full` (once: it replaces the plain read). Continue from the last checkpoint and read unread
+1. `swfactory task show <task> --json --full` (once; if "Which mode" already read it, do not repeat). Continue from the last checkpoint and read unread
    notes. Read the design at `design_path` (the main checkout's copy; yours may be older),
    `docs/conventions.md`, `docs/working-agreements.md` and the cited decisions.
 2. If the task is `blocked`, a recovered attempt, has `record.rework`, or you were resumed or
@@ -36,7 +36,7 @@ person resumes the task.
 ## Verify
 
 1. Write project memory as `memory.md` says and commit it.
-2. If `behind` (`task show --full`) is not 0, commit and `swfactory task update <task> --json`. If
+2. If `behind` (`task show`) is not 0, commit and `swfactory task update <task> --json`. If
    you cannot resolve its `conflicts` with what the task knows, stop and tell the person.
 3. Commit everything; keep evidence files outside the repo. While coding run only the tests you
    touch. When done run `swfactory task verify <task> --json` once, and again after a fix (it

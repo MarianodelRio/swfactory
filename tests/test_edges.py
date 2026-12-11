@@ -1,13 +1,11 @@
 """git, gh, orca, config and the CLI at their edges: odd names, no prompts, no hangs, odd output."""
 
-# ruff: noqa: F811  (the imported fixtures are used by name as test arguments)
-
 import subprocess
 import sys
 
 import pytest
+from conftest import TASK
 from conftest import git as run_git
-from test_claim_launch import TASK, project, store  # noqa: F401 (fixtures)
 
 from swfactory import cli, config, git, init, orca
 from swfactory.cli import main

@@ -7,9 +7,9 @@ import time
 import urllib.request
 
 import pytest
-from test_approve import CHANGE, DESIGN, FOLDER
+import yaml
+from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
-from test_claim_launch import project as project  # noqa: F401
 
 from swfactory import activity, board, config, design, file_policy, sync, tasks, verification
 from swfactory import git as swgit
@@ -77,7 +77,7 @@ def twenty(repo, fake_orca, home, monkeypatch, capsys):  # noqa: F811
 def counted(monkeypatch):
     """Counts of git calls and YAML parses."""
     counts = {"git": 0, "yaml": 0}
-    run, load = swgit.run, design.yaml.load
+    run, load = swgit.run, yaml.load
 
     def git_run(*args, **kwargs):
         counts["git"] += 1
@@ -88,7 +88,7 @@ def counted(monkeypatch):
         return load(*args, **kwargs)
 
     monkeypatch.setattr(swgit, "run", git_run)
-    monkeypatch.setattr(design.yaml, "load", yaml_load)
+    monkeypatch.setattr(yaml, "load", yaml_load)
     board._rows.clear()
     design.load_yaml.cache_clear()
     return counts
@@ -280,3 +280,20 @@ def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):
     reader.start()
     reader.join(5)
     assert not reader.is_alive() and result == [body]
+
+
+def test_the_etag_ignores_what_the_page_never_prints_at_any_depth():
+    def shown(minutes, last, value):
+        return {"generated_at": "t", "value": value,
+                "tasks": [{"minutes_since_checkpoint": minutes, "runs": [{"last_activity": last, "active": True}]}]}
+
+    boards, clock = iter([shown(1, "a", 1), shown(2, "b", 1), shown(2, "b", 2)]), [0.0]
+    snapshot = board.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    _, first = snapshot.get()
+    clock[0] = 3.0
+    snapshot.get()
+    _, same = settled(snapshot)
+    clock[0] = 6.0
+    snapshot.get()
+    _, other = settled(snapshot)
+    assert same == first and other != first

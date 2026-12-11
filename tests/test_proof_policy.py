@@ -2,9 +2,8 @@
 
 
 import pytest
-from test_claim_launch import TASK
+from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
-from test_review_runs import project as project  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import config, file_policy, git, proof, tasks
