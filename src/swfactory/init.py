@@ -92,6 +92,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     if github_problem:
         warnings.append(github_problem if github else f"GitHub settings were not read: {github_problem}")
     warnings += _old_model_key_warnings(configured)
+    warnings += _old_review_key_warnings(configured)
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
@@ -361,6 +362,13 @@ def _old_model_key_warnings(configured: dict[str, Any] | None) -> list[str]:
         return []
     return [f"{', '.join(keys)}: models are now set per provider in [models.<agent>]; /factory-init moves them "
             "(one with no agent in agents.lead or agents.reviewer is ignored: move it by hand)"]
+
+
+def _old_review_key_warnings(configured: dict[str, Any] | None) -> list[str]:
+    keys = [f"review.{key}" for key in config.OLD_REVIEW_KEYS if key in (configured or {}).get("review", {})]
+    if not keys:
+        return []
+    return [f"{', '.join(keys)}: the review is now one `review.mode`; /factory-init replaces them with it"]
 
 
 def _stale_references(root: Path) -> list[str]:
@@ -1078,7 +1086,7 @@ def _settings(root: Path, plan: Plan, missing: dict[str, dict[str, Any]]) -> Non
     if "claude" in missing:
         settings.setdefault("env", {}).update(missing["claude"])
         why += f"; {reason}"
-    plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", why)
+    plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2, ensure_ascii=False) + "\n", why)
 
 
 def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], adr: dict[str, Any] | None,
@@ -1095,7 +1103,7 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
         lines = [f"schema_version = {d['schema_version']}", "",
                  "[checks]", *[f"{k} = {json.dumps(v)}" for k, v in checks.items()], ""]
         for table in RECONCILED_TABLES:
-            lines += [f"[{table}]", *[f"{_written_key(table, k)} = {json.dumps(v)}" for k, v in d[table].items()], ""]
+            lines += [f"[{table}]", *[f"{k} = {json.dumps(v)}" for k, v in d[table].items()], ""]
         body = "\n".join(lines).rstrip("\n")
     else:
         body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
@@ -1118,11 +1126,6 @@ def _without_templates(text: str) -> str:
     return TEMPLATES_SECTION.sub("", text.replace("\r\n", "\n")).rstrip("\n")
 
 
-def _written_key(table: str, key: str) -> str:
-    """The name a default is written with: `review.max_rounds` is the alias of `max_failed_rounds`."""
-    return "max_failed_rounds" if (table, key) == ("review", "max_rounds") else key
-
-
 def _table_header(table: str) -> re.Pattern[str]:
     return re.compile(rf"^[ \t]*\[[ \t]*{table}[ \t]*\][ \t]*(?:#[^\n]*)?$", re.MULTILINE)
 
@@ -1136,9 +1139,13 @@ def _move_review_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
     if not old:
         return body, []
     mode = review.get("mode") or config.review_mode(old)
-    candidate = re.sub(rf"^[ \t]*(?:{'|'.join(old)})[ \t]*=.*\n?", "", body, flags=re.MULTILINE).rstrip("\n")
+    candidate = re.sub(rf"^[ \t]*(?:review[ \t]*\.[ \t]*)?(?:{'|'.join(old)})[ \t]*=.*\n?", "", body,
+                       flags=re.MULTILINE).rstrip("\n")
     if "mode" not in review:
-        candidate = _table_header("review").sub(lambda found: f'{found[0]}\nmode = "{mode}"', candidate, count=1)
+        if _table_header("review").search(candidate):
+            candidate = _table_header("review").sub(lambda found: f'{found[0]}\nmode = "{mode}"', candidate, count=1)
+        else:  # dotted keys at the top of the file
+            candidate = f'review.mode = "{mode}"\n{candidate}'.lstrip("\n")
     wanted = {**{key: value for key, value in review.items() if key not in old}, "mode": mode}
     if tomllib.loads(candidate) != {**data, "review": wanted}:
         return body, []
@@ -1197,8 +1204,11 @@ def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
     for table in RECONCILED_TABLES:
         data = tomllib.loads(body)
         present = data.get(table, {})
-        missing = {_written_key(table, key): value for key, value in config.DEFAULTS[table].items()
-                   if key not in present and _written_key(table, key) not in present}
+        old_review = table == "review" and any(key in present for key in config.OLD_REVIEW_KEYS)
+        missing = {key: value for key, value in config.DEFAULTS[table].items()
+                   if key not in present
+                   and not (old_review and key == "mode")
+                   and not (key == "max_failed_rounds" and "max_rounds" in present)}
         if not missing:
             continue
         lines = [f"{key} = {json.dumps(value)}  # added by swfactory {__version__}: default"
@@ -1327,7 +1337,8 @@ def apply_init(
         write(CONFIG_PATH)
 
     results = []
-    warnings = list(plan.warnings)
+    # The plan's own notes stay; what the doctor found is read again, so it does not list what was just fixed.
+    warnings = [w for w in plan.warnings if w not in plan.report["warnings"]]
     for action in plan.orca:
         if excluded(action["id"]):
             continue
@@ -1339,7 +1350,7 @@ def apply_init(
             results.append({"id": action["id"], "ok": False, "error": exc.message})
             warnings.append(f"Orca action {action['id']} failed: {exc.message}")
     updated, more = _update_workspaces(plan, excluded)
-    warnings += more
+    warnings += more + doctor(root, main_checkout)["warnings"]
     data = {"backup": backup.name, "created": created, "modified": modified, "deleted": deleted,
             "customized": [c["path"] for c in plan.customized], "orca": results, "workspaces": updated}
     return data, warnings

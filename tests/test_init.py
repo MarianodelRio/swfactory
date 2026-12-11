@@ -7,7 +7,7 @@ import pytest
 from conftest import git, load_fixture, set_home
 from test_doctor import snapshot
 
-from swfactory import __version__, config
+from swfactory import __version__, config, init
 from swfactory.cli import main
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
@@ -755,3 +755,39 @@ def test_old_review_keys_are_moved_to_the_mode(project, capsys, old, mode):
     apply(capsys, data["plan_id"])
     assert tomllib.loads(cfg.read_text())["review"] == {"mode": mode, "max_failed_rounds": 3}
     assert plan(capsys)["config"] == []
+
+
+def test_dotted_old_review_keys_are_moved_and_mode_is_not_invented(project, capsys):
+    cfg = write_config(project, 'review.quality = "always"\nreview.conformance = "never"\n[git]\nintegrate = "merge"\n')
+    data = plan(capsys)
+    assert {"key": "review.quality", "action": "move", "to": "review.mode", "value": "always"} in data["config"]
+    apply(capsys, data["plan_id"])
+    review = tomllib.loads(cfg.read_text())["review"]
+    assert review["mode"] == "always" and "quality" not in review and "conformance" not in review
+
+
+def test_mode_is_not_added_while_old_review_keys_remain():
+    body, added, _ = init._add_missing_keys('[review]\nquality = "always"\n')
+    assert "review.mode" not in {item["key"] for item in added} and "mode" not in tomllib.loads(body)["review"]
+
+
+def test_doctor_warns_about_old_review_keys(project, capsys):
+    write_config(project, '[review]\nquality = "never"\nconformance = "never"\n')
+    warnings = plan(capsys)["warnings"]
+    assert any("review.quality, review.conformance" in w for w in warnings), warnings
+
+
+def test_settings_keep_non_ascii_text_readable(project, capsys):
+    (project.root / ".claude").mkdir()
+    (project.root / ".claude/settings.json").write_text(json.dumps({"note": "año"}, ensure_ascii=False))
+    apply(capsys, plan(capsys)["plan_id"])
+    assert "año" in (project.root / ".claude/settings.json").read_text(encoding="utf-8")
+
+
+def test_apply_reports_warnings_of_what_is_left_not_of_what_it_fixed(project, capsys):
+    write_config(project, '[review]\nquality = "never"\nconformance = "never"\n')
+    data = plan(capsys)
+    assert any("review.quality" in w for w in data["warnings"])
+    code, out = cli(capsys, "init", "--apply", data["plan_id"])
+    assert code == 0, out
+    assert not any("review.quality" in w for w in out["warnings"]), out["warnings"]

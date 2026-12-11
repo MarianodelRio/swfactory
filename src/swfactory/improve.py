@@ -287,14 +287,14 @@ def _label_sources(sources: list[dict[str, Any]], provider: str, record: State) 
         if known:
             source["role"], source["attribution"] = known, "registered"
         elif source.get("parent"):
-            source["role"], source["attribution"] = "subagent", source.get("attribution") or "unknown"
+            source["role"], source["attribution"] = "subagent", "unknown"  # Codex says `descendant`: not ours
         else:
             start = _when(source.get("start") or source.get("timestamp"))
             role = next((name for name, begin, end in windows
                          if start and begin and start >= begin and (end is None or start <= end)), None)
             source["role"], source["attribution"] = (role, "time_window") if role else ("unknown", "unknown")
     for source in sources:
-        if source["role"] == "subagent" and source["attribution"] == "unknown":  # Codex says `descendant`
+        if source["role"] == "subagent" and source["attribution"] == "unknown":
             source["attribution"] = by_id.get(source.get("parent"), {}).get("attribution", "unknown")
 
 
@@ -328,7 +328,7 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
     errors: dict[str, Counter[str]] = {}
     facts = {path: _claude_facts(path) for path in roots}
     continues, origin = _chains(facts)
-    superseded = set(continues.values())  # a continuation's cost state already holds what it continued
+    root_costs: dict[Path, dict[str, Any]] = {}
     for path in [*roots, *subagent_files]:
         family = path.parent.parent.name if path in subagent_files else origin.get(path, path).stem
         file_cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
@@ -341,18 +341,27 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
                 child_costs.append({"file": str(path), **file_cost})
             else:
                 root_cost_files += 1
-                if path not in superseded:
-                    cost["cost_usd"] += file_cost["cost_usd"]
-                    for model, values in file_cost["models"].items():
-                        target = cost["models"].setdefault(model, {})
-                        for key, value in values.items():
-                            target[key] = target.get(key, 0) + value
+                root_costs[path] = file_cost
         if has_cost_state:
             files_with_cost_state += 1
         else:
             files_usage_only += 1
             for key, value in file_usage.items():
                 usage_only[key] = usage_only.get(key, 0) + value
+
+    # A continuation's cost state already holds what it continued, but only a valid one does: the last
+    # valid cost state of a conversation counts, whatever follows it.
+    for path in list(root_costs):
+        earlier = continues.get(path)
+        while earlier is not None:
+            root_costs.pop(earlier, None)
+            earlier = continues.get(earlier)
+    for file_cost in root_costs.values():
+        cost["cost_usd"] += file_cost["cost_usd"]
+        for model, values in file_cost["models"].items():
+            target = cost["models"].setdefault(model, {})
+            for key, value in values.items():
+                target[key] = target.get(key, 0) + value
 
     if (roots or subagent_files) and files_usage_only:
         if files_with_cost_state:
@@ -642,17 +651,31 @@ def _codex_facts(row: dict[str, Any], root: Path) -> dict[str, Any]:
     return {"start": start, "end": end, "prompt": prompt, "skills": skills, "files": sorted(files)}
 
 
+def _written_since(path: Path, since: datetime) -> bool:
+    """Whether a transcript was written at or after `since`: an older one cannot hold a session that
+    started in the window, so it is not read."""
+    try:
+        return path.stat().st_mtime >= since.timestamp()
+    except OSError:
+        return True  # reading it reports the problem
+
+
 def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders: list[Path],
                    since: datetime, until: datetime | None) -> dict[str, Any]:
     """The Claude and Codex sessions of the main checkout that started in the window: what a person
     did there outside any task (initializing, designing, launching, repairing)."""
     gaps: list[str] = []
-    found = sorted(p for project in activity.claude_project_dirs(folders, main) for p in project.glob("*.jsonl"))
+    found = sorted(p for project in activity.claude_project_dirs(folders, main) for p in project.glob("*.jsonl")
+                   if _written_since(p, since))
     facts = {path: _claude_facts(path, main) for path in found}
-    continues, _ = _chains(facts)
+    continues, origin = _chains(facts)
     superseded = set(continues.values())
     items: list[dict[str, Any]] = []
-    for path, fact in facts.items():
+    seen_tools: set[tuple[str, str]] = set()  # shared: a resumed session repeats what it continues
+    seen_usage: dict[tuple[str, str], dict[str, float]] = {}
+    pending: dict[str, str] = {}
+    for path in sorted(facts, key=lambda p: (facts[p]["end"] or "", p.name)):  # a chain in order
+        fact = facts[path]
         if not _inside(_when(fact["start"]), since, until):
             if not fact["start"]:
                 gaps.append(f"Claude session {path.stem} has no timestamps; left out")
@@ -662,14 +685,14 @@ def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders:
         failed: Counter[str] = Counter()
         cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
         errors: dict[str, Counter[str]] = {}
-        has_cost, usage = _parse_claude_transcript(path, tools, commands, failed, cost, path.stem, Counter(),
-                                                   set(), {}, {}, gaps, errors)
+        has_cost, usage = _parse_claude_transcript(path, tools, commands, failed, cost, origin.get(path, path).stem,
+                                                   Counter(), seen_tools, seen_usage, pending, gaps, errors)
         items.append(_repo_item("claude", path.stem, fact, dict(tools), sum(failed.values()),
                                 cost["cost_usd"] if has_cost else None, None if has_cost else usage or None,
                                 {c: dict(v) for c, v in errors.items()},
                                 continues[path].stem if path in continues else None, path in superseded))
     for row in index:
-        if row["parent"] or not system.same_path(row["cwd"], main):
+        if row["parent"] or not system.same_path(row["cwd"], main) or not _written_since(row["path"], since):
             continue
         fact = _codex_facts(row, main)
         if not _inside(_when(fact["start"]), since, until):

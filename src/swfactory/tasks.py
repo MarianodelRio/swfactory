@@ -452,6 +452,8 @@ def _base_head(ctx: Context) -> str | None:
 def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any] | None:
     """Run one environment's `deploy_check` with `{sha}` and `{environment}` filled in. It must
     exit 0 and print `{"status", "sha", "checked_at"}`; anything else is None (no fact)."""
+    if system.shell_only(env["deploy_check"]):
+        return None  # `a && b` would run `a` with literal arguments
     try:
         command = system.command_line(env["deploy_check"])
         if isinstance(command, list):

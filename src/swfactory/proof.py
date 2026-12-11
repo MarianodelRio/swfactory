@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
@@ -19,8 +18,11 @@ def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
     result: dict[str, str] = {}
     for section, prefix in (("Acceptance criteria", "AC"), ("Constraints", "C")):
         body = design.section(design.normalize(text), section) or ""
-        for match in re.finditer(rf"^\s*-\s*({prefix}-\d{{2,}}):\s*(.+)$", body, re.MULTILINE):
+        pattern = design.requirement_line(prefix)
+        for match in filter(None, map(pattern.match, body.splitlines())):
             key, value = match.groups()
+            if not value:
+                continue  # a requirement without text is a design error, not a requirement
             if key in result:
                 raise invalid(f"duplicate requirement {key}")
             if prefix == "C" or key in task["acceptance"]:

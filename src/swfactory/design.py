@@ -22,7 +22,7 @@ import json
 import re
 import shlex
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,15 @@ CHANGE_FOLDER = re.compile(r"^(CHG-(\d+))(?:-([a-z][a-z0-9-]*))?$")
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
 TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
 AC_ID = re.compile(r"^AC-\d{2,}$")
-AC_LINE = re.compile(r"^\s*-\s*(AC-\d{2,})\s*:")
+
+
+def requirement_line(prefix: str) -> re.Pattern[str]:
+    """`- AC-01: text` (or `C-01`): group 1 is the id, group 2 the text, possibly empty. The one pattern
+    the design check and the review requirements share, so what is approved is what a review finds."""
+    return re.compile(rf"^[ \t]*-[ \t]*({prefix}-\d{{2,}}):[ \t]*(.*?)[ \t]*$")
+
+
+AC_LINE = requirement_line("AC")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
@@ -50,7 +58,24 @@ OLD_REVIEW_TYPES = ("quality", "conformance")
 
 
 # The C loader parses several times faster; PyYAML built without libyaml has only the Python one.
-YAML_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_SAFE_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeyLoader(_SAFE_LOADER):  # type: ignore[misc]
+    """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if isinstance(key, Hashable) and key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"found duplicate key {key!r}", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+YAML_LOADER: type = _UniqueKeyLoader
 
 
 @functools.lru_cache(maxsize=256)
@@ -137,7 +162,12 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
     if criteria_body is None:
         errors.append("missing section '## Acceptance criteria'")
     else:
-        criteria = [m.group(1) for line in criteria_body.splitlines() if (m := AC_LINE.match(line))]
+        criteria = []
+        for line in criteria_body.splitlines():
+            if m := AC_LINE.match(line):
+                criteria.append(m.group(1))
+                if not m.group(2):
+                    errors.append(f"{m.group(1)} has no text")
         if len(set(criteria)) != len(criteria):
             errors.append("acceptance criterion ids must be unique")
     constraints = section(text, "Constraints") or ""
@@ -288,7 +318,10 @@ def command_problem(command: str) -> str | None:
         if escaped:
             escaped = False
         elif quote:
-            quote = None if char == quote else quote
+            if char == "\\" and quote == '"' and not system.WINDOWS:  # `\"` stays inside the quotes
+                escaped = True
+            elif char == quote:
+                quote = None
         elif char == "\\" and not system.WINDOWS:  # `\|` is a literal `|` (Windows paths use `\`)
             escaped = True
         elif char in "'\"":

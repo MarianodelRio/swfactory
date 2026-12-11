@@ -267,3 +267,28 @@ def test_overlapping_scopes_without_a_dependency_are_flagged():
 def test_no_warning_when_ordered_or_disjoint(scopes, depends):
     assert scope_overlaps(tasks_with(scopes, {k: [f"CHG-0012-0{d[-1]}" for d in v] for k, v in depends.items()})) \
         == []
+
+
+def test_an_acceptance_criterion_without_text_is_refused():
+    details = errors_of(VALID.replace("- AC-03: Given a sync, when it fails, then it retries — verified by: test",
+                                      "- AC-03:"))
+    assert "AC-03 has no text" in details
+
+
+def test_a_criterion_a_review_would_not_find_is_not_approved():
+    # `AC-03 :` is not an AC line for the review, so the design must not count it either
+    details = errors_of(VALID.replace("- AC-03:", "- AC-03 :"))
+    assert any("AC-03 is not in '## Acceptance criteria'" in e for e in details), details
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a backslash is not an escape on Windows")
+def test_an_escaped_quote_stays_inside_double_quotes():
+    assert command_problem('bash -c "echo \\"a|b\\""') is None
+    assert command_problem('bash -c "echo \\" | cat"') is None  # the quote is escaped: the pipe is still quoted
+    assert command_problem('bash -c "echo a" | cat') is not None
+
+
+def test_a_repeated_acceptance_key_is_refused():
+    text = VALID.replace("    AC-02: manual\n", "    AC-02: manual\n    AC-02: \"pytest -q\"\n")
+    details = errors_of(text)
+    assert any("duplicate key 'AC-02'" in e for e in details), details
