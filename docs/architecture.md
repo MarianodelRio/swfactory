@@ -27,7 +27,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `activity.py` — what runs in a task workspace (Orca terminals, agents, subagents), read-only.
-- `improve.py` — `swfactory improve extract`/`audit`: deterministic evidence for improving
+- `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts.
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
   change's `design.md`) with two tabs, Planning (ideas, changes as features, their designs and

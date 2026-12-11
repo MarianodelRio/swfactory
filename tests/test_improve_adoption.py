@@ -1,0 +1,276 @@
+"""`improve extract` over a window: tasks and main-checkout sessions, roles, continued sessions,
+swfactory errors and verifies."""
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+from conftest import git, set_home
+from test_improve_extract import (
+    TASK,
+    claude_message,
+    claude_project_dir,
+    cost_state,
+    seed,
+    tool_result_user,
+    tool_use_assistant,
+    write,
+)
+
+from swfactory import improve
+from swfactory.cli import main
+from swfactory.output import FactoryError, compact
+from swfactory.state import TaskStore
+
+SINCE = datetime(2026, 12, 1, tzinfo=UTC)
+UNTIL = datetime(2026, 12, 8, tzinfo=UTC)
+
+
+def at(day, hour=10):
+    return f"2026-12-{day:02d}T{hour:02d}:00:00.000Z"
+
+
+def user(text, stamp, uuid="u1"):
+    return claude_message("user", message={"content": text}, timestamp=stamp, uuid=uuid)
+
+
+def edit(tool_id, path, stamp):
+    block = {"type": "tool_use", "id": tool_id, "name": "Edit", "input": {"file_path": str(path)}}
+    return claude_message("assistant", message={"content": [block]}, timestamp=stamp, uuid=f"a-{tool_id}")
+
+
+def skill(tool_id, name, stamp):
+    block = {"type": "tool_use", "id": tool_id, "name": "Skill", "input": {"skill": name}}
+    return claude_message("assistant", message={"content": [block]}, timestamp=stamp, uuid=f"s-{tool_id}")
+
+
+def session(home, workspace, name, *lines):
+    return write(claude_project_dir(home, workspace) / f"{name}.jsonl", "\n".join(lines))
+
+
+def attempt_at(store, task_id, started, ended=None, reviews=()):
+    def build(state):
+        state["attempts"][0].update(started_at=started, ended_at=ended)
+        state["review_runs"] = list(reviews)
+        return state
+
+    store.update_task(task_id, build, "seed")
+
+
+def test_window_takes_dates_and_commits(repo):
+    since, until = improve.window("2026-12-01", "2026-12-07", repo.root)
+    assert since == SINCE
+    assert until == datetime(2026, 12, 8, tzinfo=UTC)  # a date as --until includes that day
+    head = git("rev-parse", "HEAD", cwd=repo.root).strip()
+    commit_since, _ = improve.window(head, None, repo.root)
+    assert commit_since is not None and commit_since.tzinfo is not None
+    for bad in ("not-a-date", "--exec"):
+        with pytest.raises(FactoryError) as error:
+            improve.window(bad, None, repo.root)
+        assert error.value.code == "window_invalid"
+
+
+def test_since_selects_tasks_by_their_first_attempt_and_event(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    inside, outside, listed = "CHG-0020-01", "CHG-0020-02", "CHG-0020-03"
+    for task in (inside, outside, listed):
+        seed(store, task, tmp_path / "work" / task)
+    attempt_at(store, inside, at(3))
+    attempt_at(store, outside, at(20))
+    attempt_at(store, listed, at(20))
+    # the event history starts when the task was seeded (now), so a window around now selects them all
+    result = improve.extract([listed], store, tmp_path / "home", since=SINCE, until=UNTIL)
+    assert [t["task"] for t in result["tasks"]] == [listed, inside]  # --tasks stay, the window adds
+    assert result["coverage_summary"]["requested"] == 2
+
+
+def test_since_adds_the_repo_block_only_with_a_window(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home = tmp_path / "home"
+    assert "repo" not in improve.extract([], store, home)
+    result = improve.extract([], store, home, since=SINCE, main=tmp_path / "main")
+    assert result["repo"] == {"path": str(tmp_path / "main"), "sessions": [], "cost_usd": None, "coverage_gaps": []}
+
+
+def test_cli_needs_tasks_or_since(tmp_path, monkeypatch, repo, capsys):
+    set_home(monkeypatch, tmp_path / "home")
+    monkeypatch.chdir(repo.root)
+    assert main(["improve", "extract", "--json"]) == 2
+    assert "needs --tasks or --since" in capsys.readouterr().out
+    assert main(["improve", "extract", "--until", "2026-12-01", "--json"]) == 2
+    capsys.readouterr()
+    assert main(["improve", "extract", "--since", "2020-01-01", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["repo"]["path"] == str(repo.root) and data["repo"]["sessions"] == []
+
+
+def test_repo_block_lists_main_checkout_sessions(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    session(home, main_checkout, "init-1",
+            user("set up the factory, token=sk-abcdefghijklmnopqrstuvwxyz " + "x" * 300, at(2)),
+            skill("t1", "factory-init", at(2, 11)),
+            edit("t2", main_checkout / ".claude/skills/factory-build/SKILL.md", at(2, 12)),
+            edit("t3", main_checkout / "AGENTS.md", at(2, 12)),
+            edit("t4", main_checkout / "src/app.py", at(2, 12)),
+            tool_use_assistant("t5", "Bash", "swfactory doctor"), tool_result_user("t5", is_error=True),
+            cost_state(0.5))
+    session(home, main_checkout, "too-early", user("old", at(25).replace("-12-25", "-11-25")))
+    session(home, main_checkout, "other-project", user("hi", at(3)))  # moved below: not the main checkout
+    (claude_project_dir(home, main_checkout) / "other-project.jsonl").unlink()
+    write(home / ".codex/sessions/2026/12/03/rollout-c1.jsonl", "\n".join([
+        json.dumps({"payload": {"id": "c1", "cwd": str(main_checkout), "source": "cli", "timestamp": at(3)}}),
+        json.dumps({"timestamp": at(3, 11), "payload": {"type": "user_message", "message": "fix the skills"}}),
+        json.dumps({"timestamp": at(3, 12), "payload": {
+            "type": "custom_tool_call", "name": "apply_patch", "call_id": "p1",
+            "input": "*** Begin Patch\n*** Update File: docs/conventions.md\n*** Update File: src/x.py\n"
+                     "*** End Patch"}}),
+    ]))
+
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+
+    claude, codex = repo["sessions"]
+    assert claude["id"] == "init-1" and claude["provider"] == "claude"
+    assert claude["first_prompt"].startswith("set up the factory") and len(claude["first_prompt"]) <= 200
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in json.dumps(repo)
+    assert claude["skills"] == ["factory-init"]
+    assert claude["factory_files_edited"] == [".claude/skills/factory-build/SKILL.md", "AGENTS.md"]
+    assert claude["cost_usd"] == 0.5 and repo["cost_usd"] == 0.5
+    assert claude["tool_calls"]["Bash"] == 1 and claude["failures"] == 1
+    assert claude["start"] == at(2) and claude["end"] == at(2, 12) and claude["seconds"] == 7200
+    assert codex["provider"] == "codex" and codex["first_prompt"] == "fix the skills"
+    assert codex["factory_files_edited"] == ["docs/conventions.md"]
+    assert codex["cost_usd"] is None  # not recorded is a gap, never 0
+
+
+def test_a_session_without_timestamps_is_a_gap_not_a_zero(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    session(home, main_checkout, "bare", claude_message("user", message={"content": "hi"}))
+    repo = improve.extract([], store, home, since=SINCE, main=main_checkout)["repo"]
+    assert repo["sessions"] == []
+    assert any("bare has no timestamps" in gap for gap in repo["coverage_gaps"])
+
+
+def test_roles_registered_or_by_time_window(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, workspace = tmp_path / "home", tmp_path / "work" / "repo"
+    seed(store, TASK, workspace)
+    review = {"id": "r1", "requested_at": at(3, 15), "completed_at": at(3, 16)}
+    attempt_at(store, TASK, at(3, 9), at(3, 20), [review])
+
+    def register(state):
+        state["sessions"] = [{"provider": "claude", "id": "validator", "role": "validation", "parent": None}]
+        return state
+
+    store.update_task(TASK, register, "seed")
+    session(home, workspace, "lead-1", user("build", at(3, 10)), cost_state(1))
+    session(home, workspace, "review-1", user("review", at(3, 15)), cost_state(1))
+    session(home, workspace, "validator", user("validate", at(3, 17)), cost_state(1))
+    session(home, workspace, "stray", user("who", at(9)), cost_state(1))
+
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    roles = {s["id"]: (s["role"], s["attribution"]) for s in task["evidence"]["claude"]["sources"]}
+    assert roles == {"lead-1": ("lead", "time_window"), "review-1": ("review", "time_window"),
+                     "validator": ("validation", "registered"), "stray": ("unknown", "unknown")}
+    assert task["lifecycle"]["durations"] == {"attempts": [39600], "review_runs": [3600]}
+
+
+def test_a_continued_session_is_marked_and_counted_once(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, workspace = tmp_path / "home", tmp_path / "work" / "repo"
+    seed(store, TASK, workspace)
+    start = [user("build", at(3, 10), "m1"), tool_use_assistant("t1", "Bash", "pytest"), tool_result_user("t1")]
+    start[1] = claude_message("assistant", uuid="m2", timestamp=at(3, 10),
+                              message=json.loads(start[1])["message"])
+    start[2] = claude_message("user", uuid="m3", timestamp=at(3, 10), message=json.loads(start[2])["message"])
+    session(home, workspace, "first", *start, cost_state(1.0))
+    session(home, workspace, "second", *start, user("more", at(4, 10), "m4"), cost_state(1.5))  # 1.5 includes the 1.0
+
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    claude = task["evidence"]["claude"]
+    sources = {s["id"]: s for s in claude["sources"]}
+    assert sources["second"]["continues"] == "first" and "continues" not in sources["first"]
+    assert claude["tokens"]["cost_usd"] == 1.5
+    assert claude["tool_calls"] == {"Bash": 1}  # the copied call is one call
+
+
+def test_swfactory_errors_are_counted_per_command(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, workspace = tmp_path / "home", tmp_path / "work" / "repo"
+    seed(store, TASK, workspace)
+
+    def result(tool_id, text):
+        message = {"content": [{"type": "tool_result", "tool_use_id": tool_id, "is_error": True, "content": text}]}
+        return claude_message("user", message=message)
+
+    session(home, workspace, "s1",
+            tool_use_assistant("a", "Bash", "swfactory task verify CHG-0020-01 --json"),
+            result("a", '{"ok": false, "error": {"code": "verification_invalid", "message": "x"}}'),
+            tool_use_assistant("b", "Bash", "swfactory task verify CHG-0020-01"),
+            result("b", "error (verification_invalid): x"),
+            tool_use_assistant("c", "Bash", "swfactory status"),
+            result("c", "error (not_a_git_repo): y"),
+            tool_use_assistant("d", "Bash", "ls"), result("d", "error (verification_invalid)"),
+            cost_state())
+
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    assert task["swfactory_errors"] == {"task verify": {"verification_invalid": 2}, "status": {"not_a_git_repo": 1}}
+
+
+def test_errors_are_unknown_when_no_claude_session_exists(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    seed(store, TASK, tmp_path / "work" / "repo")
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    assert task["swfactory_errors"] is None
+
+
+def test_verifies_come_from_the_verify_events(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    seed(store, TASK, tmp_path / "work" / "repo")
+
+    def verify(runs, commit):
+        def apply(state):
+            state["checks"] = {"commit": commit}
+            state["verification_runs"] = runs
+            return state
+
+        store.update_task(TASK, apply, "verify")
+
+    old = {"id": "check:unit", "status": "passed", "commit": "c1", "evidence": "e/1.txt"}
+    verify([old], "c1")
+    new = {"id": "check:unit", "status": "failed", "commit": "c2", "evidence": "e/1.txt", "seconds": 4.2,
+           "exit_code": 1, "timed_out": False}
+    slow = {"id": "ac:AC1", "status": "failed", "commit": "c2", "evidence": "e/2.txt", "seconds": 600.0,
+            "exit_code": None, "timed_out": True}
+    verify([new, slow], "c2")
+    verify([new, slow], "c2")  # nothing ran again: carried over results are not repeated
+
+    [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
+    first, second, third = task["verifies"]
+    assert first["commit"] == "c1" and first["at"]
+    assert first["executions"] == [{"id": "check:unit", "status": "passed", "commit": "c1", "seconds": None,
+                                    "exit_code": None, "timed_out": None}]  # an old event: unknown, not zero
+    assert second["executions"][0] == {"id": "check:unit", "status": "failed", "commit": "c2", "seconds": 4.2,
+                                       "exit_code": 1, "timed_out": False}
+    assert second["executions"][1]["timed_out"] is True and second["executions"][1]["seconds"] == 600.0
+    assert third["executions"] == []
+
+
+def test_compact_extract_keeps_the_summary_without_paths_or_raw_counts(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, workspace = tmp_path / "home", tmp_path / "work" / "repo"
+    seed(store, TASK, workspace)
+    session(home, workspace, "lead-1", user("build", at(3, 10)), tool_use_assistant("t", "Bash", "pytest"),
+            cost_state(1))
+    data = improve.extract([TASK], store, home, since=SINCE, until=UNTIL, main=tmp_path / "main")
+    short = compact("improve extract", data)
+    text = json.dumps(short)
+    assert str(tmp_path) not in text.replace(str(tmp_path / "main"), "")  # no transcript paths
+    for dropped in ("raw_tool_calls", "modelUsage", "sources\": [{\"path", "usage_by_session"):
+        assert dropped not in text
+    [task] = short["tasks"]
+    assert task["evidence"]["claude"]["tool_calls"] == {"Bash": 1}
+    assert task["evidence"]["claude"]["sources"][0]["id"] == "lead-1"
+    assert task["evidence"]["claude"]["tokens"]["cost_usd"] == 1
+    assert short["repo"]["sessions"] == [] and short["coverage_summary"]["requested"] == 1

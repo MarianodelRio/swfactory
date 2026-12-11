@@ -114,6 +114,11 @@ def commit_paths(paths: list[str], message: str, cwd: Path) -> str:
     return run(["rev-parse", "HEAD"], cwd)
 
 
+def commit_date(ref: str, cwd: Path | None = None) -> str:
+    """The committer date of `ref` (ISO 8601)."""
+    return run(["show", "-s", "--format=%cI", ref], cwd)
+
+
 def is_ancestor(commit: str, ref: str, cwd: Path | None = None) -> bool:
     """True if `commit` is already contained in `ref`; False if not, or if either is unknown."""
     return _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None

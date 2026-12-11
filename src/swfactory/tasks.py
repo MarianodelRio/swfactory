@@ -1247,9 +1247,12 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
         _announce(f"verify: running {entry['id']} (output: {output})")
+        began = time.monotonic()
         done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
         ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
-                            "evidence": output.relative_to(ctx.store.root).as_posix()}
+                            "evidence": output.relative_to(ctx.store.root).as_posix(),
+                            "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
+                            "timed_out": done.timed_out}
         if done.status != "passed":
             reasons[entry["id"]] = ("not run" if done.status == "not_run" else
                                     "timed out" if done.timed_out else f"exit {done.exit_code}")

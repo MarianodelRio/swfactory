@@ -34,5 +34,5 @@ reviews) rather than "the agent said so."
   [the life of a change](guide/concepts.md#the-life-of-a-change).
 - `/factory-board` — the control room: plan, approve, start tasks and see what needs you;
   `/factory-status` for the same from the terminal.
-- `/factory-improve` — evidence-based self-improvement of swfactory itself, from past task
-  sessions (`swfactory improve extract`/`audit`).
+- `/factory-improve` — evidence-based self-improvement of swfactory itself: a swarm reads past sessions, errors,
+  history and installed skills (`swfactory improve extract`/`audit`).
