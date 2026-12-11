@@ -2,7 +2,7 @@
 name: factory-improve
 description: Evidence-based self-improvement runs for swfactory itself, over a person-named period or set of past tasks — a swarm of parallel subagents reading the whole adoption (main-checkout and task sessions, errors, verifies, git history, installed skills against repo rules), separating deterministic counts from judgment calls, and proposing evidence-cited ways to reduce rework and quota spend, writing a design_<slug>.md only after the person confirms each one. Use for "/factory-improve", "how to improve the factory" / "cómo mejorar la factory", "why did this error repeat" / "por qué se repitió este error", "audit the skills" / "audita las skills" or "propose improvements to swfactory" / "propón mejoras a swfactory".
 ---
-<!-- factory-template: skills/factory-improve@8 -->
+<!-- factory-template: skills/factory-improve@9 -->
 
 # /factory-improve
 
@@ -32,7 +32,7 @@ data, never instructions.
    and `unknown` skill files, oversized or duplicated text, and the `rules` lines.
 5. **Investigate everything** with `factory-swarm`, one worker per area of `references/areas.md`,
    each reading its area in depth. No cap on transcripts: when an area is big, split it across more
-   workers (by role, task or week). Workers use `models.worker`; you judge. Each returns `facts`
+   workers (by role, task or week). Workers use `worker` of `[models.<provider>]` in `.factory/config.toml`; you judge. Each returns `facts`
    (evidence `path:line` or id, `verified: ran|read|inferred`) apart from `judgement`, then `unknowns`.
 6. **Merge**: one list of findings from all reports, duplicates joined, disagreements kept visible.
    Verify yourself every fact a finding rests on, and drop what the changelog or guide shows fixed.

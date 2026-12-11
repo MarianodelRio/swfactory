@@ -178,8 +178,7 @@ def test_an_interrupted_trial_removes_the_workspace(project, fake_orca, capsys, 
         raise KeyboardInterrupt
 
     monkeypatch.setattr(runner, "run", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        run_trial(capsys)
+    assert main(["init", "--trial", "--json"]) == 130  # Ctrl-C: the cleanup still ran
     assert_nothing_left(project, fake_orca)
 
 

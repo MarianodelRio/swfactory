@@ -2,9 +2,9 @@
 
 Take a lock before touching a declared environment that is shared between tasks, or not confirmed
 safe (`agent_may_act_freely` false, `tier = "production"`, or `isolated_from_production` not
-`true`): `swfactory env lock <environment> --task <task> --json`. Never use it without the lock.
+`true`; these flags are in `[[environments]]` of `.factory/config.toml`): `swfactory env lock <environment> --task <task> --json`. Never use it without the lock.
 
-- Refresh it within its TTL, e.g. at each checkpoint:
+- Refresh it at least every 10 minutes (the TTL is 15) and before a long command:
   `swfactory env heartbeat <environment> --task <task> --json`.
 - Release it as soon as you are done, and before `finish` or `block`:
   `swfactory env unlock <environment> --task <task> --json`.

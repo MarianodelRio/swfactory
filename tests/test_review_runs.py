@@ -191,7 +191,7 @@ def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys): 
 @pytest.mark.parametrize("agent", ["foo", "claude-subagent", ""])
 def test_agent_unknown_is_refused_before_reserving(ctx, capsys, agent):
     code, out = cli(capsys, "task", "review", TASK, "--agent", agent)
-    assert code == EXIT_USAGE and out["error"]["code"] == "review_agent_unknown", out
+    assert code == EXIT_USAGE and out["error"]["code"] == "usage_error", out
     assert "claude" in out["error"]["message"] and "codex" in out["error"]["message"]
     assert not ctx.store.read_task(TASK).get("review_runs")
 

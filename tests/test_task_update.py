@@ -177,3 +177,23 @@ def test_task_update_does_not_change_the_state(ready_to_finish, capsys, task_sta
     code, out = command(capsys, "task", "update", TASK)
     assert code == 0, out
     assert store.read_task(TASK)["state"] == task_state
+
+
+def test_task_update_warns_when_the_branch_moves_in_review_or_to_merge(ready_to_finish, capsys):
+    repo, store = ready_to_finish["repo"], ready_to_finish["store"]
+    advance_remote(repo, {"a.txt": "a\n"})
+    store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
+    code, out = command(capsys, "task", "update", TASK)
+    assert code == 0, out
+    assert any("ran on the previous commit" in w for w in out["warnings"]), out["warnings"]
+
+
+def test_task_update_waits_for_no_verify(ready_to_finish, capsys):
+    from swfactory import locks
+
+    store = ready_to_finish["store"]
+    advance_remote(ready_to_finish["repo"], {"a.txt": "a\n"})
+    with locks.task_verify(store.root, TASK):
+        code, out = command(capsys, "task", "update", TASK)
+    assert code == 3 and out["error"]["code"] == "verify_running"
+    assert not (ready_to_finish["workspace"] / "a.txt").exists()

@@ -191,10 +191,33 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 - The board is faster and lighter: it answers with what it last read and reads again behind that,
   reuses each task's row while nothing about it changes, and the page redraws only when something it
   shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
+- The skills are tighter: the lead reads `task show --full` once and works from the open findings
+  of `task wait`; `task launch` without `--agent` reuses the last agent; the design self-review and
+  the init trial loop are bounded; reference files carry no `factory-template` mark of their own
+  (the skill's covers them); the `AGENTS.md` template lists all ten skills; the reviewer says so when
+  its brief gives no evidence.
+- Docs: the 3.x to 4.0 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
+  `idea drop`, `board --port` and the flag position are documented.
 
 ### Fixed
 - Masking caught too little: passwords in URLs (`https://user:pass@host`), `Bearer`/`Basic` credentials, JWTs, quoted and JSON values (`"password": "two words"`), `--password x`, `aws_secret_access_key`, `private_key`, `credentials`, and GitLab, Google, Stripe and `ASIA` keys now go out as `[redacted]`, and masked JSON stays valid. Error messages are masked when printed, text evidence of `task verify --manual` is stored masked (a link is resolved before the secret-file check), and the log of a check is masked as a whole even when the run is interrupted; only the tail of a check's output is kept in memory.
 - The board answers a non-ASCII token with `403` instead of dropping the connection, closes idle connections after 30 s, sends `X-Frame-Options: DENY`, `frame-ancestors 'none'` and `nosniff`, and a refresh that dies no longer blocks the board.
+- File names with accents or other non-ASCII characters now come back from git as they are (they were
+  C-quoted, so committing the workspace or checking the scope failed on them).
+- Network git and `gh` commands never wait for a credential prompt or for input, and give up after
+  two minutes (`git_timeout` / `gh_timeout`, with a `next`) instead of hanging `task update`,
+  `publish`, `finish` and the board.
+- An interrupted `task claim` (Ctrl-C, SIGTERM) no longer leaves a claim without a task.
+- `init` sets Orca's base ref to `origin/main` or `origin/master` when `origin/HEAD` is unset, not to
+  the branch that happens to be checked out.
+- `task publish` without an `origin` remote says `no_remote` with what to do, a `gh pr create` that
+  prints no URL is `gh_failed`, and two publishes of one task no longer run at the same time
+  (`publish_running`).
+- `task update` waits for no running verify (`verify_running`) and warns when it moves the branch of an
+  `in_review` or `to_merge` task, whose checks and reviews ran on the previous commit.
+- An `orca` call whose arguments are too long is `orca_failed`; a config that is not UTF-8 text is
+  `config_invalid` (a UTF-8 BOM is accepted); Ctrl-C exits 130 and a closed pipe (`| head`) ends quietly;
+  a half-written last line in a task's events no longer corrupts the next event.
 - `board stop` no longer fails with `IncompleteRead` when the board closes while answering its health check.
 - Relative times on the board ("5m ago") stayed as they were until something else changed.
 - A design open on the board could stay on "Loading the design…" after the board refreshed.
@@ -225,6 +248,11 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   to-do list in `planning.json`, as one started from the board does.
 - Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
   subagents and `/factory-improve` no longer miss them.
+- `/factory-quick` with a merge waits for the PR's checks (`gh pr checks --watch`, bounded), stops
+  if one fails and uses the repository's merge method, instead of a fixed `--merge` without looking
+  at CI.
+- Usage errors carry a `next` (`swfactory <command> --help`), and `task review --agent` offers the
+  same choices as `task launch`.
 
 ## [3.4.0] - 2026-12-08
 
