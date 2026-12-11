@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import verification
+from swfactory.config import Check
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 
@@ -57,7 +58,7 @@ def validate_plan(data: Any, required: dict[str, str], executions: set[str]) -> 
     return data
 
 
-def execution_ids(task: dict[str, Any], checks: dict[str, str]) -> set[str]:
+def execution_ids(task: dict[str, Any], checks: dict[str, Check]) -> set[str]:
     return {entry["id"] for entry in verification.plan(task, checks)}
 
 

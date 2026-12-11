@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, orca
+from swfactory import config, git, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
 
@@ -53,6 +53,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
+    warnings += _check_command_warnings(root)
     report["problems"] = problems
     report["warnings"] = warnings
     return report
@@ -108,7 +109,8 @@ def _stack(root: Path) -> list[str]:
 def _checks(root: Path, configured: dict[str, Any] | None) -> dict[str, str]:
     """Check commands from the config, package.json, pyproject.toml or the Makefile; "ask" if
     there is no evidence."""
-    sources = [dict((configured or {}).get("checks", {})), _node_checks(root), _python_checks(root),
+    team = {name: check["command"] for name, check in (configured or {}).get("checks", {}).items()}
+    sources = [team, _node_checks(root), _python_checks(root),
                _make_checks(root)]
     return {kind: next((s[kind] for s in sources if kind in s), "ask") for kind in CHECK_KINDS}
 
@@ -279,11 +281,19 @@ def _stale_references(root: Path) -> list[str]:
     return warnings
 
 
+def _check_command_warnings(root: Path) -> list[str]:
+    """`[checks]` commands that can never run, since checks run without a shell."""
+    checks = config.load_config(root / ".factory" / "config.toml")["checks"]
+    return [f"checks.{name} {reason}" for name, check in checks.items()
+            if (reason := system.shell_only(check["command"]))]
+
+
 # Doctor's file-reading warnings by fixed category. Public, so `swfactory report` can count them
 # per category without reaching into private helpers (their messages hold paths: free text).
 DOCTOR_FILE_CHECKS: dict[str, Callable[[Path], list[str]]] = {
     "permission_prompts_skipped": _permission_warnings,
     "stale_reference": _stale_references,
+    "check_commands": _check_command_warnings,
 }
 
 

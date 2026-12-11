@@ -886,7 +886,8 @@ def verify(task_id: str, ctx: Context, plan_only: bool = False) -> tuple[dict[st
     acceptance: dict[str, dict[str, Any]] = {}
     executions = []
     for number, entry in enumerate(entries, start=1):
-        outcome, evidence = _run_evidence(entry["command"], cwd, evidence_dir / f"execution-{number}.txt", ctx)
+        output = evidence_dir / f"execution-{number}.txt"
+        outcome, evidence = _run_evidence(entry["command"], cwd, output, ctx, entry.get("cwd", ""))
         executions.append({**entry, "status": outcome, "evidence": evidence, "commit": commit})
         for name in entry["checks"]:
             results[name], check_evidence[name] = outcome, evidence
@@ -949,18 +950,31 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def _run_evidence(command: str, cwd: Path, output: Path, ctx: Context) -> tuple[str, str]:
-    """Run one check or AC command (an argument list, never a shell) and save its evidence.
-    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
+def _run_command(command: str, root: Path, subdir: str) -> subprocess.CompletedProcess[str] | str:
+    """Run one check or AC command (an argument list, never a shell) in `root/subdir`; the reason,
+    as text, when it cannot run."""
+    if reason := system.shell_only(command):
+        return reason
+    if subdir and not (root / subdir).is_dir():
+        return f"cwd `{subdir}` is not a folder in {root}"
     try:
-        done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
+        return subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
     except (ValueError, OSError) as exc:
-        output.write_text(f"command: {command}\nnot run: {exc}\n", encoding="utf-8")
+        return str(exc)
+
+
+def _run_evidence(command: str, root: Path, output: Path, ctx: Context, subdir: str = "") -> tuple[str, str]:
+    """Run one check or AC command and save its evidence.
+    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
+    header = f"command: {command}\n" + (f"cwd: {subdir}\n" if subdir else "")
+    done = _run_command(command, root, subdir)
+    if isinstance(done, str):
+        output.write_text(mask_secrets(f"{header}not run: {done}\n"), encoding="utf-8")
         return "not_run", output.relative_to(ctx.store.root).as_posix()
     output.write_text(
         mask_secrets(
-            f"command: {command}\nexit code: {done.returncode}\n\n"
+            f"{header}exit code: {done.returncode}\n\n"
             f"--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
         ),
         encoding="utf-8",
@@ -975,12 +989,11 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if not checks:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
     results: dict[str, dict[str, str]] = {}
-    for name, command in checks.items():
-        try:
-            done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace")
-        except (ValueError, OSError) as exc:
-            results[name] = {"command": command, "status": "not_run", "output": str(exc)}
+    for name, check in checks.items():
+        command = check["command"]
+        done = _run_command(command, cwd, check["cwd"])
+        if isinstance(done, str):
+            results[name] = {"command": command, "status": "not_run", "output": mask_secrets(done)}
             continue
         failed = done.returncode != 0
         results[name] = {"command": command, "status": "failed" if failed else "passed",

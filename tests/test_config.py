@@ -74,7 +74,8 @@ artifacts = "es"
     assert cfg == {
         "schema_version": 1,
         "orca": {"min_version": "1.5.0"},
-        "checks": {"test": "pytest", "lint": "ruff check .", "typecheck": "mypy src"},
+        "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
+                   (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
         "review": {"quality": "never", "conformance": "always", "max_rounds": 3},
         "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask"},
         "language": {"artifacts": "es"},
@@ -295,3 +296,27 @@ def test_adr_dir_must_be_relative(tmp_path):
 def test_adr_filename_regex_must_be_valid(tmp_path):
     message = invalid(write(tmp_path, '[docs.adr]\nfilename_regex = "(unclosed"\n'))
     assert "docs.adr.filename_regex" in message
+
+
+def test_check_cwd_table_and_string_forms_are_normalized(tmp_path):
+    config = load_config(write(tmp_path, '[checks]\ntest = "pytest"\n'
+                                         'lint = { command = "ruff check .", cwd = "apps/backend" }\n'
+                                         'build = { command = "make" }\n'))
+    assert config["checks"] == {"test": {"command": "pytest", "cwd": ""},
+                                "lint": {"command": "ruff check .", "cwd": "apps/backend"},
+                                "build": {"command": "make", "cwd": ""}}
+
+
+@pytest.mark.parametrize(("check", "expected"), [
+    ('{ command = "x", cwd = "../x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "a/../../x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "/tmp" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "C:\\\\x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = 1 }', "checks.lint.cwd"),
+    ('{ command = "x", shell = true }', "'shell'"),
+    ('{ command = "" }', "checks.lint.command"),
+    ('{ cwd = "a" }', "checks.lint.command"),
+])
+def test_check_cwd_invalid_forms(tmp_path, check, expected):
+    assert expected in invalid(write(tmp_path, f"[checks]\nlint = {check}\n"))

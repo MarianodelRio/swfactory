@@ -8,6 +8,7 @@ Common errors and situations, what they mean and what to do.
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
+| A check is `not_run`: "checks run without a shell" | It starts with `cd` or uses a shell operator (`&&`, `;`, …), and checks run without a shell | Move it to a Makefile target or a script, or set its folder with [`cwd`](configuration.md#checks) |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
