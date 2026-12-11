@@ -50,6 +50,7 @@ from swfactory import (
     git,
     models,
     orca,
+    planning,
     proof,
     review_policy,
     reviews,
@@ -533,6 +534,15 @@ def new_attempt(number: int) -> dict[str, Any]:
     }
 
 
+def _off_todo(task_id: str, ctx: Context) -> list[str]:
+    """Take a started task off the to-do list. The claim is already made: a failure only warns."""
+    try:
+        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)
+    except (FactoryError, OSError) as exc:
+        return [f"{task_id} was not taken off the to-do list: {exc}"]
+    return []
+
+
 def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Claim a ready task and create its Orca workspace from the latest base branch (fetched first,
     so the work starts from what is on the remote)."""
@@ -563,7 +573,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     except Exception:
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
-    synced += _push_quietly(workspace["branch"], ctx)
+    synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
     warnings = synced + orca.update_card(workspace["id"], task_id, task["title"], "in_progress", next_action)
     data = {"task": task_id, "state": "in_progress", "workspace": workspace["id"], "path": workspace["path"],

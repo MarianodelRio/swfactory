@@ -9,6 +9,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+- The board no longer logs a traceback when the browser closes a connection while it is answering.
+- A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
+  to-do list in `planning.json`, as one started from the board does.
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
