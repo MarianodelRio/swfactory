@@ -85,7 +85,7 @@ overwrites your files without showing you first and keeping a backup.
  Orca workspace + branch, lead agent launched ── in_progress
       │  tests first, code, commits, checkpoints, verify (checks + every AC)
       ▼
- submit ── in_review
+ first review ── in_review
       │  quality and/or conformance reviews; fix and repeat if needed
       ▼
  memory updated on the task branch, finish ── to_merge

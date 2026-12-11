@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from review_support import deliver_review
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK, orca_calls
 from test_verify import DESIGN, configure
@@ -10,15 +11,10 @@ from swfactory.cli import main
 from swfactory.state import TaskStore
 
 
-def quality():
-    from test_review import workspace_head
-    return {"type": "quality", "commit": workspace_head(), "verdict": "pass", "findings": []}
-
-
 @pytest.fixture
 def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
-    """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), submitted
-    and with a passing quality review on its last commit."""
+    """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), with
+     a passing quality review on its last commit."""
     monkeypatch.chdir(repo.root)
     folder = repo.root / FOLDER
     folder.mkdir(parents=True)
@@ -32,13 +28,9 @@ def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
     assert main(["task", "verify", TASK]) == 0
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
-    assert main(["task", "submit", TASK]) == 0
-    (tmp_path / "q.json").write_text(json.dumps(quality()))
-    assert main(["task", "review", TASK, "--record", str(tmp_path / "q.json")]) == 0
-    from review_support import plan
+    deliver_review(tmp_path)
 
-    from swfactory.tasks import Context
-    plan(Context(repo.root, store), TASK, tmp_path / "plan.json")
+
     capsys.readouterr()
     return {"repo": repo, "store": store, "workspace": workspace}
 
@@ -120,12 +112,6 @@ def test_gate_ac_not_verified(ready_to_finish, capsys):
     assert any("AC-02" in d for d in failing_gates(capsys))
 
 
-def test_new_nontrivial_task_cannot_finish_without_proof_plan(ready_to_finish, capsys):
-    store = ready_to_finish["store"]
-    store.update_task(TASK, lambda s: {**s, "proof_plan": None}, "test")
-    assert any("proof-plan" in d for d in failing_gates(capsys))
-
-
 def test_manual_observation_must_be_repeated_after_code_changes(ready_to_finish, capsys):
     repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
     repo.commit("src/bookings/model.py", "RULE = 'monthly'\n", "change behavior", cwd=workspace)
@@ -198,8 +184,7 @@ def test_scope_warning_is_stored_but_does_not_block(ready_to_finish, capsys):
     evidence.write_text("calendar still shows the required occurrences after the code change")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(evidence)]) == 0
     capsys.readouterr()
-    (workspace.parent / "q2.json").write_text(json.dumps(quality()))
-    assert main(["task", "review", TASK, "--record", str(workspace.parent / "q2.json")]) == 0
+    deliver_review(workspace.parent)
     capsys.readouterr()
     code, out = finish(capsys)
     assert code == 0, out
@@ -223,8 +208,6 @@ def test_finish_records_the_branch_commits(ready_to_finish, capsys):
 def test_gate_checks_on_an_older_code_commit(ready_to_finish, capsys, tmp_path):
     repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
     repo.commit("src/bookings/model.py", "RULE = 'daily'\n", "Change after verify", cwd=workspace)
-    (tmp_path / "q3.json").write_text(json.dumps(quality()))
-    assert main(["task", "review", TASK, "--record", str(tmp_path / "q3.json")]) == 0
     capsys.readouterr()
     assert any("checks passed on an older commit" in d for d in failing_gates(capsys))
 
@@ -346,3 +329,12 @@ def test_approving_an_unknown_category_is_refused(ready_to_finish, capsys):
     assert (code, out["error"]["code"]) == (3, "category_unknown")
     assert "bookings" in out["error"]["message"]
     assert ready_to_finish["store"].read_task(TASK)["category_approvals"] == []
+
+
+def test_a_record_with_a_proof_plan_from_an_earlier_version_still_gates_and_finishes(ready_to_finish, capsys):
+    store = ready_to_finish["store"]
+    old = {"design_digest": "sha256:old", "plan_digest": "sha256:old", "requirements": {}, "evidence": []}
+    store.update_task(TASK, lambda s: {**s, "proof_required": True, "proof_plan": old,
+                                       "review_runs": [{**r, "proof_plan": old} for r in s["review_runs"]]}, "old")
+    code, out = finish(capsys)
+    assert code == 0, out

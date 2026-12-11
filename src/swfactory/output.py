@@ -139,6 +139,42 @@ def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
             for key, value in data.items()}
 
 
+def _wait(data: dict[str, Any]) -> dict[str, Any]:
+    """`task wait` without `--full`."""
+    if data["pending"]:
+        return {"pending": True}
+    if "limited" in data:
+        return {key: data[key] for key in ("pending", "limited", "next_step")}
+    review = data["review"]
+    if not review:
+        return {"pending": False, "status": data["run"]["status"]}
+    counts = {severity: sum(f["severity"] == severity for f in review["findings"])
+              for severity in ("blocker", "major", "minor")}
+    summary = {"verdict": review["verdict"], "round": review["round"], "findings": counts, "open": data["open"]}
+    return {**summary, "historical": True} if review.get("historical") else summary
+
+
+def wait_line(data: dict[str, Any]) -> str:
+    """`task wait` for a person: one line."""
+    summary = _wait(data)
+    if summary.get("pending"):
+        return "review pending"
+    if "limited" in summary:
+        stopped = summary["limited"]
+        return (f"reviewer limited ({stopped['provider']}, resets {stopped['resets_at'] or 'unknown'}): "
+                f"{summary['next_step']}")
+    if "status" in summary:
+        return f"review {summary['status']}"
+    counts = ", ".join(f"{count} {severity}" for severity, count in summary["findings"].items())
+    line = f"{data['run']['type']} {summary['verdict']}, round {summary['round']}: {counts}"
+    if summary.get("historical"):
+        line += " (historical: it does not cover the current work)"
+    for finding in summary["open"]:
+        where = ":".join(str(finding[key]) for key in ("file", "line") if finding[key])
+        line += f"; open {finding['id']} {where}: {' '.join(finding['problem'].split())}"
+    return line
+
+
 def _checks(data: dict[str, Any]) -> dict[str, Any]:
     checks = {}
     for name, result in data["checks"].items():
@@ -175,13 +211,11 @@ COMPACT: dict[str, Compact] = {
     "check": Compact(_checks, ("checks",)),
     "idea list": Compact(payload=("ideas",)),
     "task checkpoint": Compact(payload=("notes",)),
-    "task submit": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes",)),
     "task verify": Compact(payload=("plan",)),
-    "task proof-plan": Compact(payload=("plan", "verifications")),
-    "task review": Compact(payload=("prompt", "findings")),
+    "task review": Compact(payload=("prompt", "findings", "notes")),
     "task review-complete": Compact(payload=("findings",)),
-    "task review-wait": Compact(payload=("findings",)),
+    "task wait": Compact(_wait, ("findings", "open", "limited", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
     "improve audit": Compact(payload=("findings",)),

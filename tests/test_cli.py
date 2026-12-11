@@ -24,7 +24,7 @@ COMMANDS = [
     ["task", "block"],
     ["task", "unblock"],
     ["task", "verify"],
-    ["task", "submit"],
+    ["task", "wait"],
     ["task", "review"],
     ["task", "finish"],
     ["task", "publish"],

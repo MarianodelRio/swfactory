@@ -10,6 +10,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `task review` on a task in progress hands over the person's notes (a pause note blocks
+  it) and moves it to `in_review` by itself, and refuses with `verify_needed` unless the checks are
+  proven for the current code. `task submit` is gone.
+- **Breaking:** `task review-wait` is now `task wait <task>`: `--review` is optional (the newest
+  unfinished review), `--timeout` goes up to 600 s (default 300), and the answer is `pending` or the
+  verdict with the finding counts and the unresolved blocker and major ones (`--full`: everything).
+- **Breaking:** the proof plan is gone (`task proof-plan`, its fields in `status`, and the gates in
+  `finish` and conformance), and so is importing a report with `task review --record`. Records that
+  hold a plan still load.
 - **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
   `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
   `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or

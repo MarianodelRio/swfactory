@@ -6,12 +6,11 @@ import tomllib
 from importlib import resources
 
 import pytest
-from review_support import commit_work, manual_evidence, plan
+from review_support import commit_work, deliver_review, manual_evidence, prove
 from test_claim_launch import TASK, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
-from test_review import review_file
 
 from swfactory import board, tasks
 from swfactory.cli import UsageError, build_parser, main
@@ -105,12 +104,9 @@ def test_an_effort_without_a_model_does_not_stop_a_launch(claimed, fake_orca, ca
 def test_both_review_types_use_the_reviewer_models(claimed, fake_orca, capsys, tmp_path):  # noqa: F811
     configure(claimed.root, MODELS)
     assert cli(capsys, "task", "launch", TASK)[0] == 0
-    store = TaskStore(claimed.root / ".factory/state")
-    store.update_task(TASK, lambda s: {**s, "state": "in_review"}, "x")
     commit_work(claimed)
-    code, out = cli(capsys, "task", "review", TASK, "--record", review_file(tmp_path))
-    assert code == 0, out["error"]
-    plan(tasks.Context(claimed.root, store), TASK, tmp_path / "plan.json")
+    prove()
+    deliver_review(tmp_path)
     manual_evidence(TASK, tmp_path)
     capsys.readouterr()
     code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")

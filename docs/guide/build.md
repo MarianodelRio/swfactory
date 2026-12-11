@@ -115,7 +115,7 @@ what was checked, the agent renews it with `swfactory task verify <task> --manua
 --reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
 check is done again.
 
-For proof plans and shared verifications, see
+For conformance coverage and shared verifications, see
 [Verification internals](../internals/verification.md).
 
 ## Keeping a task up to date
@@ -137,7 +137,9 @@ The lead agent does this before verifying and before finishing. If the task is s
 
 ## Reviews
 
-After verifying, the agent re-reads its own diff and **submits** the task (`in_review`).
+After verifying, the agent re-reads its own diff and asks for the first review, which delivers your
+pending notes (a pause stops it) and moves the task to `in_review`. No review starts unless the
+checks are proven for the current code.
 Quality runs first; conformance starts after a current quality pass when both are required:
 
 - **Quality**: a read-only subagent reviews the diff for readability, structure, duplication,

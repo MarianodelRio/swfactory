@@ -1,51 +1,25 @@
 # Verification internals
 
-Proof plans and conformance coverage, shared verification evidence, and how memory paths affect
+Conformance coverage, shared verification evidence, and how memory paths affect
 check and review freshness. For contributors and advanced users; the user-facing view is in
 [Building a task § Verification and evidence](../guide/build.md#verification-and-evidence).
 
-## Requirement proof and conformance
+## Requirements and conformance
 
-Before implementing, record a compact proof plan with
-`swfactory task proof-plan CHG-1.1 --file /tmp/proof.json --json`. It is keyed by the task's ACs
-and any change-wide constraints, each identifying code, scenario, expected assertion, verification
-execution and the incorrect behavior it distinguishes. For example:
+Before coding, the lead names for each AC the test that would fail on the old behavior and writes it
+first. Nothing records it: the evidence is what `task verify` runs and the reviewers read.
 
-```json
-{
-  "AC-01": {
-    "code": "harness/execute.py:run",
-    "scenario": "the manifest changes after preview and before execution",
-    "assertion": "execution refuses and Core is not invoked",
-    "verification": "verification:execution_guard",
-    "discrimination": "a preview-only guard lets this execution through"
-  }
-}
-```
-
-`task proof-plan <task> --template --json` prints an empty plan keyed by exactly the required ids,
-with the valid verification ids, and records nothing.
-
-Execution ids come from `task verify --plan`: `check:<name>`, `verification:<name>` or `ac:AC-NN`.
-Use `manual` or `inspection` when appropriate. Re-record the plan when its approach or definitions
-change. Add `--evidence /tmp/focused-test.txt` to attach UTF-8 output showing an important test's
-expected failure on old behavior or a targeted fault, and success after correction. swfactory masks
-secrets and preserves this evidence. A broken import or fixture is not proof of the requirement.
-Use this same plan in reviews; no extra full-suite execution is implied.
-
-Newly claimed nontrivial tasks require a current proof plan to finish, including tasks without
-conformance review. Already running tasks retain their previous proof-plan closing contract,
-but a new conformance request always requires a plan. Trivial tasks do not gain a mandatory
-planning step. Manual evidence is attached to a commit too: after behavioral changes, repeat
-the observation. Old manual evidence without commit metadata must be attached again before closing.
+Manual evidence is attached to a commit: after behavioral changes, repeat the observation. Old
+manual evidence without commit metadata must be attached again before closing.
 
 Binding obligations should be explicit ACs. Optional `## Constraints` bullets such as
 `- C-01: Expose exactly the six public actions listed above.` apply to every task in the change.
 Task-specific obligations belong in its ACs. The design critic checks for binding requirements
 hidden only in explanatory prose. All design changes still require explicit reapproval.
 
-New conformance requests require a current proof plan. Requests persist the approved design text,
-its digest, requirement list, proof plan, verification-definition digest and evidence references.
+Conformance requests persist the approved design text, its digest, requirement list,
+verification-definition digest and evidence references. Execution ids come from
+`task verify --plan`: `check:<name>`, `verification:<name>` or `ac:AC-NN`.
 Reviewers use these reserved sources, and deliver the usual report plus:
 
 ```json
@@ -67,7 +41,7 @@ Coverage must contain exactly every reserved obligation. Status is `satisfied`, 
 `unverified`. Each satisfied AC cites its bound, passing acceptance evidence; shared evidence is
 allowed but its assertions must establish each claim. A constraint assessed through code inspection
 can cite the reserved `git:<target sha>` reference. A conformance pass cannot contain a deviation,
-violation or unverified obligation. Changed definitions, policy or proof context invalidate the
+violation or unverified obligation. Changed definitions or policy invalidate the
 review; missing reserved evidence also prevents a current pass. swfactory enforces report
 completeness, not the truth of the reviewer's technical reasoning.
 
