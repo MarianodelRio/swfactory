@@ -42,6 +42,8 @@ published to PyPI via GitHub Actions trusted publishing.
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
+- `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
+  holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.

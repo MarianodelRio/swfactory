@@ -13,7 +13,11 @@ $FAKE_ORCA_DIR/workspaces/<name>, so the code under test sees a real workspace.
 accepts any text. `agent launch --retry-launch <operationId>` answers with that same operationId. `worktree rm`
 really removes the worktree. A file $FAKE_ORCA_DIR/archive-hook-fails (the hook's output) makes
 the repo's archive hook fail: with --run-hooks the removal is refused, unless
---allow-failed-archive-hook waives it, which is reported in `result.archiveHookOverride`.
+--allow-failed-archive-hook waives it, which is reported in `result.archiveHookOverride`. Without
+--force a workspace with changes is not removed.
+A file $FAKE_ORCA_DIR/setup-hook (the hook's exit code, or "never" for one that does not end) gives
+`worktree create` a setup hook: its runner script is written in the worktree's Git folder, and
+`terminal list/read` show a "Setup" terminal that answers a typed `echo ...$?` with that code.
 """
 
 import json
@@ -112,6 +116,10 @@ def create_worktree(argv):
     body = load("worktree-create")
     repo_id = body["result"]["worktree"]["repoId"]
     worktree_record(body, path, branch, repo_id)
+    if (STATE / "setup-hook").exists():
+        folder = path / git("rev-parse", "--git-path", "orca", cwd=path)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "setup-runner.sh").write_text("#!/usr/bin/env bash\n")
     body["result"]["worktree"]["baseRef"] = f"refs/remotes/{base}" if not base.startswith("refs/") else base
     if flag(argv, "--comment") is not None:
         body["result"]["worktree"]["comment"] = flag(argv, "--comment")
@@ -120,7 +128,12 @@ def create_worktree(argv):
 
 def show_worktree(argv):
     selector = flag(argv, "--worktree") or ""
-    path = Path(selector.split("::", 1)[1]) if "::" in selector else None
+    path = None
+    if "::" in selector:
+        path = Path(selector.split("::", 1)[1])
+    elif selector.startswith("path:"):
+        path = Path(selector.removeprefix("path:"))
+        selector = f"id:{load('worktree-create')['result']['worktree']['repoId']}::{path}"
     if path is None or not path.is_dir():
         answer(1, error("selector_not_found", f"No worktree matches {selector}"))
     body = load("worktree-show")
@@ -140,6 +153,21 @@ def listed_worktrees():
     return {"id": "fake", "ok": True, "result": {"worktrees": found}}
 
 
+SETUP_TERMINAL = "term_setup"
+
+
+def setup_output():
+    """The Setup terminal's lines: the command, the hook's output and, once it was typed and the hook
+    has ended, the answer to the status `echo`."""
+    lines = ["$ bash '/repo/.git/orca/setup-runner.sh'", "installing dependencies", "password=hunter2secret"]
+    code = (STATE / "setup-hook").read_text()
+    sent = [json.loads(line)["argv"] for line in (STATE / "calls.jsonl").read_text().splitlines()]
+    typed = [flag(argv, "--text") for argv in sent if command_of(argv) == "terminal send"]
+    if typed and code != "never":
+        lines += [typed[0], typed[0].removeprefix('echo "').removesuffix('"').replace("$?", code)]
+    return lines
+
+
 def listed_terminals():
     """`terminal list`: the terminal of each agent launched by this fake, connected."""
     template = load("terminal-list")["result"]["terminals"][0]
@@ -153,6 +181,8 @@ def listed_terminals():
             found.append(dict(template, handle=handle if not found else f"{handle}-{n}", worktreeId=worktree,
                               worktreePath=worktree.split("::", 1)[-1], leafId=f"leaf-{n}", connected=True,
                               lastOutputAt=int(time.time() * 1000)))
+    if (STATE / "setup-hook").exists():
+        found.append(dict(template, handle=SETUP_TERMINAL, title="Setup", connected=True))
     return {"id": "fake", "ok": True, "result": {"terminals": found}}
 
 
@@ -201,7 +231,7 @@ def main():
             result["archiveHookOverride"] = {"worktreePath": path, "outcome": "exited", "exitCode": 1,
                                              "output": output}
         try:
-            git("worktree", "remove", path, cwd=REPO)
+            git("worktree", "remove", *(["--force"] if "--force" in argv else []), path, cwd=REPO)
         except subprocess.CalledProcessError as exc:
             answer(1, error("worktree_remove_failed", exc.stderr.strip()))
         answer(0, {"id": "fake", "ok": True, "result": result, "_meta": {}})
@@ -217,6 +247,9 @@ def main():
     if command == "agent launch" and gone:  # a new agent's terminal is open, whatever its handle was before
         handle = load("agent-launch")["result"]["outcome"]["handle"]
         closed.write_text("\n".join(h for h in gone if h != handle))
+    if command == "terminal read" and flag(argv, "--terminal") == SETUP_TERMINAL:
+        answer(0, {"id": "fake", "ok": True, "result": {"terminal": {"handle": SETUP_TERMINAL,
+                                                                     "tail": setup_output()}}})
     if command == "worktree ps":
         answer(0, listed_worktrees())
     if command == "terminal list":
