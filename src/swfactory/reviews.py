@@ -212,7 +212,7 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     evidence.update((proof_plan or {}).get("evidence", []))
     evidence = {p for p in evidence if (ctx.store.root / p).is_file()}
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    base_commit = git.run(["merge-base", base, "HEAD"], cwd)
+    base_commit = git.merge_base(base, cwd)
     empty_diff = not git.has_diff(base_commit, commit, cwd)
     if empty_diff and not allow_empty_diff:
         raise FactoryError("review_empty_diff",

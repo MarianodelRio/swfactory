@@ -19,11 +19,13 @@ Raises FactoryError with these codes:
 - agent_missing (EXIT_USAGE): `task launch` without `--agent` and without `agents.lead` in the config.
 - review_agent_missing (EXIT_USAGE): a conformance review without `--agent` or a recorded reviewer.
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
-- workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files.
+- workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files, or `task update`
+  with uncommitted changes (or a merge in progress).
 - checks_missing (EXIT_PRECONDITION): `swfactory check` without any check configured.
 - not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
-- workspace_missing (EXIT_PRECONDITION): `recover --confirm` when the workspace no longer exists.
+- workspace_missing (EXIT_PRECONDITION): `recover --confirm` or `task update` when the workspace no longer
+  exists.
 - feedback_missing (EXIT_USAGE): `task rework` without feedback.
 - already_merged (EXIT_PRECONDITION): `task rework` of a task whose work was already merged.
 - category_unknown (EXIT_PRECONDITION): `task approve-category` names no category in `approvals.categories`.
@@ -515,8 +517,46 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
-    return {**definition, **shown, "record": record,
+    return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
             "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {}}
+
+
+def _behind(record: State | None, ctx: Context) -> int | None:
+    """Base commits the task's branch lacks, as last fetched; None without a workspace to ask."""
+    base = ctx.base()
+    if base is None or not record or not record.get("workspace"):
+        return None
+    cwd = workspace_path(record)
+    if not cwd.is_dir():
+        return None
+    try:
+        return git.behind(base, cwd)
+    except FactoryError:
+        return None  # showing a task never fails for this
+
+
+def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
+    in progress for the person or the lead; approvals and task state are not touched."""
+    _, record = _started(task_id, ctx)
+    cwd = workspace_path(record) if record.get("workspace") else None
+    if cwd is None or not cwd.is_dir():
+        raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
+    base = orca.base_branch(ctx.main_checkout)
+    changed, _untracked = git.uncommitted(cwd)
+    if changed or git.ref_exists("MERGE_HEAD", cwd):
+        raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted changes: commit or "
+                           "discard them (or finish the merge) before updating", EXIT_PRECONDITION, changed[:20])
+    warnings = sync.fetch(ctx.main_checkout, ctx.store.root, force=True)
+    ref = git.base_ref(base, cwd)
+    conflicts = git.merge(ref, cwd)
+    data: dict[str, Any] = {"task": task_id, "base": ref, "conflicts": conflicts,
+                            "commit": None if conflicts else git.run(["rev-parse", "HEAD"], cwd),
+                            "behind": git.behind(base, cwd)}
+    if conflicts:
+        data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
+                        f"then run swfactory task verify {task_id} again")
+    return data, warnings
 
 
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
@@ -1299,6 +1339,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
 
     out_of_scope = _outside_scope(task, changed_files, _config(ctx))
     commits = git.branch_commits(base, cwd)
+    behind = git.behind(base, cwd)
 
     def apply(state: State) -> State:
         state = transition(state, "finish")
@@ -1311,6 +1352,9 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
     warnings += _untracked_warning(untracked)
+    if behind:
+        warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
+                        "run `swfactory task update` and verify again")
     warnings += _card(task, updated, ctx)
     warnings += _push_quietly(updated["workspace"]["branch"], ctx)
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,

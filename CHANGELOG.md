@@ -23,6 +23,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
 - `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
   verification ids; it records nothing.
+- `swfactory task update <task>`: fetches and merges the base branch into the task branch (never a
+  rebase). Conflicts are left in progress and listed; approvals and task state are not touched.
+- `swfactory task show` reports `behind`, the base commits the task's branch lacks, and
+  `task finish` warns when it is not 0. The lead agent updates the task before verifying and
+  finishing.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -36,6 +41,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - A quality subagent review is recorded with the lead's model and effort when none is given.
 - `swfactory task review --agent` refuses an unknown agent before reserving anything
   (`review_agent_unknown`). `<agent>-subagent` means the native quality review.
+- A task that merged a newer `origin/<base>` while the local base branch was behind no longer
+  counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
 
 ### Changed
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
