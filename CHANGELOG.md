@@ -19,6 +19,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   the current commit without a new file, recording the reason and the previous commit.
 - `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
   evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
+- `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
+  Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
+- `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
+  verification ids; it records nothing.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -35,6 +39,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
   evidence is missing or stale, instead of failing during the review. `task finish` says which
   manual evidence is stale.
+- Proof-plan errors name the missing and unexpected ids, and an unknown verification names the value
+  and lists the valid ones.
 
 ## [3.4.0] - 2026-12-08
 

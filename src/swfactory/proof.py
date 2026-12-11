@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import verification
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 
-def invalid(message: str) -> FactoryError:
-    return FactoryError("review_invalid", message, EXIT_PRECONDITION)
+def invalid(message: str, details: list[str] | None = None) -> FactoryError:
+    return FactoryError("review_invalid", message, EXIT_PRECONDITION, details)
 
 
 def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
@@ -45,15 +45,29 @@ def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+PLAN_FIELDS = ("code", "scenario", "assertion", "verification", "discrimination")
+
+
+def verification_ids(executions: set[str]) -> list[str]:
+    """Every value a proof plan entry accepts as `verification`."""
+    return [*sorted(executions), "manual", "inspection"]
+
+
 def validate_plan(data: Any, required: dict[str, str], executions: set[str]) -> dict[str, Any]:
-    if not isinstance(data, dict) or set(data) != set(required):
-        raise invalid("proof plan must cover exactly the task ACs and change-wide constraints")
+    exact = "proof plan must cover exactly the task ACs and change-wide constraints"
+    if not isinstance(data, dict):
+        raise invalid(exact)
+    differences = (("missing", set(required) - set(data)), ("not in this task", set(data) - set(required)))
+    problems = [mask_secrets(f"{label}: {', '.join(sorted(keys))}") for label, keys in differences if keys]
+    if problems:
+        raise invalid(f"{exact} ({'; '.join(problems)})", problems)
+    valid = verification_ids(executions)
     for key, row in data.items():
-        if not isinstance(row, dict) or any(not nonempty(row.get(k)) for k in
-                                            ("code", "scenario", "assertion", "verification", "discrimination")):
+        if not isinstance(row, dict) or any(not nonempty(row.get(k)) for k in PLAN_FIELDS):
             raise invalid(f"{key}: proof needs code, scenario, assertion, verification and discrimination")
-        if row["verification"] not in executions | {"manual", "inspection"}:
-            raise invalid(f"{key}: unknown verification execution")
+        if row["verification"] not in valid:
+            named = mask_secrets(row["verification"])
+            raise invalid(f"{key}: unknown verification execution '{named}'; valid: {', '.join(valid)}", valid)
     return data
 
 
