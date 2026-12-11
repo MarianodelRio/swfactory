@@ -16,6 +16,7 @@ DEFAULTS = {
     "environments": [],
     "approvals": {"categories": {}},
     "docs": {"adr": {}},
+    "verify": {"exclusive": False},
 }
 
 
@@ -85,6 +86,7 @@ artifacts = "es"
         "environments": [],
         "approvals": {"categories": {}},
         "docs": {"adr": {}},
+        "verify": {"exclusive": False},
     }
 
 
@@ -320,3 +322,33 @@ def test_check_cwd_table_and_string_forms_are_normalized(tmp_path):
 ])
 def test_check_cwd_invalid_forms(tmp_path, check, expected):
     assert expected in invalid(write(tmp_path, f"[checks]\nlint = {check}\n"))
+
+
+# --- [verify] --------------------------------------------------------------------------------------
+
+
+def test_verify_options_default_to_off(tmp_path):
+    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False}
+
+
+@pytest.mark.parametrize("ready, expected", [
+    ('"make db-ready"', {"command": "make db-ready", "cwd": ""}),
+    ('{ command = "make db-ready", cwd = "infra" }', {"command": "make db-ready", "cwd": "infra"}),
+])
+def test_verify_ready_is_written_like_a_check(tmp_path, ready, expected):
+    cfg = load_config(write(tmp_path, f"[verify]\nexclusive = true\nready = {ready}\n"))
+    assert cfg["verify"] == {"exclusive": True, "ready": expected}
+
+
+@pytest.mark.parametrize("line, key", [
+    ('exclusive = "yes"', "verify.exclusive"),
+    ("exclusive = 1", "verify.exclusive"),
+    ("ready = 3", "verify.ready"),
+    ('ready = ""', "verify.ready"),
+    ('ready = "  "', "verify.ready"),
+    ('ready = { cwd = "x" }', "verify.ready.command"),
+    ('ready = { command = "make", cwd = "../x" }', "verify.ready.cwd"),
+    ('ready = { command = "make", timeout = 3 }', "verify.ready"),
+])
+def test_invalid_verify_options(tmp_path, line, key):
+    assert key in invalid(write(tmp_path, f"[verify]\n{line}\n"))

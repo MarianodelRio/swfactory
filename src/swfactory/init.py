@@ -56,6 +56,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
+    warnings += _verify_ready_warning(root)
     warnings += _check_command_warnings(root)
     warnings += _skill_drift_warnings(root)
     report["problems"] = problems
@@ -286,9 +287,12 @@ def _stale_references(root: Path) -> list[str]:
 
 
 def _check_command_warnings(root: Path) -> list[str]:
-    """`[checks]` commands that can never run, since checks run without a shell."""
-    checks = config.load_config(root / ".factory" / "config.toml")["checks"]
-    return [f"checks.{name} {reason}" for name, check in checks.items()
+    """`[checks]` and `[verify] ready` commands that can never run, since they run without a shell."""
+    loaded = config.load_config(root / ".factory" / "config.toml")
+    commands = {f"checks.{name}": check for name, check in loaded["checks"].items()}
+    if "ready" in loaded["verify"]:
+        commands["verify.ready"] = loaded["verify"]["ready"]
+    return [f"{key} {reason}" for key, check in commands.items()
             if (reason := system.shell_only(check["command"]))]
 
 
@@ -345,6 +349,17 @@ def _has_setup_hook(root: Path) -> bool:
     return False
 
 
+def _verify_ready_warning(root: Path) -> list[str]:
+    """A shared datastore, no setup hook and no `[verify] ready`: a stopped service would read as
+    a failing check."""
+    if (_has_setup_hook(root) or not _shared_test_environment_warning(root)
+            or "ready" in config.load_config(root / ".factory" / "config.toml")["verify"]):
+        return []
+    return ["[verify] ready is not set: if your checks need that Compose datastore, set it to a command that "
+            "fails when the datastore is down (e.g. `make db-ready`), so `task verify` says the environment "
+            "is not ready instead of reporting a failed check"]
+
+
 def _looks_like_datastore(path: Path) -> bool:
     try:
         return bool(DATASTORE_SERVICE.search(path.read_text(encoding="utf-8", errors="replace")))
@@ -353,6 +368,7 @@ def _looks_like_datastore(path: Path) -> bool:
 
 
 DOCTOR_FILE_CHECKS["shared_test_environment"] = _shared_test_environment_warning
+DOCTOR_FILE_CHECKS["verify_ready_unset"] = _verify_ready_warning
 
 MAX_EXAMPLES = 5
 

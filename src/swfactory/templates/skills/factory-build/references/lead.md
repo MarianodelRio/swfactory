@@ -115,6 +115,14 @@ is down, tell the person instead of starting it.
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
    A new verify always runs again; do not edit the approved design to remove checks. Record each
    `manual` AC as described in "Manual criteria" below.
+   Never start a second verify of a task while one is running:
+   - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
+     finish and read its result with `task show`.
+   - `verify_busy`: with `[verify] exclusive`, another task's verify held the machine for an hour.
+     Verify again later, or tell the person which task the message names.
+   - `environment_not_ready`: the `[verify] ready` command failed, so no check ran and nothing was
+     recorded. It is not your code: stop and tell the person, with the evidence path. Never start
+     shared services from the task's worktree.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run

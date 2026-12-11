@@ -1,4 +1,4 @@
-"""Exclusive per-environment locks in `.factory/state/locks/`: the only code that writes them.
+"""The locks in `.factory/state/locks/` (environments and verifies): the only code that writes them.
 
 A declared `[[environments]]` entry that several tasks share (a local Docker Compose stack, a
 shared dev database) is held by at most one task at a time: hard mutual exclusion, not a
@@ -12,25 +12,39 @@ and moved into place with `system.replace`, so a reader never sees half a lock. 
 goes through `mask_secrets` like every other write, although a task id and an environment name
 are not expected to hold secrets.
 
-Raises FactoryError with this code:
+`task verify` uses OS locks instead (`system.try_lock`), which a killed process cannot leave
+behind: `verify-<task>.lock` so a task's verify never overlaps itself, and `verify.lock` so that
+with `[verify] exclusive` only one task verifies at a time. Who holds each is written next to it,
+in `<name>.holder`, only to name them in messages.
+
+Raises FactoryError with these codes:
 - invalid_environment (EXIT_USAGE): the name is not a plain file name ([A-Za-z0-9._-], no
   leading dot), so it cannot escape the locks directory.
+- verify_running (EXIT_PRECONDITION): this task's verify is already running.
+- verify_busy (EXIT_PRECONDITION): another task's verify still held `verify.lock` at the limit.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import sys
 import tempfile
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import state, system
-from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 
 DEFAULT_TTL_SECONDS = 900
+VERIFY_WAIT_SECONDS = 3600.0  # how long an exclusive verify waits for another task's
+VERIFY_NOTICE_SECONDS = 60.0  # how often it says who it is waiting for
+VERIFY_POLL_SECONDS = 1.0
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -80,6 +94,65 @@ def status(root: Path, environment: str) -> dict[str, Any] | None:
     if current is None:
         return None
     return {"environment": environment, **current, "stale": _stale(current)}
+
+
+@contextlib.contextmanager
+def task_verify(root: Path, task_id: str) -> Iterator[None]:
+    """Hold `task_id`'s verify lock for the block; refuse at once if it is already running."""
+    path = root / "locks" / f"verify-{task_id}.lock"
+    with system.try_lock(path) as held:
+        if not held:
+            holder = _holder(path)
+            message = (f"a verify of {task_id} is already running (pid {holder.get('pid', 'unknown')}, since "
+                       f"{holder.get('started_at', 'unknown')}): wait for it to finish")
+            raise FactoryError("verify_running", message, EXIT_PRECONDITION)
+        with _holding(path, task_id):
+            yield
+
+
+@contextlib.contextmanager
+def shared_verify(root: Path, task_id: str) -> Iterator[None]:
+    """Hold the lock all exclusive verifies share, waiting for its holder up to
+    `VERIFY_WAIT_SECONDS` and saying on stderr who that is."""
+    path = root / "locks" / "verify.lock"
+    deadline = time.monotonic() + VERIFY_WAIT_SECONDS
+    notice = time.monotonic()
+    while True:
+        with system.try_lock(path) as held:
+            if held:
+                with _holding(path, task_id):
+                    yield
+                return
+        holder = _holder(path)
+        who = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
+        current = time.monotonic()
+        if current >= deadline:
+            message = (f"gave up after {VERIFY_WAIT_SECONDS / 60:g} minutes waiting for the verify of {who}: "
+                       "verify again when it has finished")
+            raise FactoryError("verify_busy", message, EXIT_PRECONDITION)
+        if current >= notice:
+            print(mask_secrets(f"waiting for the verify of {who}"), file=sys.stderr, flush=True)
+            notice = current + VERIFY_NOTICE_SECONDS
+        time.sleep(VERIFY_POLL_SECONDS)
+
+
+@contextlib.contextmanager
+def _holding(lock: Path, task_id: str) -> Iterator[None]:
+    """Say who holds `lock` while the block runs."""
+    path = lock.with_suffix(".holder")
+    _write(path, {"task": task_id, "pid": os.getpid(), "started_at": state.now()})
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):  # a leftover is overwritten by the next holder
+            path.unlink(missing_ok=True)
+
+
+def _holder(lock: Path) -> dict[str, Any]:
+    try:
+        return _read(lock.with_suffix(".holder")) or {}
+    except OSError:  # Windows: it is being replaced
+        return {}
 
 
 def _path(root: Path, environment: str) -> Path:
