@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-init/references/decisions.md@3 -->
+<!-- factory-template: skills/factory-init/references/decisions.md@4 -->
 # Decisions to ask
 
 These thirteen are the floor, not the ceiling: ask all of them, every time, in this order, a few
@@ -79,10 +79,12 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 ## 8. Review modes
 
-- Evidence: how risky the code is and how the team reviews today.
-- Recommend: `auto` (each task's design decides).
+- Evidence: how risky the code is, how the team reviews today, and repo rules a reviewer must check
+  that live outside `AGENTS.md`/`docs/conventions.md` (a review checklist, security rules).
+- Recommend: `auto` (each task's design decides); list such rule files in `instructions`.
 - Alternatives: `always` or `never`; more or fewer failed rounds.
-- Changes: `[review] mode`, `max_failed_rounds`.
+- Changes: `[review] mode`, `max_failed_rounds`, `instructions` (repository file paths the reviewer
+  reads and applies).
 
 ## 9. Deploy environments
 

@@ -401,3 +401,16 @@ def test_timeout_minutes_is_read_from_verify_and_from_a_check(tmp_path):
 ])
 def test_invalid_timeout_minutes(tmp_path, text, key, value):
     assert key in invalid(write(tmp_path, text.format(value)))
+
+
+def test_review_instructions_are_repository_paths(tmp_path):
+    text = '[review]\ninstructions = ["docs/review.md", "AGENTS.md"]\n'
+    assert load_config(write(tmp_path, text))["review"]["instructions"] == ["docs/review.md", "AGENTS.md"]
+    assert "instructions" not in load_config(write(tmp_path, ""))["review"]
+
+
+@pytest.mark.parametrize("value", ['"docs/review.md"', '["/etc/review.md"]', '["../review.md"]', '[""]',
+                                   '["C:/review.md"]', "[1]"])
+def test_review_instructions_outside_the_repository_are_refused(tmp_path, value):
+    with pytest.raises(FactoryError, match="review.instructions"):
+        load_config(write(tmp_path, f"[review]\ninstructions = {value}\n"))
