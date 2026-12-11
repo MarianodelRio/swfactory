@@ -202,7 +202,8 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         data = yaml.safe_load(tasks_file.read_text(encoding="utf-8")) or {}
         for task in data.get("tasks", []):
             tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
-                                      "design": f".factory/changes/{folder.name}/design.md"}
+                                      "design": f".factory/changes/{folder.name}/design.md",
+                                      "design_path": str(folder / "design.md")}
     return tasks
 
 
