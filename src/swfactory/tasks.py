@@ -58,6 +58,7 @@ from swfactory import (
     design,
     file_policy,
     git,
+    limits,
     locks,
     models,
     orca,
@@ -118,6 +119,10 @@ def transition(task: State, action: str, current: str | None = None, reason: str
     `ready`) of a task that has no stored state yet; a stored state always wins."""
     state: str = task["state"] or current or ""
     result = copy.deepcopy(task)
+
+    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == limits.REASON:
+        # The limit it comes back from is not applied again; only a later one is.
+        result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
 
     if action in RETURNS and state == "blocked":
         if action == "reapprove" and task["blocked_reason"] != DESIGN_CHANGED:
@@ -186,6 +191,16 @@ class Context:
         self.store = store
         self._base: str | None = None
         self._base_error: str | None = None
+        self._accounts: dict[str, Any] | None = None
+
+    def accounts(self) -> dict[str, Any]:
+        """Orca's accounts and their usage, read once; {} when Orca cannot say."""
+        if self._accounts is None:
+            self._accounts = orca.accounts()
+        return self._accounts
+
+    def use_accounts(self, accounts: dict[str, Any]) -> None:
+        self._accounts = accounts
 
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
@@ -569,10 +584,14 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
     task = _task(task_id, ctx)
+    limits.refresh(task_id, ctx)
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
     cfg = _config(ctx)
+    attempts = (record or {}).get("attempts") or []
+    if attempts and attempts[-1].get("relaunched_after"):
+        shown["previous_limit"] = attempts[-2].get("limit")
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
@@ -813,7 +832,7 @@ def launch_choices(
 
 def launch(
     task_id: str, agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None,
+    reviewer_model: str | None = None, reviewer_effort: str | None = None, note: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Agents,
     models and efforts not given come from `[agents]` in the config; a model may be named as the
@@ -846,6 +865,8 @@ def launch(
 
     record = ctx.store.update_task(task_id, mark, "launch")
     prompt = f"/{_build_skill(ctx)} {task_id}" + (f" --reviewer {reviewer}" if reviewer else "")
+    if note:
+        prompt += f"\n{note}"
     workspace_id = record["workspace"]["orca_id"]
     try:
         launched = orca.launch_agent(workspace_id, agent, prompt, model, effort)
@@ -957,6 +978,8 @@ def card_detail(record: State, pending: list[str] | None = None) -> str | None:
     if state == "in_review":
         return ("pending reviews: " + ", ".join(pending)) if pending else "reviews passed: finish"
     if state == "blocked":
+        if record["blocked_reason"] == limits.REASON:
+            return limits.describe(record.get("limit"))
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
         acceptance = record.get("acceptance") or {}
@@ -1949,6 +1972,7 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     for task in all_tasks.values():
         liveness, record = _liveness_and_interrupt(task, ctx)
+        record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
         rows.append(row)
         attention += _attention(row)
@@ -1991,6 +2015,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         pull_request=(record or {}).get("pull_request"),
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
+        limit=(record or {}).get("limit"),
         next_step=next_step or _next_step(row, record, task, cfg, ctx),
     )
     return row
@@ -2013,7 +2038,9 @@ def _attention(row: dict[str, Any]) -> list[str]:
     notes = []
     if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
         notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
-    if state == "blocked":
+    if state == "blocked" and reason == limits.REASON:
+        notes.append(f"{task}: {limits.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+    elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted":
         notes.append(f"{task} is interrupted: recover it with /factory-status")
@@ -2041,6 +2068,9 @@ def _next_step(
     if state == "in_review":
         statuses = reviews.gates(task, record, cfg, ctx) if record else {}
         return "reviews: " + (", ".join(f"{k} {v}" for k, v in statuses.items()) or "none required") + ", then finish"
+    if state == "blocked" and row["reason"] == limits.REASON:
+        return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
+                "--relaunch)")
     if state == "blocked":
         return f"resolve '{row['reason']}', then swfactory task unblock {task['id']}"
     if state == "interrupted":

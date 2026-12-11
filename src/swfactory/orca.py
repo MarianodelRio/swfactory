@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError, mask_se
 TIMEOUT = 120
 # `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
 REMOVE_TIMEOUT = 300
+ACCOUNTS_TIMEOUT = 10.0
 
 # Commands and flags the CLI uses; `check` verifies them against `orca agent-context`.
 REQUIRED: dict[str, tuple[str, ...]] = {
@@ -353,6 +355,47 @@ def _operation_id(exc: OrcaError) -> str | None:
         return str(found)
     match = re.search(r"--retry-launch\s+(\S+)", str(exc.error.get("message", "")))
     return match.group(1) if match else None
+
+
+def accounts() -> dict[str, Any]:
+    """Orca's Claude and Codex accounts and the active one's usage, per provider:
+    `{"accounts": [{id, home, active}], "session": {used_percent, resets_at}|None, "weekly": ...}`.
+    Optional: {} when this Orca has no `account list` or cannot answer. Not in REQUIRED."""
+    try:
+        result = run(["account", "list"], timeout=ACCOUNTS_TIMEOUT)
+        usage = result.get("rateLimits") or {}
+        found = {}
+        for provider in ("claude", "codex"):
+            block = result.get(provider) or {}
+            active = block.get("activeAccountId")
+            listed = [{"id": str(a["id"]), "home": a.get("home"), "active": a["id"] == active}
+                      for a in block.get("accounts") or []]
+            windows = usage.get(provider) or {}
+            found[provider] = {"accounts": listed,
+                               **{name: _window(windows.get(name)) for name in ("session", "weekly")}}
+        return found
+    except (FactoryError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _window(window: Any) -> dict[str, Any] | None:
+    if not isinstance(window, dict) or not isinstance(window.get("usedPercent"), int | float):
+        return None
+    resets = window.get("resetsAt")
+    when = None
+    if isinstance(resets, int | float) and resets > 0:
+        when = datetime.fromtimestamp(resets / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"used_percent": window["usedPercent"], "resets_at": when}
+
+
+def close_terminal(handle: str) -> None:
+    """Close an agent's terminal and its tab. Not in REQUIRED."""
+    run(["terminal", "close", "--terminal", handle, "--tab"])
+
+
+def send_text(handle: str, text: str) -> None:
+    """Type `text` and Enter in a terminal. Not in REQUIRED."""
+    run(["terminal", "send", "--terminal", handle, "--text", mask_secrets(text), "--enter"])
 
 
 def session_liveness(terminal: str | None) -> str:

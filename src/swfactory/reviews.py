@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from swfactory import config, design, file_policy, git, models, orca, proof, review_policy, verification
+from swfactory import config, design, file_policy, git, limits, models, orca, proof, review_policy, verification
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, now
 
@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
 PROMPT_LIMIT = 24 * 1024
+
+
+LIMIT_SECONDS = 5.0  # how often a waiting review-wait looks for a usage limit
 
 
 def digest(task: dict[str, Any], ctx: Context) -> str:
@@ -236,6 +239,9 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
         if not agent:
             raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     model, warnings = models.resolve(agent or str(attempt.get("agent")), model, effort, Path.home())
+    if not native and not any(r["type"] == kind and r["status"] in limits.UNFINISHED_RUNS
+                              for r in record.get("review_runs", [])):  # reusing one launches nothing
+        limits.check_reviewer(str(agent), ctx)
     cwd = tasks.workspace_path(record)
     if not git.is_clean(cwd):
         raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION)
@@ -388,7 +394,9 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
                     for r in state["review_runs"][state["review_runs"].index(active) + 1:])
         current = (digest(task, ctx) == run["design_digest"] and cwd.is_dir()
                    and git.run(["rev-parse", "HEAD"], cwd) == run["commit"] and git.is_clean(cwd))
-        historical = (not current or newer or active["status"] == "cancelled" or state["state"] != "in_review"
+        # A task paused by a usage limit is still under review: another agent's report counts.
+        phase = state.get("blocked_from") if limits.limited(state) else state["state"]
+        historical = (not current or newer or active["status"] == "cancelled" or phase != "in_review"
                       or run.get("period", 0) != state.get("review_period", 0)
                       or not context_matches(run, task, state, tasks._config(ctx), ctx))
         submitted = json.loads(json.dumps(report))
@@ -412,10 +420,17 @@ def wait(task_id: str, run_id: str, timeout: float, ctx: Context) -> dict[str, A
     if not 0 <= timeout <= 60:
         raise FactoryError("review_invalid", "wait timeout must be between 0 and 60 seconds", EXIT_USAGE)
     deadline = time.monotonic() + timeout
+    look_at = 0.0
     while True:
         record = ctx.store.read_task(task_id) or {}
         run = _find(record, run_id)
         report = next((r for r in record.get("reviews", []) if r.get("run_id") == run_id), None)
+        if not report and run["status"] in limits.UNFINISHED_RUNS and time.monotonic() >= look_at:
+            look_at = time.monotonic() + LIMIT_SECONDS
+            stopped = limits.review_limited(task_id, run_id, ctx)
+            if stopped:
+                return {"task": task_id, "run": run, "review": None, "pending": False, "limited": stopped,
+                        "next_step": limits.WAIT_NEXT.format(task=task_id)}
         if report or run["status"] in ("cancelled", "launch_failed") or time.monotonic() >= deadline:
             return {"task": task_id, "run": run, "review": report, "pending": not report and run["status"] not in
                     ("cancelled", "launch_failed")}

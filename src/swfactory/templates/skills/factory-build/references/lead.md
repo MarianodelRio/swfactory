@@ -7,6 +7,13 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 - `swfactory task show <task> --json`: `language` (what you write is in it), `adr` (where decisions
   live), acceptance criteria, `complexity`, `review`, `scope`, state,
   last checkpoint and unread notes. If there is a previous checkpoint, continue from it.
+- **Usage limit.** If you or a reviewer stop at a usage limit, do nothing: no retry, no cancel, no
+  relaunch, no waiting for the reset. The task shows as `blocked` (`usage_limit`) and the person
+  resumes it; never unblock or resume it yourself.
+- When your brief or a message says you resumed or were relaunched after a usage limit, re-read
+  `swfactory task show <task> --json`, check `git status`, the last commits and the pending reviews,
+  and carry on from there: do not start over. After a relaunch, `previous_limit` says what stopped
+  the previous lead and its unfinished reviews are cancelled, so request the ones still needed.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
 - If this is a recovered attempt and the task already has reviews, verify and submit again, then run
@@ -181,6 +188,8 @@ code and design; `stale` means repeat it after corrections.
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted
    result. If `pending` is true, the review is still unresolved: wait again on the same id.
+   If it returns `limited`, the reviewer stopped at a usage limit: tell the person when it resets
+   and stop; do not cancel that review.
    Terminal silence, a timeout or an idle TUI is never a verdict. Do not schedule continuation
    wakeups or relaunch on silence. A repeated launch request reuses the reserved review.
    Wait at most 30 minutes from the launch; then check the reviewer's terminal (or subagent).

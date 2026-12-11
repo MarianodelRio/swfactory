@@ -11,9 +11,11 @@ from conftest import set_home
 from test_claim_launch import TASK, cli, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, design, planning, tasks
+from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
 
@@ -694,3 +696,43 @@ def test_a_snapshot_carries_each_design_masked(working, home, tmp_path, capsys):
     assert '"designs": {' in html and "CHG-0012" in html.split('"designs": {')[1]
     assert "const EMBEDDED = null;" not in html
 
+
+
+def test_usage_and_limits_on_the_board(working, home, fake_orca):
+    resets = ahead(hours=2).replace(microsecond=0)
+    accounts(fake_orca, resets=resets)
+    limited_lead(home, working)
+    data = collect(working, home)
+    [usage] = data["usage"]
+    assert (usage["provider"], usage["session"]["used_percent"]) == ("claude", 100)
+    assert usage["weekly"]["used_percent"] == 10
+    task = task_in(data)
+    assert (task["state"], task["column"], task["attention"]["kind"]) == ("blocked", "in_progress", "usage_limit")
+    assert task["attention"]["text"].startswith("⏸ Claude limit until ")
+    assert task["limit"]["resets_at"] == resets.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert (task["can_resume"], task["can_relaunch"]) == (False, False)
+    accounts(fake_orca, active="acc-2", used=5)  # another account: only a fresh lead can use it
+    task = task_in(collect(working, home))
+    assert (task["can_resume"], task["can_relaunch"]) == (False, True)
+    accounts(fake_orca, used=5)  # the same account below its limit: the session itself can go on
+    task = task_in(collect(working, home))
+    assert (task["can_resume"], task["can_relaunch"]) == (True, False)
+
+
+def test_usage_is_not_shown_without_account_list(working, home):
+    data = collect(working, home)
+    assert data["usage"] == [] and task_in(data)["state"] == "in_progress"
+    assert (task_in(data)["limit"], task_in(data)["can_resume"]) == (None, False)
+
+
+@pytest.mark.parametrize("relaunch", [False, True])
+def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
+    seen = []
+    monkeypatch.setattr(board.limits, "resume",
+                        lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
+    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    data, _ = board.act(board.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)
+    assert (data, seen) == ({"task": TASK}, [(TASK, relaunch)])
+    assert board.RESUME_TASK in board.ACTIONS and "api/tasks/resume" in board.page()
+    with pytest.raises(FactoryError):
+        board.act(board.RESUME_TASK, {"task": TASK, "relaunch": "yes"}, ctx)

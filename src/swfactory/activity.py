@@ -167,11 +167,26 @@ def claude_project_dir(home: Path, workspace: Path) -> Path:
     return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
 
 
-def claude_subagents(home: Path, workspace: Path) -> list[dict[str, Any]]:
+def claude_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+    """Every folder Claude Code may keep transcripts in: the default one, each Orca-managed
+    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `orca.accounts()` if already read."""
+    listed = (orca.accounts() if accounts is None else accounts).get("claude") or {}
+    bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    return list(dict.fromkeys(base / "projects" for base in bases))
+
+
+def claude_project_dirs(roots: list[Path], workspace: Path) -> list[Path]:
+    name = claude_project_dir(Path(), workspace).name
+    return [root / name for root in roots]
+
+
+def claude_subagents(home: Path, workspace: Path, roots: list[Path] | None = None) -> list[dict[str, Any]]:
     """Subagents Claude Code recorded for sessions run in `workspace`."""
-    project = claude_project_dir(home, workspace)
+    projects = claude_project_dirs(claude_roots(home) if roots is None else roots, workspace)
     found = []
-    for meta_path in sorted(project.glob("*/subagents/*.meta.json")):
+    for meta_path in sorted(p for project in projects for p in project.glob("*/subagents/*.meta.json")):
         sub = _claude_subagent(meta_path)
         if sub:
             found.append(sub)
@@ -258,7 +273,7 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, Any], home: Path,
-         now: float | None = None) -> list[dict[str, Any]]:
+         now: float | None = None, roots: list[Path] | None = None) -> list[dict[str, Any]]:
     """Terminals (with the agent in each), then subagents, for one task workspace."""
     now = time.time() if now is None else now
     lead = record["attempts"][-1].get("terminal") if record["attempts"] else None
@@ -279,11 +294,12 @@ def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, 
                       "role": "lead" if terminal.get("handle") == lead else None,
                       "label": _text(terminal.get("title")), "state": state, "active": bool(recent),
                       "last_activity": iso_ms(last), "detail": (pane or {}).get("prompt")})
-    found += _subagents(workspace, hooks, home)
+    found += _subagents(workspace, hooks, home, roots)
     return found
 
 
-def _subagents(workspace: Path, hooks: dict[str, Any], home: Path) -> list[dict[str, Any]]:
+def _subagents(workspace: Path, hooks: dict[str, Any], home: Path,
+               roots: list[Path] | None) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for event in hooks["subagents"]:
         if not system.same_path(event["cwd"], workspace) or not event["id"]:
@@ -298,7 +314,7 @@ def _subagents(workspace: Path, hooks: dict[str, Any], home: Path) -> list[dict[
         for task in event["tasks"] if isinstance(event["tasks"], list) else []:
             if isinstance(task, dict) and task.get("id") == event["id"]:
                 item["label"] = item["label"] or _text(task.get("description"))
-    for sub in claude_subagents(home, workspace):
+    for sub in claude_subagents(home, workspace, roots):
         item = merged.setdefault(sub["id"], {"kind": "subagent", "provider": "claude", "type": sub["type"],
                                              "label": None, "state": "running", "started": None,
                                              "last_activity": None, "detail": None})
