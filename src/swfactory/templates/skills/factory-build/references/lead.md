@@ -108,8 +108,17 @@ environment's flags allow still applies.
    `swfactory task verify <task> --json` directly, without launching the same full suite first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A new verify always runs again; do not edit the approved design to remove checks. Record each
-   `manual` AC as described in "Manual criteria" below.
+   A verify without options runs everything again; do not edit the approved design to remove
+   checks. Record each `manual` AC as described in "Manual criteria" below.
+   - Follow a run instead of waiting blind: before each execution `verify` prints
+     `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
+     tell a slow command from a stuck one. A command that passes its time limit is killed and
+     `failed`. Do not kill the verify by hand: nothing of that run would be recorded.
+   - While fixing failures, repeat only what is needed: `swfactory task verify <task> --failed
+     --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
+     executions you name (ids from `--plan`, or check names).
+   - Results kept from an older commit are `stale`. Before finishing, every execution must be
+     `passed` on the current commit: `--failed` or a full verify gets you there.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run

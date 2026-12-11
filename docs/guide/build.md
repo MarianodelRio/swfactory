@@ -67,6 +67,30 @@ and saves the output as evidence, in a new folder for each run (`evidence/<task>
 output of an earlier run is never overwritten. Commit before verifying: checks run while the
 workspace had uncommitted changes do not count for finishing.
 
+### Following a run
+
+Before each execution `verify` prints one line to stderr,
+`verify: running <execution id> (output: <evidence path>)`. The output (stdout and stderr together)
+is written to that file as it arrives, so `tail -f <path>` shows whether a slow command is still
+working. A program that buffers its own output when piped shows it later. A command that runs
+longer than its [time limit](configuration.md#checks) is killed, with everything it started: it is
+`failed` and its evidence ends with `timed out after N minutes`.
+
+`swfactory check` does the same, except that the file is temporary and removed at the end.
+
+### Running part of it again
+
+While fixing a failure there is no need to repeat what already passed:
+
+- `swfactory task verify <task> --failed` runs what has no `passed` result on the current commit.
+- `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named by the ids
+  of `task verify --plan` or by check name.
+
+The other results are kept with the commit they ran on. One from an older commit makes the checks
+(and its criterion) `stale`, so `task finish` still requires every execution to pass on the current
+commit. If the checks, the acceptance commands or the memory paths changed, the earlier results are
+discarded.
+
 ### Manual criteria
 
 For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
