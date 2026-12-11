@@ -39,7 +39,7 @@ def set_state(store, task, state, **fields):
 
 
 def show(capsys):
-    assert main(["design", "show", CHANGE, "--json"]) == 0
+    assert main(["design", "show", CHANGE, "--json", "--full"]) == 0
     return json.loads(capsys.readouterr().out)["data"]
 
 
@@ -139,7 +139,7 @@ def test_task_show_gives_the_design_path_in_the_main_checkout(project, capsys, m
     expected = project.root.resolve() / FOLDER / "design.md"
     for where in (project.root, project.add_worktree("task")):
         monkeypatch.chdir(where)
-        assert main(["task", "show", "CHG-0012-01", "--json"]) == 0
+        assert main(["task", "show", "CHG-0012-01", "--json", "--full"]) == 0
         data = json.loads(capsys.readouterr().out)["data"]
         assert data["design_path"] == str(expected)
         assert data["design"] == f"{FOLDER}/design.md"

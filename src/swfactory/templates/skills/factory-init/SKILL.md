@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@12 -->
+<!-- factory-template: skills/factory-init@13 -->
 
 # /factory-init
 
@@ -20,7 +20,7 @@ reason, and change it when they say so.
 
 ## Steps
 
-1. **Analyze, changing nothing**: `swfactory doctor --json`. If Git or Orca is missing, stop and
+1. **Analyze, changing nothing**: `swfactory doctor --json --full`. If Git or Orca is missing, stop and
    explain what is needed. Mention every warning (for example agents launched with permission
    prompts disabled: then the approval protection rests only on the skills' rules).
 2. **Investigate** with `factory-swarm`, one worker per area, as `references/areas.md` says: stack
@@ -32,7 +32,7 @@ reason, and change it when they say so.
    ask what the findings or the answers raise (follow-ups, what is specific to this repository,
    facts that disagree, anything you would otherwise guess). On a re-run each starts from
    the current value. Wait for the answers; nothing is written yet.
-4. **Plan**: `swfactory init --plan --json`. Present, each with its reason:
+4. **Plan**: `swfactory init --plan --json --full` (without `--full` the diffs are left out). Present, each with its reason:
    - **Create**, **Modify** (with the diff), **Delete**, **Respect**, and the Orca actions
      (register the repo, set its base branch, install or update the Orca skills, global);
    - the agreed **config values** and **repo changes** (Makefile targets, scripts, `orca.yaml`
@@ -58,7 +58,7 @@ reason, and change it when they say so.
 
    Ask for one confirmation of all of it; the person may exclude items ("everything except deleting
    X", "todo menos borrar X"). If they asked for only the analysis, stop here.
-5. **Apply**: `swfactory init --apply <plan-id> --json` with the plan's id, the same
+5. **Apply**: `swfactory init --apply <plan-id> --json --full` with the plan's id, the same
    `--delete`/`--reason` options, and `--exclude <path>` for each excluded file (or the action id,
    e.g. `skills-update`). If it answers `plan_changed`, plan and confirm again. What it modifies or
    deletes is backed up under `.factory/state/backups/<timestamp>/`; customized files are shown as
@@ -68,7 +68,7 @@ reason, and change it when they say so.
    `[templates]` alone) and make the agreed repo changes. If the language or the ADR location
    changed, plan and apply once more (same exclusions) so the `AGENTS.md` section follows; ask
    first if that plan brings anything else. `swfactory doctor --json` validates what you wrote.
-6. **Try**: `swfactory init --trial --json` creates a throwaway workspace from the base branch,
+6. **Try**: `swfactory init --trial --json --full` creates a throwaway workspace from the base branch,
    copies the uncommitted changes, runs `[verify] ready` and every check, and removes it. A failed
    check still exits 0: read `passed`, `setup`, `ready` and each check's `status`, `seconds` and
    `output`. For each failure, diagnose (a worker may help), propose a fix, apply it with the

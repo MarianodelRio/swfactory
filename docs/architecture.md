@@ -52,7 +52,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).
-- `output.py` — JSON envelope, exit codes, human formatting, `mask_secrets` shared by every command.
+- `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
+  data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
 

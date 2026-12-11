@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-init/references/areas.md@1 -->
+<!-- factory-template: skills/factory-init/references/areas.md@2 -->
 # Investigating the repository
 
 Fan out with the `factory-swarm` skill, one worker per area (`swfactory install-skill` installs it
@@ -7,7 +7,7 @@ with `/factory-init`). If it is missing, apply its rules from here, which are en
 ## Every brief
 
 - The sub-question, what decision it feeds, the repo's path and the relevant parts of
-  `swfactory doctor --json` (pasted, so they are not rediscovered), and which area covers what.
+  `swfactory doctor --json --full` (pasted, so they are not rediscovered), and which area covers what.
 - Read-only: no edits, commits or Factory state changes. Never read secrets' values (`.env`, keys):
   their names and where they are used are enough.
 - A lighter model than yours when the client lets you choose (Claude: `sonnet` or `haiku`; Codex:

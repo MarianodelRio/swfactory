@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import PurePath
-from typing import Any
+from typing import Any, NamedTuple
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -17,26 +18,42 @@ EXIT_UNAVAILABLE = 5
 
 class FactoryError(Exception):
     """An expected failure: short snake_case code, message for the person, exit code and, when
-    there are several problems, one line per problem in `details`."""
+    there are several problems, one line per problem in `details`. `next` is one line: the exact
+    command or action that fixes it."""
 
     def __init__(
-        self, code: str, message: str, exit_code: int = EXIT_ERROR, details: list[str] | None = None
+        self, code: str, message: str, exit_code: int = EXIT_ERROR, details: list[str] | None = None,
+        next: str | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.exit_code = exit_code
         self.details = details or []
+        self.next = next
 
 
 def ok_envelope(data: dict[str, Any], warnings: list[str] | None = None) -> dict[str, Any]:
     return {"ok": True, "data": data, "warnings": list(warnings or [])}
 
 
-def error_envelope(error: FactoryError) -> dict[str, Any]:
+MAX_DETAILS = 5
+
+
+def _cap(details: list[str]) -> list[str]:
+    """The first five details, each cut to its last five lines (a command's output ends with why)."""
+    kept = ["\n".join(str(d).rstrip().splitlines()[-MAX_DETAILS:]) for d in details[:MAX_DETAILS]]
+    if len(details) > MAX_DETAILS:
+        kept.append(f"… and {len(details) - MAX_DETAILS} more (use --full)")
+    return kept
+
+
+def error_envelope(error: FactoryError, full: bool = False) -> dict[str, Any]:
     body: dict[str, Any] = {"code": error.code, "message": error.message}
+    if error.next:
+        body["next"] = error.next
     if error.details:
-        body["details"] = error.details
+        body["details"] = error.details if full else _cap(error.details)
     return {"ok": False, "error": body, "warnings": []}
 
 
@@ -49,6 +66,7 @@ def render(envelope: dict[str, Any], as_json: bool) -> str:
         error = envelope["error"]
         lines = [f"error ({error['code']}): {error['message']}"]
         lines += [f"  - {d}" for d in error.get("details", [])]
+        lines += [f"next: {error['next']}"] if "next" in error else []
     lines += [f"warning: {w}" for w in envelope["warnings"]]
     return "\n".join(lines)
 
@@ -82,6 +100,120 @@ def _scalar(value: Any) -> str:
     if isinstance(value, dict | list):
         return "none"
     return str(value)
+
+
+# --- Compact output -------------------------------------------------------------------------------
+# Handlers return everything; without `--full` this is what is printed.
+
+LONG_STRING = 2000
+LINE_KEPT = 200
+FAILURE_LINES = 20
+
+
+def _status(data: dict[str, Any]) -> dict[str, Any]:
+    rows = []
+    for row in data["tasks"]:
+        kept = {key: row[key] for key in ("id", "state", "next_step")}
+        notes = [n for n in data["attention"] if n.startswith((f"{row['id']} ", f"{row['id']}:"))]
+        rows.append({**kept, "attention": notes} if notes else kept)
+    return {"summary": data["summary"], "tasks": rows}
+
+
+def _task_list(data: dict[str, Any]) -> dict[str, Any]:
+    return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
+
+
+def _design(data: dict[str, Any]) -> dict[str, Any]:
+    """`design show` and `design register`; reserving an id (no tasks yet) is left as it is."""
+    if "tasks" not in data:
+        return data
+    kept: dict[str, Any] = {key: data[key] for key in ("change", "digest", "state", "problems") if key in data}
+    kept["tasks"] = [{key: task[key] for key in ("id", "title", "state") if key in task} for task in data["tasks"]]
+    return kept
+
+
+def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
+    """`init`: the plan without the diffs. The plan id was computed from the full plan."""
+    return {key: [{k: v for k, v in item.items() if k != "diff"} if isinstance(item, dict) else item
+                  for item in value] if isinstance(value, list) else value
+            for key, value in data.items()}
+
+
+def _checks(data: dict[str, Any]) -> dict[str, Any]:
+    checks = {}
+    for name, result in data["checks"].items():
+        kept = {"status": result["status"], "seconds": result.get("seconds")}
+        if result["status"] != "passed":
+            kept["output"] = "\n".join(result.get("output", "").splitlines()[-FAILURE_LINES:])
+            if result.get("log"):
+                kept["log"] = result["log"]
+        checks[name] = kept
+    return {**data, "checks": checks}
+
+
+ALL = "*"
+
+
+class Compact(NamedTuple):
+    keep: tuple[str, ...] | Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    payload: tuple[str, ...] = ()  # keys whose lists and strings are what the command is for; ALL: everything
+
+
+_PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr_location", "customized",
+               "config", "obsolete", "orca", "workspaces", "warnings")
+
+COMPACT: dict[str, Compact] = {
+    "status": Compact(_status, ("tasks",)),
+    "task list": Compact(_task_list, ("tasks",)),
+    "task show": Compact(payload=("rework",)),  # `tasks.brief_task` already built the compact shape
+    "doctor": Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
+    "init": Compact(_without_diffs, _PLAN_LISTS),
+    "design register": Compact(_design, ("tasks", "problems")),
+    "design show": Compact(_design, ("tasks", "problems")),
+    "design approve": Compact(payload=("tasks",)),
+    "design reject": Compact(payload=("tasks",)),
+    "check": Compact(_checks, ("checks",)),
+    "idea list": Compact(payload=("ideas",)),
+    "task checkpoint": Compact(payload=("notes",)),
+    "task submit": Compact(payload=("notes",)),
+    "task finish": Compact(payload=("notes",)),
+    "task verify": Compact(payload=("plan",)),
+    "task proof-plan": Compact(payload=("plan", "verifications")),
+    "task review": Compact(payload=("prompt", "findings")),
+    "task review-complete": Compact(payload=("findings",)),
+    "task review-wait": Compact(payload=("findings",)),
+    "task recover": Compact(payload=("reviews", "commits", "git_status")),
+    "memory check": Compact(payload=("findings",)),
+    "improve audit": Compact(payload=("findings",)),
+    "models": Compact(payload=(ALL,)),
+    "report": Compact(payload=(ALL,)),
+}
+
+
+def compact(command: str, data: dict[str, Any]) -> dict[str, Any]:
+    """`data` of `command` as an agent needs it: the command's own projection (`COMPACT`), then a
+    long list of objects as `{count, latest}` and a long string as its first line."""
+    rule = COMPACT.get(command, Compact())
+    if ALL in rule.payload:
+        return data
+    if callable(rule.keep):
+        data = rule.keep(data)
+    elif rule.keep:
+        data = {key: data[key] for key in rule.keep if key in data}
+    return {key: value if key in rule.payload else _shrink(value, rule.payload) for key, value in data.items()}
+
+
+def _shrink(value: Any, payload: tuple[str, ...]) -> Any:
+    if isinstance(value, dict):
+        return {k: v if k in payload else _shrink(v, payload) for k, v in value.items()}
+    if isinstance(value, list):
+        if len(value) > 1 and all(isinstance(item, dict) for item in value):
+            return {"count": len(value), "latest": _shrink(value[-1], payload)}
+        return [_shrink(item, payload) for item in value]
+    if isinstance(value, str) and len(value) > LONG_STRING:
+        first = value.split("\n", 1)[0][:LINE_KEPT]
+        return f"{first}… ({len(value)} chars, use --full)"
+    return value
 
 
 # Common secret shapes. Values stop at quotes, commas and backslashes so that

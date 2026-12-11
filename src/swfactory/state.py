@@ -154,7 +154,8 @@ class TaskStore:
         """Give an existing claim to a new attempt (only `recover` does this)."""
         with self._locked(task_id):
             if not self._claim(task_id).exists():
-                raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION)
+                raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
+                                   next=f"swfactory task show {task_id}")
             self._atomic_write(self._claim(task_id), json.dumps({"attempt": attempt, "at": now()}))
 
     def _load(self, task_id: str) -> State:

@@ -15,6 +15,7 @@ from swfactory.output import FactoryError
 
 FETCH_EVERY_SECONDS = 60.0  # read-only views (status, board) fetch at most this often
 STAMP = "last_fetch"
+OBSERVED = "last_observe"  # when `status` last looked for merges, deploys and usage limits
 # Commits that only touch these paths are Factory bookkeeping (approvals, rejections) that
 # may be rebased onto the remote base and pushed.
 BOOKKEEPING = ".factory/changes/"
@@ -34,6 +35,16 @@ def fetch(main_checkout: Path, state_dir: Path, force: bool = True) -> list[str]
     state_dir.mkdir(parents=True, exist_ok=True)
     stamp.write_text(f"{time.time()}\n", encoding="utf-8")
     return []
+
+
+def observation_due(state_dir: Path) -> bool:
+    """Whether `status` should look at the world again (as often as it fetches); notes that it does."""
+    stamp = state_dir / OBSERVED
+    if stamp.exists() and time.time() - stamp.stat().st_mtime < FETCH_EVERY_SECONDS:
+        return False
+    state_dir.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(f"{time.time()}\n", encoding="utf-8")
+    return True
 
 
 def update_base(main_checkout: Path, base: str) -> list[str]:

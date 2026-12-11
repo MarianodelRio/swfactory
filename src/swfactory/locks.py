@@ -110,7 +110,8 @@ def task_verify(root: Path, task_id: str) -> Iterator[None]:
             holder = _holder(path)
             message = (f"a verify of {task_id} is already running (pid {holder.get('pid', 'unknown')}, since "
                        f"{holder.get('started_at', 'unknown')}): wait for it to finish")
-            raise FactoryError("verify_running", message, EXIT_PRECONDITION)
+            raise FactoryError("verify_running", message, EXIT_PRECONDITION,
+                               next=f"once it ends, read its result: swfactory task show {task_id}")
         with _holding(path, task_id):
             yield
 
@@ -134,7 +135,8 @@ def shared_verify(root: Path, task_id: str) -> Iterator[None]:
         if current >= deadline:
             message = (f"gave up after {VERIFY_WAIT_SECONDS / 60:g} minutes waiting for the verify of {who}: "
                        "verify again when it has finished")
-            raise FactoryError("verify_busy", message, EXIT_PRECONDITION)
+            raise FactoryError("verify_busy", message, EXIT_PRECONDITION,
+                               next=f"swfactory task verify {task_id}, after the other verify ends")
         if current >= notice:
             print(mask_secrets(f"waiting for the verify of {who}"), file=sys.stderr, flush=True)
             notice = current + VERIFY_NOTICE_SECONDS

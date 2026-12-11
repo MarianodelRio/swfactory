@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@9 -->
+<!-- factory-template: skills/factory-design@10 -->
 
 # /factory-design
 
@@ -55,7 +55,7 @@ product code. Small changes need no design: suggest `/factory-quick`.
    it must pass them locally too; say so in the outline.
 7. **Self-review** with a subagent playing `references/roles/design_critic.md`: could another
    agent implement this correctly without this conversation? Fix what it finds.
-8. **Validate**: `swfactory design register <id> --json`. Fix every problem in `error.details`
+8. **Validate**: `swfactory design register <id> --json`. Fix every problem in `error.details` (`--full` shows them all when it ends in "… and N more")
    and run it again after each edit. Its `warnings` name independent tasks that may touch the same
    files (add the missing `depends_on`, or split their `scope`) and AC commands whose program is not
    found (fix the command, or make the AC `manual`).

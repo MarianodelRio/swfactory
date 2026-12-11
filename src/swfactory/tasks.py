@@ -150,7 +150,10 @@ def _reject(task: State, action: str, why: str) -> NoReturn:
     if task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block"):
         message += (f" (blocked: {task.get('blocked_reason')}). If the person resumed the work, they unblock it "
                     f"first: swfactory task unblock {task['task']}")
-    raise FactoryError("invalid_transition", message, EXIT_PRECONDITION)
+    blocked = task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block")
+    command = "unblock" if blocked else "show"
+    raise FactoryError("invalid_transition", message, EXIT_PRECONDITION,
+                       next=f"swfactory task {command} {task['task']}")
 
 
 def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore) -> None:
@@ -210,6 +213,10 @@ class Context:
                 self._base_error = exc.message
         return self._base
 
+    def known_base(self) -> str | None:
+        """The base branch if it was already read; never asks Orca."""
+        return self._base
+
     def base_error(self) -> str:
         return self._base_error or ""
 
@@ -236,10 +243,11 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
     return tasks
 
 
-def view(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
-    """The task with its state and the reason it is not ready."""
+def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]:
+    """The task with its state and the reason it is not ready. Without `ask`, Orca is not asked
+    for the base branch's name."""
     record = ctx.store.read_task(task["id"])
-    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx)
+    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
     workspace = (record or {}).get("workspace") or {}
     return {
         "id": task["id"],
@@ -253,7 +261,7 @@ def view(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
     }
 
 
-def _computed(task: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
+def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str, str | None]:
     """`pending` or `ready` for a task without a state file: approval valid and every dependency
     `done` (merged into the base branch)."""
     if not task["approved"]:
@@ -261,7 +269,8 @@ def _computed(task: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
     for dep in task.get("depends_on", []):
         record = ctx.store.read_task(dep)
         if record is not None and record["state"] == "to_merge":
-            return "pending", f"waiting for {dep} to be merged into {ctx.base() or 'the base branch'}"
+            base = ctx.base() if ask else ctx.known_base()
+            return "pending", f"waiting for {dep} to be merged into {base or 'the base branch'}"
         if record is None or record["state"] != "done":
             return "pending", f"waiting for {dep} to be done"
     return "ready", None
@@ -587,17 +596,20 @@ def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, when, False, ctx)
 
 
-def list_tasks(ctx: Context) -> dict[str, Any]:
-    record_merges(ctx)
-    record_deploys(ctx)
+def list_tasks(ctx: Context, observe: bool = True) -> dict[str, Any]:
+    """Without `observe`, only what is on disk: no git, `gh` or Orca."""
+    if observe:
+        record_merges(ctx)
+        record_deploys(ctx)
     all_tasks = catalog(ctx)
-    return {"tasks": [view(task, ctx) for task in all_tasks.values()]}
+    return {"tasks": [view(task, ctx, ask=observe) for task in all_tasks.values()]}
 
 
 def _task(task_id: str, ctx: Context) -> dict[str, Any]:
     all_tasks = catalog(ctx)
     if task_id not in all_tasks:
-        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION)
+        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION,
+                           next="swfactory task list")
     return all_tasks[task_id]
 
 
@@ -619,6 +631,62 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             **_shown_ci_mode(task, record, cfg, ctx),
             **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
+
+
+def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
+    """`task show` without `--full`: what the lead needs to decide its next step, from the files.
+    Nothing is observed or recorded. Only a claimed, unfinished task asks git (and Orca for the base
+    branch), read-only, because whether its reviews and checks still cover the code depends on it."""
+    task = _task(task_id, ctx)
+    record = ctx.store.read_task(task_id)
+    stored: State = record or {}
+    cfg = _config(ctx)
+    row = view(task, ctx, ask=False)
+    state = row["state"]
+    unfinished = state in ACTIVE
+    statuses = reviews.gates(task, stored, cfg, ctx) if record and unfinished else {}
+    acceptance = stored.get("acceptance") or {}
+    pending = [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
+    workspace = stored.get("workspace")
+    pull_request = stored.get("pull_request")
+    data: dict[str, Any] = {
+        "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
+        "workspace_path": str(workspace_path(stored)) if workspace else None,
+        "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
+        "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
+                       "pending": pending},
+        "review_status": statuses,
+        "checks": _brief_checks(stored, cfg, ctx, unfinished),
+        "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
+               "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
+               else "open"} if pull_request else None,
+        "last_checkpoint": stored.get("last_checkpoint"),
+    }
+    if record and unfinished:
+        data["models"] = _helper_models(stored.get("attempts") or [], cfg)
+    rounds, attempts = stored.get("rework") or [], stored.get("attempts") or []
+    if unfinished and rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]:
+        data["rework"] = rounds[-1]
+    if limits.limited(record):
+        data["limit"] = stored.get("limit")
+    return data
+
+
+def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: bool) -> str | None:
+    """`pass`, `fail`, `not_run` or `stale` (code was committed after they ran)."""
+    checks = record.get("checks")
+    if not checks:
+        return None
+    if unfinished and record.get("workspace") and checks.get("commit"):
+        cwd = workspace_path(record)
+        base = ctx.base() if cwd.is_dir() else None
+        try:
+            if base and not git.is_ancestor(git.last_code_commit(base, cwd, cfg), checks["commit"], cwd):
+                return "stale"
+        except FactoryError:
+            return "stale"  # the commit they ran on cannot be placed
+    status = str(checks.get("status", "not_run"))
+    return {"passed": "pass", "failed": "fail"}.get(status, status)
 
 
 def _helper_models(attempts: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, dict[str, str | None]]:
@@ -800,13 +868,15 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     so the work starts from what is on the remote)."""
     task = _task(task_id, ctx)
     if ctx.store.read_claim(task_id) is not None:
-        raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT)
+        raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
+                           next=f"swfactory task show {task_id}")
     orca.check(_min_version(ctx))
     base = orca.base_branch(ctx.main_checkout)
     synced = sync_repo(ctx)
     shown = view(task, ctx)
     if shown["state"] != "ready":
-        raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION)
+        raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
+                           next=f"swfactory task show {task_id}")
     start_ref = _approved_start(task["change"], base, ctx)
 
     ctx.store.create_claim(task_id, 1)
@@ -965,7 +1035,8 @@ def _started(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task = _task(task_id, ctx)
     record = ctx.store.read_task(task_id)
     if record is None:
-        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION)
+        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION,
+                           next=f"swfactory task claim {task_id}")
     return task, record
 
 
@@ -1396,28 +1467,38 @@ def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], lis
 
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
-    `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded (the
-    output can be followed in a file that is removed at the end); a failed check's output (its
-    end) is returned."""
+    `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded: the
+    output can be followed in a temporary file, kept only for a check that did not pass, whose
+    output (its end) is also returned."""
     cfg = _config(ctx)
     checks = cfg["checks"]
     if not checks:
-        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
+        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
+                           next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
     # Nothing is recorded here, so the end of the output goes in the error itself.
     _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
-    results: dict[str, dict[str, str]] = {}
+    results: dict[str, dict[str, Any]] = {}
     defer = cfg["verify"]["ci_checks"] == "defer"
     skipped = [name for name, check in checks.items() if defer and check.get("ci")]
-    with tempfile.TemporaryDirectory(prefix="swfactory-check-", ignore_cleanup_errors=True) as folder:
+    folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
+    keep = False
+    try:
         for number, (name, check) in enumerate(checks.items(), start=1):
             if name in skipped:
                 continue
-            log = Path(folder) / f"check-{number}.txt"
+            log = folder / f"check-{number}.txt"
             _announce(f"check: running {name} (output: {log})")
+            started = time.monotonic()
             done = runner.run(check["command"], cwd, check["cwd"], log,
                               _timeout_minutes({"checks": [name]}, cfg))
             kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
-            results[name] = {"command": check["command"], "status": done.status, "output": kept}
+            results[name] = {"command": check["command"], "status": done.status, "output": kept,
+                             "seconds": round(time.monotonic() - started, 1)}
+            if done.status != "passed":
+                results[name]["log"], keep = str(log), True
+    finally:
+        if not keep:
+            shutil.rmtree(folder, ignore_errors=True)
     warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
     data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
     return data, warnings
@@ -1715,7 +1796,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     changed_files = git.changed_files(base, cwd)
     problems += _unapproved_categories(task_id, record, changed_files, base, cwd, _config(ctx))
     if problems:
-        raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems)
+        raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
+                           next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
 
     out_of_scope = _outside_scope(task, changed_files, _config(ctx))
     commits = git.branch_commits(base, cwd)
@@ -1977,10 +2059,13 @@ def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return data, warnings
 
 
-def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Summary, every task and what needs attention, with liveness from Orca. Fetches first (at
-    most once a minute) so merges done on the remote are seen."""
-    synced = sync_repo(ctx, force=False)
+def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Summary, every task and what needs attention, with liveness from Orca. Fetches and looks
+    for merges, deploys and usage limits first, at most once a minute (`full`: looks always)."""
+    synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
+    observe = sync.observation_due(ctx.store.root) or full
+    if observe:
+        synced += record_merges(ctx) + record_deploys(ctx)
     all_tasks = catalog(ctx)
     cfg = _config(ctx)
     rows: list[dict[str, Any]] = []
@@ -1990,7 +2075,8 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     for task in all_tasks.values():
         liveness, record = _liveness_and_interrupt(task, ctx)
-        record = limits.refresh(task["id"], ctx)
+        if observe:
+            record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
         rows.append(row)
         attention += _attention(row)
@@ -2074,7 +2160,8 @@ def _attention(row: dict[str, Any]) -> list[str]:
 
 
 def _next_step(
-    row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context
+    row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context,
+    ask: bool = True, statuses: dict[str, str] | None = None,
 ) -> str:
     state = row["state"]
     if state == "ready":
@@ -2084,7 +2171,8 @@ def _next_step(
     if state == "in_progress":
         return (card_detail(record) or "") if record else ""
     if state == "in_review":
-        statuses = reviews.gates(task, record, cfg, ctx) if record else {}
+        if statuses is None:
+            statuses = reviews.gates(task, record, cfg, ctx) if record else {}
         return "reviews: " + (", ".join(f"{k} {v}" for k, v in statuses.items()) or "none required") + ", then finish"
     if state == "blocked" and row["reason"] == limits.REASON:
         return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
@@ -2094,17 +2182,17 @@ def _next_step(
     if state == "interrupted":
         return f"swfactory task recover {task['id']}"
     if state == "to_merge" and record:
-        return _after_finish(record, task, ctx)
+        return _after_finish(record, task, ctx, ask)
     if state == "done":
         if cleanup_pending(record, cfg):
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
-        return f"nothing: merged into {ctx.base() or 'the base branch'}"
+        return f"nothing: merged into {(ctx.base() if ask else ctx.known_base()) or 'the base branch'}"
     return "nothing"
 
 
-def _after_finish(record: State, task: dict[str, Any], ctx: Context) -> str:
+def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
     """Next step of a finished task: publish it, then the person merges it (or its PR)."""
-    base = ctx.base()
+    base = ctx.base() if ask else ctx.known_base()
     branch = record["workspace"]["branch"]
     pull_request = record.get("pull_request")
     if pull_request and pull_request.get("closed"):
@@ -2204,7 +2292,8 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                            EXIT_PRECONDITION)
 
     if ctx.store.read_claim(task_id) is None:
-        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION)
+        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
+                           next=f"swfactory task show {task_id}")
 
     def apply(state: State) -> State:
         if state["state"] not in RECOVERABLE:

@@ -312,4 +312,5 @@ def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:
 
 
 def _invalid(message: str) -> FactoryError:
-    return FactoryError("config_invalid", message, EXIT_PRECONDITION)
+    return FactoryError("config_invalid", message, EXIT_PRECONDITION,
+                        next="fix .factory/config.toml as the message says, then run the command again")

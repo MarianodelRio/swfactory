@@ -40,10 +40,12 @@ def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[
     always removed. A failed check is data; `timeout_minutes` replaces every check's own limit."""
     path = main_checkout / ".factory" / "config.toml"
     if not path.is_file():
-        raise FactoryError("config_missing", f"there is no {path}: run /factory-init first", EXIT_PRECONDITION)
+        raise FactoryError("config_missing", f"there is no {path}: run /factory-init first", EXIT_PRECONDITION,
+                           next="/factory-init")
     cfg = config.load_config(path)
     if not cfg["checks"]:
-        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
+        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
+                           next="add them under [checks] in .factory/config.toml")
     orca.check(cfg["orca"]["min_version"])
     base = orca.base_branch(main_checkout)
     pending = [p for p in git.pending_paths(main_checkout)

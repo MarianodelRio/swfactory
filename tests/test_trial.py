@@ -252,5 +252,5 @@ def test_a_setup_past_its_limit_failed(project, fake_orca, capsys, monkeypatch):
     ["init", "--trial", "--plan"],
 ])
 def test_flag_usage(project, capsys, argv):
-    code = main([*argv, "--json"])
+    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
     assert (code, json.loads(capsys.readouterr().out)["error"]["code"]) == (EXIT_USAGE, "usage_error")

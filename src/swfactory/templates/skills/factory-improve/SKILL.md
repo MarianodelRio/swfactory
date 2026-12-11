@@ -2,7 +2,7 @@
 name: factory-improve
 description: Evidence-based self-improvement runs for swfactory itself, over a person-named set of past tasks — reading task state plus the full Claude Code / Codex session transcripts, separating deterministic counts from judgment calls, and proposing evidence-cited ways to reduce rework and quota spend, writing a design_<slug>.md only after the person confirms each one. Use for "/factory-improve", "how to improve the factory" / "cómo mejorar la factory", "why did this error repeat" / "por qué se repitió este error", "audit the skills" / "audita las skills" or "propose improvements to swfactory" / "propón mejoras a swfactory".
 ---
-<!-- factory-template: skills/factory-improve@5 -->
+<!-- factory-template: skills/factory-improve@6 -->
 
 # /factory-improve
 
@@ -30,7 +30,7 @@ running the full pipeline.
 
 ## 2. Extract
 
-`swfactory improve extract --tasks CHG-20.1,CHG-20.2,... --json` — one structured record per task
+`swfactory improve extract --tasks CHG-20.1,CHG-20.2,... --json --full` — one structured record per task
 (lifecycle facts, tool calls, repeated/failing commands, token totals, subagent counts), plus a
 `coverage_summary`. Inspect raw and unique calls separately, `sources`, per-provider `coverage`,
 `command_outcomes`, `usage_by_session` and token scope. Unknown/pending outcomes are not
@@ -59,7 +59,7 @@ of a transcript in a finding than it needs; secrets are already masked by `impro
 
 ## 5. Audit
 
-`swfactory improve audit --json` — independent of the task list: oversized skills, duplicated
+`swfactory improve audit --json --full` — independent of the task list: oversized skills, duplicated
 instructions across skills, and references loaded unconditionally in a skill's `description`.
 
 ## 6. Filter against the current repo
