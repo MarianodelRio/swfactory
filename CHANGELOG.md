@@ -10,6 +10,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- A `[checks]` entry can be proven by the PR's CI (`ci = true`): `task verify` and `swfactory check`
+  do not run it (execution `ci`, its criteria `deferred`), `task finish` warns about it and the PR
+  body names what its CI proves. `[verify] ci_checks = "local"`, a task's `ci_checks: local` or a
+  sensitive category the branch touches run it locally too; `task show` reports `ci_checks` and why.
+  The board shows the CI of published tasks (#39).
 - Check and acceptance commands have a time limit (`[verify] timeout_minutes`, default 30, or a
   check's own `timeout_minutes`): past it, the command and everything it started are killed and it
   is `failed`.

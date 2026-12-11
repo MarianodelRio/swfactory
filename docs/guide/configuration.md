@@ -5,8 +5,9 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes, ci }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
 | `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
+| `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
 | `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
 | `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
@@ -59,7 +60,7 @@ e2e = { command = "make e2e", timeout_minutes = 60 }
 
 `cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
 or contain `..`. A folder that doesn't exist leaves the check `not_run`. The table takes no other
-keys than `command`, `cwd` and `timeout_minutes`.
+keys than `command`, `cwd`, `timeout_minutes` and `ci`.
 
 Every command has a time limit, a positive number of minutes: the check's own `timeout_minutes`,
 otherwise `[verify] timeout_minutes` (default 30), which also applies to acceptance commands. See
@@ -69,6 +70,27 @@ Checks run **without a shell**. A command that starts with `cd`, or has `&&`, `|
 `>>`, `<` or `&` as an unquoted word of its own, is not run: it is `not_run`, and `swfactory doctor`
 warns about it. Move it to a Makefile target or a script, or use `cwd`. Quoted text
 (`pytest -k "a or b"`, `grep "a|b" file`) is an ordinary argument.
+
+### Checks proven by CI
+
+A check your pull requests' CI already runs, such as a slow suite or one that needs a service, can
+be left to it:
+
+```toml
+[checks]
+lint = "make lint"
+test-full = { command = "make test", ci = true }
+
+[verify]
+ci_checks = "defer"   # the default; "local" runs them here too
+```
+
+With `defer`, `task verify` and `swfactory check` do not run `ci = true` checks (see
+[Checks left to CI](build.md#checks-left-to-ci)). A task still runs them when it sets
+`ci_checks: local` in the design, or when its branch touches a category of
+`[approvals.categories]`. Declare `ci = true` only for what the CI really runs on every pull
+request: swfactory does not read the workflows. With `integrate = "merge"`, a task that left checks to CI
+is not merged while its PR has no checks at all.
 
 ## Shared environments
 

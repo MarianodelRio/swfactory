@@ -526,7 +526,9 @@ function phaseOf(task) {
     ? { text: `Changes requested · round ${task.rework.length}`, tone: "blue" } : { text: "In progress", tone: "blue" };
   if (task.state === "in_review") return { text: reviewWords(task) || "In review", tone: "blue" };
   if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
-    ? { text: "Pull request closed", tone: "red" } : { text: "Ready to merge", tone: "amber" };
+    ? { text: "Pull request closed", tone: "red" }
+    : att && att.kind === "ci_failed" ? { text: "CI failed", tone: "red" }
+    : att && att.kind === "ci_pending" ? { text: "CI running", tone: "amber" } : { text: "Ready to merge", tone: "amber" };
   if (task.state === "done") return { text: "Merged", tone: "green" };
   if (task.todo) return task.state === "ready" ? { text: "To do", tone: "grey" } : { text: "To do · " + waitWords(task), tone: "grey" };
   if (task.state === "ready") return { text: "Ready", tone: "grey" };
@@ -774,7 +776,7 @@ const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 8
 function attentionAction(task) {
   const kind = task.attention.kind;
   if (!canAct()) return null;
-  if (kind === "ready_to_merge") return [prTag(task) ? h("a", { class: "btn sm primary", href: safeUrl(task.pull_request.url) || "#",
+  if (["ready_to_merge", "ci_failed", "ci_pending"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_terminal && task.liveness === "alive")
@@ -790,14 +792,14 @@ function copy(text) {
     () => toast(`Copied: ${text}`), () => toast(text));
 }
 function attentionBlock(tasks) {
-  const order = { blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ready_to_merge: 4 };
+  const order = { blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ci_failed: 3, ready_to_merge: 4, ci_pending: 5 };
   tasks.sort((a, b) => (order[a.attention.kind] ?? 9) - (order[b.attention.kind] ?? 9));
   return h("section", { class: "attn", "aria-label": "Needs you" },
     h("div", { class: "row head-row" }, h("span", { class: "label", style: "color:var(--amber)" }, "Needs you"),
       h("span", { class: "count attn" }, tasks.length)),
     tasks.map((task) => h("div", { class: "row", role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
         onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
-      h("i", { class: "dot", style: `background:${task.attention.kind === "ready_to_merge" ? "var(--amber-dot)" : "var(--red-dot)"}` }),
+      h("i", { class: "dot", style: `background:${["ready_to_merge", "ci_pending"].includes(task.attention.kind) ? "var(--amber-dot)" : "var(--red-dot)"}` }),
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
       h("span", { class: "grow ell dim" }, task.attention.text), attentionAction(task))));
 }
@@ -843,7 +845,7 @@ function startAll(tasks) {
 function card(task) {
   const change = changeOf(task.change) || {};
   const phase = phaseOf(task);
-  const tone = task.attention && task.attention.kind !== "ready_to_merge" && task.attention.kind !== "design_changed" ? " red"
+  const tone = task.attention && !["ready_to_merge", "ci_pending", "design_changed"].includes(task.attention.kind) ? " red"
     : task.state === "to_merge" ? " amber" : "";
   if (task.state === "done") return h("article", { class: "card quiet", tabindex: "0", onclick: () => openTask(task.id),
       onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
@@ -867,6 +869,9 @@ function card(task) {
           activity.at ? h("span", { class: "faint", style: "flex:none" }, "· " + ago(activity.at)) : null,
           task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
         h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
+          task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
+          task.ci && task.ci.status === "pending" ? h("span", { class: "tag warn" }, "CI running") : null,
+          task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, "CI passed") : null,
           task.rework && task.rework.length ? h("span", { class: "tag" }, `Round ${task.rework.length + 1}`) : null,
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
           task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null,
@@ -955,7 +960,8 @@ function nextBox(task) {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
     if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
+    text = att && ["ci_failed", "ci_pending"].includes(att.kind) ? att.text
+      : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
       button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {

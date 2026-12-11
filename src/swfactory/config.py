@@ -41,8 +41,9 @@ DEFAULTS: dict[str, Any] = {
     # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
     # swfactory should read instead of assuming `docs/decisions/`.
     "docs": {"adr": {}},
-    # How long one check or acceptance command may run before it is killed.
-    "verify": {"timeout_minutes": 30},
+    # How long one check or acceptance command may run before it is killed, and whether checks
+    # marked `ci = true` are left to the PR's CI (`defer`) or run locally too (`local`).
+    "verify": {"timeout_minutes": 30, "ci_checks": "defer"},
 }
 
 # The coding agents swfactory can drive. Adding one starts here.
@@ -53,6 +54,7 @@ REVIEW_MODES = ("auto", "always", "never")
 PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
+CI_CHECK_MODES = ("defer", "local")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
@@ -64,6 +66,7 @@ class Check(TypedDict):
     command: str
     cwd: str  # relative to the checkout the check runs in; "" is its root
     timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
+    ci: NotRequired[bool]  # only when true: the PR's CI proves this check
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -126,6 +129,7 @@ def _validate(config: dict[str, Any]) -> None:
     if type(idle) is not int or idle < 1:
         raise _invalid(f"board.idle_minutes must be a positive integer, got {idle!r}")
     _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
+    _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
@@ -135,15 +139,15 @@ def _validate(config: dict[str, Any]) -> None:
 
 
 def _check(name: str, value: Any) -> Check:
-    """A check written as a command string or as a table with `command` and, optionally, `cwd`
-    and `timeout_minutes`."""
+    """A check written as a command string or as a table with `command` and, optionally, `cwd`,
+    `timeout_minutes` and `ci`."""
     if isinstance(value, str):
         return {"command": value, "cwd": ""}
     if not isinstance(value, dict):
         raise _invalid(f"checks.{name} must be a string command or a table with command and cwd, got {value!r}")
     if unknown := sorted(set(value) - set(Check.__annotations__)):
         raise _invalid(f"checks.{name} has unknown keys {', '.join(map(repr, unknown))}; "
-                       "use command, cwd and timeout_minutes")
+                       "use command, cwd, timeout_minutes and ci")
     command = value.get("command")
     if not isinstance(command, str) or not command.strip():
         raise _invalid(f"checks.{name}.command must be a non-empty string, got {command!r}")
@@ -157,6 +161,11 @@ def _check(name: str, value: Any) -> Check:
         check["cwd"] = cwd
     if "timeout_minutes" in value:
         check["timeout_minutes"] = _positive(f"checks.{name}.timeout_minutes", value["timeout_minutes"])
+    if "ci" in value:
+        if not isinstance(value["ci"], bool):
+            raise _invalid(f"checks.{name}.ci must be true or false, got {value['ci']!r}")
+        if value["ci"]:
+            check["ci"] = True
     return check
 
 
