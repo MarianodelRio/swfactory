@@ -3,11 +3,10 @@
 import json
 
 import pytest
+from conftest import TASK
 from review_support import coverage
-from test_claim_launch import TASK
 from test_review import MAJOR
 from test_review_runs import ctx as ctx  # noqa: F401
-from test_review_runs import project as project  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 

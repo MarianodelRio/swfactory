@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 
 import pytest
-from test_claim_launch import TASK
-from test_verify import claimed, cli, store  # noqa: F401 - fixtures
+from conftest import TASK, cli
+from test_verify import claimed, store  # noqa: F401 - fixtures
 
 from swfactory import locks, tasks
 from swfactory.cli import main

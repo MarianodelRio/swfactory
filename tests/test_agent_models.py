@@ -6,9 +6,9 @@ import tomllib
 from importlib import resources
 
 import pytest
+from conftest import TASK
 from review_support import commit_work, deliver_review, prove
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from test_claim_launch import orca_calls
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 

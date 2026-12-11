@@ -4,10 +4,9 @@ be repeated."""
 from datetime import UTC, datetime
 
 import pytest
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_merge import cli, row
+from test_merge import row
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import git as factory_git

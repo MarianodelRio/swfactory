@@ -4,21 +4,10 @@ import json
 import re
 
 import pytest
-from test_claim_launch import CHANGE, DESIGN, FOLDER, TASK
+from conftest import TASK
 
 from swfactory.cli import main
 from swfactory.memory import ADR_FILE
-
-
-@pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
-    capsys.readouterr()
-    return repo
 
 
 def shown(project, capsys, config=""):

@@ -5,10 +5,9 @@
 import json
 
 import pytest
+from conftest import CHANGE, TASK
 from conftest import git as run_git
 from review_support import deliver_review
-from test_approve import CHANGE
-from test_claim_launch import TASK
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
 
 from swfactory import git, tasks

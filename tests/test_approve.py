@@ -3,14 +3,9 @@ import subprocess
 
 import pytest
 import yaml
-from conftest import git
-from test_design_parse import VALID
+from conftest import CHANGE, DESIGN, FOLDER, cli, git
 
 from swfactory.cli import main
-
-CHANGE = "CHG-0012"
-DESIGN = VALID.replace("depends_on: [CHG-0012-01, CHG-0007-03]", "depends_on: [CHG-0012-01]")
-FOLDER = f".factory/changes/{CHANGE}"
 
 
 @pytest.fixture
@@ -20,11 +15,6 @@ def project(repo, fake_orca, monkeypatch):
     folder.mkdir(parents=True)
     (folder / "design.md").write_text(DESIGN)
     return repo
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def committed_files(repo):

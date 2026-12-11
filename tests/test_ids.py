@@ -1,20 +1,12 @@
 """Short, descriptive ids: `CHG-12` in a `CHG-12-<slug>` folder, tasks `CHG-12.1`, typed as `12.1`."""
 
-import json
 
 import pytest
-from conftest import git
+from conftest import cli, git
 from test_design_parse import VALID
-
-from swfactory.cli import main
 
 DESIGN = (VALID.replace("CHG-0012-01", "CHG-12.1").replace("CHG-0012-02", "CHG-12.2").replace("CHG-0012", "CHG-12")
           .replace("depends_on: [CHG-12.1, CHG-0007-03]", "depends_on: [CHG-12.1]"))
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 @pytest.fixture

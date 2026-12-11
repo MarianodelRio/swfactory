@@ -3,12 +3,11 @@ from unittest.mock import patch
 
 import pytest
 import yaml
-from test_approve import CHANGE, FOLDER
-from test_claim_launch import TASK
+from conftest import CHANGE, FOLDER, TASK, cli
 from test_design_parse import KNOWN, VALID
 from test_finish import finish
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_verify import DESIGN, cli, configure
+from test_verify import DESIGN, configure
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 

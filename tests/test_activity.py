@@ -4,15 +4,11 @@ import re
 import time
 from pathlib import Path
 
+from test_improve_extract import write
+
 from swfactory import activity
 
 WORKSPACE = Path("/work/repo-CHG-0012-01")
-
-
-def write(path: Path, content) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content if isinstance(content, str) else json.dumps(content))
-    return path
 
 
 def hook(name, received, **payload):

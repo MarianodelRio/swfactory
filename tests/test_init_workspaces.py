@@ -1,10 +1,9 @@
 """`swfactory init` also updates the Factory skills of live task workspaces, whose branches started
 from an older base: a lead relaunched there (rework, recover) reads its own branch's skills."""
 
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_init import apply, cli, plan
+from test_init import apply, plan
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import file_policy

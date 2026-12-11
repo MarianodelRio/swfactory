@@ -1,9 +1,9 @@
 import json
 
 import pytest
+from conftest import TASK, cli
 from review_support import commit_work, deliver_review, prove, report_data
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from test_claim_launch import orca_calls
 from test_verify import configure
 
 from swfactory import tasks
@@ -23,11 +23,6 @@ def working(project, capsys):  # noqa: F811
 @pytest.fixture
 def store(working):
     return TaskStore(working.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def workspace_head():
