@@ -240,7 +240,8 @@ def test_the_prompt_is_light_and_complete(ctx):
     for key in stored["requirements"]:
         assert f"- {key}: " in prompt
     assert f"[verified, evidence {stored['acceptance_evidence']['AC-01']}]" in prompt
-    for needle in (stored["design_snapshot"], "review-complete", '"coverage"', '"finding_status"'):
+    snapshot = str((ctx.store.root / stored["design_snapshot"]).resolve())  # native separators on Windows
+    for needle in (snapshot, "review-complete", '"coverage"', '"finding_status"'):
         assert needle in prompt
     for absent in ("task show", "verification_digest", "policy_digest", "task_definition"):
         assert absent not in prompt
