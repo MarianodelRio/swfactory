@@ -11,7 +11,7 @@ from test_review_runs import project as project  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import reviews, tasks
+from swfactory import proof, reviews, tasks
 from swfactory.output import FactoryError
 
 
@@ -210,10 +210,12 @@ def test_manual_evidence_must_cover_current_behavior(ctx, tmp_path, working):
     working.commit("src/change.py", "print('changed')", "change after manual observation", cwd=cwd)
     tasks.verify(TASK, ctx)  # refreshes automatic evidence, not the manual observation
     deliver(ctx, tmp_path, reserve(ctx))
-    run = reserve(ctx, "conformance")
-    assert run["run"]["acceptance_status"]["AC-02"] == "stale"
+    with pytest.raises(FactoryError, match="stale or missing for AC-02"):
+        reserve(ctx, "conformance")
+    stale = {**old["run"], "acceptance_status": {**old["run"]["acceptance_status"], "AC-02": "stale"}}
+    report = {"coverage": coverage(stale), "deviations": [], "verdict": "pass"}
     with pytest.raises(FactoryError, match="verification did not pass"):
-        deliver(ctx, tmp_path, run, coverage=coverage(run["run"]), deviations=[])
+        proof.validate_coverage(report, stale)
 
 
 def test_failure_without_a_diagnosis_is_not_silently_accepted(ctx, tmp_path):

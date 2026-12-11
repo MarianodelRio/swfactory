@@ -23,6 +23,9 @@ execution and the incorrect behavior it distinguishes. For example:
 }
 ```
 
+`task proof-plan <task> --template --json` prints an empty plan keyed by exactly the required ids,
+with the valid verification ids, and records nothing.
+
 Execution ids come from `task verify --plan`: `check:<name>`, `verification:<name>` or `ac:AC-NN`.
 Use `manual` or `inspection` when appropriate. Re-record the plan when its approach or definitions
 change. Add `--evidence /tmp/focused-test.txt` to attach UTF-8 output showing an important test's
