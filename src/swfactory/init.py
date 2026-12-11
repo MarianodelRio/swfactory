@@ -577,16 +577,6 @@ def _template(path: str) -> str:
     return resources.files("swfactory").joinpath(f"templates/{path}").read_text(encoding="utf-8")
 
 
-def shipped_template_marks() -> dict[str, int]:
-    """Shipped skill file (relative to a skills folder) -> its current `factory-template` mark."""
-    marks = {}
-    for rel, text in _skill_files().items():
-        found = MARK.search(text)
-        if found:
-            marks[rel] = int(found.group(2))
-    return marks
-
-
 def installed_template_mark(text: str) -> int | None:
     """The `factory-template` mark number in an installed file's text, if it has one."""
     found = MARK.search(text)

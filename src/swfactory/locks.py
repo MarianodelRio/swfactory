@@ -34,7 +34,6 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -185,12 +184,11 @@ def _read(path: Path) -> dict[str, Any] | None:
 
 def _stale(lock: dict[str, Any]) -> bool:
     try:
-        beat = datetime.strptime(lock["heartbeat_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        beat = state.parse(lock["heartbeat_at"])
         ttl = float(lock["ttl_seconds"])
     except (KeyError, TypeError, ValueError):
         return True
-    current = datetime.strptime(state.now(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    return (current - beat).total_seconds() > ttl
+    return (state.parse(state.now()) - beat).total_seconds() > ttl
 
 
 def _write(path: Path, lock: dict[str, Any]) -> None:

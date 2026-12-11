@@ -22,6 +22,7 @@ import json
 import re
 import shlex
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,6 @@ FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
 OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
-INTEGRATE_MODES = ("pr", "merge")
 COMPLEXITIES = ("trivial", "normal", "complex")
 # `review` is true or false; designs written before 4.0 list these types instead.
 OLD_REVIEW_TYPES = ("quality", "conformance")
@@ -83,11 +83,6 @@ def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
 def change_folder(changes_dir: Path, change_id: str) -> Path | None:
     """The folder of `change_id` (with or without its slug), or None."""
     return next((folder for found, folder in change_folders(changes_dir) if found == change_id), None)
-
-
-def short_id(task_or_change_id: str) -> str:
-    """`CHG-12.1` -> `12.1`: how ids are shown where space is short."""
-    return task_or_change_id.removeprefix("CHG-")
 
 
 def full_id(text: str) -> str:
@@ -181,6 +176,21 @@ def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
     return tasks
 
 
+# (field, valid when, what is wrong), checked in this order on the fields a task has.
+FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ...] = (
+    ("title", lambda v: isinstance(v, str) and v.strip(), lambda _: "title must be a non-empty text"),
+    ("complexity", lambda v: v in COMPLEXITIES,
+     lambda v: f"complexity '{v}' must be one of {', '.join(COMPLEXITIES)}"),
+    ("review", lambda v: isinstance(v, bool) or (isinstance(v, list) and all(r in OLD_REVIEW_TYPES for r in v)),
+     lambda v: f"review {v!r} must be true or false"),
+    ("scope", lambda v: isinstance(v, list) and all(isinstance(g, str) and g for g in v),
+     lambda _: "scope must be a list of path globs"),
+    ("integrate", lambda v: v in config.INTEGRATE_MODES,
+     lambda v: f"integrate {v!r} must be one of {', '.join(config.INTEGRATE_MODES)}"),
+    ("ci_checks", lambda v: v == "local", lambda v: f"ci_checks {v!r} must be 'local' (leave it out otherwise)"),
+)
+
+
 def _validate_tasks(
     tasks: list[dict[str, Any]],
     change_id: str,
@@ -207,26 +217,9 @@ def _validate_tasks(
             errors.append(f"{name}: id must be {change_id}.N (for example {change_id}.1)")
         if "id" in task and ids.count(str(task["id"])) > 1:
             errors.append(f"{name}: duplicated task id")
-        if "title" in task and (not isinstance(task["title"], str) or not task["title"].strip()):
-            errors.append(f"{name}: title must be a non-empty text")
-        if "complexity" in task and task["complexity"] not in COMPLEXITIES:
-            allowed = ", ".join(COMPLEXITIES)
-            errors.append(f"{name}: complexity '{task['complexity']}' must be one of {allowed}")
-
-        review = task.get("review")
-        if "review" in task and not isinstance(review, bool) and not (
-                isinstance(review, list) and all(r in OLD_REVIEW_TYPES for r in review)):
-            errors.append(f"{name}: review {review!r} must be true or false")
-
-        if "scope" in task and (
-            not isinstance(task["scope"], list) or not all(isinstance(g, str) and g for g in task["scope"])
-        ):
-            errors.append(f"{name}: scope must be a list of path globs")
-        if "integrate" in task and task["integrate"] not in INTEGRATE_MODES:
-            errors.append(f"{name}: integrate {task['integrate']!r} must be one of {', '.join(INTEGRATE_MODES)}")
-
-        if "ci_checks" in task and task["ci_checks"] != "local":
-            errors.append(f"{name}: ci_checks {task['ci_checks']!r} must be 'local' (leave it out otherwise)")
+        for field, valid, describe in FIELD_RULES:
+            if field in task and not valid(task[field]):
+                errors.append(f"{name}: {describe(task[field])}")
 
         depends = task.get("depends_on")
         if "depends_on" in task:

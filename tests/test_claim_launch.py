@@ -62,7 +62,7 @@ def test_todo_pruned_on_claim(project, store, capsys):
     assert cli(capsys, "task", "todo", other)[0] == 0
     code, out = cli(capsys, "task", "claim", TASK)
     assert code == 0, out
-    assert planning.todo_ids(store.root) == [other]
+    assert planning.read(store.root)["todo"] == [other]
 
 
 def test_todo_pruned_on_claim_never_fails_the_claim(project, store, capsys):

@@ -274,7 +274,7 @@ BUILD = ".claude/skills/factory-build/SKILL.md"
 
 
 def build_mark():
-    return init.shipped_template_marks()["factory-build/SKILL.md"]
+    return int(init.MARK.search(init._skill_files()["factory-build/SKILL.md"]).group(2))
 
 
 def test_skill_drift_older_files_are_warned(project, capsys):
@@ -333,7 +333,8 @@ def test_skill_drift_none_when_only_other_skills_exist(project, capsys):
 
 def test_skill_drift_each_warning_counts_all_and_lists_five(project, capsys):
     root = installed(project, capsys)
-    marked = [f"{base}/{rel}" for base in init.SKILL_BASES for rel in init.shipped_template_marks()]
+    shipped = [rel for rel, text in init._skill_files().items() if init.MARK.search(text)]
+    marked = [f"{base}/{rel}" for base in init.SKILL_BASES for rel in shipped]
     older, newer, edited = marked[:7], marked[7:14], marked[14:21]
     for path in older:
         set_mark(root, path, 0)
