@@ -9,6 +9,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- The board adapts to a phone (screens up to 600 px, such as Orca mobile): one column, details as a bottom sheet with the main action pinned, tap-sized controls, and desktop-only actions hidden. Same names and actions.
+
 ### Changed
 - More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
 - Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual

@@ -189,6 +189,15 @@ def test_an_agent_source_is_ok_once_its_folder_exists(working, empty_home, sourc
     assert all(sources[other] == "unavailable" for other in SOURCE_FOLDERS if other != source)  # only its own
 
 
+def test_page_has_a_phone_layout_with_the_desktop_names_and_routes(working, home):
+    page = board.page()
+    assert 'matchMedia("(max-width: 600px)")' in page and "body.phone" in page
+    # same names on the phone: no renamed tabs, no new routes
+    assert "Now" not in page.split("<nav")[1].split("</nav>")[0] and "api/phone" not in page
+    # what does not fit a phone is marked to hide
+    assert "body.phone .desk" in page and 'class: "pin"' in page
+
+
 def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_path, capsys):
     page = board.page()
     assert "const EMBEDDED = null;" in page
