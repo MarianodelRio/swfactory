@@ -1,15 +1,11 @@
-"""Requirement sources, a small proof plan, and structured conformance coverage."""
+"""Requirement sources and structured conformance coverage."""
 
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 from typing import Any
 
-from swfactory import verification
-from swfactory.config import Check
-from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 
 def invalid(message: str, details: list[str] | None = None) -> FactoryError:
@@ -35,45 +31,8 @@ def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
     return result
 
 
-def read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise invalid(f"cannot read JSON from {path}: {exc}") from exc
-
-
 def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-PLAN_FIELDS = ("code", "scenario", "assertion", "verification", "discrimination")
-
-
-def verification_ids(executions: set[str]) -> list[str]:
-    """Every value a proof plan entry accepts as `verification`."""
-    return [*sorted(executions), "manual", "inspection"]
-
-
-def validate_plan(data: Any, required: dict[str, str], executions: set[str]) -> dict[str, Any]:
-    exact = "proof plan must cover exactly the task ACs and change-wide constraints"
-    if not isinstance(data, dict):
-        raise invalid(exact)
-    differences = (("missing", set(required) - set(data)), ("not in this task", set(data) - set(required)))
-    problems = [mask_secrets(f"{label}: {', '.join(sorted(keys))}") for label, keys in differences if keys]
-    if problems:
-        raise invalid(f"{exact} ({'; '.join(problems)})", problems)
-    valid = verification_ids(executions)
-    for key, row in data.items():
-        if not isinstance(row, dict) or any(not nonempty(row.get(k)) for k in PLAN_FIELDS):
-            raise invalid(f"{key}: proof needs code, scenario, assertion, verification and discrimination")
-        if row["verification"] not in valid:
-            named = mask_secrets(row["verification"])
-            raise invalid(f"{key}: unknown verification execution '{named}'; valid: {', '.join(valid)}", valid)
-    return data
-
-
-def execution_ids(task: dict[str, Any], checks: dict[str, Check]) -> set[str]:
-    return {entry["id"] for entry in verification.plan(task, checks)}
 
 
 def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:

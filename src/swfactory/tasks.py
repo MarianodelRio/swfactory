@@ -63,7 +63,6 @@ from swfactory import (
     models,
     orca,
     planning,
-    proof,
     review_policy,
     reviews,
     runner,
@@ -96,9 +95,9 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("ready", "claim"): "in_progress",  # swfactory task claim
     ("interrupted", "recover"): "in_progress",  # swfactory task recover --confirm
     ("in_progress", "recover"): "in_progress",  # only when liveness is unknown
-    ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead submits again
+    ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead reviews again
     ("blocked", "recover"): "in_progress",  # a new agent takes over (not for design_changed)
-    ("in_progress", "submit"): "in_review",  # swfactory task submit
+    ("in_progress", "submit"): "in_review",  # swfactory task review
     ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
     ("in_review", "finish"): "to_merge",
     ("to_merge", "merged"): "done",  # sync saw it in the base branch, or the person said so
@@ -889,7 +888,6 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
             state = transition(state, "claim", current="ready")
             state["workspace"] = {"orca_id": workspace["id"], "branch": workspace["branch"]}
             state["attempts"] = [new_attempt(1)]
-            state["proof_required"] = task.get("complexity") != "trivial"
             return state
 
         ctx.store.update_task(task_id, start, "claim")
@@ -1118,7 +1116,7 @@ def _deliver_notes(state: State, delivered: list[dict[str, Any]]) -> State:
 
 def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Leave a note (or a pause) for the lead agent; it reads it at its next checkpoint or before
-    `submit`."""
+    its first review."""
     _started(task_id, ctx)
 
     def apply(state: State) -> State:
@@ -1155,46 +1153,6 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 def workspace_path(record: State) -> Path:
     return Path(str(record["workspace"]["orca_id"]).split("::", 1)[1])
-
-
-def proof_plan(task_id: str, path: Path, evidence: list[Path], ctx: Context) -> dict[str, Any]:
-    task, _ = _started(task_id, ctx)
-    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
-    cfg = _config(ctx)
-    plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
-    data = proof.validate_plan(proof.read_json(path), proof.requirements(text, task),
-                               proof.execution_ids(task, cfg["checks"]))
-    paths = []
-    for source in evidence:
-        if is_secret_file(str(source)):
-            raise FactoryError("secret_file_refused", "a secret file cannot be proof evidence", EXIT_PRECONDITION)
-        try:
-            contents = source.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
-            raise proof.invalid(f"proof evidence must be readable UTF-8 text: {source}") from exc
-        target = _evidence_dir(task_id, ctx) / "proof.txt"
-        target.write_text(mask_secrets(contents), encoding="utf-8")
-        paths.append(target.relative_to(ctx.store.root).as_posix())
-
-    def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "record proof plan", f"it is {state['state']}")
-        previous = state.get("proof_plan") or {}
-        retained = previous.get("evidence", []) if previous.get("design_digest") == design.digest(text) else []
-        state["proof_plan"] = {"requirements": data, "design_digest": design.digest(text),
-                               "plan_digest": plan_digest, "evidence": [*retained, *paths], "at": now()}
-        return state
-
-    return ctx.store.update_task(task_id, apply, "proof_plan")["proof_plan"]  # type: ignore[no-any-return]
-
-
-def proof_plan_template(task_id: str, ctx: Context) -> dict[str, Any]:
-    """An empty proof plan keyed by exactly what `proof_plan` will require. Records nothing."""
-    task, _ = _started(task_id, ctx)
-    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
-    required = proof.requirements(text, task)
-    return {"task": task_id, "plan": {key: dict.fromkeys(proof.PLAN_FIELDS, "") for key in required},
-            "verifications": proof.verification_ids(proof.execution_ids(task, _config(ctx)["checks"]))}
 
 
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
@@ -1632,80 +1590,9 @@ def _config(ctx: Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
-def submit(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Read the person's pending notes and move the task to `in_review`; a pause note blocks it
-    instead."""
-    task, _ = _started(task_id, ctx)
-    delivered: list[dict[str, Any]] = []
-
-    def apply(state: State) -> State:
-        if state["state"] != "in_progress":
-            _reject(state, "submit", f"it is {state['state']}")
-        state = _deliver_notes(state, delivered)
-        return state if state["state"] == "blocked" else transition(state, "submit")
-
-    record = ctx.store.update_task(task_id, apply, "submit")
-    reviews = effective_reviews(task, _config(ctx))
-    paused = record["state"] == "blocked"
-    data = {"task": task_id, "state": record["state"], "notes": delivered, "paused": paused, "reviews": reviews}
-    return data, _card(task, record, ctx)
-
-
 def review(task_id: str, kind: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
            full: bool = False) -> tuple[dict[str, Any], list[str]]:
     return reviews.start(task_id, kind, agent, ctx, allow_empty_diff, full)
-
-
-def record_review(task_id: str, path: Path, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Store a reviewer's JSON with its round and the reviewed commit. `pass` only when the
-    reviewer says `pass` and there is no `blocker` or `major` finding; a type that is not `pass`
-    after `max_rounds` blocks the task with the findings kept."""
-    task, record = _started(task_id, ctx)
-    report = _review_report(path)
-    kind = report["type"]
-    reviewer = agent or (record["attempts"][-1].get("reviewer") if kind == "conformance" else None)
-    reviewer = reviewer or f"{record['attempts'][-1].get('agent') or 'lead'}-subagent"
-    serious = any(f["severity"] in ("blocker", "major") for f in report["findings"])
-    verdict = "fail" if serious or report["verdict"] == "fail" else "pass"
-    warnings = []
-    if serious and report["verdict"] == "pass":
-        warnings.append("the reviewer said pass but reported blocker or major findings: recorded as fail")
-    elif not serious and report["verdict"] == "fail":
-        warnings.append("the reviewer said fail without blocker or major findings: ask it what must change, "
-                        "or fix its minor findings, before repeating the review")
-    cwd = workspace_path(record)
-    if not git.ref_exists(report["commit"], cwd) or not git.is_ancestor(report["commit"], "HEAD", cwd):
-        message = f"the reviewed commit {report['commit']} is not on the branch of {task_id}"
-        raise FactoryError("review_invalid", message, EXIT_PRECONDITION)
-    commit = git.run(["rev-parse", report["commit"]], cwd)
-    report = json.loads(mask_secrets(json.dumps(report)))
-    report["commit"] = commit
-    import_digest = design.digest(json.dumps(report, sort_keys=True))
-
-    def apply(state: State) -> State:
-        previous = next((r for r in state["reviews"] if r.get("import_digest") == import_digest), None)
-        if previous:
-            return state
-        if state["state"] != "in_review":
-            _reject(state, "record a review", f"it is {state['state']}")
-        if any(r["type"] == kind for r in state.get("review_runs", [])):
-            raise proof.invalid("deliver managed reports with review-complete; legacy imports cannot replace them")
-        current = commit == git.run(["rev-parse", "HEAD"], cwd) and git.is_clean(cwd)
-        # Legacy quality/manual reviews remain usable; bare conformance cannot prove coverage.
-        if kind == "conformance" and verdict == "pass" and current:
-            raise proof.invalid("a conformance pass requires a reserved review with requirement coverage")
-        number = 1 + sum(r["type"] == kind for r in state["reviews"])
-        prepared = review_policy.prepare({**report, "verdict": verdict}, f"legacy-{kind}-{number}", state, False,
-                                         {} if not current else None)
-        saved = {**prepared, "type": kind, "reviewer": reviewer, "round": number, "commit": commit,
-                 "historical": not current, "period": state.get("review_period", 0), "at": now(),
-                 "import_digest": import_digest}
-        return review_policy.append(state, saved, _config(ctx))
-
-    updated = ctx.store.update_task(task_id, apply, "review")
-    saved = next(r for r in updated["reviews"] if r.get("import_digest") == import_digest)
-    data = {"task": task_id, "state": updated["state"], "review": saved}
-    return data, warnings + _card(task, updated, ctx)
 
 
 def _review_report(path: Path) -> dict[str, Any]:
@@ -1748,7 +1635,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     delivered: list[dict[str, Any]] = []
 
     def read_notes(state: State) -> State:
-        """Like `submit`, `finish` hands over unread notes first; a pause blocks the task."""
+        """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
         if state["state"] not in ("in_progress", "in_review"):
             _reject(state, "finish", f"it is {state['state']}")
         return _deliver_notes(state, delivered)
@@ -1762,12 +1649,6 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     cwd = workspace_path(record)
     problems: list[str] = []
     code_commit = git.last_code_commit(base, cwd, _config(ctx))
-    if record.get("proof_required"):
-        plan = record.get("proof_plan") or {}
-        if (plan.get("design_digest") != reviews.digest(task, ctx)
-                or plan.get("plan_digest") != verification.digest(verification.plan(task, _config(ctx)["checks"]))):
-            problems.append("record a current task proof-plan before finishing this nontrivial task")
-
     mode, why = ci_mode(task, record, _config(ctx), ctx)
     left_checks, left_acceptance = deferred_to_ci(record)
     if mode == "local" and left_checks:
@@ -1791,26 +1672,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if changed:
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
-    checks = record.get("checks") or {}
-    if checks.get("policy_digest", file_policy.digest(_config(ctx))) != file_policy.digest(_config(ctx)):
-        problems.append("memory/freshness policy changed: verify again")
-    if checks.get("status", "not_run") != "passed":
-        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
-    elif checks.get("dirty"):
-        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
-    elif not git.is_ancestor(code_commit, checks["commit"], cwd):
-        problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    else:
-        problems += [f"the evidence of the {name} check is missing: verify again"
-                     for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
-    if checks.get("plan_digest"):
-        try:
-            current_plan = verification.digest(verification.plan(task, _config(ctx)["checks"]))
-        except FactoryError as exc:
-            problems.append(exc.message)
-        else:
-            if checks["plan_digest"] != current_plan:
-                problems.append("verification commands or acceptance bindings changed: verify again")
+    problems += check_problems(task, record, code_commit, cwd, _config(ctx), ctx)
     for kind, status in reviews.gates(task, record, _config(ctx), ctx).items():
         if status == "stale":
             problems.append(f"the {kind} review does not cover the last commit with code or current design")
@@ -1852,6 +1714,34 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
             "notes": delivered}
     return data, warnings
+
+
+def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: Path, cfg: dict[str, Any],
+                   ctx: Context) -> list[str]:
+    """Why the task's checks do not prove the current code; empty when they do. `finish` and every
+    review require it."""
+    problems: list[str] = []
+    checks = record.get("checks") or {}
+    if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
+        problems.append("memory/freshness policy changed: verify again")
+    if checks.get("status", "not_run") != "passed":
+        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
+    elif checks.get("dirty"):
+        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
+    elif not git.is_ancestor(code_commit, checks["commit"], cwd):
+        problems.append("the project checks passed on an older commit: run swfactory task verify again")
+    else:
+        problems += [f"the evidence of the {name} check is missing: verify again"
+                     for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
+    if checks.get("plan_digest"):
+        try:
+            current_plan = verification.digest(verification.plan(task, cfg["checks"]))
+        except FactoryError as exc:
+            problems.append(exc.message)
+        else:
+            if checks["plan_digest"] != current_plan:
+                problems.append("verification commands or acceptance bindings changed: verify again")
+    return problems
 
 
 def _evidence_exists(relative: str | None, ctx: Context) -> bool:
@@ -2140,8 +2030,6 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         review_runs=(record or {}).get("review_runs", []),
         review_diagnosis=(record or {}).get("review_diagnosis"),
         finding_status=review_policy.findings(record or {}),
-        proof_plan=(record or {}).get("proof_plan"),
-        proof_required=(record or {}).get("proof_required", False),
         memory_policy=file_policy.settings(cfg),
         pull_request=(record or {}).get("pull_request"),
         rework=(record or {}).get("rework") or [],

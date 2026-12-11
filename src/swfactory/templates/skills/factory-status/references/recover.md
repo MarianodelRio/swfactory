@@ -22,8 +22,8 @@ another agent or provider to take over ("relaunch CHG-12.1 with claude opus" / "
 4. Only after the person confirms: `swfactory task recover <task> --confirm --json` (plus
    `--replace` when they said the live session is abandoned). It closes the previous attempt, opens
    a new one and reassigns the claim; a blocked task returns to `in_progress`. Uncommitted changes
-   stay as they are. A task interrupted in review returns to `in_progress`: the new lead submits
-   again and keeps the reviews already recorded.
+   stay as they are. A task interrupted in review returns to `in_progress`: the new lead verifies
+   and reviews again, and the reviews already recorded are kept.
 5. Launch the lead for the new attempt: `swfactory task launch <task> --agent <agent> --reviewer <reviewer> --json`,
    with the providers the person chooses (what is left out stays as in the previous attempt; `swfactory task show --full` has them);
    their models come from the config. It continues from the last

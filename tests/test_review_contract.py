@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from review_support import coverage, plan
+from review_support import coverage
 from test_claim_launch import TASK
 from test_review import MAJOR
 from test_review_runs import ctx as ctx  # noqa: F401
@@ -30,14 +30,13 @@ def conform(ctx, tmp_path):
     test.write_text("def test_weekly():\n    assert len(range(4)) == 4\n")
     tasks.git.run(["add", str(test)], cwd)
     tasks.git.run(["commit", "-m", "add acceptance fixture"], cwd)
+    tasks.verify(TASK, ctx)
     quality = reserve(ctx)
     deliver(ctx, tmp_path, quality)
-    tasks.verify(TASK, ctx)
     # Manual acceptance evidence is still required, even with a shared green suite.
     manual = tmp_path / "manual.txt"
     manual.write_text("observed the expected calendar")
     tasks.verify_manual(TASK, "AC-02", manual, ctx)
-    plan(ctx, TASK, tmp_path / "plan.json")
     return reserve(ctx, "conformance")
 
 
@@ -78,7 +77,7 @@ def test_complete_conformance_uses_reserved_sources_and_is_idempotent(ctx, tmp_p
     run = conform(ctx, tmp_path)
     snapshot = run["run"]
     assert "Acceptance criteria" in (ctx.store.root / snapshot["design_snapshot"]).read_text(encoding="utf-8")
-    assert snapshot["verification_digest"] and snapshot["proof_plan"]
+    assert snapshot["verification_digest"]
     fields = {"coverage": coverage(snapshot), "deviations": []}
     first = deliver(ctx, tmp_path, run, **fields)
     assert deliver(ctx, tmp_path, run, **fields)["review"] == first["review"]
@@ -165,25 +164,6 @@ def test_late_prior_period_result_cannot_consume_new_allowance(ctx, tmp_path):
     result = deliver(ctx, tmp_path, run, "fail", [MAJOR])
     assert result["review"]["historical"] and result["state"] == "in_review"
     assert ctx.store.read_task(TASK).get("review_diagnosis") is None
-
-
-def test_legacy_import_cannot_override_managed_result(ctx, tmp_path):
-    run = reserve(ctx)
-    deliver(ctx, tmp_path, run)
-    with pytest.raises(FactoryError, match="managed"):
-        tasks.record_review(TASK, report(tmp_path, run, "fail", [MAJOR]), None, ctx)
-
-
-def test_legacy_delivery_retry_is_idempotent(ctx, tmp_path):
-    from test_review import review_file
-
-    path = tmp_path / "legacy.json"
-    review_file(tmp_path, verdict="fail", findings=[MAJOR], name=path.name)
-    first = tasks.record_review(TASK, path, None, ctx)[0]
-    second = tasks.record_review(TASK, path, None, ctx)[0]
-    assert first["review"] == second["review"]
-    assert second["state"] == "in_review"
-    assert len(ctx.store.read_task(TASK)["reviews"]) == 1
 
 
 def test_failed_conformance_can_record_unverified_coverage(ctx, tmp_path):

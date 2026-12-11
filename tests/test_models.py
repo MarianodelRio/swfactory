@@ -132,10 +132,8 @@ def claimed(project, home, capsys):  # noqa: F811
 
 
 def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, capsys, tmp_path):
-    from review_support import commit_work, manual_evidence, plan
-    from test_review import review_file
+    from review_support import commit_work, deliver_review, manual_evidence, prove
 
-    from swfactory import tasks
 
     (claimed.root / ".factory/config.toml").write_text(
         '[models.claude]\nlead = "opus 5.5"\nlead_effort = "high"\n[models.codex]\nreviewer = "sol 6.1"\n')
@@ -146,10 +144,9 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
     assert launch[launch.index("--effort") + 1] == "high"
     attempt = TaskStore(claimed.root / ".factory/state").read_task(TASK)["attempts"][-1]
     assert (attempt["model"], attempt["reviewer"], attempt["reviewer_model"]) == ("opus", "codex", "sol-6.1")
-    TaskStore(claimed.root / ".factory/state").update_task(TASK, lambda s: {**s, "state": "in_review"}, "x")
     commit_work(claimed)
-    assert cli(capsys, "task", "review", TASK, "--record", review_file(tmp_path))[0] == 0
-    plan(tasks.Context(claimed.root, TaskStore(claimed.root / ".factory/state")), TASK, tmp_path / "plan.json")
+    prove()
+    deliver_review(tmp_path)
     manual_evidence(TASK, tmp_path)
     capsys.readouterr()
     code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")

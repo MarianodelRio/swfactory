@@ -4,7 +4,7 @@ import json
 
 import pytest
 from conftest import git
-from review_support import coverage
+from review_support import coverage, prove
 from test_claim_launch import TASK
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_review import MAJOR, cli
@@ -25,6 +25,7 @@ def workspace(ctx):
 def change(repo, ctx, lines=5, name="src/fix.py"):
     text = "".join(f"FIX_{n} = {n}\n" for n in range(lines))
     repo.commit(name, text, "small fix", cwd=workspace(ctx))
+    prove()
 
 
 def review(ctx, tmp_path, kind="quality", verdict="pass", findings=(), full=False):
@@ -134,6 +135,7 @@ def test_delta_review_full_after_a_binary_change(ctx, working, tmp_path):
     (workspace(ctx) / "logo.png").write_bytes(bytes(range(256)))
     git("add", "logo.png", cwd=workspace(ctx))
     git("commit", "-q", "-m", "add a binary file", cwd=workspace(ctx))
+    prove()
     run = reviews.start(TASK, "quality", None, ctx)[0]
     assert "delta" not in run["run"]
 
@@ -149,6 +151,7 @@ def test_delta_review_full_after_merging_the_base(ctx, working, tmp_path):
     first = review(ctx, tmp_path)
     working.commit("src/other.py", "OTHER = 1\n", "work of someone else", cwd=working.root)
     git("merge", "-q", "--no-edit", "main", cwd=workspace(ctx))
+    prove()
     run = reviews.start(TASK, "quality", None, ctx)[0]["run"]
     assert run["base_commit"] != first["run"]["base_commit"] and "delta" not in run
 
@@ -165,6 +168,7 @@ def test_delta_review_full_without_a_new_commit_or_after_a_rewrite(ctx, working,
     review(ctx, tmp_path)
     assert "delta" not in review(ctx, tmp_path)["run"]
     git("commit", "-q", "--amend", "-m", "rewritten", cwd=workspace(ctx))
+    prove()
     assert "delta" not in reviews.start(TASK, "quality", None, ctx)[0]["run"]
 
 
@@ -176,7 +180,7 @@ def test_delta_review_full_when_the_previous_result_is_historical(ctx, working, 
 
 
 def test_delta_review_full_after_an_empty_diff_review(working, capsys, tmp_path):
-    assert main(["task", "submit", TASK]) == 0
+    prove()
     ctx = tasks.Context(working.root, tasks.TaskStore(working.root / ".factory/state"))
     run = reviews.start(TASK, "quality", None, ctx, allow_empty_diff=True)[0]
     reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)
@@ -200,11 +204,6 @@ def test_delta_review_full_is_not_answered_with_a_reserved_delta(ctx, working, t
     with pytest.raises(FactoryError) as exc:
         reviews.start(TASK, "quality", None, ctx, full=True)
     assert exc.value.code == "review_in_flight" and reserved["review_id"] in exc.value.message
-
-
-def test_delta_review_full_flag_is_not_for_recorded_reports(ctx, tmp_path, capsys):
-    code, out = cli(capsys, "task", "review", TASK, "--record", str(tmp_path / "r.json"), "--full")
-    assert code == 2 and out["error"]["code"] == "usage_error"
 
 
 def test_delta_review_gates_pass_and_finish(ready_to_finish, tmp_path, capsys):

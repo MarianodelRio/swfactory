@@ -9,7 +9,7 @@ published to PyPI via GitHub Actions trusted publishing.
 ## Modules
 
 - `cli.py` — argparse subcommands, output and exit codes; no logic lives here.
-- `tasks.py` — task lifecycle (claim, verify, submit, finish, publish, recover).
+- `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
@@ -19,7 +19,7 @@ published to PyPI via GitHub Actions trusted publishing.
   and `task resume` (same session, or a fresh lead).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
-- `proof.py` — requirement sources, proof plans, structured conformance coverage.
+- `proof.py` — requirement sources, structured conformance coverage.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.

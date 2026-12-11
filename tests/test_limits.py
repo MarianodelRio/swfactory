@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import load_fixture, set_home
-from review_support import commit_work
+from review_support import commit_work, prove
 from test_claim_launch import TASK, cli, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 
@@ -247,7 +247,7 @@ def test_usage_limit_detected_never_fails_the_caller(working, home, capsys):
 @pytest.fixture
 def in_review(working, fake_orca, capsys):
     commit_work(working)
-    assert cli(capsys, "task", "submit", TASK)[0] == 0
+    prove()
     return working
 
 
@@ -270,7 +270,7 @@ def test_review_limited_wait_says_so_and_blocks(in_review, home, fake_orca, caps
     accounts(fake_orca, resets=resets)
     limited_reviewer(home, in_review, data)
     lead_transcript(home, in_review, assistant("waiting for the review", datetime.now(UTC)))
-    code, out = cli(capsys, "task", "review-wait", TASK, "--review", data["review_id"], "--timeout", "0")
+    code, out = cli(capsys, "task", "wait", TASK, "--review", data["review_id"], "--timeout", "0")
     assert code == 0, out
     assert out["data"]["pending"] is False
     assert out["data"]["limited"] == {"provider": "claude", "resets_at": resets.strftime("%Y-%m-%dT%H:%M:%SZ")}

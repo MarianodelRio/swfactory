@@ -4,7 +4,7 @@ task or a sensitive category asks for local proof."""
 import json
 
 import pytest
-from review_support import coverage, plan
+from review_support import coverage
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK
 from test_finish import failing_gates, finish
@@ -49,9 +49,7 @@ def project(repo, fake_orca, monkeypatch, capsys, counter, tmp_path):
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
-    assert main(["task", "submit", TASK]) == 0
     ctx = tasks.Context(repo.root, store)
-    plan(ctx, TASK, tmp_path / "ci-plan.json")
     capsys.readouterr()
     return {"repo": repo, "store": store, "ctx": ctx}
 

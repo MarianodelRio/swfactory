@@ -15,6 +15,7 @@ LONG = "first line\n" + "x" * 3000
 
 # What the commands with a shape of their own project; the others get `GENERIC`.
 SHAPED = {
+    "task wait": {"pending": True, "task": TASK, "run": {"id": "r"}},
     "status": {"summary": {"tasks": {}}, "attention": [f"{TASK} is blocked: why"],
                "tasks": [{"id": TASK, "state": "blocked", "next_step": "unblock", "agent": "claude"}]},
     "task list": {"tasks": [{"id": TASK, "title": "t", "state": "ready", "reason": None}]},
@@ -48,9 +49,9 @@ ARGUMENTS = {
     [CHANGE, "--reason", "r"], "idea add": ["x"], "idea drop": ["I-1"], "idea design": ["I-1"],
     "design group": [CHANGE, "g"], "task checkpoint": [TASK, "--done", "d", "--next", "n"],
     "task note": [TASK, "--text", "t"], "task block": [TASK, "--reason", "r"],
-    "task proof-plan": [TASK, "--template"], "task review": [TASK, "--type", "quality"],
+    "task review": [TASK, "--type", "quality"],
     "task review-complete": [TASK, "--review", "r", "--file", "f"],
-    "task review-wait": [TASK, "--review", "r"], "task review-cancel": [TASK, "--review", "r", "--reason", "r"],
+    "task review-cancel": [TASK, "--review", "r", "--reason", "r"],
     "task session-attach": [TASK, "--provider", "claude", "--session", "s", "--role", "lead"],
     "task finish": [TASK, "--memory", "none"], "task approve-category": [TASK, "c", "--note", "n"],
     "task rework": [TASK, "--feedback", "f"], "improve extract": ["--tasks", TASK], "init": ["--plan"],
@@ -109,7 +110,7 @@ def test_errors_carry_next_and_capped_details():
 
 
 @pytest.mark.parametrize(("argv", "code", "next_step"), [
-    (["task", "submit", TASK], "task_not_started", f"swfactory task claim {TASK}"),
+    (["task", "review", TASK, "--type", "quality"], "task_not_started", f"swfactory task claim {TASK}"),
     (["task", "show", "CHG-0099-01"], "task_not_found", "swfactory task list"),
     (["task", "finish", TASK, "--memory", "none"], "task_not_started", f"swfactory task claim {TASK}"),
     (["check"], "checks_missing", "[checks]"),

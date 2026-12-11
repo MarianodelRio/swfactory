@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@9 -->
+<!-- factory-template: skills/factory-status@10 -->
 
 # /factory-status
 
@@ -59,7 +59,7 @@ or `--keep` to keep them and stop offering. With `always` it happens by itself.
 ## Notes and pauses
 
 - "Leave a note on <task>: …" → `swfactory task note <task> --text "<note in the configured language>" --json`. The
-  agent reads it at its next checkpoint or before submitting.
+  agent reads it at its next checkpoint or before its first review.
 - "Pause <task>" → `swfactory task note <task> --text "<why>" --pause --json`. When the agent reads it,
   the task becomes `blocked` (`paused`). To continue: `swfactory task unblock <task> --json`.
 - The most direct way is still to enter the workspace from the Orca sidebar and talk to the agent.

@@ -6,6 +6,7 @@ import json
 
 import pytest
 from conftest import git as run_git
+from review_support import deliver_review
 from test_approve import CHANGE
 from test_claim_launch import TASK
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
@@ -31,14 +32,10 @@ def command(capsys, *args):
 
 
 def verify_and_review(world, capsys, tmp_path):
-    workspace = world["workspace"]
     assert main(["task", "verify", TASK]) == 0
     (tmp_path / "again.txt").write_text("calendar still shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "again.txt")]) == 0
-    head = run_git("rev-parse", "HEAD", cwd=workspace)
-    (tmp_path / "q2.json").write_text(json.dumps(
-        {"type": "quality", "commit": head, "verdict": "pass", "findings": []}))
-    assert main(["task", "review", TASK, "--record", str(tmp_path / "q2.json")]) == 0
+    deliver_review(tmp_path)
     capsys.readouterr()
 
 

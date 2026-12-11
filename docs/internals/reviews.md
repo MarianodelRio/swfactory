@@ -6,15 +6,24 @@ in [Building a task § Reviews](../guide/build.md#reviews).
 
 ## Durable review delivery
 
-New reviews have a `review_id`, a fixed target commit and a design digest. Run quality first,
+Every review has a `review_id`, a fixed target commit and a design digest. Run quality first,
 then conformance. `task review --type quality` returns a prompt for the native subagent; add
-`--agent` to launch in Orca. Reviewers deliver their own JSON with
+`--agent` to launch in Orca. The first review of an `in_progress` task also delivers the pending
+person notes (a pause note blocks the task instead and reserves nothing) and moves it to
+`in_review`. No review starts unless the task's checks are proven for the current code, by the
+same rule `finish` uses (`verify_needed`).
+
+Reviewers deliver their own JSON with
 `task review-complete <task> --review <id> --file <report.json>` (`--file -` reads stdin).
-The lead uses `task review-wait <task> --review <id> --timeout 60`, without terminal scraping
-or scheduled wakeups. A timeout is still pending. Use `task review-cancel` with a reason to
-abandon a launch explicitly; it does not terminate the agent. Late results remain in history.
-`task show`, status and the board expose `review_status`, including stale passes. Finish uses
-that same freshness check. A review of a branch that changes nothing against its base is refused (`review_empty_diff`);
+The lead uses `task wait <task>`, without terminal scraping or scheduled wakeups. It takes the
+newest unfinished review (`--review` names another), waits up to `--timeout` seconds (300 by
+default, at most 600) and answers `{pending: true}` while there is no result; then `verdict`,
+`round`, the `findings` count and `open`, the unresolved blocker and major findings of that type
+(`--full` returns the run and the whole report). A reviewer stopped at a usage limit is answered
+as `limited`. Use `task review-cancel` with a reason to abandon a launch explicitly; it does not
+terminate the agent. Late results remain in history. `task show`, status and the board expose
+`review_status`, including stale passes. Finish uses that same freshness check. A review of a
+branch that changes nothing against its base is refused (`review_empty_diff`);
 `--allow-empty-diff` reserves it anyway, records `empty_diff: true` on the run and asks the reviewer
 to check the tree at the target commit against the requirements.
 
@@ -25,10 +34,9 @@ run, the snapshot and the approval. The prompt names the file by absolute path. 
 24 KB is written next to it as `review-<run id>.md`, and a short prompt pointing there is returned
 and launched. Runs reserved by earlier versions keep their `design_text`, which nothing reads; one
 reused while still reserved gets its snapshot then.
-Existing `task review --record` remains for historical/manual reports.
-Imports cannot replace managed results. A bare conformance pass cannot satisfy the new coverage
-contract. Existing reservations retain their delivery format, but old conformance passes need a
-new covered review before closing. New reports declare their version in the reserved request.
+Old reports imported without a run stay in the record. A bare conformance pass cannot satisfy the
+coverage contract: existing reservations retain their delivery format, but old conformance passes
+need a new covered review before closing. New reports declare their version in the reserved request.
 
 ## Delta runs
 
@@ -37,7 +45,7 @@ delta run when all of this holds for the latest completed run of the same type a
 
 - the report applies (it is not historical) and the run was not an `empty_diff` one;
 - the design digest is the same, and so are the verification plan, the policy and, for conformance,
-  the proof plan and the project memory;
+  the project memory;
 - the base commit is the same (merging the base in between, as `task update` does, means a full
   review, since the diff would carry other work);
 - its commit is an ancestor of `HEAD`, which differs from it by at most 200 added plus removed
@@ -78,7 +86,7 @@ The lead, planner and quality-reviewer prompts ask agents to consider the underl
 related operations, boundaries and failure/retry paths when correcting a defect. This is a
 prompt-level mitigation only: swfactory does not enforce completeness of these investigations or
 guarantee that every related case was tested. The CLI checks described in
-[Requirement proof and conformance](verification.md#requirement-proof-and-conformance) enforce
+[Requirements and conformance](verification.md#requirements-and-conformance) enforce
 report structure, coverage and freshness; they cannot establish the completeness of an agent's
 reasoning.
 
