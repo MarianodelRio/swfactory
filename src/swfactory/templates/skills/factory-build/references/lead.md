@@ -12,7 +12,7 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   only the reviews whose latest verdict is not `pass` on the current commit.
 - If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
   attempt id, this attempt exists because the person reviewed the finished work and requested
-  changes. The feedback is the job: read it, read what the branch already has (`git log <base>..HEAD`,
+  changes. The feedback is the job: read it, read what the branch already has (`git log origin/<base>..HEAD`,
   and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
   verify, submit, run the reviews `task show` reports as not passed (they are stale after new
   commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
@@ -21,7 +21,9 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   your workspace's may be older), `docs/conventions.md` and `docs/working-agreements.md`, and the
   decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with
-  `swfactory task proof-plan <task> --file <plan.json> --json`. Key it by every assigned AC-NN
+  `swfactory task proof-plan <task> --file <plan.json> --json`. Start from
+  `swfactory task proof-plan <task> --template --json`, which records nothing and gives the exact
+  keys and the valid verification ids. Key it by every assigned AC-NN
   and every change-wide C-NN. Each entry has `code`, `scenario`, `assertion`, `verification`
   (an execution id from `task verify --plan`, `manual` or `inspection`) and `discrimination`
   (which old/incorrect behavior the test detects, or why inspection/manual proof applies).
@@ -98,21 +100,44 @@ is down, tell the person instead of starting it.
    `task show` exposes `memory_policy`; configured package docs are valid destinations too.
    Commit the memory with this task. Do not revert a lesson just because it is outside product
    scope; inspect the policy. Instructions, ADRs and executable docs may require fresh review.
-2. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
+2. Before `verify`, and again before `finish`, check that the base has not moved: if `behind` in
+   `swfactory task show <task> --json` is not 0, commit your work and run
+   `swfactory task update <task> --json`. It fetches and merges the base into the task branch (never
+   a rebase). If it returns `conflicts`, the merge is in progress: resolve those files, `git add`
+   them and `git commit`; if you cannot resolve them with what the task knows, stop and tell the
+   person. Then verify, and repeat the reviews `task show` no longer reports as `passed`. It never
+   needs the design approved again.
+3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
    Use focused tests while developing. For final acceptance run
    `swfactory task verify <task> --json` directly, without launching the same full suite first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A new verify always runs again; do not edit the approved design to remove checks. For a
-   `manual` AC, produce real evidence (a note, `orca screenshot`, `orca snapshot`)
-   and record it: `swfactory task verify <task> --manual AC-NN --evidence <file> --json`. Use
-   computer use only when there is no programmatic way. Never record a secret file as evidence.
-3. Re-read your whole diff (`git diff <base>...HEAD`).
-4. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
+   A new verify always runs again; do not edit the approved design to remove checks. Record each
+   `manual` AC as described in "Manual criteria" below.
+4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
+5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run
    `swfactory task submit <task> --json`: it hands over pending notes first (stop if `paused`) and
    lists the reviews the task needs.
+
+## Manual criteria
+
+`swfactory task verify <task> --manual AC-NN --evidence <file> --by <person|agent> --json` records
+real evidence for a `manual` AC. Never record a secret file as evidence.
+
+- When you can check it yourself, do it with `orca screenshot` / `orca snapshot` (computer use only
+  when there is no programmatic way) and record it `--by agent`.
+- When it needs the person (their eyes, their phone, a production check), ask them in the
+  conversation exactly what to look at and how, and wait for the answer; never answer for them.
+  Save their answer verbatim, with the time, as a note outside the repo and record it
+  `--by person`, adding to the note the path of any screenshot they give.
+- Evidence becomes stale after a later behavioral commit, and `task review <task> conformance`
+  then refuses with `manual_evidence_stale` (`details` lists the ACs). Before requesting
+  conformance, renew stale evidence with
+  `swfactory task verify <task> --manual AC-NN --refresh --reason "<why it still holds>" --json`
+  only when the commits since it was taken cannot affect it. Otherwise produce it again (when it
+  was the person's, ask them again).
 
 ## Reviews
 
@@ -133,7 +158,8 @@ code and design; `stale` means repeat it after corrections.
    The configured limit counts applicable failures per type since the last authorized continuation,
    not passes or delivery retries. If blocked, explain `review_diagnosis` and outstanding findings;
    stop and tell the person. Minor findings go to the PR.
-4. Once quality is a current pass, `swfactory task review <task> --type conformance --json`
+4. Once quality is a current pass and no manual evidence is stale (see "Manual criteria"),
+   `swfactory task review <task> --type conformance --json`
    launches the chosen conformance reviewer. Wait on its returned review id the same way.
    If its corrections change code, verify and obtain a current quality pass before repeating
    conformance. Use `task show` to identify obsolete passes before attempting finish.
@@ -155,7 +181,8 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
 
 1. Memory was prepared before reviews. If a new lesson appears now, commit it and refresh the
    reviews indicated by `task show`; behavioral checks only need repeating when their inputs changed.
-2. `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
+2. Check `behind` (step 2 of "Verify and submit"; update, verify and review again if it is not 0),
+   then `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
    `--memory none`): the task becomes `to_merge`, and `done` once its work is merged. It hands over pending notes first: stop if `paused`. If it answers
    `gates_not_met`, fix each item in `error.details`. Mention any "changed outside the task scope"
    warning to the person; the conformance review decides whether it is a deviation.
@@ -164,18 +191,26 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
    - `pr`: `offer` (default) → offer "push the branch and open the PR?"; `always` → do it;
      `never` → do not. The person merges the PR.
    - `merge`: `offer` → offer "push and merge into <base>?"; `always` → do it; `never` → do not.
-     The publish opens the PR and merges it right away (a merge commit); if GitHub refuses (checks,
-     conflicts), the PR stays open for the person.
-   Run `swfactory task publish <task> --json` (also directly if the person asks). Running it again
+     The publish opens the PR and merges it (a merge commit) once its CI is green or it has none;
+     with failed or still running checks, or if GitHub refuses (conflicts, protection), the PR
+     stays open.
+   Run `swfactory task publish <task> --wait-ci 30 --json` (also directly if the person asks). It
+   can wait 30 minutes, so run it as a long command (see above). Running it again
    pushes later commits to the same PR. If `gh` is missing or the push is rejected, report it: the
    branch stays intact and the PR (or merge) is left to the person. Never merge any other way,
    never force push, never delete branches or workspaces yourself.
-4. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`
+4. If the publish answer has `ci.status` = `failed`, read the failing checks
+   (`gh pr checks <number>`) and fix the task: `swfactory task rework <task> --feedback "<the
+   failing checks and why>" --json`, then continue in this session as the new attempt (make the
+   fix, verify, submit, reviews, finish, publish again: same PR). If it is `pending`, the wait ran
+   out: publish again with `--wait-ci 30`, or tell the person. Never merge a PR by hand while its
+   CI is red or running.
+5. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`
    (the number is `pull_request.number` from the publish answer). If `mergeable` is `UNKNOWN`,
    GitHub is still computing it: wait a few seconds and check again. If it is `CONFLICTING`,
    `git fetch origin <base>` and `git merge origin/<base>` in the workspace (never rebase: it would
    need a force push), resolve the conflicts yourself, commit, re-run
    `swfactory task verify <task> --json` (merging the base can change behavior), then
-   `swfactory task publish <task> --json` again to push the resolved branch. If the merge itself
+   `swfactory task publish <task> --wait-ci 30 --json` again to push the resolved branch. If the merge itself
    has conflicts you cannot resolve with what the task knows, stop and tell the person instead of
    guessing at the base's intent.

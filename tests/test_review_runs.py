@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from review_support import commit_work
 from test_claim_launch import TASK
 from test_review import MAJOR, cli
 from test_review import project as project  # noqa: F401
@@ -11,12 +12,14 @@ from test_review import working as working  # noqa: F401
 
 from swfactory import reviews, tasks
 from swfactory.cli import main
-from swfactory.output import FactoryError
+from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
 
 
 @pytest.fixture
 def ctx(working, capsys):
+    # Reviews of an empty diff are refused, so the task has some work.
+    commit_work(working)
     assert main(["task", "submit", TASK]) == 0
     capsys.readouterr()
     return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
@@ -71,13 +74,14 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
 
 
 def test_conformance_waits_for_current_quality_pass(ctx, tmp_path):
-    from review_support import plan
+    from review_support import manual_evidence, plan
 
     with pytest.raises(FactoryError, match="quality"):
         reserve(ctx, "conformance")
     quality = reserve(ctx)
     reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
     plan(ctx, TASK, tmp_path / "plan.json")
+    manual_evidence(TASK, tmp_path)
     assert reserve(ctx, "conformance")["launched"]
 
 
@@ -182,3 +186,113 @@ def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monke
     monkeypatch.setattr("swfactory.orca.launch_agent", launch)
     run = reserve(ctx, agent="codex")["run"]
     assert run["status"] == "completed" and run["terminal"] == "term-fast" and run["operation_id"] == "op-fast"
+
+
+def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys):  # noqa: F811
+    from review_support import manual_evidence, plan
+
+    assert main(["task", "claim", TASK]) == 0
+    assert main(["task", "launch", TASK, "--agent", "claude", "--model", "sonnet", "--reviewer", "codex"]) == 0
+    assert main(["task", "submit", TASK]) == 0
+    ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    project.commit("src/new.py", "x = 1\n", "work, so the task does not count as merged", cwd=cwd)
+    ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
+    ctx.store.release_claim(TASK)  # as `task finish` does
+    tasks.rework(TASK, "change it", ctx)
+    assert main(["task", "submit", TASK]) == 0
+    capsys.readouterr()
+    quality = reserve(ctx)
+    assert (quality["run"]["agent"], quality["run"]["model"]) == ("claude-subagent", "sonnet")
+    reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
+    plan(ctx, TASK, tmp_path / "plan.json")
+    manual_evidence(TASK, tmp_path)
+    assert reserve(ctx, "conformance")["run"]["agent"] == "codex"
+
+
+def test_agent_unknown_subagent_label_is_the_native_quality_review(ctx, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "claude-subagent")
+    assert code == 0, out
+    assert not out["data"]["launched"] and out["data"]["agent"] == "codex-subagent"  # the task's lead
+
+
+def test_agent_unknown_subagent_label_cannot_do_conformance(ctx):
+    with pytest.raises(FactoryError) as exc:
+        reserve(ctx, "conformance", "claude-subagent")
+    assert exc.value.code == "review_agent_unknown" and "--agent claude" in exc.value.message
+    assert not ctx.store.read_task(TASK).get("review_runs")
+
+
+@pytest.mark.parametrize("agent", ["foo", "foo-subagent", ""])
+def test_agent_unknown_is_refused_before_reserving(ctx, capsys, agent):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", agent)
+    assert code == EXIT_USAGE and out["error"]["code"] == "review_agent_unknown", out
+    assert "claude" in out["error"]["message"] and "codex" in out["error"]["message"]
+    assert not ctx.store.read_task(TASK).get("review_runs")
+
+
+@pytest.fixture
+def no_diff(working, capsys):
+    assert main(["task", "submit", TASK]) == 0
+    capsys.readouterr()
+    return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+
+
+def test_empty_diff_is_refused_without_reserving(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    assert code == 3 and out["error"]["code"] == "review_empty_diff"
+    assert "--allow-empty-diff" in out["error"]["message"]
+    assert not no_diff.store.read_task(TASK).get("review_runs")
+
+
+def test_allow_empty_diff_reserves_and_tells_the_reviewer(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--allow-empty-diff")
+    assert code == 0, out
+    assert out["data"]["run"]["empty_diff"] is True
+    prompt = out["data"]["prompt"]
+    assert "is empty" in prompt and "against the requirements" in prompt and "git diff " not in prompt.split(
+        "Reserved review contract")[0].split(f"Review task {TASK}")[1]
+    assert no_diff.store.read_task(TASK)["review_runs"][-1]["empty_diff"] is True
+
+
+def test_allow_empty_diff_flag_does_not_mark_a_real_diff(ctx, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--allow-empty-diff")
+    assert code == 0, out
+    assert "empty_diff" not in out["data"]["run"]
+    assert "git diff " + out["data"]["run"]["base_commit"] in out["data"]["prompt"]
+
+
+def test_allow_empty_diff_is_not_for_recorded_reports(ctx, tmp_path, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--record", str(tmp_path / "r.json"), "--allow-empty-diff")
+    assert code == 2 and out["error"]["code"] == "usage_error"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_manual_evidence_stale_refuses_conformance_until_manual_refresh(ctx, working, tmp_path, capsys, recorded):
+    from review_support import plan
+
+    evidence = tmp_path / "note.txt"
+    evidence.write_text("calendar shows the occurrences")
+    manual = ["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(evidence)]
+    if recorded:
+        assert main(manual) == 0
+    workspace = tasks.workspace_path(ctx.store.read_task(TASK))
+    working.commit("src/bookings/model.py", "RULE = 'monthly'\n", "change behavior", cwd=workspace)
+    quality = reserve(ctx)
+    reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
+    plan(ctx, TASK, tmp_path / "plan.json")
+    runs = ctx.store.read_task(TASK)["review_runs"]
+    capsys.readouterr()
+
+    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+    assert (code, out["error"]["code"]) == (3, "manual_evidence_stale")
+    assert out["error"]["details"] == ["AC-02"] and "AC-02" in out["error"]["message"]
+    assert ctx.store.read_task(TASK)["review_runs"] == runs
+
+    if not recorded:
+        assert main(manual) == 0
+    else:
+        assert main(["task", "verify", TASK, "--manual", "AC-02", "--refresh",
+                     "--reason", "only tests changed"]) == 0
+    capsys.readouterr()
+    assert reserve(ctx, "conformance")["launched"]

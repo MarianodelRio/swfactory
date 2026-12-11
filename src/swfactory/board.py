@@ -412,7 +412,6 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         model, effort = _optional(body, "model"), _optional(body, "effort")
         tasks.launch_choices(agent, reviewer, model, effort, ctx)  # a bad choice claims nothing
         _, warnings = tasks.claim(task_id, ctx)
-        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)  # started: no longer To do
         try:
             data, more = tasks.launch(task_id, agent, reviewer, model, effort, ctx)
         except FactoryError as exc:
@@ -654,12 +653,15 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             return body
 
         def _send(self, status: int, kind: str, body: bytes) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True  # the client went away: nobody to answer, nothing to report
 
         def log_message(self, format: str, *args: Any) -> None:
             pass
