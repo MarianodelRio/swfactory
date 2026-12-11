@@ -41,4 +41,4 @@
   (2026-10-28, CHG around `/factory-improve`)
 - Agents run long commands (full suite, builds) in their client's background mechanism and wait
   for the single result instead of polling the output; the lead's rule is in
-  `templates/skills/factory-build/references/lead.md` § "Verify and submit".
+  `templates/skills/factory-build/references/lead.md` § "Verify".

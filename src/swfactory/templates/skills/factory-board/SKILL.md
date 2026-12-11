@@ -2,7 +2,7 @@
 name: factory-board
 description: Open, close or check the Software Factory board — a live board of the repository in two tabs, Planning (ideas, features and their designs) and Development (the tasks being built, who builds them and how they go). Use for "/factory-board", "open the board" / "abre el tablero", "close the board" / "cierra el tablero", "is the board open?" / "¿está el tablero abierto?", "give me the board URL" / "dame la URL del tablero", or "save a snapshot of the board" / "haz una foto del tablero".
 ---
-<!-- factory-template: skills/factory-board@6 -->
+<!-- factory-template: skills/factory-board@7 -->
 
 # /factory-board
 
@@ -36,6 +36,6 @@ What the person sees, in two tabs:
 It refreshes itself every few seconds while visible, and once a minute records the tasks whose work
 was merged.
 
-If it fails to start (`board_not_started`, `board_port_busy`, `board_unresponsive`), report the
+If it fails to start (`board_not_started`, `board_port_busy`), report the
 message: the log is `.factory/state/board.log`. Recovering an interrupted task, notes and pauses
 are `/factory-status`, not the board.

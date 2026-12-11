@@ -1,3 +1,4 @@
+import argparse
 import re
 from importlib import resources
 
@@ -54,24 +55,51 @@ def test_references_exist(name):
             assert root.joinpath(path).is_file(), f"{name}: {ref} does not exist"
 
 
-def test_every_cli_command_used_exists():
+# Flags the skills name that belong to git, gh or another program, not to swfactory.
+FOREIGN_FLAGS = {"--porcelain"}
+
+
+def shipped_texts():
+    """Every markdown a skill ships or gets installed: path -> text with line breaks flattened."""
+    from swfactory.init import _skill_files
+
+    return {path: " ".join(text.split()) for path, text in _skill_files().items()}
+
+
+def subcommands(parser):
+    return next((a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction)), {})
+
+
+def parsers(parser):
+    yield parser
+    for child in subcommands(parser).values():
+        yield from parsers(child)
+
+
+def test_every_command_and_flag_a_skill_names_exists():
     from swfactory.cli import build_parser
 
-    commands = set()
-    for name in SKILLS:
-        root = skill_dir(name)
-        texts = [root.joinpath("SKILL.md").read_text()]
-        if root.joinpath("references").is_dir():
-            texts += [f.read_text() for f in root.joinpath("references").iterdir()]
-        for text in texts:
-            pattern = (r"swfactory (doctor|init|status|sync|check|models|design \w+|task [\w-]+|memory \w+|"
-                      r"board \w+|improve \w+)")
-            commands |= set(re.findall(pattern, text))
-    parser = build_parser()
-    for command in commands:
-        with pytest.raises(SystemExit) as exc:
-            parser.parse_args([*command.split(), "--help"])
-        assert exc.value.code == 0, command
+    root = build_parser()
+    every_flag = {flag for parser in parsers(root) for flag in parser._option_string_actions}
+    unknown = []
+    for path, text in shipped_texts().items():
+        for span in re.findall(r"`([^`]+)`", text):
+            words = span.split()
+            if words[0] == "swfactory":
+                parser, rest = root, words[1:]
+                while rest and subcommands(parser):
+                    if rest[0] not in subcommands(parser):
+                        unknown.append(f"{path}: {span} (no command {rest[0]})")
+                        break
+                    parser, rest = subcommands(parser)[rest[0]], rest[1:]
+                allowed = set(parser._option_string_actions)
+            elif words[0].startswith("--"):  # a flag named on its own, after its command
+                allowed = every_flag | FOREIGN_FLAGS
+            else:
+                continue
+            unknown += [f"{path}: {span} (no flag {flag})"
+                        for flag in re.findall(r"(?<![\w-])--[a-z][\w-]*", span) if flag not in allowed]
+    assert not unknown, "\n".join(unknown)
 
 
 def test_memory_rules_keep_adrs_and_agreements_under_the_persons_control():
