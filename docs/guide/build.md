@@ -83,6 +83,10 @@ Quality runs first; conformance starts after a current quality pass when both ar
   criterion against the code and the evidence, and checks that the change stays in scope and
   respects existing decisions.
 
+Both reviewers also check the change against the repository's rules (`AGENTS.md`,
+`docs/conventions.md` and the rule files they point to) and flag a change that would break stored
+data, configuration or deployed clients.
+
 Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) directly to
 swfactory under its reserved review id, and never edits product files. A review passes only when
 the reviewer says `pass` and there are no `blocker` or `major` findings: a reviewer's `fail` is
