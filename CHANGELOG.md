@@ -36,6 +36,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   and names its path, instead of suggesting `git switch`.
 - Security: reading a Codex session no longer hangs on a command string with many backslashes and
   no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
+- After `swfactory task rework`, reviews keep the agents, models and efforts chosen before: the new
+  attempt copies them until a new `task launch` chooses again.
+- A quality subagent review is recorded with the lead's model and effort when none is given.
+- `swfactory task review --agent` refuses an unknown agent before reserving anything
+  (`review_agent_unknown`). `<agent>-subagent` means the native quality review.
 - A task that merged a newer `origin/<base>` while the local base branch was behind no longer
   counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
 
