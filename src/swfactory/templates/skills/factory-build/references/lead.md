@@ -69,7 +69,7 @@ explicitly partial in `/factory-improve`.
 
 ## Long commands and shared environments
 
-A long command (the full test suite, a build, `swfactory task verify`) must not block your turn
+A long command (the project checks, a build, `swfactory task verify`) must not block your turn
 while you wait on it, nor be re-read in full on every check.
 - If your harness has a native background task that notifies you when it ends (Claude Code's
   Bash tool with `run_in_background`), use it and do not poll.
@@ -123,11 +123,17 @@ is down, tell the person instead of starting it.
 3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
    Use focused tests while developing. For final acceptance run
-   `swfactory task verify <task> --json` directly, without launching the same full suite first.
+   `swfactory task verify <task> --json` directly: it runs the configured checks, so do not launch
+   them (or a whole test suite) yourself first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
    A verify without options runs everything again; do not edit the approved design to remove
    checks. Record each `manual` AC as described in "Manual criteria" below.
+   - A check with `ci = true` is proven by the PR's CI: `verify` does not run it (execution `ci`,
+     its ACs `deferred`), and that counts for `finish`. Do not run it by hand to replace it; run it
+     with `--only <check>` only when you need its result now. `task show` reports `ci_checks`:
+     with `local` (and `ci_checks_reason`) everything must run and pass here. After `finish`, never
+     merge the PR while its CI is red or running.
    - Follow a run instead of waiting blind: before each execution `verify` prints
      `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
      tell a slow command from a stuck one. A command that passes its time limit is killed and
@@ -136,7 +142,7 @@ is down, tell the person instead of starting it.
      --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
      executions you name (ids from `--plan`, or check names).
    - Results kept from an older commit are `stale`. Before finishing, every execution must be
-     `passed` on the current commit: `--failed` or a full verify gets you there.
+     `passed` (or left to CI) on the current commit: `--failed` or a full verify gets you there.
    Never start a second verify of a task while one is running:
    - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
      finish and read its result with `task show`.

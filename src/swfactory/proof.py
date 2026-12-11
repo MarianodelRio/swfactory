@@ -99,7 +99,7 @@ def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
         if row["status"] == "satisfied" and key.startswith("AC-") and bound not in evidence:
             raise invalid(f"{key}: include the acceptance evidence bound to this criterion")
         if (row["status"] == "satisfied" and key.startswith("AC-")
-                and run.get("acceptance_status", {}).get(key) != "verified"):
+                and run.get("acceptance_status", {}).get(key) not in ("verified", "deferred")):
             raise invalid(f"{key}: acceptance verification did not pass")
     if report["verdict"] == "pass" and (report["deviations"] or any(
             row["status"] != "satisfied" for row in coverage.values())):

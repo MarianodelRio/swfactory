@@ -162,6 +162,13 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], ctx: Context) -> str:
         target = (f"Review exactly commit {run['commit']}. The diff against its base {run['base_commit']} is empty "
                   "(the work is already on the base branch, or nothing was committed): there are no changes to "
                   "read, so review the tree at this commit against the requirements.\n")
+    deferred = [key for key, status in run.get("acceptance_status", {}).items()
+                if status == "deferred" and key in run["requirements"]]
+    if run["type"] == "conformance" and deferred:
+        target += (f"Deferred to CI: {', '.join(deferred)} {'is' if len(deferred) == 1 else 'are'} left to the PR's CI "
+                   "and not run locally. Judge the implementation and its tests by reading them; when they hold, "
+                   "mark it satisfied citing its bound evidence. Being deferred is not on its own a reason to "
+                   "fail the review.\n")
     return (
         f"{role}\nReview task {task['id']} ({task['title']}).\n"
         f"Approved design (digest {run['design_digest']}): read the approved design from "
