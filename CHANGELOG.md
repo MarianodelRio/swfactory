@@ -34,6 +34,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   pending checks before deciding whether to merge.
 - `ci` (status and failing or pending check names) in `task show --json` for a published task and
   in `task publish --json`.
+- A `[checks]` entry can name its folder: `lint = { command = "ruff check .", cwd = "apps/backend" }`.
+  Plain command strings work as before, and their verification plan digest does not change.
+- `swfactory doctor` (and so `init --plan`) warns about check commands that can never run without a
+  shell; `swfactory report` counts them as `check_commands`.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -64,6 +68,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   and lists the valid ones.
 - `swfactory task publish` never merges a PR whose CI failed, is still running or cannot be read:
   the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
+- A check or acceptance command that starts with `cd` or has an unquoted shell operator as a word of
+  its own is no longer run (it failed in confusing ways): it is `not_run`, and says what to do.
 
 ## [3.4.0] - 2026-12-08
 

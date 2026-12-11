@@ -475,3 +475,10 @@ def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest
     monkeypatch.setitem(report.init.DOCTOR_FILE_CHECKS, "stale_reference", boom)
     data = leaks(capsys, "planted_failure")
     assert data["doctor"]["warnings"]["stale_reference"] == "unavailable"
+
+
+def test_shell_only_checks_are_counted_under_check_commands(project: Any,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, '[checks]\nbuild = "make a && pnpm b"\ntest = "make test"\n')
+    data = data_of(capsys)
+    assert data["doctor"]["warnings"]["check_commands"] == 1

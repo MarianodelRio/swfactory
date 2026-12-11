@@ -146,6 +146,28 @@ def command_line(command: str) -> list[str] | str:
     return subprocess.list2cmdline([found]) + text[len(tokens[0]):]
 
 
+# Words a shell would act on. Without one they reach the program as plain arguments.
+SHELL_ONLY_OPERATORS = ("&&", "||", ";", "|", ">", ">>", "<", "&")
+# One word of a command as written, quotes and escapes included, so a quoted operator keeps them.
+RAW_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
+RAW_WORD_WINDOWS = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""  # `\` is a path separator there
+
+
+def shell_only(command: str) -> str | None:
+    """Why a check command can never run without a shell (it starts with `cd`, or has an unquoted
+    shell operator as a word of its own), or None. An unparseable command is None: running it
+    reports the problem."""
+    try:
+        shlex.split(command, posix=not WINDOWS)
+    except ValueError:
+        return None
+    words = re.findall(RAW_WORD_WINDOWS if WINDOWS else RAW_WORD, command)
+    found = "cd" if words[:1] == ["cd"] else next((w for w in words if w in SHELL_ONLY_OPERATORS), None)
+    if found is None:
+        return None
+    return f"uses `{found}`: checks run without a shell; move it to a Makefile target or script, or set `cwd`"
+
+
 def program(command: str) -> str:
     """The program a check or acceptance command runs, split as `command_line` splits it."""
     if not WINDOWS:
