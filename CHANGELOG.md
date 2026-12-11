@@ -10,6 +10,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- Re-running `/factory-init` adds to `.factory/config.toml` the keys it lacks, with their defaults
+  and a comment, without changing existing values; `init --plan` lists them in `config`, and
+  workarounds no longer needed (checks wrapped in `bash -c`/`sh -c`) in `obsolete`. Applying records
+  `[init] swfactory_version` (#46).
 - A `[checks]` entry can be proven by the PR's CI (`ci = true`): `task verify` and `swfactory check`
   do not run it (execution `ci`, its criteria `deferred`), `task finish` warns about it and the PR
   body names what its CI proves. `[verify] ci_checks = "local"`, a task's `ci_checks: local` or a

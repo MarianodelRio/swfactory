@@ -1,10 +1,13 @@
+import contextlib
 import json
 import tomllib
+from pathlib import Path
 
 import pytest
 from conftest import git, load_fixture, set_home
 from test_doctor import snapshot
 
+from swfactory import __version__, config
 from swfactory.cli import main
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
@@ -591,3 +594,144 @@ def test_the_agents_section_names_the_configured_language(project, capsys):
     assert "configured language (Spanish)" in agents.read_text()
     assert "is in English" not in agents.read_text()
     assert plan(capsys)["customized"] == []
+
+
+# --- re-running reconciles the config ---------------------------------------------
+
+OLD_CONFIG = """schema_version = 1
+
+[checks]
+test = "pytest"
+
+[review]
+max_rounds = 5
+
+[git]
+integrate = "merge"  # ours
+
+[language]
+artifacts = "es"
+"""
+
+MISSING_KEYS = {
+    "orca.min_version", "review.quality", "review.conformance", "git.pr_on_done", "git.cleanup",
+    "board.port", "board.idle_minutes", "agents.lead", "agents.lead_model", "agents.lead_effort",
+    "agents.reviewer", "agents.reviewer_model", "agents.reviewer_effort", "verify.exclusive",
+    "verify.timeout_minutes", "verify.ci_checks",
+}
+
+
+def write_config(project, text):
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(text)
+    return project.root / ".factory/config.toml"
+
+
+def flat(data):
+    return {f"{table}.{key}": value for table, values in data.items() if isinstance(values, dict)
+            for key, value in values.items()}
+
+
+def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
+    cfg = write_config(project, OLD_CONFIG)
+    before = flat(tomllib.loads(OLD_CONFIG))
+    data = plan(capsys)
+    assert {item["key"] for item in data["config"]} == MISSING_KEYS
+    assert {"key": "board.port", "action": "add", "value": 8765} in data["config"]
+    assert cfg.read_text() == OLD_CONFIG
+    apply(capsys, data["plan_id"])
+    text = cfg.read_text()
+    after = tomllib.loads(text)
+    after.pop("templates")
+    assert after.pop("init") == {"swfactory_version": __version__}
+    values = flat(after)
+    assert {k: v for k, v in values.items() if k in before} == before
+    assert set(values) - set(before) == MISSING_KEYS
+    for item in data["config"]:
+        section, key = item["key"].split(".")
+        assert values[item["key"]] == config.DEFAULTS[section][key] == item["value"]
+    marker = f"# added by swfactory {__version__}: default"
+    assert text.count(marker) == len(MISSING_KEYS)
+    assert 'integrate = "merge"  # ours' in text
+    again = plan(capsys)
+    assert again["config"] == [] and again["modify"] == []
+
+
+def test_a_fresh_config_is_complete_and_records_the_version(project, capsys):
+    data = plan(capsys)
+    assert data["config"] == [] and data["obsolete"] == []
+    apply(capsys, data["plan_id"])
+    cfg = tomllib.loads((project.root / ".factory/config.toml").read_text())
+    assert cfg["init"] == {"swfactory_version": __version__}
+    assert cfg["verify"] == config.DEFAULTS["verify"]
+    assert plan(capsys)["config"] == []
+
+
+def test_an_older_recorded_version_is_replaced(project, capsys):
+    cfg = write_config(project, '[init]\nswfactory_version = "1.0.0"\nnote = "kept"\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": __version__, "note": "kept"}
+
+
+def test_the_version_is_not_recorded_when_a_write_fails(project, capsys, monkeypatch):
+    cfg = write_config(project, OLD_CONFIG)
+    data = plan(capsys)
+    write = Path.write_text
+
+    def failing(self, *args, **kwargs):
+        if self.name == ".gitignore":
+            raise OSError("disk full")
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing)
+    with contextlib.suppress(OSError):
+        main(["init", "--apply", data["plan_id"], "--json"])
+    assert cfg.read_text() == OLD_CONFIG
+
+
+def test_an_excluded_config_is_left_alone(project, capsys):
+    cfg = write_config(project, OLD_CONFIG)
+    apply(capsys, plan(capsys)["plan_id"], "--exclude", ".factory/config.toml")
+    assert cfg.read_text() == OLD_CONFIG
+
+
+@pytest.mark.parametrize("text", [
+    'git.integrate = "merge"\n[checks]\ntest = "pytest"\n',
+    '[verify.ready]\ncommand = "make db-ready"\n',
+])
+def test_missing_keys_are_added_whatever_way_the_table_is_written(project, capsys, text):
+    cfg = write_config(project, text)
+    apply(capsys, plan(capsys)["plan_id"])
+    after = tomllib.loads(cfg.read_text())
+    assert after["git"]["cleanup"] == "ask" and after["verify"]["timeout_minutes"] == 30
+    assert after["review"]["max_failed_rounds"] == 2 and "max_rounds" not in after["review"]
+    assert plan(capsys)["config"] == []
+
+
+def test_an_inline_table_is_left_to_the_person(project, capsys):
+    cfg = write_config(project, 'git = { integrate = "merge" }\n')
+    data = plan(capsys)
+    assert not any(item["key"].startswith("git.") for item in data["config"])
+    assert any("git.cleanup" in w and "by hand" in w for w in data["warnings"])
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["git"] == {"integrate": "merge"}
+
+
+def test_checks_wrapped_in_a_shell_are_listed_as_obsolete(project, capsys):
+    cfg = write_config(project, '[checks]\ntest = "bash -c \'cd api && pytest\'"\n'
+                                'lint = { command = "/bin/sh -ec \'ruff check .\'", cwd = "api" }\n'
+                                'build = "bash scripts/build.sh -c release"\n')
+    data = plan(capsys)
+    [item] = data["obsolete"]
+    assert item["id"] == "shell-wrapped-check" and item["since"]
+    assert "checks.test" in item["evidence"] and "cd api && pytest" in item["evidence"]
+    assert "checks.lint" in item["evidence"] and "checks.build" not in item["evidence"]
+    assert "cwd" in item["advice"] and "Makefile" in item["advice"]
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["checks"]["test"] == "bash -c 'cd api && pytest'"
+
+
+def test_an_inline_init_table_does_not_break_the_config(project, capsys):
+    cfg = write_config(project, 'init = { swfactory_version = "1.0.0" }\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": "1.0.0"}
