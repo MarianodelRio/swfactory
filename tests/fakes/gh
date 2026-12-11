@@ -8,6 +8,9 @@
 Supports `gh --version`, `gh auth status`, `gh pr create`, `gh pr list --head <branch>` and
 `gh pr view <number>` (its `state`, OPEN unless a test sets it in prs.json, and `mergedAt`) and
 `gh pr merge <number> --merge` (refused if the PR has `unmergeable`).
+`gh pr checks <number> --json name,bucket` answers the PR's `checks` ([{name, bucket}], set in
+prs.json). A list of lists is a sequence, one per call, the last one repeating. Without checks it
+fails as gh does ("no checks reported"); exit 8 while any is pending. `checks_error` fails with it.
 """
 
 import json
@@ -68,6 +71,23 @@ def main():
             print(f"no pull requests found for {argv[2]}", file=sys.stderr)
             sys.exit(1)
         print(json.dumps({"state": found[0].get("state", "OPEN"), "mergedAt": found[0].get("mergedAt")}))
+    elif argv[:2] == ["pr", "checks"]:
+        found = [p for p in prs if str(p["number"]) == argv[2]]
+        if not found or found[0].get("checks_error"):
+            print(found[0]["checks_error"] if found else "no pull requests found", file=sys.stderr)
+            sys.exit(1)
+        checks = found[0].get("checks") or []
+        if checks and isinstance(checks[0], list):
+            if len(checks) > 1:
+                found[0]["checks"] = checks[1:]
+                prs_file.write_text(json.dumps(prs, indent=2))
+            checks = checks[0]
+        if not checks:
+            print(f"no checks reported on the '{found[0]['head']}' branch", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps(checks))
+        if any(c["bucket"] == "pending" for c in checks):
+            sys.exit(8)
     elif argv[:2] == ["pr", "merge"]:
         found = [p for p in prs if str(p["number"]) == argv[2]]
         if not found or found[0].get("unmergeable"):

@@ -5,7 +5,7 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | commands | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
 | `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
 | `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
@@ -43,6 +43,25 @@ building a `gh workflow run` line or queuing a workflow. Nothing in swfactory ev
 `{sha}` (the commit) and `{ref}` (the base branch) are the only placeholders; any other `{name}`
 makes the config invalid, while shell variables such as `${NAME}` are left as written.
 `swfactory task check-deploy <task>` also reports it, filled in, under `deploy_commands`.
+
+## Checks
+
+A check is a command, or a table that also says which folder to run it in:
+
+```toml
+[checks]
+test = "uv run pytest"
+lint = { command = "uv run ruff check .", cwd = "apps/backend" }
+```
+
+`cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
+or contain `..`, and the table takes no other keys. A folder that doesn't exist leaves the check
+`not_run`.
+
+Checks run **without a shell**. A command that starts with `cd`, or has `&&`, `||`, `;`, `|`, `>`,
+`>>`, `<` or `&` as an unquoted word of its own, is not run: it is `not_run`, and `swfactory doctor`
+warns about it. Move it to a Makefile target or a script, or use `cwd`. Quoted text
+(`pytest -k "a or b"`, `grep "a|b" file`) is an ordinary argument.
 
 ## Shared environments
 

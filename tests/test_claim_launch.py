@@ -5,6 +5,7 @@ import pytest
 from conftest import git, load_fixture, worktree_paths
 from test_approve import CHANGE, DESIGN, FOLDER
 
+from swfactory import planning
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -53,6 +54,24 @@ def test_claim_creates_workspace_state_claim_and_card(project, store, fake_orca,
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert card[card.index("--workspace-status") + 1] == "in-progress"
     assert Path(out["data"]["path"]).resolve() in worktree_paths(project.root)
+
+
+def test_todo_pruned_on_claim(project, store, capsys):
+    other = "CHG-0012-02"
+    assert cli(capsys, "task", "todo", TASK)[0] == 0
+    assert cli(capsys, "task", "todo", other)[0] == 0
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert planning.todo_ids(store.root) == [other]
+
+
+def test_todo_pruned_on_claim_never_fails_the_claim(project, store, capsys):
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / "planning.json").write_text("not json")
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress"
+    assert any("to-do list" in warning for warning in out["warnings"])
 
 
 def test_second_claim_is_a_conflict(project, capsys):

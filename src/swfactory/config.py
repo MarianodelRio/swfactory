@@ -9,8 +9,8 @@ from __future__ import annotations
 import copy
 import re
 import tomllib
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, TypedDict
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
@@ -56,6 +56,13 @@ DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
 
 
+class Check(TypedDict):
+    """One `[checks]` entry as `load_config` returns it, however it was written."""
+
+    command: str
+    cwd: str  # relative to the checkout the check runs in; "" is its root
+
+
 def load_config(path: Path) -> dict[str, Any]:
     """Return the config at `path` merged over the defaults; a missing file gives the defaults."""
     try:
@@ -93,9 +100,7 @@ def _validate(config: dict[str, Any]) -> None:
         raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
     if not isinstance(config["orca"]["min_version"], str):
         raise _invalid(f"orca.min_version must be a string, got {config['orca']['min_version']!r}")
-    for name, command in config["checks"].items():
-        if not isinstance(command, str):
-            raise _invalid(f"checks.{name} must be a string command, got {command!r}")
+    config["checks"] = {name: _check(name, value) for name, value in config["checks"].items()}
     for key in ("quality", "conformance"):
         _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
     # Validate the explicit limit and its legacy alias through the same rule.
@@ -120,6 +125,26 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
+
+
+def _check(name: str, value: Any) -> Check:
+    """A check written as a command string or as `{ command = "...", cwd = "..." }`."""
+    if isinstance(value, str):
+        return {"command": value, "cwd": ""}
+    if not isinstance(value, dict):
+        raise _invalid(f"checks.{name} must be a string command or a table with command and cwd, got {value!r}")
+    if unknown := sorted(set(value) - set(Check.__annotations__)):
+        raise _invalid(f"checks.{name} has unknown keys {', '.join(map(repr, unknown))}; use command and cwd")
+    command = value.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise _invalid(f"checks.{name}.command must be a non-empty string, got {command!r}")
+    if "cwd" not in value:
+        return {"command": command, "cwd": ""}
+    cwd = value["cwd"]
+    if (not isinstance(cwd, str) or not cwd.strip() or PurePosixPath(cwd).is_absolute()
+            or PureWindowsPath(cwd).anchor or ".." in PureWindowsPath(cwd).parts):
+        raise _invalid(f"checks.{name}.cwd must be a relative path inside the repository, without '..', got {cwd!r}")
+    return {"command": command, "cwd": cwd}
 
 
 def _validate_environments(environments: Any) -> None:

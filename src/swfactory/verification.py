@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from swfactory.config import Check
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
@@ -26,10 +27,12 @@ def describe(value: Any) -> str:
     return f"{ref[0]}:{ref[1]}" if ref else str(value)
 
 
-def plan(task: dict[str, Any], checks: dict[str, str]) -> list[dict[str, Any]]:
+def plan(task: dict[str, Any], checks: dict[str, Check]) -> list[dict[str, Any]]:
+    # `cwd` is in an entry only when set, so the digest of string checks never changed.
     entries: dict[str, dict[str, Any]] = {
-        f"check:{name}": {"id": f"check:{name}", "command": cmd, "checks": [name], "acceptance": []}
-        for name, cmd in checks.items()}
+        f"check:{name}": {"id": f"check:{name}", "command": check["command"], "checks": [name], "acceptance": [],
+                          **({"cwd": check["cwd"]} if check["cwd"] else {})}
+        for name, check in checks.items()}
     named = task.get("verification", {})
     if not isinstance(named, dict):
         raise FactoryError("verification_invalid", "verification must map names to commands", EXIT_PRECONDITION)
@@ -41,11 +44,10 @@ def plan(task: dict[str, Any], checks: dict[str, str]) -> list[dict[str, Any]]:
         elif (ref := reference(how)) is not None:
             kind, name = ref
             key = f"{kind}:{name}"
-            source = checks if kind == "check" else named
-            if name not in source:
+            if name not in (checks if kind == "check" else named):
                 raise FactoryError("verification_invalid", f"{ac} references missing {kind} '{name}'",
                                    EXIT_PRECONDITION)
-            cmd = source[name]
+            cmd = checks[name]["command"] if kind == "check" else named[name]
         else:
             raise FactoryError("verification_invalid", f"{ac} needs a command, manual or a named reference",
                                EXIT_PRECONDITION)

@@ -134,6 +134,14 @@ def test_manual_observation_must_be_repeated_after_code_changes(ready_to_finish,
     assert any("AC-02" in d and "current committed behavior" in d for d in failing_gates(capsys))
 
 
+def test_manual_evidence_stale_is_named_by_finish(ready_to_finish, capsys):
+    repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
+    repo.commit("src/bookings/model.py", "RULE = 'monthly'\n", "change behavior", cwd=workspace)
+    assert main(["task", "verify", TASK]) == 0
+    capsys.readouterr()
+    assert any("AC-02" in d and "stale" in d and "--refresh" in d for d in failing_gates(capsys))
+
+
 def test_gate_checks_failed(ready_to_finish, capsys):
     store = ready_to_finish["store"]
     store.update_task(TASK, lambda s: {**s, "checks": {**s["checks"], "status": "failed"}}, "x")
