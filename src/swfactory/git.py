@@ -221,6 +221,11 @@ def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any] | None = None) ->
     return start
 
 
+def has_diff(old: str, new: str, cwd: Path) -> bool:
+    """True if the trees of `old` and `new` differ."""
+    return bool(run(["diff", "--name-only", old, new], cwd))
+
+
 def changed_files(base: str, cwd: Path) -> list[str]:
     """Files changed on the branch since it left `base`."""
     start = merge_base(base, cwd)

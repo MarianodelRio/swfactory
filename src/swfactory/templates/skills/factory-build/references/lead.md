@@ -21,7 +21,9 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   your workspace's may be older), `docs/conventions.md` and `docs/working-agreements.md`, and the
   decisions it cites.
 - Before implementing, save a short proof plan outside the repo and record it with
-  `swfactory task proof-plan <task> --file <plan.json> --json`. Key it by every assigned AC-NN
+  `swfactory task proof-plan <task> --file <plan.json> --json`. Start from
+  `swfactory task proof-plan <task> --template --json`, which records nothing and gives the exact
+  keys and the valid verification ids. Key it by every assigned AC-NN
   and every change-wide C-NN. Each entry has `code`, `scenario`, `assertion`, `verification`
   (an execution id from `task verify --plan`, `manual` or `inspection`) and `discrimination`
   (which old/incorrect behavior the test detects, or why inspection/manual proof applies).
@@ -106,15 +108,31 @@ environment's flags allow still applies.
    `swfactory task verify <task> --json` directly, without launching the same full suite first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A new verify always runs again; do not edit the approved design to remove checks. For a
-   `manual` AC, produce real evidence (a note, `orca screenshot`, `orca snapshot`)
-   and record it: `swfactory task verify <task> --manual AC-NN --evidence <file> --json`. Use
-   computer use only when there is no programmatic way. Never record a secret file as evidence.
+   A new verify always runs again; do not edit the approved design to remove checks. Record each
+   `manual` AC as described in "Manual criteria" below.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run
    `swfactory task submit <task> --json`: it hands over pending notes first (stop if `paused`) and
    lists the reviews the task needs.
+
+## Manual criteria
+
+`swfactory task verify <task> --manual AC-NN --evidence <file> --by <person|agent> --json` records
+real evidence for a `manual` AC. Never record a secret file as evidence.
+
+- When you can check it yourself, do it with `orca screenshot` / `orca snapshot` (computer use only
+  when there is no programmatic way) and record it `--by agent`.
+- When it needs the person (their eyes, their phone, a production check), ask them in the
+  conversation exactly what to look at and how, and wait for the answer; never answer for them.
+  Save their answer verbatim, with the time, as a note outside the repo and record it
+  `--by person`, adding to the note the path of any screenshot they give.
+- Evidence becomes stale after a later behavioral commit, and `task review <task> conformance`
+  then refuses with `manual_evidence_stale` (`details` lists the ACs). Before requesting
+  conformance, renew stale evidence with
+  `swfactory task verify <task> --manual AC-NN --refresh --reason "<why it still holds>" --json`
+  only when the commits since it was taken cannot affect it. Otherwise produce it again (when it
+  was the person's, ask them again).
 
 ## Reviews
 
@@ -135,7 +153,8 @@ code and design; `stale` means repeat it after corrections.
    The configured limit counts applicable failures per type since the last authorized continuation,
    not passes or delivery retries. If blocked, explain `review_diagnosis` and outstanding findings;
    stop and tell the person. Minor findings go to the PR.
-4. Once quality is a current pass, `swfactory task review <task> --type conformance --json`
+4. Once quality is a current pass and no manual evidence is stale (see "Manual criteria"),
+   `swfactory task review <task> --type conformance --json`
    launches the chosen conformance reviewer. Wait on its returned review id the same way.
    If its corrections change code, verify and obtain a current quality pass before repeating
    conformance. Use `task show` to identify obsolete passes before attempting finish.
