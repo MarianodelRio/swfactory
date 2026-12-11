@@ -1,9 +1,9 @@
-<!-- factory-template: docs/index.md@1 -->
+<!-- factory-template: docs/index.md@2 -->
 # Documentation
 
 <!-- The index of docs/: one line per document, what it answers. Keep it short; link, don't copy.
      The project's README.md (at the repository root) is for people; this index is for whoever
-     works on the code. English only. -->
+     works on the code. -->
 
 - [Product](product.md) — what the product is and does, for whom.
 - [Architecture](architecture.md) — structure, flows and integrations.
