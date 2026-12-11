@@ -69,7 +69,9 @@ def test_board_shows_columns_and_agents(working, home):
     assert change["criteria_count"] == 3 and change["path"].endswith("/design.md")
     assert data["counts"] == {"planning": 0, "development": 0}
     assert (data["ideas"], data["groups"]) == ([], [])
-    assert data["lead_defaults"] == {"agent": None, "model": None, "effort": None}  # the page asks
+    providers = data["providers"]  # nothing configured: the page offers the installed ones
+    assert (providers["agent"], providers["reviewer"]) == (None, None)
+    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex"}
     assert "activity" not in data
     assert data["sources"]["orca"] == "ok"
 
@@ -530,8 +532,8 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"
-    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex", "effort": "high"}, token)
-    assert (status, answer["error"]["code"]) == (400, "effort_needs_model")
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "gemini"}, token)
+    assert (status, answer["error"]["code"]) == (400, "usage_error")
     assert TaskStore(state).read_task(TASK) is None and orca_calls(fake_orca, "worktree create") == []
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex"}, token)
     assert status == 200, answer
@@ -639,8 +641,8 @@ def test_a_bad_launch_choice_does_not_move_a_finished_task(finished, fake_orca):
     store = finished["store"]
     ctx = tasks.Context(finished["repo"].root, store)
     with pytest.raises(board.FactoryError) as refused:
-        board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "codex", "effort": "high"}, ctx)
-    assert refused.value.code == "effort_needs_model"
+        board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "gemini"}, ctx)
+    assert refused.value.code == "usage_error"
     assert store.read_task(TASK)["state"] == "to_merge" and store.read_claim(TASK) is None
 
 

@@ -16,7 +16,7 @@ It is made of:
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
   `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
 - **The board**, a live page in Orca or any local browser: the control room. You turn ideas into
-  designs, approve them, start tasks with the agent and model you choose, answer agents that need
+  designs, approve them, start tasks with the agents you choose, answer agents that need
   you and request changes. See [the board](board.md).
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
   claims, state and evidence. You don't need to use it, but you can.

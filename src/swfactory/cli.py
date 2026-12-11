@@ -115,7 +115,7 @@ def idea_drop(args: argparse.Namespace) -> Result:
 
 
 def idea_design(args: argparse.Namespace) -> Result:
-    return planning.design_idea(args.idea, args.agent, args.model, args.effort, task_context())
+    return planning.design_idea(args.idea, args.agent, task_context())
 
 
 def design_group(args: argparse.Namespace) -> Result:
@@ -147,8 +147,7 @@ def task_claim(args: argparse.Namespace) -> Result:
 
 
 def task_launch(args: argparse.Namespace) -> Result:
-    return tasks.launch(args.task, args.agent, args.reviewer, args.model, args.effort, task_context(),
-                        args.reviewer_model, args.reviewer_effort)
+    return tasks.launch(args.task, args.agent, args.reviewer, task_context())
 
 
 def task_checkpoint(args: argparse.Namespace) -> Result:
@@ -178,8 +177,7 @@ def task_submit(args: argparse.Namespace) -> Result:
 def task_review(args: argparse.Namespace) -> Result:
     if args.record:
         return tasks.record_review(args.task, Path(args.record).resolve(), args.agent, task_context())
-    return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort,
-                        args.allow_empty_diff, args.full)
+    return tasks.review(args.task, args.type, args.agent, task_context(), args.allow_empty_diff, args.full)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -477,8 +475,6 @@ def build_parser() -> Parser:
     idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
     idea_design.add_argument("idea")
     idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
-    idea_design.add_argument("--model", help='model id or name as said ("opus 5.5")')
-    idea_design.add_argument("--effort")
 
     task = groups.add_parser("task", help="task lifecycle")
     task_cmds = task.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -504,12 +500,8 @@ def build_parser() -> Parser:
 
     launch = command(task_cmds, "launch", "task launch", "launch the lead agent in the task workspace")
     launch.add_argument("task", type=task_id)
-    launch.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
-    launch.add_argument("--reviewer", choices=config.AGENT_NAMES, help="agent for the conformance review")
-    launch.add_argument("--model", help='model id or name as said ("opus 5.5")')
-    launch.add_argument("--effort")
-    launch.add_argument("--reviewer-model", help="model of the conformance reviewer")
-    launch.add_argument("--reviewer-effort")
+    launch.add_argument("--agent", choices=config.AGENT_NAMES, help="default: the last attempt's, else agents.lead")
+    launch.add_argument("--reviewer", choices=config.AGENT_NAMES, help="default: agents.reviewer, else the lead")
 
     checkpoint = command(task_cmds, "checkpoint", "task checkpoint", "record progress, read pending notes")
     checkpoint.add_argument("task", type=task_id)
@@ -546,8 +538,6 @@ def build_parser() -> Parser:
     review_mode.add_argument("--type", choices=["quality", "conformance"])
     review_mode.add_argument("--record", metavar="FILE", help="reviewer JSON to record")
     review.add_argument("--agent")
-    review.add_argument("--model", help="default: the reviewer model chosen at launch")
-    review.add_argument("--effort")
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
     review.add_argument("--full", action="store_true",

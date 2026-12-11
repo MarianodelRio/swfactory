@@ -256,6 +256,8 @@
   .dlg h2 { margin: 0; font-size: 15px; font-weight: 600; }
   .form { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
   .form label { font-size: 13px; color: var(--n11); }
+  .pick { display: flex; align-items: center; gap: 8px; }
+  .pick select { flex: 1; min-width: 0; }
   .dlg .actions { display: flex; justify-content: flex-end; gap: 8px; }
 
   .toasts { position: fixed; z-index: 20; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; }
@@ -464,33 +466,39 @@ function openDialog(build) {
   const first = dialog.querySelector("select, input, textarea");
   if (first) first.focus();
 }
-// Agent, model and effort for a lead, with the config's defaults shown.
-function agentForm(defaults, values) {
-  // With agents.lead set, "Default" names it; without one an agent must be chosen (Claude first).
-  if (!defaults.agent && !values.agent) values.agent = Object.keys(AGENTS)[0];
-  const pick = h("select", { class: "field", id: "f-agent", onchange: (e) => { values.agent = e.target.value; } },
-    [...(defaults.agent ? [["", `Default (${agentName(defaults.agent)})`]] : []), ...Object.entries(AGENTS).map(([k, a]) => [k, a.name])]
-      .map(([value, label]) => h("option", { value, selected: (values.agent || "") === value ? true : null }, label)));
+// The providers of a launch, prefilled from `[agents]`; models come from the repository's config.
+function providerPick(id, label, values, name, onchange) {
+  const icon = h("span", {}, avatar(values[name]));
+  const pick = h("select", { class: "field", id, onchange: (e) => { values[name] = e.target.value;
+      icon.replaceChildren(avatar(values[name])); if (onchange) onchange(values[name]); } },
+    (data.providers.installed).map((k) => h("option", { value: k, selected: values[name] === k ? true : null }, agentName(k))));
+  return [h("label", { for: id }, label), h("div", { class: "pick" }, icon, pick)];
+}
+function providerForm(values, withReviewer) {
+  const { installed, agent, reviewer } = data.providers;
+  values.agent = values.agent || agent || installed[0];
   const warning = h("div", { class: "warn-line", role: "status" });
-  const warn = () => { warning.textContent = usageWarning(values.agent || defaults.agent); };
-  pick.addEventListener("change", warn);
+  const warn = () => { warning.textContent = usageWarning(values.agent); };
   warn();
-  const input = (name, placeholder) => h("input", { class: "field", id: `f-${name}`, value: values[name] || "",
-    placeholder, oninput: (e) => { values[name] = e.target.value; } });
-  return [h("div", { class: "form" },
-    h("label", { for: "f-agent" }, "Agent"), pick,
-    h("label", { for: "f-model" }, "Model"), input("model", defaults.model || "Agent default"),
-    h("label", { for: "f-effort" }, "Effort"), input("effort", defaults.effort || "Agent default")), warning];
+  // With no reviewer configured it follows the lead until the person picks one.
+  let follows = !reviewer && !values.reviewer;
+  values.reviewer = values.reviewer || reviewer || values.agent;
+  const reviews = h("div", { class: "form" });
+  const showReviewer = () => reviews.replaceChildren(...providerPick("f-reviewer", "Reviews", values, "reviewer",
+    () => { follows = false; }));
+  if (withReviewer) showReviewer();
+  return [h("div", { class: "form" }, providerPick("f-agent", withReviewer ? "Implements" : "Agent", values, "agent",
+    () => { warn(); if (follows) { values.reviewer = values.agent; if (withReviewer) showReviewer(); } })),
+    withReviewer ? reviews : null, warning];
 }
 function startDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
-      act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent || null,
-        model: values.model || null, effort: values.effort || null },
+      act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent, reviewer: values.reviewer },
         () => toast(`${shortId(task.id)} started`)); } },
     h("h2", {}, `Start ${shortId(task.id)}`),
     h("div", { class: "dim" }, task.title),
-    agentForm(data.lead_defaults || {}, values),
+    providerForm(values, true),
     h("div", { class: "faint", style: "font-size:12px" }, "Creates the task's workspace and starts its lead agent, like /factory-build."),
     h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
       h("button", { class: "btn primary", type: "submit" }, "Start"))));
@@ -498,12 +506,11 @@ function startDialog(task) {
 function designDialog(idea) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
-      act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent || null,
-        model: values.model || null, effort: values.effort || null },
+      act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent },
         () => toast("Design started: continue the conversation in its Orca terminal")); } },
     h("h2", {}, "Design this idea"),
     h("div", { class: "dim" }, idea.text),
-    agentForm(data.lead_defaults || {}, values),
+    providerForm(values, false),
     h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
     h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
       h("button", { class: "btn primary", type: "submit" }, "Start design"))));
@@ -888,10 +895,10 @@ function column(key, label, color, tasks) {
 function startAll(tasks) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
-      tasks.reduce((p, task) => p.then(() => act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent || null,
-        model: values.model || null, effort: values.effort || null })), Promise.resolve()); } },
+      tasks.reduce((p, task) => p.then(() => act("start:" + task.id, "api/tasks/launch", { task: task.id, agent: values.agent, reviewer: values.reviewer })),
+        Promise.resolve()); } },
     h("h2", {}, `Start ${tasks.length} tasks`), h("div", { class: "dim" }, tasks.map((t) => shortId(t.id)).join(", ")),
-    agentForm(data.lead_defaults || {}, values),
+    providerForm(values, true),
     h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
       h("button", { class: "btn primary", type: "submit" }, "Start all"))));
 }

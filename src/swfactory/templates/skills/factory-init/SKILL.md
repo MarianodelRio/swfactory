@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@11 -->
+<!-- factory-template: skills/factory-init@12 -->
 
 # /factory-init
 
@@ -48,7 +48,7 @@ reason, and change it when they say so.
    - **Task workspaces** (`workspaces`, id `workspace:<task>`): live tasks whose branch has older
      Factory skills. Apply writes the current ones there and commits only those files; one with
      uncommitted changes to them is left alone, with a warning;
-   - on a re-run, `config` (keys added with their default) and `obsolete` (workarounds a release no
+   - on a re-run, `config` (keys added with their default, or old model keys moved to `[models.<provider>]`) and `obsolete` (workarounds a release no
      longer needs: propose removing each; the CLI rewrites none).
 
    The CLI proposes only safe deletions by itself. For each other one the person accepts, plan

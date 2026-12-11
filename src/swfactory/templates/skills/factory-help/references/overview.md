@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-help/references/overview.md@5 -->
+<!-- factory-template: skills/factory-help/references/overview.md@6 -->
 # swfactory in short
 
 Talk to the agents in English or Spanish (the examples below show both). What they write to the
@@ -61,8 +61,8 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 
 `[checks]` test, lint, typecheck, build commands · `[review]` quality and conformance
 (`auto`/`always`/`never`), `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`),
-`integrate` (`pr`/`merge`), `cleanup` (`ask`/`always`/`never`) · `[agents]` default lead, reviewer,
-their models and efforts · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]`
+`integrate` (`pr`/`merge`), `cleanup` (`ask`/`always`/`never`) · `[agents]` default lead and reviewer providers ·
+`[models.<provider>]` model and effort of the lead, reviewer, advisor and workers · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]`
 `dir`, `filename_regex`, `superseded_marker` · `[[environments]]` the environments the repo has.
 
 ## Updating the Factory

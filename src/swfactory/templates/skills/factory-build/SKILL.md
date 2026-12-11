@@ -2,7 +2,7 @@
 name: factory-build
 description: Build approved Software Factory tasks (CHG-N.M), one or several at once. From the main checkout it claims each task, creates its Orca workspace and launches the lead agent there; inside the task's workspace it acts as the lead agent (plan, tests, code, checkpoints, verify, reviews, memory, finish, publish). Use for "/factory-build CHG-12.1 with codex, review claude" / "/factory-build CHG-12.1 con codex, revisa claude", "/factory-build 12.1 12.2", "/factory-build CHG-12" (its ready tasks), "launch all the ready ones" / "lanza todas las ready", or when launched with the brief "/factory-build <task> [--reviewer <agent>]".
 ---
-<!-- factory-template: skills/factory-build@21 -->
+<!-- factory-template: skills/factory-build@22 -->
 
 # /factory-build
 
@@ -32,29 +32,27 @@ Requested changes on a finished task: when the person asks for changes on a `to_
 in step 4 with the agents from `previous` unless the person names others. If the task is already
 `done`, explain it was merged and suggest `/factory-quick` or a new change.
 
-1. Read the agents from the request: "with"/"con" names the lead, "review"/"revisa" the conformance
-   reviewer (`claude` or `codex`), each optionally with a model and effort as the person says them
-   ("with claude opus 5.5, review codex sol 6.1", "with claude sonnet high effort"; in Spanish "con claude opus 5.5, revisa codex sol 6.1", "con claude sonnet esfuerzo alto"). What is not
-   said comes from `[agents]` in `.factory/config.toml`; if the lead is still missing, ask once and
-   suggest the last choice (the `agent`/`model` of the most recent tasks in `swfactory status --json`).
-   The reviewer is only needed if the task has a conformance review (its `review` field, or the
-   person asks for more: "also review conformance" / "revisa también conformidad").
-   `swfactory models --json` lists the models Orca knows.
+1. Read the providers (`claude` or `codex`) from the request: "with"/"con" names the lead,
+   "review"/"revisa" the reviewer ("with claude, review codex"). What is not said comes from
+   `[agents]` in `.factory/config.toml` (the reviewer's default is the lead); if the lead is still
+   missing, ask once and suggest the last choice (the `agent` of the most recent tasks in
+   `swfactory status --json`). Models and efforts are the repository's (`[models.<provider>]`):
+   there is no launch option for them. If the person names one, say so and offer to change the
+   config.
 2. Which tasks: one id, several ("12.1 12.2"), a change (`CHG-12`: its ready tasks) or "all the
    ready ones" ("todas las ready": every `ready` task in `swfactory task list --json`). Check each
    one with `swfactory task show <task> --json`. For a single task that is not `ready`, explain the
    `reason` (for example "waiting for CHG-12.1 to be merged into main") and stop. For several, show
-   the list (which will launch, which not and why, with the same agents and models unless the
+   the list (which will launch, which not and why, with the same providers unless the
    person gave some per task) and ask for one confirmation; warn if two of them have overlapping
    `scope` (they may conflict). Then do steps 3–4 for each, one after the other.
 3. Claim it: `swfactory task claim <task> --json`. It fetches `origin` first and Orca creates the
    workspace and its branch from the latest `origin/<base>` (`base` in the answer); if that fails
    the claim is undone. Mention any sync warning.
-4. Launch the lead: `swfactory task launch <task> --agent <lead> --model "<as said>" --effort <e>
-   --reviewer <reviewer> --reviewer-model "<as said>" --reviewer-effort <e> --json`, leaving out
-   what the person did not say (the config fills it) and `--reviewer` when there is no conformance
-   review. The CLI turns "opus 5.5" into the model id; on `model_unknown` or `effort_unknown` show
-   the `details` and ask. If Orca refuses the agent, report it and ask for another: never replace
+4. Launch the lead: `swfactory task launch <task> --agent <lead> --reviewer <reviewer> --json`,
+   leaving out what the person did not say (the config fills it). On `model_unknown`,
+   `model_ambiguous` or `effort_unknown` the config names a model Orca does not have: show the
+   `details` and ask. If Orca refuses the agent, report it and ask for another: never replace
    it silently. If the answer is `launch_unconfirmed`, do not launch again:
    tell the person to check the workspace in Orca and use `/factory-status` to recover.
 5. Report "<task> launched; open it from the Orca sidebar" (for several, one line each, and any

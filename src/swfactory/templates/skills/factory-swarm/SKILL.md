@@ -2,7 +2,7 @@
 name: factory-swarm
 description: Decide whether to fan a research or review question out to several parallel subagents and, if so, give each a self-contained brief and synthesize their reports into one answer that keeps disagreements visible. Only for two or more genuinely independent sub-questions — comparing alternatives, testing unrelated hypotheses, reviewing a change from independent angles — never for splitting implementation work. Use for "/factory-swarm", "research these in parallel" / "investiga esto en paralelo", "compare these options in parallel" / "compara estas opciones en paralelo", "fan this out", "review this from several angles", or when another factory skill points here.
 ---
-<!-- factory-template: skills/factory-swarm@4 -->
+<!-- factory-template: skills/factory-swarm@5 -->
 
 # /factory-swarm
 
@@ -49,8 +49,11 @@ are the main failure (duplicated work, drift off the question). Each brief state
   skill may ask for facts instead: `facts`, each with `evidence` (`path:line`) and
   `verified: ran|read|inferred`, then `unknowns`.
 
-Give workers a lighter model than the lead when the client lets you choose (Claude: `sonnet` or
-`haiku`; Codex: a lighter model or lower effort). In Codex, ask in plain words to spawn the
+Start workers with `models.worker` (`model`, `effort`) from `swfactory task show --json`, or from
+`[models.<provider>]` in `.factory/config.toml` outside a task (`<provider>` is your client's); when
+a sub-question needs judgment, use the reviewer model (`reviewer`, `reviewer_effort`) instead. If
+none is set, pick a lighter model than the lead (Claude: `sonnet` or `haiku`; Codex: a lighter model
+or lower effort). In Codex, ask in plain words to spawn the
 subagents.
 
 Launch the independent subagents together (in one message when your client runs tool calls in
