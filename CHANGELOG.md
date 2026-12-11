@@ -30,6 +30,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   finishing.
 - `swfactory task cleanup --ignore-hook-failure`: remove a workspace although the repository's
   archive hook failed; it is reported as a warning and as `archive_hook_failed: true`.
+- `swfactory task publish --wait-ci <minutes>`: with `integrate = "merge"`, wait for the PR's
+  pending checks before deciding whether to merge.
+- `ci` (status and failing or pending check names) in `task show --json` for a published task and
+  in `task publish --json`.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -58,6 +62,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   manual evidence is stale.
 - Proof-plan errors name the missing and unexpected ids, and an unknown verification names the value
   and lists the valid ones.
+- `swfactory task publish` never merges a PR whose CI failed, is still running or cannot be read:
+  the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
 
 ## [3.4.0] - 2026-12-08
 

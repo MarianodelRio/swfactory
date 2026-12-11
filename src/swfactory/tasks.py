@@ -42,6 +42,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -544,7 +545,59 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
-            "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {}}
+            "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {},
+            **({"ci": _ci_status(record, ctx)} if record and record.get("published_at") else {})}
+
+
+CI_TIMEOUT_SHOW = 10.0
+CI_TIMEOUT_PUBLISH = 30.0
+CI_POLL_SECONDS = 30
+# Right after a push GitHub may not have registered the PR's checks yet: "no checks" this soon is
+# treated as still pending, so a fresh push is never merged before its CI starts.
+CI_GRACE_SECONDS = 90
+
+
+def _ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
+    """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
+    pull_request = record.get("pull_request")
+    if not pull_request:
+        return None
+    try:
+        return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
+    except FactoryError:
+        return None
+
+
+def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tuple[dict[str, Any] | None, str]:
+    """The PR's CI, polled while it is pending (or unreadable) for up to `minutes`. Returns the last
+    answer, or None and why it could not be read. `pushed` is when the branch was pushed
+    (`time.monotonic()`): no checks within `CI_GRACE_SECONDS` of it counts as pending."""
+    deadline = time.monotonic() + minutes * 60
+    while True:
+        ci, error = None, ""
+        try:
+            ci = git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_PUBLISH)
+        except FactoryError as exc:
+            error = exc.message
+        if ci and ci["status"] == "none" and time.monotonic() - pushed < CI_GRACE_SECONDS:
+            ci = {**ci, "status": "pending", "pending": ["(no checks registered yet)"]}
+        remaining = deadline - time.monotonic()
+        if (ci and ci["status"] != "pending") or remaining <= 0:
+            return ci, error
+        time.sleep(min(CI_POLL_SECONDS, remaining))
+
+
+def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str) -> str | None:
+    """Why the PR must not be merged given its CI, or None when it may."""
+    again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
+    if ci is None:
+        return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
+    if ci["status"] == "failed":
+        return (f"PR #{number} was not merged: CI failed ({', '.join(ci['failed'])}); fix the task, "
+                "do not merge it by hand")
+    if ci["status"] == "pending":
+        return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
+    return None
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -1447,16 +1500,20 @@ def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any] |
     ]
 
 
-def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
-    reuse the open one; a task that integrates by `merge` has its PR merged right away. Without a
-    usable `gh` the PR (and the merge) is left to the person."""
+    reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
+    CI failed or is still running after `wait_ci` minutes. Without a usable `gh` the PR (and the
+    merge) is left to the person."""
+    if wait_ci < 0:
+        raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
         _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
     base = orca.base_branch(ctx.main_checkout)
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
+    pushed = time.monotonic()
 
     warnings: list[str] = []
     pull_request = None
@@ -1472,6 +1529,7 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     mode = integration(task, _config(ctx))
     merged, merged_at = False, None
+    ci: dict[str, Any] | None = None
 
     def apply(state: State) -> State:
         state["pull_request"] = pull_request or state.get("pull_request")
@@ -1483,12 +1541,17 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if pull_request:
         warnings += orca.link_pull_request(record["workspace"]["orca_id"], pull_request["number"])
         if mode == "merge":
-            try:
-                git.pr_merge(pull_request["number"], ctx.main_checkout)
-                merged = True
-            except FactoryError as exc:
-                warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
-                                "it stays open for the person")
+            ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
+            blocker = _ci_blocker(pull_request["number"], ci, error)
+            if blocker:
+                warnings.append(blocker)
+            else:
+                try:
+                    git.pr_merge(pull_request["number"], ctx.main_checkout)
+                    merged = True
+                except FactoryError as exc:
+                    warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
+                                    "it stays open for the person")
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -1501,7 +1564,7 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
-            "merged": merged, "state": "done" if merged else "to_merge"}
+            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     return data, warnings
 
 

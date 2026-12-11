@@ -12,7 +12,14 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
+from swfactory import tasks
 from swfactory.cli import main
+
+
+@pytest.fixture(autouse=True)
+def no_ci_grace(monkeypatch):
+    """These PRs have no checks on purpose: no wait for checks to register (test_publish_ci covers it)."""
+    monkeypatch.setattr(tasks, "CI_GRACE_SECONDS", 0)
 
 
 def cli(capsys, *argv):
