@@ -291,7 +291,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                                           "problem": mask_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
                            for r in record.get("reviews", [])],
-        "required_reviews": task.get("review", []),
+        "required_reviews": ["review"] if task.get("review") else [],
         "complexity": task.get("complexity"),
         "model": attempt.get("model"),
         "reviewer_model": attempt.get("reviewer_model"),

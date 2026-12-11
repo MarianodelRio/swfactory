@@ -62,9 +62,7 @@ def test_base_ref_keeps_the_base_work_out_of_the_task(ready_to_finish, capsys, t
     run_git("merge", "-q", "--no-edit", "origin/main", cwd=workspace)
     verify_and_review(ready_to_finish, capsys, tmp_path)
 
-    run = tasks.reviews.start(TASK, "quality", None, tasks.Context(repo.root, store))[0]["run"]
-    assert run["base_commit"] == upstream[-1]
-    store.update_task(TASK, lambda s: {**s, "review_runs": []}, "test")
+    assert store.read_task(TASK)["review_runs"][-1]["base_commit"] == upstream[-1]
 
     code, out = command(capsys, "task", "finish", TASK, "--memory", "none")
     assert code == 0, out

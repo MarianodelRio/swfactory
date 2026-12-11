@@ -8,7 +8,7 @@ SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "f
           "factory-help", "factory-improve", "factory-swarm", "factory-deploy"]
 # Files that `swfactory init` copies into the skills when installing them.
 INSTALLED = {"references/design-template.md", "references/adr-template.md"} | {
-    f"references/roles/{r}.md" for r in ("designer", "design_critic", "lead", "planner", "quality_reviewer")
+    f"references/roles/{r}.md" for r in ("designer", "design_critic", "lead", "planner", "reviewer")
 }
 
 

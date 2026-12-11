@@ -6,7 +6,7 @@ import tomllib
 from importlib import resources
 
 import pytest
-from review_support import commit_work, deliver_review, manual_evidence, prove
+from review_support import commit_work, deliver_review, prove
 from test_claim_launch import TASK, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 from test_models import claimed as claimed  # noqa: F401
@@ -107,22 +107,16 @@ def test_both_review_types_use_the_reviewer_models(claimed, fake_orca, capsys, t
     commit_work(claimed)
     prove()
     deliver_review(tmp_path)
-    manual_evidence(TASK, tmp_path)
     capsys.readouterr()
-    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     call = orca_calls(fake_orca, "agent launch")[-1]
     assert (flag(call, "--agent"), flag(call, "--model")) == ("codex", "sol-6.1")
-    # The native review is a subagent of the lead's provider: its reviewer model, not the lead's.
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
-    assert code == 0, out
-    assert (out["data"]["run"]["model"], out["data"]["run"]["effort"]) == ("claude-opus-5", "high")
-
 
 @pytest.mark.parametrize("argv", [
     *[["task", "launch", TASK, name, "x"] for name in
       ("--model", "--effort", "--reviewer-model", "--reviewer-effort")],
-    ["task", "review", TASK, "--type", "quality", "--model", "x"],
+    ["task", "review", TASK, "--model", "x"],
     ["idea", "design", "1", "--model", "x"],
 ])
 def test_model_flags_are_gone(argv, capsys):

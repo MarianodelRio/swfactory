@@ -1,6 +1,7 @@
 import sys
 
 import pytest
+import yaml
 
 from swfactory.design import command_problem, command_warnings, digest, next_change_id, parse_design, scope_overlaps
 from swfactory.output import EXIT_PRECONDITION, FactoryError
@@ -147,8 +148,10 @@ def test_invalid_values():
     assert any("scope" in e for e in details)
 
 
-def test_duplicated_review_type():
-    assert any("review" in e for e in errors_of(replace("review: [quality]", "review: [quality, quality]")))
+@pytest.mark.parametrize("value", ["true", "false", "[]", "[conformance]"])
+def test_review_is_true_false_or_an_old_list(value):
+    tasks_ = parse_design(replace("review: [quality]", f"review: {value}"), "CHG-0012", KNOWN)["tasks"]
+    assert tasks_[0]["review"] == yaml.safe_load(value)
 
 
 def test_bad_task_ids():

@@ -7,7 +7,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 
 from swfactory.cli import main
 
-MINOR = {"severity": "minor", "file": "src/bookings/model.py", "line": 1, "problem": "name is vague",
+MINOR = {"severity": "minor", "kind": "quality", "file": "src/bookings/model.py", "line": 1, "problem": "name is vague",
          "fix": "rename RULE"}
 
 
@@ -52,7 +52,7 @@ def test_pr_body_has_every_section(done, fake_gh, capsys):
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
     for text in ("CHG-0012", "## Acceptance criteria", "AC-01", "verified", "AC-02", "evidence",
-                 "## Reviews", "quality", "pass", "name is vague", "## Memory", "Added ADR 0003",
+                 "## Reviews", "- review by", "pass", "name is vague", "## Memory", "Added ADR 0003",
                  "## Pending"):
         assert text in body, text
 

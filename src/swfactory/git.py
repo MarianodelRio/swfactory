@@ -278,14 +278,18 @@ def has_diff(old: str, new: str, cwd: Path) -> bool:
     return bool(run(["diff", "--name-only", old, new], cwd))
 
 
-def diff_lines(old: str, new: str, cwd: Path) -> int | None:
-    """Added plus removed lines between two commits, all paths; None when a binary file changed,
-    since its size in lines says nothing."""
-    stats = run(["diff", "--numstat", "--no-ext-diff", "--no-textconv", old, new], cwd)
-    counts = [count for line in stats.splitlines() for count in line.split("\t")[:2]]
-    if "-" in counts:
-        return None
-    return sum(int(count) for count in counts)
+def has_binary(old: str, new: str, cwd: Path) -> bool:
+    return any(line.startswith("-\t") for line in
+               run(["diff", "--numstat", "--no-ext-diff", "--no-textconv", old, new], cwd).splitlines())
+
+
+# Left out of a review's `--stat`: marked generated in git attributes, or a lockfile or build output by name.
+GENERATED_PATHS = (":(exclude,attr:linguist-generated)", *(f":(exclude,glob)**/{name}" for name in (
+    "*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.map")))
+
+
+def diff_stat(old: str, new: str, cwd: Path) -> str:
+    return run(["diff", "--stat=100", "--no-ext-diff", "--no-textconv", old, new, "--", ".", *GENERATED_PATHS], cwd)
 
 
 def changed_files(base: str, cwd: Path) -> list[str]:

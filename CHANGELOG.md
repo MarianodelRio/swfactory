@@ -10,6 +10,21 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
+  `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
+  reviewer model (the native subagent path and the `<agent>-subagent` labels are gone), and needs
+  current manual evidence. **A task in flight at the upgrade needs one new review:** runs and
+  reports of the old types stay as history and do not count, and an unfinished one cannot deliver.
+- **Breaking:** `[review] mode = "auto" | "always" | "never"` replaces `review.quality` and
+  `review.conformance` (still read; `/factory-init` moves them). A design task's `review` is `true`
+  or `false` (the old lists still mean `true` when not empty).
+- **Breaking:** the review report has no `type` nor `deviations`; each finding has a `kind`
+  (`quality`, `conformance`, `rule`), coverage is required with `status`, `evidence` and one `note`,
+  a violated requirement fails the verdict, and `diagnosis` is optional free text.
+- **Breaking:** `task review --full` only controls the output; `--whole` reviews the whole task diff.
+- The reviewer's prompt is a few kilobytes: the diff stat, the commits, the requirements with their
+  evidence and the report schema, no run JSON. A re-review looks only at the new change by default,
+  with no line limit, three times in a row.
 - **Breaking:** `task verify` runs only what is not already proven for the code as it is and reuses
   the rest; `--force` runs everything again. `--failed` (now the default) and `--plan` are removed.
 - **Breaking:** `task verify` answers in one line, and with `--json` returns `status`, `ran`,

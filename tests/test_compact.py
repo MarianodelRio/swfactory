@@ -49,7 +49,7 @@ ARGUMENTS = {
     [CHANGE, "--reason", "r"], "idea add": ["x"], "idea drop": ["I-1"], "idea design": ["I-1"],
     "design group": [CHANGE, "g"], "task checkpoint": [TASK, "--done", "d", "--next", "n"],
     "task note": [TASK, "--text", "t"], "task block": [TASK, "--reason", "r"],
-    "task review": [TASK, "--type", "quality"],
+    "task review": [TASK],
     "task review-complete": [TASK, "--review", "r", "--file", "f"],
     "task review-cancel": [TASK, "--review", "r", "--reason", "r"],
     "task session-attach": [TASK, "--provider", "claude", "--session", "s", "--role", "lead"],
@@ -110,7 +110,7 @@ def test_errors_carry_next_and_capped_details():
 
 
 @pytest.mark.parametrize(("argv", "code", "next_step"), [
-    (["task", "review", TASK, "--type", "quality"], "task_not_started", f"swfactory task claim {TASK}"),
+    (["task", "review", TASK], "task_not_started", f"swfactory task claim {TASK}"),
     (["task", "show", "CHG-0099-01"], "task_not_found", "swfactory task list"),
     (["task", "finish", TASK, "--memory", "none"], "task_not_started", f"swfactory task claim {TASK}"),
     (["check"], "checks_missing", "[checks]"),

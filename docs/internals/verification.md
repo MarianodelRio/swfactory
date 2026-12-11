@@ -17,33 +17,29 @@ Binding obligations should be explicit ACs. Optional `## Constraints` bullets su
 Task-specific obligations belong in its ACs. The design critic checks for binding requirements
 hidden only in explanatory prose. All design changes still require explicit reapproval.
 
-Conformance requests persist the approved design text, its digest, requirement list,
-verification-definition digest and evidence references. Execution ids come from
-`task verify --plan`: `check:<name>`, `verification:<name>` or `ac:AC-NN`.
-Reviewers use these reserved sources, and deliver the usual report plus:
+Review requests persist the approved design text, its digest, requirement list,
+verification-definition digest and evidence references. Execution ids are `check:<name>`, `verification:<name>` or `ac:AC-NN`.
+Reviewers use these reserved sources, and their report carries:
 
 ```json
 {
   "coverage": {
     "AC-01": {
       "status": "satisfied",
-      "implementation": "harness/execute.py:run",
-      "assertion": "test_manifest_changed asserts Core was not called",
-      "reason": "the assertion exercises the interval after preview",
-      "evidence": ["evidence/CHG-1.1/<run>/execution-1.txt"]
+      "evidence": ["evidence/CHG-1.1/<run>/execution-1.txt"],
+      "note": "test_manifest_changed asserts Core was not called"
     }
-  },
-  "deviations": []
+  }
 }
 ```
 
 Coverage must contain exactly every reserved obligation. Status is `satisfied`, `violated` or
 `unverified`. Each satisfied AC cites its bound, passing acceptance evidence; shared evidence is
 allowed but its assertions must establish each claim. A constraint assessed through code inspection
-can cite the reserved `git:<target sha>` reference. A conformance pass cannot contain a deviation,
-violation or unverified obligation. Changed definitions or policy invalidate the
-review; missing reserved evidence also prevents a current pass. swfactory enforces report
-completeness, not the truth of the reviewer's technical reasoning.
+can cite the reserved `git:<target sha>` reference. A violated obligation fails the review, and a
+pass cannot leave one unverified. Changed definitions or policy invalidate the review; missing
+reserved evidence also prevents a current pass. swfactory enforces report completeness, not the
+truth of the reviewer's technical reasoning.
 
 ## Sharing verification evidence
 
@@ -78,7 +74,7 @@ reused while the task is still in `defer` mode. `[verify] ready` runs only when 
 
 ## Memory paths and final review order
 
-Prepare and commit memory before final verification, quality and conformance reviews. Configure
+Prepare and commit memory before final verification and the review. Configure
 package prose destinations and behavioral documentation explicitly, for example:
 
 ```toml
@@ -90,7 +86,7 @@ behavior_paths = ["harness/docs/executable-guide.md"]
 `paths` replaces the default prose destinations. Only `.md`, `.rst` and `.txt` files qualify as
 memory; scripts and schemas remain behavioral even inside a documentation directory. Allowed
 memory is exempt from product scope warnings. Ordinary prose does not invalidate behavioral
-checks or quality, but changes after conformance require fresh conformance. `behavior_paths`
+checks, but a change after the review needs a new one (a delta). `behavior_paths`
 overrides the prose exemption for check freshness. Root instruction files remain behavioral.
 The approved design and resolved verification commands have separate freshness checks. Changing
 the memory policy itself invalidates verification and new managed reviews.

@@ -14,11 +14,11 @@ Raises FactoryError with these codes:
 - evidence_not_found / ac_not_in_task / ac_not_manual / secret_file_refused (EXIT_PRECONDITION): bad
   `verify --manual`.
 - verification_unknown_id (EXIT_USAGE): `verify --only` names no execution; `details` lists the ids.
-- manual_evidence_stale (EXIT_PRECONDITION): a conformance review while a `manual` AC's evidence is
+- manual_evidence_stale (EXIT_PRECONDITION): a review while a `manual` AC's evidence is
   missing or stale; `details` lists the ids (from swfactory.reviews).
 - review_invalid (EXIT_PRECONDITION): the reviewer JSON does not follow the reviewer JSON contract.
 - agent_missing (EXIT_USAGE): `task launch` without `--agent` and without `agents.lead` in the config.
-- review_agent_missing (EXIT_USAGE): a conformance review without `--agent` or a recorded reviewer.
+- review_agent_missing (EXIT_USAGE): a review without `--agent`, a recorded reviewer or lead.
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
 - workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files, or `task update`
   with uncommitted changes (or a merge in progress).
@@ -1039,20 +1039,7 @@ def _started(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     return task, record
 
 
-def pending_reviews(task: dict[str, Any], record: State, cfg: dict[str, Any],
-                    ctx: Context | None = None) -> list[str]:
-    """Required review types whose latest verdict is not `pass`."""
-    if ctx is not None:
-        return [kind for kind, status in reviews.gates(task, record, cfg, ctx).items() if status != "passed"]
-    pending = []
-    for kind in effective_reviews(task, cfg):
-        latest = [r for r in record.get("reviews", []) if r["type"] == kind]
-        if not latest or latest[-1]["verdict"] != "pass":
-            pending.append(kind)
-    return pending
-
-
-def card_detail(record: State, pending: list[str] | None = None) -> str | None:
+def card_detail(record: State, pending: bool = False) -> str | None:
     """The card comment for the task's state."""
     state = record["state"]
     if state == "in_progress":
@@ -1064,7 +1051,7 @@ def card_detail(record: State, pending: list[str] | None = None) -> str | None:
             return "changes requested: " + str(rounds[-1]["feedback"])[:80]
         return checkpoint.get("next") or "lead agent working"
     if state == "in_review":
-        return ("pending reviews: " + ", ".join(pending)) if pending else "reviews passed: finish"
+        return "review pending" if pending else "review passed: finish"
     if state == "blocked":
         if record["blocked_reason"] == limits.REASON:
             return limits.describe(record.get("limit"))
@@ -1079,7 +1066,8 @@ def card_detail(record: State, pending: list[str] | None = None) -> str | None:
 
 def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
     workspace = record["workspace"]["orca_id"]
-    pending = pending_reviews(task, record, _config(ctx), ctx) if record["state"] == "in_review" else None
+    pending = record["state"] == "in_review" and any(
+        status != "passed" for status in reviews.gates(task, record, _config(ctx), ctx).values())
     return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
 
 
@@ -1570,29 +1558,20 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     return data, [UNCOMMITTED_VERIFY] if dirty else []
 
 
-REVIEW_TYPES = ("quality", "conformance")
 SEVERITIES = ("blocker", "major", "minor")
+FINDING_KINDS = ("quality", "conformance", "rule")
 VERDICTS = ("pass", "fail")
 
 
-def effective_reviews(task: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
-    """The task's `review` field, with the config's `always` / `never` applied."""
-    chosen = set(task.get("review") or [])
-    for kind in REVIEW_TYPES:
-        if cfg["review"][kind] == "always":
-            chosen.add(kind)
-        elif cfg["review"][kind] == "never":
-            chosen.discard(kind)
-    return [kind for kind in REVIEW_TYPES if kind in chosen]
+def needs_review(task: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    """The task's `review` field (true, or a non-empty list in older designs), with the config's
+    `always` / `never` applied."""
+    mode = cfg["review"]["mode"]
+    return mode == "always" or (mode == "auto" and bool(task.get("review")))
 
 
 def _config(ctx: Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
-
-
-def review(task_id: str, kind: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
-           full: bool = False) -> tuple[dict[str, Any], list[str]]:
-    return reviews.start(task_id, kind, agent, ctx, allow_empty_diff, full)
 
 
 def _review_report(path: Path) -> dict[str, Any]:
@@ -1604,8 +1583,6 @@ def _review_report(path: Path) -> dict[str, Any]:
     if not isinstance(report, dict):
         problems.append("the review must be a JSON object")
         report = {}
-    if report.get("type") not in REVIEW_TYPES:
-        problems.append(f"type must be one of {', '.join(REVIEW_TYPES)}")
     if not isinstance(report.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{7,40}", report["commit"]):
         problems.append("commit must be the reviewed commit (git rev-parse HEAD)")
     if report.get("verdict") not in VERDICTS:
@@ -1620,12 +1597,14 @@ def _review_report(path: Path) -> dict[str, Any]:
             continue
         if finding.get("severity") not in SEVERITIES:
             problems.append(f"finding {number}: severity must be one of {', '.join(SEVERITIES)}")
+        if finding.get("kind") not in FINDING_KINDS:
+            problems.append(f"finding {number}: kind must be one of {', '.join(FINDING_KINDS)}")
         if not isinstance(finding.get("problem"), str) or not finding["problem"].strip():
             problems.append(f"finding {number}: problem is required")
     if problems:
         raise FactoryError("review_invalid", f"{path} is not a valid review", EXIT_PRECONDITION, problems)
-    return {key: report[key] for key in ("type", "commit", "verdict", "findings", "coverage", "deviations",
-                                        "finding_status", "diagnosis") if key in report}
+    return {key: report[key] for key in ("commit", "verdict", "findings", "coverage", "finding_status", "diagnosis")
+            if key in report}
 
 
 def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1673,11 +1652,11 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
     problems += check_problems(task, record, code_commit, cwd, _config(ctx), ctx)
-    for kind, status in reviews.gates(task, record, _config(ctx), ctx).items():
-        if status == "stale":
-            problems.append(f"the {kind} review does not cover the last commit with code or current design")
-        elif status != "passed":
-            problems.append(f"the {kind} review has no current pass verdict ({status})")
+    status = reviews.gates(task, record, _config(ctx), ctx).get(review_policy.REVIEW, "passed")
+    if status == "stale":
+        problems.append("the review does not cover the last commit with code or current design")
+    elif status != "passed":
+        problems.append(f"the review has no current pass verdict ({status})")
     if not memory.strip():
         problems.append("memory was not evaluated: pass --memory '<summary>' or --memory none")
     if not task["approved"]:
@@ -2088,7 +2067,7 @@ def _next_step(
     if state == "in_review":
         if statuses is None:
             statuses = reviews.gates(task, record, cfg, ctx) if record else {}
-        return "reviews: " + (", ".join(f"{k} {v}" for k, v in statuses.items()) or "none required") + ", then finish"
+        return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
     if state == "blocked" and row["reason"] == limits.REASON:
         return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
                 "--relaunch)")

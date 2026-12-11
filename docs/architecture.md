@@ -19,7 +19,7 @@ published to PyPI via GitHub Actions trusted publishing.
   and `task resume` (same session, or a fresh lead).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
-- `proof.py` — requirement sources, structured conformance coverage.
+- `proof.py` — requirement sources, structured review coverage.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.

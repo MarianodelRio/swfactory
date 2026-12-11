@@ -1,4 +1,4 @@
-<!-- factory-template: design/design.md@8 -->
+<!-- factory-template: design/design.md@9 -->
 <!-- Replace CHG-N with the id reserved by `swfactory design register` (e.g. CHG-12; tasks CHG-12.1, CHG-12.2). Keep the design proportional
      to the change; delete these comments. Headings stay in English; the content is in the
      configured language (`[language] artifacts`). -->
@@ -40,7 +40,7 @@ interfaces between tasks, known pitfalls.
   title: …
   depends_on: []
   complexity: normal
-  review: [quality]
+  review: true
   scope: ["src/…/**"]          # optional
   integrate: pr                # optional: pr (the person merges) or merge; default git.integrate
   # Optional: ci_checks: local  # run the `ci = true` checks locally too (high-risk changes)

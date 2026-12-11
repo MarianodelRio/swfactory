@@ -175,7 +175,7 @@ def task_resume(args: argparse.Namespace) -> Result:
 
 
 def task_review(args: argparse.Namespace) -> Result:
-    return tasks.review(args.task, args.type, args.agent, task_context(), args.allow_empty_diff, args.full)
+    return reviews.start(args.task, args.agent, task_context(), args.allow_empty_diff, args.whole)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -409,8 +409,7 @@ def build_parser() -> Parser:
     )
     json_flag.add_argument(
         "--full", action="store_true", default=argparse.SUPPRESS,
-        help="print everything, not the compact output (task review: also review the whole task diff "
-             "when only the change since the last review is due)")
+        help="print everything, not the compact output")
 
     description = "swfactory: build software with coding agents on Orca."
     parser = Parser(prog="swfactory", description=description, parents=[json_flag])
@@ -525,10 +524,11 @@ def build_parser() -> Parser:
 
     review = command(task_cmds, "review", "task review", "launch a review; the first one moves the task to in_review")
     review.add_argument("task", type=task_id)
-    review.add_argument("--type", choices=["quality", "conformance"], required=True)
     review.add_argument("--agent")
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
+    review.add_argument("--whole", action="store_true",
+                        help="review the whole task diff when only the change since the last review is due")
 
     for name, handler in (("review-complete", "deliver a reserved review result"),
                           ("review-cancel", "abandon a review without terminating its agent")):

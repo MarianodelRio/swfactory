@@ -132,7 +132,7 @@ def claimed(project, home, capsys):  # noqa: F811
 
 
 def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, capsys, tmp_path):
-    from review_support import commit_work, deliver_review, manual_evidence, prove
+    from review_support import commit_work, deliver_review, prove
 
 
     (claimed.root / ".factory/config.toml").write_text(
@@ -147,9 +147,8 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
     commit_work(claimed)
     prove()
     deliver_review(tmp_path)
-    manual_evidence(TASK, tmp_path)
     capsys.readouterr()
-    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     review = orca_calls(fake_orca, "agent launch")[-1]
     assert (review[review.index("--agent") + 1], review[review.index("--model") + 1]) == ("codex", "sol-6.1")

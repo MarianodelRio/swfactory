@@ -59,7 +59,7 @@ overwrites your files without showing you first and keeping a backup.
 | **Acceptance criterion** (`AC-01`) | A verifiable statement ("Given …, when …, then …") and how it is checked: a command, or `manual` with an evidence file. |
 | **Evidence** | The recorded output of each check and criterion, saved under `.factory/state/evidence/`. |
 | **Checks** | The project's own test, lint, typecheck and build commands, configured once in `.factory/config.toml`. |
-| **Reviews** | Independent reviews of the finished code. *Quality* covers maintainability; *conformance* checks that it does what the approved design says. |
+| **Review** | One independent review of the finished code: that it does what the approved design says (*conformance*) and that it is well built (*quality*). |
 | **Lead agent** | The agent that implements a task, inside the task's workspace. |
 | **Memory** | What the project learns, kept in `AGENTS.md` and `docs/`: decisions (ADRs), working agreements, known pitfalls, architecture and product notes. |
 
@@ -86,7 +86,7 @@ overwrites your files without showing you first and keeping a backup.
       │  tests first, code, commits, checkpoints, verify (checks + every AC)
       ▼
  first review ── in_review
-      │  quality and/or conformance reviews; fix and repeat if needed
+      │  one review (conformance and quality); fix and repeat if needed
       ▼
  memory updated on the task branch, finish ── to_merge
       │  publish: push the branch and open the PR, or merge it right away (the task's integrate)

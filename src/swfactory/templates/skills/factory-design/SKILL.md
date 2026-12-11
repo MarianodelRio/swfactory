@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@10 -->
+<!-- factory-template: skills/factory-design@11 -->
 
 # /factory-design
 
@@ -31,7 +31,7 @@ product code. Small changes need no design: suggest `/factory-quick`.
 4. **Outline and wait**: before writing anything, present a short outline (10–20 lines): goal and
    scope; the chosen approach in 2–4 sentences and the alternatives considered with why this one;
    the acceptance criteria, one line each with how they are verified; the tasks (title,
-   dependencies, complexity, reviews, integration); risks and open questions. For integration ask
+   dependencies, complexity, review, integration); risks and open questions. For integration ask
    the person: "PR or direct merge?" (`integrate: pr` — they merge the PR — or `integrate: merge`
    — merged as soon as it is finished; leave it out to use `git.integrate`). Then stop. Reserve and write
    nothing until the person says OK; apply their corrections or other options and outline again.

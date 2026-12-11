@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from review_support import commit_work, deliver_review, manual_evidence, prove, report_data
+from review_support import commit_work, deliver_review, prove, report_data
 from test_claim_launch import TASK, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 from test_verify import configure
@@ -41,21 +41,19 @@ def workspace_head():
     return git("rev-parse", "HEAD", cwd=record["workspace"]["orca_id"].split("::", 1)[1])
 
 
-MAJOR = {"severity": "major", "file": "src/x.py", "line": 4, "problem": "no error handling", "fix": "raise"}
-MINOR = {"severity": "minor", "file": "src/x.py", "line": 9, "problem": "long name", "fix": "rename"}
+MAJOR = {"severity": "major", "kind": "quality", "file": "src/x.py", "line": 4,
+         "problem": "no error handling", "fix": "raise"}
+MINOR = {"severity": "minor", "kind": "quality", "file": "src/x.py", "line": 9,
+         "problem": "long name", "fix": "rename"}
 
 
-@pytest.mark.parametrize(("field", "quality", "conformance", "expected"), [
-    (["quality"], "auto", "auto", ["quality"]),
-    ([], "auto", "auto", []),
-    (["quality", "conformance"], "auto", "auto", ["quality", "conformance"]),
-    ([], "always", "auto", ["quality"]),
-    (["quality"], "never", "always", ["conformance"]),
-    (["quality", "conformance"], "never", "never", []),
+@pytest.mark.parametrize(("field", "mode", "expected"), [
+    (True, "auto", True), (False, "auto", False), (["quality"], "auto", True),
+    (["quality", "conformance"], "auto", True), ([], "auto", False),
+    ([], "always", True), (True, "never", False),
 ])
-def test_effective_review_types(field, quality, conformance, expected):
-    cfg = {"review": {"quality": quality, "conformance": conformance, "max_rounds": 2}}
-    assert tasks.effective_reviews({"review": field}, cfg) == expected
+def test_needs_review(field, mode, expected):
+    assert tasks.needs_review({"review": field}, {"review": {"mode": mode}}) is expected
 
 
 @pytest.fixture
@@ -66,21 +64,21 @@ def proven(working):
 
 
 def refused(capsys, *argv):
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", *argv)
+    code, out = cli(capsys, "task", "review", TASK, *argv)
     assert code == 3, out
     return out["error"]
 
 
 def test_first_review_hands_over_notes_and_moves_to_in_review(proven, store, fake_orca, capsys):
     cli(capsys, "task", "note", TASK, "--text", "remember the changelog")
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     assert store.read_task(TASK)["state"] == "in_review"
     assert [n["text"] for n in out["data"]["notes"]] == ["remember the changelog"]
     assert out["data"]["paused"] is False and out["data"]["review_id"]
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert card[card.index("--workspace-status") + 1] == "in-review"
-    assert card[card.index("--comment") + 1] == "pending reviews: quality"
+    assert card[card.index("--comment") + 1] == "review pending"
 
 
 @pytest.mark.parametrize("verified", [True, False])
@@ -90,7 +88,7 @@ def test_pause_note_stops_the_first_review(working, store, capsys, verified):
         prove()
         capsys.readouterr()
     cli(capsys, "task", "note", TASK, "--text", "hold on", "--pause")
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     assert out["data"]["paused"] is True and [n["text"] for n in out["data"]["notes"]] == ["hold on"]
     record = store.read_task(TASK)
@@ -120,36 +118,33 @@ def test_failed_launch_keeps_the_notes_in_the_error(proven, store, monkeypatch, 
 
     monkeypatch.setattr("swfactory.orca.launch_agent", lost)
     cli(capsys, "task", "note", TASK, "--text", "mind the dates")
-    _, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "codex")
+    _, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert "note from the person: mind the dates" in out["error"]["details"]
 
 
-def test_conformance_review_launches_an_orca_agent(proven, store, fake_orca, capsys, tmp_path):
-    manual_evidence(TASK, tmp_path)
-    deliver_review(tmp_path)
-    capsys.readouterr()
-    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+def test_review_launches_an_orca_agent_with_the_reviewer_provider(proven, store, fake_orca, capsys):
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     launch = orca_calls(fake_orca, "agent launch")[-1]
     assert launch[launch.index("--agent") + 1] == "claude"  # the attempt's --reviewer
     assert launch[launch.index("--worktree") + 1] == f"id:{store.read_task(TASK)['workspace']['orca_id']}"
     prompt = launch[launch.index("--prompt") + 1]
-    assert "You verify that the implementation matches the approved design" in prompt
-    assert TASK in prompt
+    assert "for conformance and quality" in " ".join(prompt.split()) and TASK in prompt
     assert "git diff " in prompt and "review-complete" in prompt
     assert store.read_task(TASK)["review_runs"][-1]["commit"] in prompt
-    assert out["data"]["launched"] is True
+    assert out["data"]["launched"] is True and out["data"]["agent"] == "claude"
 
 
-def test_quality_review_is_a_subagent_unless_an_agent_is_given(proven, fake_orca, capsys):
-    _, out = cli(capsys, "task", "review", TASK, "--type", "quality")
-    assert out["data"]["launched"] is False
-    assert "subagent" in out["data"]["message"]
-    assert len(orca_calls(fake_orca, "agent launch")) == 1  # only the lead
-    cli(capsys, "task", "review-cancel", TASK, "--review", out["data"]["review_id"],
-        "--reason", "use Orca instead of a native subagent")
-    _, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "codex")
-    assert out["data"]["launched"] is True
+def test_agent_option_overrides_the_provider(proven, fake_orca, capsys):
+    _, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
+    assert out["data"]["agent"] == "codex"
+    launch = orca_calls(fake_orca, "agent launch")[-1]
+    assert launch[launch.index("--agent") + 1] == "codex"
+
+
+def test_review_type_option_is_gone():
+    with pytest.raises(UsageError):
+        build_parser().parse_args(["task", "review", TASK, "--type", "quality"])
 
 
 def test_review_is_refused_in_other_states(proven, store, capsys):
@@ -160,9 +155,9 @@ def test_review_is_refused_in_other_states(proven, store, capsys):
 def test_pass_with_minor_findings(proven, store, tmp_path):
     deliver_review(tmp_path, findings=[MINOR])
     review = store.read_task(TASK)["reviews"][0]
-    assert (review["type"], review["verdict"], review["round"]) == ("quality", "pass", 1)
+    assert (review["type"], review["verdict"], review["round"]) == ("review", "pass", 1)
     assert {k: v for k, v in review["findings"][0].items() if k != "id"} == MINOR
-    assert review["reviewer"] == "codex-subagent"
+    assert review["reviewer"] == "claude"
     assert review["commit"] == workspace_head()
 
 
@@ -197,19 +192,18 @@ def test_max_rounds_from_config(working, store, tmp_path):
 @pytest.mark.parametrize("content", [
     "not json",
     json.dumps({"verdict": "pass", "findings": []}),
-    json.dumps({"type": "quality", "verdict": "pass", "findings": []}),
-    json.dumps({"type": "quality", "commit": "not-a-sha", "verdict": "pass", "findings": []}),
-    json.dumps({"type": "style", "verdict": "pass", "findings": []}),
-    json.dumps({"type": "quality", "verdict": "pass", "findings": [{"severity": "huge", "problem": "x"}]}),
-    json.dumps({"type": "quality", "verdict": "pass", "findings": [{"severity": "minor"}]}),
-    json.dumps({"type": "quality", "verdict": "pass", "findings": "none"}),
+    json.dumps({"commit": "not-a-sha", "verdict": "pass", "findings": []}),
+    json.dumps({"verdict": "pass", "findings": [{"severity": "huge", "kind": "rule", "problem": "x"}]}),
+    json.dumps({"verdict": "pass", "findings": [{"severity": "minor", "kind": "rule"}]}),
+    json.dumps({"verdict": "pass", "findings": [{"severity": "minor", "kind": "style", "problem": "x"}]}),
+    json.dumps({"verdict": "pass", "findings": "none"}),
     "MISSING_VERDICT",
     "BAD_VERDICT",
 ])
 def test_invalid_review_json(proven, tmp_path, capsys, content):
-    _, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    _, out = cli(capsys, "task", "review", TASK)
     if content in ("MISSING_VERDICT", "BAD_VERDICT"):
-        report = {"type": "quality", "commit": workspace_head(), "findings": []}
+        report = {"commit": workspace_head(), "findings": []}
         if content == "BAD_VERDICT":
             report["verdict"] = "ok"
         content = json.dumps(report)
@@ -222,16 +216,16 @@ def test_invalid_review_json(proven, tmp_path, capsys, content):
 def test_card_in_review_says_the_reviews_passed(proven, fake_orca, tmp_path):
     deliver_review(tmp_path)
     card = orca_calls(fake_orca, "worktree set")[-1]
-    assert card[card.index("--comment") + 1] == "reviews passed: finish"
+    assert card[card.index("--comment") + 1] == "review passed: finish"
 
 
 def test_review_stores_the_reviewed_commit_not_head(proven, store, tmp_path, capsys):
-    _, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    _, out = cli(capsys, "task", "review", TASK)
     reviewed = workspace_head()
     cwd = tasks.workspace_path(store.read_task(TASK))
     proven.commit("src/later.py", "x = 1\n", "after the review", cwd=cwd)
     path = tmp_path / "late.json"
-    path.write_text(json.dumps(report_data("quality", reviewed)))
+    path.write_text(json.dumps(report_data({**store.read_task(TASK)["review_runs"][-1], "commit": reviewed})))
     cli(capsys, "task", "review-complete", TASK, "--review", out["data"]["review_id"], "--file", str(path))
     saved = store.read_task(TASK)["reviews"][0]
     assert saved["commit"] == reviewed and saved["historical"]

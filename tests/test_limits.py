@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import load_fixture, set_home
-from review_support import commit_work, prove
+from review_support import commit_work, prove, report_data
 from test_claim_launch import TASK, cli, orca_calls
 from test_claim_launch import project as project  # noqa: F401
 
@@ -255,7 +255,7 @@ def launch_reviewer(repo, fake_orca, handle=REVIEWER):
     answer = load_fixture("agent-launch")
     answer["result"]["outcome"]["handle"] = handle
     fake_orca.respond_sequence("agent launch", [{"exit": 0, "stdout": answer}])
-    data, _ = reviews.start(TASK, "quality", "claude", context(repo))
+    data, _ = reviews.start(TASK, "claude", context(repo))
     return data
 
 
@@ -282,12 +282,12 @@ def test_review_limited_wait_says_so_and_blocks(in_review, home, fake_orca, caps
 def test_review_limited_provider_refuses_a_new_reviewer(in_review, home, fake_orca, capsys):
     accounts(fake_orca, resets=ahead(hours=2))
     launched = len(orca_calls(fake_orca, "agent launch"))
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "claude")
+    code, out = cli(capsys, "task", "review", TASK, "--agent", "claude")
     assert (code, out["error"]["code"]) == (3, "agent_limited"), out
     assert re.search(r"until .*\d\d:\d\d", out["error"]["message"])
     assert store_of(in_review).read_task(TASK)["review_runs"] == []
     assert len(orca_calls(fake_orca, "agent launch")) == launched
-    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "codex")
+    code, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert code == 0 and out["data"]["launched"], out
 
 
@@ -297,8 +297,7 @@ def test_review_limited_does_not_discard_a_report_delivered_meanwhile(in_review,
     limits.refresh(TASK, context(in_review))
     assert store_of(in_review).read_task(TASK)["state"] == "blocked"
     report = tmp_path / "report.json"
-    report.write_text(json.dumps({"type": "quality", "commit": data["run"]["commit"], "verdict": "pass",
-                                  "findings": []}))
+    report.write_text(json.dumps(report_data(data["run"])))
     saved, _ = reviews.complete(TASK, data["review_id"], report, context(in_review))
     assert saved["review"]["historical"] is False and saved["state"] == "blocked"
 
