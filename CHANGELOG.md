@@ -10,8 +10,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
-- `swfactory init --trial` tries the setup hook and every check in a throwaway Orca workspace that
-  holds the uncommitted changes, reports each one's status and duration, and removes it (#46).
+- `swfactory doctor` reports the repository's `projects` (manifests tracked by git, up to three folders
+  deep), the `commands` they offer (Makefile targets, `package.json` scripts, `justfile` recipes), each
+  workflow's `ci_jobs`, the `compose` services, the `worktree_hooks` of `orca.yaml` and the `github`
+  settings (visibility, merge methods, the default branch's rules and required checks; `null` with a
+  warning when `gh` cannot answer). `stack` now includes every project's stack (#46).
 - A `[checks]` entry can be proven by the PR's CI (`ci = true`): `task verify` and `swfactory check`
   do not run it (execution `ci`, its criteria `deferred`), `task finish` warns about it and the PR
   body names what its CI proves. `[verify] ci_checks = "local"`, a task's `ci_checks: local` or a
@@ -73,6 +76,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
 - The board shows each provider's usage, warns before starting a task near the limit and offers
   Resume and Relaunch.
+- `swfactory init --trial` tries the setup hook and every check in a throwaway Orca workspace that
+  holds the uncommitted changes, reports each one's status and duration, and removes it (#46).
 
 ### Fixed
 - A task merged without a pull request to ask now records as `merged_at` the time of the merge, not

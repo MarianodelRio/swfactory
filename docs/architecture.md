@@ -42,6 +42,8 @@ published to PyPI via GitHub Actions trusted publishing.
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
+- `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
+  `orca.yaml` hooks and GitHub settings; read-only and masked.
 - `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
   holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
