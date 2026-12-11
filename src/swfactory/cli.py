@@ -71,6 +71,16 @@ def task_ids(value: str) -> list[str]:
     return [task_id(part) for part in value.split(",") if part.strip()]
 
 
+def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
+    if args.tasks is None and args.since is None:
+        raise FactoryError("usage_error", "improve extract needs --tasks or --since", EXIT_USAGE)
+    if args.until is not None and args.since is None:
+        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE)
+    main = paths.main_checkout()
+    since, until = improve.window(args.since, args.until, main)
+    return improve.extract(args.tasks or [], TaskStore(paths.state_dir()), Path.home(), since, until, main)
+
+
 def design_register(args: argparse.Namespace) -> Result:
     if args.change is None:
         reserved = design.reserve_change(paths.changes_dir(), args.slug)
@@ -238,7 +248,7 @@ HANDLERS: dict[str, Handler] = {
     "sync": lambda _: tasks.sync_command(task_context()),
     "check": lambda _: tasks.run_checks(paths.repo_root(), task_context()),
     "memory check": memory_check,
-    "improve extract": lambda a: (improve.extract(a.tasks, TaskStore(paths.state_dir()), Path.home()), []),
+    "improve extract": lambda a: (improve_extract(a), []),
     "improve audit": lambda a: (improve.audit_installed(paths.repo_root()) if a.installed else improve.audit(), []),
     "env lock": env_lock,
     "env unlock": env_unlock,
@@ -451,8 +461,10 @@ def build_parser() -> Parser:
     improve_cmds = improve_group.add_subparsers(dest="action", required=True, metavar="<action>")
     extract_cmd = command(improve_cmds, "extract", "improve extract",
                           "deterministic facts from task state and agent sessions")
-    extract_cmd.add_argument("--tasks", required=True, type=task_ids, metavar="CHG-N.M,...",
-                             help="comma-separated task ids")
+    extract_cmd.add_argument("--tasks", type=task_ids, metavar="CHG-N.M,...", help="comma-separated task ids")
+    extract_cmd.add_argument("--since", metavar="DATE|COMMIT",
+                             help="every task and main-checkout session from a date or a commit's date on")
+    extract_cmd.add_argument("--until", metavar="DATE|COMMIT", help="with --since, up to this date or commit")
     audit_cmd = command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
     audit_cmd.add_argument("--installed", action="store_true",
                            help="check the skills installed in this repository (drifted, customized, "
