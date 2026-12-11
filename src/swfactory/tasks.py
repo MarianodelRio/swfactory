@@ -237,12 +237,12 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         tasks_file = folder / "tasks.yaml"
         if not tasks_file.exists() or (folder / "rejection.json").exists():
             continue
-        if sync:
-            design.sync_with_main(change_id, ctx.changes_dir, ctx.store)
         approval = design.approval_of(folder)
         current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
         approved = approval is not None and approval.get("design_digest") == current
         data = design.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
+        if sync and approval is not None:
+            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store)
         for task in data.get("tasks", []):
             tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
                                       "design": f".factory/changes/{folder.name}/design.md",
@@ -717,7 +717,8 @@ def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: 
         cwd = workspace_path(record)
         base = ctx.base() if cwd.is_dir() else None
         try:
-            if base and not git.is_ancestor(git.last_code_commit(base, cwd, cfg), checks["commit"], cwd):
+            last = git.last_code_commit(base, cwd, cfg) if base else None
+            if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
         except FactoryError:
             return "stale"  # the commit they ran on cannot be placed
@@ -1177,7 +1178,7 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
 
     `only` (execution ids or check names) runs just those and keeps the other results with the
     commit they ran on, so one that no longer covers the code is `stale`."""
-    task, record = _verifiable(task_id, ctx)
+    task, _ = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
@@ -1221,11 +1222,16 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
 
+    seen: dict[tuple[Any, Any], bool] = {}
+
     def current(run: dict[str, Any]) -> bool:
         """Whether a result still speaks for the branch: taken on `HEAD`, or on committed code of
         this branch with only memory or docs committed since."""
-        return run["commit"] == commit or (covers_behavior(run, code_commit, cwd)
-                                           and git.is_ancestor(run["commit"], commit, cwd))
+        key = (run["commit"], run.get("dirty"))
+        if key not in seen:
+            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd)
+                                                    and git.is_ancestor(run["commit"], commit, cwd))
+        return seen[key]
 
     kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
     if selected is None and not force:
@@ -1428,37 +1434,30 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def _run_ready_command(command: str, root: Path, subdir: str,
-                 timeout: float | None = None) -> subprocess.CompletedProcess[str] | str:
-    """Run one check or AC command (an argument list, never a shell) in `root/subdir`; the reason,
-    as text, when it cannot run or takes longer than `timeout` seconds."""
-    if reason := system.shell_only(command):
-        return reason
-    if subdir and not (root / subdir).is_dir():
-        return f"cwd `{subdir}` is not a folder in {root}"
-    try:
-        return subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return f"timed out after {timeout:g} s"
-    except (ValueError, OSError) as exc:
-        return str(exc)
-
-
 def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
     """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
     what `details` makes of its output."""
     ready = cfg["verify"].get("ready")
     if not ready:
         return
-    command = ready["command"]
-    done = _run_ready_command(command, root, ready["cwd"], timeout=READY_TIMEOUT_SECONDS)
-    if isinstance(done, str):
-        outcome = f"not run: {done}"
-    elif done.returncode == 0:
-        return
-    else:
-        outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
+    command, subdir = ready["command"], ready["cwd"]
+    reason = system.shell_only(command)  # why it cannot run, as text
+    if reason is None and subdir and not (root / subdir).is_dir():
+        reason = f"cwd `{subdir}` is not a folder in {root}"
+    if reason is None:
+        try:
+            done = subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=READY_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            reason = f"timed out after {READY_TIMEOUT_SECONDS:g} s"
+        except (ValueError, OSError) as exc:
+            reason = str(exc)
+        else:
+            if done.returncode == 0:
+                return
+            outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
+    if reason is not None:
+        outcome = f"not run: {reason}"
     message = f"the environment is not ready (`{command}` failed): start it, then verify again"
     raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
                        details(f"command: {command}\n{outcome}\n"),
@@ -1517,7 +1516,9 @@ def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
 
 def covers_behavior(entry: State, code_commit: str, cwd: Path) -> bool:
     """Whether an AC's evidence was taken on committed code at or after the last behavioral change."""
-    return bool(entry.get("commit")) and not entry.get("dirty") and git.is_ancestor(code_commit, entry["commit"], cwd)
+    commit = str(entry.get("commit") or "")
+    return (bool(commit) and not entry.get("dirty")
+            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd)))
 
 
 def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
@@ -1656,8 +1657,9 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     base = orca.base_branch(ctx.main_checkout)
     cwd = workspace_path(record)
     problems: list[str] = []
-    code_commit = git.last_code_commit(base, cwd, _config(ctx))
-    mode, why = ci_mode(task, record, _config(ctx), ctx)
+    cfg = _config(ctx)
+    code_commit = git.last_code_commit(base, cwd, cfg)
+    mode, why = ci_mode(task, record, cfg, ctx)
     left_checks, left_acceptance = deferred_to_ci(record)
     if mode == "local" and left_checks:
         problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
@@ -1680,8 +1682,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if changed:
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
-    problems += check_problems(task, record, code_commit, cwd, _config(ctx), ctx)
-    status = reviews.gates(task, record, _config(ctx), ctx).get(review_policy.REVIEW, "passed")
+    problems += check_problems(task, record, code_commit, cwd, cfg, ctx)
+    status = reviews.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
     if status == "stale":
         problems.append("the review does not cover the last commit with code or current design")
     elif status != "passed":
@@ -1691,12 +1693,12 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if not task["approved"]:
         problems.append(f"the approval of {task['change']} is no longer valid")
     changed_files = git.changed_files(base, cwd)
-    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, _config(ctx))
+    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, cfg)
     if problems:
         raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
                            next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
 
-    out_of_scope = _outside_scope(task, changed_files, _config(ctx))
+    out_of_scope = _outside_scope(task, changed_files, cfg)
     commits = git.branch_commits(base, cwd)
     behind = git.behind(base, cwd)
 
@@ -1736,7 +1738,7 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
         problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
     elif checks.get("dirty"):
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
-    elif not git.is_ancestor(code_commit, checks["commit"], cwd):
+    elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
         problems.append("the project checks passed on an older commit: run swfactory task verify again")
     else:
         problems += [f"the evidence of the {name} check is missing: verify again"
@@ -1808,14 +1810,14 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     return {"task": task_id, "approval": entry, "category_approvals": record["category_approvals"]}, []
 
 
-def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any] | None = None) -> list[str]:
+def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:
     """Files outside the task's `scope` globs, ignoring `docs/` and `.factory/`."""
     scope = task.get("scope")
     if not scope:
         return []
     return [
         path for path in files
-        if not path.startswith(".factory/") and not file_policy.memory(path, cfg or {})
+        if not path.startswith(".factory/") and not file_policy.memory(path, cfg)
         and not any(fnmatch.fnmatch(path, g) for g in scope)
     ]
 
@@ -1855,7 +1857,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = integration(task, _config(ctx))
+    mode = str(task.get("integrate") or _config(ctx)["git"]["integrate"])  # `pr` (the person merges) or `merge`
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
@@ -1900,11 +1902,6 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if blocker:
         data["next_step"] = blocker
     return data, warnings
-
-
-def integration(task: dict[str, Any], cfg: dict[str, Any]) -> str:
-    """How the task's work reaches the base branch: `pr` (the person merges) or `merge`."""
-    return str(task.get("integrate") or cfg["git"]["integrate"])
 
 
 def pr_body(task: dict[str, Any], record: State) -> str:
@@ -2024,12 +2021,11 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
 
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
-             cfg: dict[str, Any], ctx: Context, next_step: str | None = None,
-             review_status: bool = True) -> dict[str, Any]:
-    """One task as `status` shows it, from its record and what Orca said about it. `next_step`
-    skips computing it (the board reuses a done task's, which costs git calls); `review_status`
-    False skips the review gates (git calls too) for a task whose reviews no longer matter."""
+             cfg: dict[str, Any], ctx: Context, review_status: bool = True) -> dict[str, Any]:
+    """One task as `status` shows it, from its record and what Orca said about it. `review_status`
+    False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = view(task, ctx)
+    statuses = reviews.gates(task, record, cfg, ctx) if record and review_status else None
     attempt = last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
     row.update(
@@ -2042,7 +2038,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
         acceptance={"verified": _verified_count(record), "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
-        review_status=reviews.gates(task, record, cfg, ctx) if record and review_status else {},
+        review_status=statuses or {},
         review_runs=(record or {}).get("review_runs", []),
         review_diagnosis=(record or {}).get("review_diagnosis"),
         finding_status=review_policy.findings(record or {}),
@@ -2051,7 +2047,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
         limit=(record or {}).get("limit"),
-        next_step=next_step or _next_step(row, record, task, cfg, ctx),
+        next_step=_next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
     return row
 
@@ -2061,9 +2057,7 @@ def awaiting_approval(ctx: Context) -> list[str]:
     for change_id, folder in design.change_folders(ctx.changes_dir):
         if not (folder / "design.md").exists() or (folder / "rejection.json").exists():
             continue
-        approval = design.approval_of(folder)
-        current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
-        if approval is None or approval.get("design_digest") != current:
+        if not design.is_current(folder):
             waiting.append(change_id)
     return waiting
 

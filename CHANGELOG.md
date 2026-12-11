@@ -208,6 +208,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   its brief gives no evidence.
 - Docs: the 3.x to 4.0 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
   `idea drop`, `board --port` and the flag position are documented.
+- `task finish`, `task review`, `status` and `task list` run fewer git commands (finish 30 → 22, review 18 → 14, status 22 → 15 on a small repository), and task commands no longer re-read each change to sync it.
 
 ### Fixed
 - A design with `- AC-01:` and no text, or `- AC-01 : text`, was approved and then refused by `task review`; the design check now refuses the empty one and both read the same lines. A repeated key in a task's `acceptance` is refused instead of keeping the last, and `\"` inside a double-quoted AC command no longer reads as a pipe.
