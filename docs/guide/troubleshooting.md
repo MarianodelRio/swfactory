@@ -9,6 +9,7 @@ Common errors and situations, what they mean and what to do.
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
+| A conformance review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |

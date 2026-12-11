@@ -15,6 +15,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `swfactory report` counts it as `skills_outdated`.
 - `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
   checkout; lead agents read the approved design from there.
+- `swfactory task verify <task> --manual AC-NN --refresh --reason "…"` renews manual evidence for
+  the current commit without a new file, recording the reason and the previous commit.
+- `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
+  evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -28,6 +32,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
   and against persisted data, stored configuration and deployed contracts; the designer and the
   design critic ask about them too.
+- A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
+  evidence is missing or stale, instead of failing during the review. `task finish` says which
+  manual evidence is stale.
 
 ## [3.4.0] - 2026-12-08
 
