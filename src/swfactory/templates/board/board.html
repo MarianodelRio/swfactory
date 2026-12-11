@@ -201,6 +201,11 @@
           color: var(--n11); cursor: pointer; font-size: 12px; }
   .more:hover { color: var(--n12); border-color: var(--n8); }
 
+  /* Usage of each provider's active account */
+  .usage { display: flex; gap: 16px; font-size: 12px; color: var(--n11); white-space: nowrap; }
+  .usage .amber { color: var(--amber); } .usage .red { color: var(--red); }
+  .warn-line { font-size: 12px; color: var(--amber); }
+
   /* Drawer, dialog, toasts */
   .scrim { position: fixed; inset: 0; z-index: 9; background: var(--overlay); opacity: 0; pointer-events: none;
            transition: opacity .18s ease-out; }
@@ -264,7 +269,7 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
   @media (max-width: 820px) {
-    header { gap: 14px; padding: 0 14px; } .search, .live span { display: none; }
+    header { gap: 14px; padding: 0 14px; } .search, .live span, .usage { display: none; }
     main { padding: 20px 14px 48px; }
     .trow { grid-template-columns: 48px minmax(0, 1fr) 120px; } .trow > :nth-child(4), .trow > :nth-child(5) { display: none; }
     .feat-body { padding-left: 14px; }
@@ -284,6 +289,7 @@
     <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development">Development <span class="count" id="count-development" hidden></span></button>
   </nav>
   <div class="spacer"></div>
+  <div class="usage" id="usage" hidden></div>
   <label class="search">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     <span class="sr">Search</span><input id="search" placeholder="Search features and tasks" autocomplete="off"><kbd>/</kbd>
@@ -465,12 +471,16 @@ function agentForm(defaults, values) {
   const pick = h("select", { class: "field", id: "f-agent", onchange: (e) => { values.agent = e.target.value; } },
     [...(defaults.agent ? [["", `Default (${agentName(defaults.agent)})`]] : []), ...Object.entries(AGENTS).map(([k, a]) => [k, a.name])]
       .map(([value, label]) => h("option", { value, selected: (values.agent || "") === value ? true : null }, label)));
+  const warning = h("div", { class: "warn-line", role: "status" });
+  const warn = () => { warning.textContent = usageWarning(values.agent || defaults.agent); };
+  pick.addEventListener("change", warn);
+  warn();
   const input = (name, placeholder) => h("input", { class: "field", id: `f-${name}`, value: values[name] || "",
     placeholder, oninput: (e) => { values[name] = e.target.value; } });
-  return h("div", { class: "form" },
+  return [h("div", { class: "form" },
     h("label", { for: "f-agent" }, "Agent"), pick,
     h("label", { for: "f-model" }, "Model"), input("model", defaults.model || "Agent default"),
-    h("label", { for: "f-effort" }, "Effort"), input("effort", defaults.effort || "Agent default"));
+    h("label", { for: "f-effort" }, "Effort"), input("effort", defaults.effort || "Agent default")), warning];
 }
 function startDialog(task) {
   const values = {};
@@ -517,9 +527,46 @@ const sendToDo = (task, remove) => act("todo:" + task.id, "api/tasks/todo", { ta
   () => toast(remove ? `${shortId(task.id)} moved back to Planning` : `${shortId(task.id)} added to To do`));
 const focusTerminal = (body, key) => act(key, "api/terminal", body, () => toast("Terminal opened in Orca"));
 
+// --- Usage limits -----------------------------------------------------------------------------------
+function clockOf(iso) {
+  if (!iso) return null;
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+// A window whose reset has passed is empty again, whatever the last reading said.
+const percentOf = (window) => !window || (window.resets_at && Date.parse(window.resets_at) <= Date.now()) ? 0 : window.used_percent;
+const levelOf = (percent) => percent >= 100 ? "red" : percent >= 80 ? "amber" : "";
+function usageWarning(provider) {
+  const usage = (data.usage || []).find((u) => u.provider === provider);
+  if (!usage) return "";
+  const full = [usage.session, usage.weekly].filter(Boolean).sort((a, b) => percentOf(b) - percentOf(a))[0];
+  if (percentOf(full) < 90) return "";
+  const until = clockOf(full.resets_at);
+  return `${agentName(provider)} at ${Math.round(percentOf(full))} %${until ? `, resets ${until}` : ""}: the lead may stop soon`;
+}
+function usageLines() {
+  return (data.usage || []).map((u) => {
+    const part = (window, label) => window ? h("span", { class: levelOf(percentOf(window)) }, `${label}${Math.round(percentOf(window))} %`) : null;
+    const until = u.session && clockOf(u.session.resets_at);
+    return h("span", {}, `${agentName(u.provider)} `, part(u.session, ""), until ? ` · resets ${until}` : "",
+      u.weekly ? [u.session ? " · " : "", part(u.weekly, "week ")] : null);
+  });
+}
+const resumeTask = (task, relaunch) => act((relaunch ? "relaunch:" : "resume:") + task.id, "api/tasks/resume",
+  { task: task.id, relaunch }, (result) => { if (result.state !== "blocked") toast(`${shortId(task.id)} ${relaunch ? "relaunched" : "resumed"}`); });
+const resumeAll = (tasks, relaunch) => tasks.reduce((p, task) => p.then(() => resumeTask(task, relaunch)), Promise.resolve());
+function limitButtons(task) {
+  return [button("Resume", { cls: "sm", key: "resume:" + task.id, disabled: !task.can_resume,
+      title: task.can_resume ? "Continue in the same session" : "Available after the reset", onclick: () => resumeTask(task, false) }),
+    task.can_relaunch ? armedButton("relaunch:" + task.id, "Relaunch on the active account", "Close its agents and relaunch?",
+      () => resumeTask(task, true), "sm") : null];
+}
+
 // --- What a task is doing, in words -----------------------------------------------------------------
 function phaseOf(task) {
   const att = task.attention;
+  if (att && att.kind === "usage_limit") return { text: att.text, tone: "amber" };
   if (task.state === "blocked") return { text: att && att.kind === "paused" ? "Paused" : "Blocked", tone: "red" };
   if (task.state === "interrupted" || (att && att.kind === "lead_closed")) return { text: "Agent stopped", tone: "red" };
   if (task.state === "in_progress") return reworkPending(task)
@@ -774,6 +821,7 @@ const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 8
 function attentionAction(task) {
   const kind = task.attention.kind;
   if (!canAct()) return null;
+  if (kind === "usage_limit") return limitButtons(task);
   if (kind === "ready_to_merge") return [prTag(task) ? h("a", { class: "btn sm primary", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
@@ -790,14 +838,19 @@ function copy(text) {
     () => toast(`Copied: ${text}`), () => toast(text));
 }
 function attentionBlock(tasks) {
-  const order = { blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ready_to_merge: 4 };
+  const order = { usage_limit: 0, blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ready_to_merge: 4 };
   tasks.sort((a, b) => (order[a.attention.kind] ?? 9) - (order[b.attention.kind] ?? 9));
+  const stopped = canAct() ? tasks.filter((t) => t.attention.kind === "usage_limit") : [];
+  const resumable = stopped.filter((t) => t.can_resume), movable = stopped.filter((t) => t.can_relaunch);
   return h("section", { class: "attn", "aria-label": "Needs you" },
     h("div", { class: "row head-row" }, h("span", { class: "label", style: "color:var(--amber)" }, "Needs you"),
-      h("span", { class: "count attn" }, tasks.length)),
+      h("span", { class: "count attn" }, tasks.length), h("span", { class: "spacer" }),
+      stopped.length > 1 && resumable.length ? button("Resume all", { cls: "sm", onclick: () => resumeAll(resumable, false) }) : null,
+      stopped.length > 1 && movable.length ? armedButton("relaunch-all", "Relaunch all", `Relaunch ${movable.length} tasks?`,
+        () => resumeAll(movable, true), "sm") : null),
     tasks.map((task) => h("div", { class: "row", role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
         onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
-      h("i", { class: "dot", style: `background:${task.attention.kind === "ready_to_merge" ? "var(--amber-dot)" : "var(--red-dot)"}` }),
+      h("i", { class: "dot", style: `background:${["ready_to_merge", "usage_limit"].includes(task.attention.kind) ? "var(--amber-dot)" : "var(--red-dot)"}` }),
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
       h("span", { class: "grow ell dim" }, task.attention.text), attentionAction(task))));
 }
@@ -843,7 +896,8 @@ function startAll(tasks) {
 function card(task) {
   const change = changeOf(task.change) || {};
   const phase = phaseOf(task);
-  const tone = task.attention && task.attention.kind !== "ready_to_merge" && task.attention.kind !== "design_changed" ? " red"
+  const stopped = Boolean(task.attention && task.attention.kind === "usage_limit");
+  const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" && task.attention.kind !== "design_changed" ? " red"
     : task.state === "to_merge" ? " amber" : "";
   if (task.state === "done") return h("article", { class: "card quiet", tabindex: "0", onclick: () => openTask(task.id),
       onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
@@ -863,7 +917,7 @@ function card(task) {
           button("", { cls: "sm ghost icon", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
-          h("span", { class: "ell", style: activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
+          h("span", { class: "ell", style: stopped ? "color:var(--amber)" : activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
           activity.at ? h("span", { class: "faint", style: "flex:none" }, "· " + ago(activity.at)) : null,
           task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
         h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
@@ -871,6 +925,7 @@ function card(task) {
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
           task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null,
           h("span", { class: "spacer" }),
+          stopped && canAct() ? limitButtons(task) : null,
           task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null)]);
   if (draggable) {
     node.addEventListener("dragstart", (e) => { ui.dragging = task.id; node.classList.add("dragging"); e.dataTransfer.setData("text/plain", task.id); });
@@ -1072,6 +1127,8 @@ function setHash() {
 function render() {
   if (!data) return;
   $("repo").textContent = data.repo;
+  $("usage").hidden = !(data.usage || []).length;
+  $("usage").replaceChildren(...usageLines());
   $("base").hidden = !data.base; $("base").textContent = data.base || "";
   for (const view of ["planning", "development"]) {
     $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));

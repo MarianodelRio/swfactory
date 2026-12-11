@@ -21,6 +21,9 @@ Common errors and situations, what they mean and what to do.
 | `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know that model or effort | Pick one of the listed ones (`swfactory models`) |
 | `review_agent_unknown` at review | The review's `--agent` is not a known agent, or a `-subagent` label was used for conformance | Pass `claude` or `codex`; for a quality review by the lead's own subagent, leave `--agent` out |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
+| A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or make another account active in Orca and add `--relaunch` ([usage limits](status.md#usage-limits)) |
+| `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch the account in Orca and `resume --relaunch`, or review with another agent |
+| `terminal_still_open` at `resume --relaunch` | An old agent terminal could not be closed, so nothing was launched | Close it in Orca and run it again; if the lead has no recorded terminal, use `recover <task>` |
 | A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
 | `archive_hook_failed` at cleanup | The repo's `orca.yaml` archive hook failed or timed out, so Orca kept the workspace | Fix what the message shows and run `swfactory task cleanup <task>` again, or remove it anyway with `--ignore-hook-failure` |

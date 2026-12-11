@@ -10,6 +10,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- Usage limits: a task whose lead or reviewer stopped at one shows as `blocked` (`usage_limit`) with
+  the reset time, in `status`, `task show`, `review-wait` and the board. `task review` refuses a
+  reviewer of a provider at 100 % (`agent_limited`).
+- `swfactory task resume <task>` continues the stopped sessions after the reset; `--relaunch` closes
+  them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
+- The board shows each provider's usage, warns before starting a task near the limit and offers
+  Resume and Relaunch.
 - `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
   older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
   `swfactory report` counts it as `skills_outdated`.
@@ -44,6 +51,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   asks for it when the repository shows a deploy command (#36).
 
 ### Fixed
+- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
+  subagents and `/factory-improve` no longer miss them.
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
   id such as `CHG-1.1` no longer counts as naming `CHG-1`.
 - `design approve` run in a task worktree now says that the person approves from the main checkout,

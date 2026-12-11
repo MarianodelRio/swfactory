@@ -87,5 +87,7 @@ def append(state: State, saved: dict[str, Any], cfg: dict[str, Any]) -> State:
                                      "limit": limit(cfg), "period": state.get("review_period", 0),
                                      **saved["diagnosis"]}
         if count >= limit(cfg):
+            if state["state"] == "blocked":  # paused by a usage limit while the report arrived
+                state = tasks.transition(state, "unblock")
             state = tasks.transition(state, "block", reason=tasks.REVIEW_NOT_CONVERGING)
     return state

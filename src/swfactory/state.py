@@ -45,6 +45,10 @@ def empty_state(task_id: str) -> State:
         "state": None,
         "blocked_reason": None,
         "blocked_from": None,
+        # {"provider", "window", "resets_at", "account", "seen_at"} while blocked by a usage limit,
+        # and the last such limit the task came back from. Older records lack both.
+        "limit": None,
+        "limit_ack": None,
         "workspace": None,
         "attempts": [],
         "last_checkpoint": None,
