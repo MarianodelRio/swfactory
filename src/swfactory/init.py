@@ -19,9 +19,7 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
-
-from swfactory import __version__, config, git, memory, orca, system
+from swfactory import __version__, config, facts, git, memory, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
@@ -35,6 +33,9 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings: list[str] = []
     configured = config.load_config(root / ".factory" / "config.toml") if (root / ".factory").is_dir() else None
 
+    projects = facts.projects(root)
+    github, github_problem = facts.github(root)
+
     report: dict[str, Any] = {
         "git": {
             "root": str(root),
@@ -45,15 +46,23 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "orca": _orca(main_checkout, configured, problems),
         "agents": _agents(),
         "gh": _gh(root),
-        "stack": _stack(root),
+        "stack": _stack(root, projects),
+        "projects": projects,
+        "commands": facts.commands(root, projects),
         "checks": _checks(root, configured),
         "ci": sorted(p.relative_to(root).as_posix() for p in (root / ".github" / "workflows").glob("*.y*ml")),
+        "ci_jobs": facts.ci_jobs(root),
+        "compose": facts.compose(root, projects),
+        "worktree_hooks": facts.worktree_hooks(root),
+        "github": github,
         "instructions": _instructions(root),
         "factory": {"installed": configured is not None},
         "detected_adr_location": _adr_location(root, configured),
     }
     if configured is None and any(v == "ask" for v in report["checks"].values()):
         warnings.append("some check commands were not found: ask the person for them")
+    if github_problem:
+        warnings.append(github_problem if github else f"GitHub settings were not read: {github_problem}")
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
@@ -106,10 +115,13 @@ def _gh(root: Path) -> dict[str, bool]:
     return {"installed": True, "authenticated": git.gh_authenticated(root)}
 
 
-def _stack(root: Path) -> list[str]:
+def _stack(root: Path, projects: list[dict[str, Any]]) -> list[str]:
+    """Stacks shown by the root's manifests (tracked or not) or by any project's."""
     markers = {"python": ("pyproject.toml", "setup.py", "requirements.txt"), "node": ("package.json",),
                "go": ("go.mod",), "rust": ("Cargo.toml",)}
-    return [name for name, files in markers.items() if any((root / f).exists() for f in files)]
+    found = {name for name, files in markers.items() if any((root / f).exists() for f in files)}
+    found.update(name for project in projects for name in project["stack"])
+    return [name for name in facts.STACKS if name in found]
 
 
 def _checks(root: Path, configured: dict[str, Any] | None) -> dict[str, str]:
@@ -323,7 +335,7 @@ def _shared_test_environment_warning(root: Path) -> list[str]:
     warranted) would be worked out; this only flags the raw fact, the same way other `doctor()`
     warnings do."""
     compose = [p for d in COMPOSE_DIRS for p in sorted((root / d).glob("*compose*.y*ml")) if p.is_file()]
-    if not any(_looks_like_datastore(p) for p in compose) or _has_setup_hook(root):
+    if not any(_looks_like_datastore(p) for p in compose) or facts.worktree_hooks(root)["setup"]:
         return []
     manifests = [root / name for name in ("pyproject.toml", "package.json", "requirements.txt", "go.mod")]
     if any(ISOLATION_HINT.search(p.read_text(encoding="utf-8", errors="replace")) for p in manifests if p.is_file()):
@@ -335,25 +347,10 @@ def _shared_test_environment_warning(root: Path) -> list[str]:
             "several tasks on it concurrently"]
 
 
-def _has_setup_hook(root: Path) -> bool:
-    """Whether the repo's `orca.yaml` runs a setup script in each new worktree (hooks set in
-    Orca's UI are not read). A file that cannot be read or parsed counts as no hook."""
-    for name in ("orca.yaml", "orca.yml"):
-        try:
-            data = yaml.safe_load((root / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError, yaml.YAMLError):
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        setup = scripts.get("setup") if isinstance(scripts, dict) else None
-        if isinstance(setup, str) and setup.strip():
-            return True
-    return False
-
-
 def _verify_ready_warning(root: Path) -> list[str]:
     """A shared datastore, no setup hook and no `[verify] ready`: a stopped service would read as
     a failing check."""
-    if (_has_setup_hook(root) or not _shared_test_environment_warning(root)
+    if (facts.worktree_hooks(root)["setup"] or not _shared_test_environment_warning(root)
             or "ready" in config.load_config(root / ".factory" / "config.toml")["verify"]):
         return []
     return ["[verify] ready is not set: if your checks need that Compose datastore, set it to a command that "

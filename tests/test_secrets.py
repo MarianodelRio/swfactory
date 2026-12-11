@@ -74,3 +74,10 @@ def test_cards_are_masked(claimed, fake_orca, capsys):  # noqa: F811
     cli(capsys, "task", "block", TASK, "--reason", f"need the key {TOKENS[1]}")
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert TOKENS[1] not in " ".join(card)
+
+
+@pytest.mark.parametrize("text", ["DB_PASSWORD=hunter2", "API_TOKEN: abc123", "export GH-TOKEN=abc123",
+                                  "client_secret = s3cr3t"])
+def test_prefixed_secret_names_are_masked(text):
+    masked = mask_secrets(text)
+    assert "[redacted]" in masked and not any(v in masked for v in ("hunter2", "abc123", "s3cr3t"))

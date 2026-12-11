@@ -68,6 +68,27 @@ do instead; they are suggestions and nothing is rewritten. Applying records the 
 
 **Undo.** `swfactory init --restore <backup>` puts back what a run modified or deleted.
 
+## Trying the setup and the checks
+
+`swfactory init --trial` shows how a task's workspace will behave, before the first task finds out.
+Run it after applying, with checks configured; the init changes need not be committed.
+
+1. It creates an Orca workspace `swfactory-trial-<timestamp>` from the base branch, so the setup
+   hook runs as it does for a task.
+2. It copies in the main checkout's uncommitted changes (modified and untracked files that are not
+   ignored; deleted ones are removed). A changed `orca.yaml` is copied too, but its setup hook only
+   runs once committed.
+3. It runs `[verify] ready`, if set, and then every check, including `ci = true` ones, each with its
+   time limit (`--timeout-minutes N` replaces them all). If `ready` fails, the checks are `not_run`.
+4. It always removes the workspace (running the archive hook, whose failure is only a warning) and
+   its branch. Nothing is recorded.
+
+With `--json` you get the workspace name, `setup` (`ran`, `failed` with the end of its output,
+`none` without a hook, or `unknown` when its terminal could not be followed), the `copied` paths,
+`ready`, each check's `command`, `ci`, `status` (`passed`, `failed`, `not_run` or `timed_out`),
+`seconds` and, unless it passed, the end of its output, and `passed` overall. A failed check or
+setup still exits 0; a missing config or checks, or a workspace that cannot be created, is an error.
+
 ---
 
 ← [Previous: Concepts](concepts.md) · [Back to the guide](../guide.md) ·
