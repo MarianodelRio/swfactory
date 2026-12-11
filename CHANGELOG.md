@@ -105,6 +105,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   `[init] swfactory_version` (#46).
 
 ### Changed
+- `swfactory improve` reads transcripts as a stream (lower memory on large sessions) and skips a regex scan that matched nothing (about half of a Claude transcript parse); `init` and `doctor` make fewer `orca` and `gh` calls, and `init --apply` no longer re-runs doctor when `--exclude` names the ADR or agent settings.
 - **Breaking:** compact `task review` no longer has `prompt` and `run`, and compact `task review-complete`
   no longer has `review.submitted_report`, `review.diagnosis` and `review.design_digest` (about 5 KB and
   1.2 KB less per call, repeated each review round); `--full` has them all. Compact `task show` of a

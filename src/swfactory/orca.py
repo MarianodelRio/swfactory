@@ -240,10 +240,11 @@ def require_local() -> None:
             raise unavailable("orca_not_local", f"{variable} is set: the Factory only works with local Orca")
 
 
-def base_branch(main_checkout: Path) -> str:
-    """The repo's base branch in Orca (`worktreeBaseRef`, set by `/factory-init`)."""
+def base_branch(main_checkout: Path, repo: dict[str, Any] | None = None) -> str:
+    """The repo's base branch in Orca (`worktreeBaseRef`, set by `/factory-init`); `repo` is the answer
+    of `orca repo show` when the caller already has it."""
     try:
-        repo = run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
+        repo = repo if repo is not None else run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
     except OrcaError as exc:
         if exc.orca_code == "repo_not_found":
             message = f"{main_checkout} is not registered in Orca; run /factory-init"
