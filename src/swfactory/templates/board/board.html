@@ -96,7 +96,6 @@
   .btn.icon { width: 28px; padding: 0; }
   .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
   .btn:disabled { opacity: .45; cursor: default; }
-  .btn.danger { color: var(--red); }
   .field { height: 30px; padding: 0 9px; border: 1px solid var(--n6); border-radius: 6px; background: var(--surface);
            color: var(--n12); min-width: 0; }
   textarea.field { height: auto; min-height: 88px; padding: 8px 9px; resize: vertical; line-height: 20px; }
@@ -379,6 +378,8 @@ function h(tag, attrs, ...children) {
   }
   return node;
 }
+// A colour that is a CSS variable has to be a style; the attribute does not resolve `var()`.
+function paint(el, prop, value) { if (String(value).startsWith("var(")) el.style[prop] = value; else el.setAttribute(prop, value); }
 function svg(viewBox, paths, opts = {}) {
   const node = document.createElementNS(SVGNS, "svg");
   node.setAttribute("viewBox", viewBox);
@@ -387,11 +388,10 @@ function svg(viewBox, paths, opts = {}) {
   for (const d of [].concat(paths)) {
     const p = document.createElementNS(SVGNS, "path");
     p.setAttribute("d", d);
-    const paint = (prop, value) => { if (String(value).startsWith("var(")) p.style[prop] = value; else p.setAttribute(prop, value); };
-    if (opts.stroke) { p.setAttribute("fill", "none"); paint("stroke", opts.color || "currentColor");
+    if (opts.stroke) { p.setAttribute("fill", "none"); paint(p, "stroke", opts.color || "currentColor");
       p.setAttribute("stroke-width", opts.width || 1.5); p.setAttribute("stroke-linecap", "round");
       p.setAttribute("stroke-linejoin", "round"); }
-    else paint("fill", opts.color || "currentColor");
+    else paint(p, "fill", opts.color || "currentColor");
     node.append(p);
   }
   return node;
@@ -411,9 +411,7 @@ function ring(kind) {
   const color = { design: "var(--n9)", waiting: "var(--amber-dot)", ready: "var(--n11)", working: "var(--blue-dot)",
                   done: "var(--green-dot)", rejected: "var(--n8)" }[kind] || "var(--n9)";
   const add = (tag, attrs) => { const el = document.createElementNS(SVGNS, tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if ((k === "fill" || k === "stroke") && String(v).startsWith("var(")) el.style[k] = v; else el.setAttribute(k, v);
-    }
+    for (const [k, v] of Object.entries(attrs)) { if (k === "fill" || k === "stroke") paint(el, k, v); else el.setAttribute(k, v); }
     node.append(el); };
   if (kind === "done") {
     add("circle", { cx: 8, cy: 8, r: 6.5, fill: color });
@@ -546,9 +544,10 @@ function startDialog(task) {
     h("div", { class: "dim" }, task.title),
     providerForm(values, true),
     h("div", { class: "faint", style: "font-size:12px" }, "Creates the task's workspace and starts its lead agent, like /factory-build."),
-    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+    h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start"))));
 }
+const cancelButton = (close) => h("button", { class: "btn", type: "button", onclick: close }, "Cancel");
 function designDialog(idea) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
@@ -558,7 +557,7 @@ function designDialog(idea) {
     h("div", { class: "dim" }, idea.text),
     providerForm(values, false),
     h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
-    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+    h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start design"))));
 }
 function reworkDialog(task) {
@@ -573,7 +572,7 @@ function reworkDialog(task) {
       oninput: (e) => { values.feedback = e.target.value; } }),
     h("div", { class: "faint", style: "font-size:12px" },
       `The task goes back to In progress and a new ${agentName(task.agent) || "lead"} agent works on your feedback in the same branch; checks and reviews run again and the same pull request is updated.`),
-    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+    h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Request changes"))));
 }
 const sendToDo = (task, remove) => act("todo:" + task.id, "api/tasks/todo", { task: task.id, remove: Boolean(remove) },
@@ -939,7 +938,7 @@ function startAll(tasks) {
         Promise.resolve()); } },
     h("h2", {}, `Start ${tasks.length} tasks`), h("div", { class: "dim" }, tasks.map((t) => shortId(t.id)).join(", ")),
     providerForm(values, true),
-    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: close }, "Cancel"),
+    h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start all"))));
 }
 function card(task) {

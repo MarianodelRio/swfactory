@@ -1,10 +1,10 @@
 from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, orca_error
-from test_claim_launch import BRANCH, TASK, orca_calls
+from conftest import TASK, cli, git, load_fixture, orca_error
+from test_claim_launch import BRANCH, orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import cli, merge, set_git
+from test_integrate import merge, set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import orca

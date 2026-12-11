@@ -222,6 +222,24 @@ def _codex_files(home: Path, workspace: Path, accounts: dict[str, Any], since: f
     return found
 
 
+_heads: dict[tuple[Path, int, tuple[str, ...]], str | None] = {}
+
+
+def _review_of(path: Path, runs: list[str]) -> str | None:
+    """The review a session was launched for, named in its first `HEAD_BYTES`. Those never change
+    once the file is longer, so a long transcript is read once per set of runs."""
+    try:
+        key = (path, min(path.stat().st_size, HEAD_BYTES), tuple(runs))
+    except OSError:
+        return None
+    if key not in _heads:
+        if len(_heads) > 512:  # one entry per transcript and set of runs: forget them all now and then
+            _heads.clear()
+        head = "\n".join(_prompts(e) for e in _lines(path, HEAD_BYTES, tail=False))
+        _heads[key] = next((run for run in runs if f"--review {run}" in head), None)
+    return _heads[key]
+
+
 def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     """The agent sessions of the task's workspace in the current attempt: when each last did
     something, the limit message it stopped at (if that was the last thing) and, for a reviewer,
@@ -246,10 +264,9 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
                 break
         else:
             continue
-        head = "\n".join(_prompts(e) for e in _lines(path, HEAD_BYTES, tail=False)) if runs else ""
         found.append({"id": path.stem, "provider": provider, "at": at,
                       "limit": said[1] if said[0] == "limit" else None,
-                      "review_id": next((run for run in runs if f"--review {run}" in head), None)})
+                      "review_id": _review_of(path, runs) if runs else None})
     return found
 
 
@@ -300,18 +317,24 @@ def limited(record: State | None) -> bool:
 def refresh(task_id: str, ctx: Context, home: Path | None = None) -> State | None:
     """Block the task whose agents stopped at a limit, or unblock it when they are working again
     (the person typed in a terminal). Whoever looks first applies it; it never fails the caller."""
+    return _refresh(task_id, ctx, home)[0]
+
+
+def _refresh(task_id: str, ctx: Context, home: Path | None = None) -> tuple[State | None, dict[str, Any] | None]:
+    """`refresh`, and the limit it found (None when no agent is stopped)."""
     record = ctx.store.read_task(task_id)
     try:
-        return _refresh(task_id, record, ctx, home or Path.home())
+        return _apply(task_id, record, ctx, home or Path.home())
     except Exception:  # noqa: BLE001 - looking at a task must work whatever the transcripts hold
-        return record
+        return record, None
 
 
-def _refresh(task_id: str, record: State | None, ctx: Context, home: Path) -> State | None:
+def _apply(task_id: str, record: State | None, ctx: Context,
+           home: Path) -> tuple[State | None, dict[str, Any] | None]:
     from swfactory import tasks
 
     if record is None or not record.get("workspace") or not (record["state"] in tasks.WORKING or limited(record)):
-        return record
+        return record, None
     sessions = scan(record, ctx, home)
     found = evaluate(record, ctx, sessions)
     blocked = limited(record)
@@ -319,12 +342,12 @@ def _refresh(task_id: str, record: State | None, ctx: Context, home: Path) -> St
     if found:
         latest = parse_time(found["seen_at"])
         if blocked and seen and latest and latest <= seen:
-            return record
+            return record, found
     elif not (blocked and seen and any(s["at"] > seen for s in sessions)):
-        return record
+        return record, found
     task = tasks.catalog(ctx, sync=False).get(task_id)
     if task is None or (not found and not task["approved"]):
-        return record
+        return record, found
     attempt = record["attempts"][-1]["id"]
 
     def apply(state: State) -> State:
@@ -345,7 +368,7 @@ def _refresh(task_id: str, record: State | None, ctx: Context, home: Path) -> St
 
     updated = ctx.store.update_task(task_id, apply, REASON if found else "usage_limit_over")
     tasks._card(task, updated, ctx)
-    return updated
+    return updated, found
 
 
 # --- What can be done now -------------------------------------------------------------------------
@@ -404,12 +427,8 @@ def check_reviewer(provider: str, ctx: Context) -> None:
 
 def review_limited(task_id: str, run_id: str, ctx: Context) -> dict[str, Any] | None:
     """`{provider, resets_at}` when the reviewer of this run is stopped at a limit; blocks the task."""
-    record = refresh(task_id, ctx)
+    record, found = _refresh(task_id, ctx)
     if record is None or not record.get("workspace"):
-        return None
-    try:
-        found = evaluate(record, ctx, scan(record, ctx, Path.home()))
-    except Exception:  # noqa: BLE001 - as in `refresh`
         return None
     session = next((s for s in (found or {}).get("sessions", []) if s["review_id"] == run_id), None)
     return {"provider": session["provider"], "resets_at": session["resets_at"]} if session else None

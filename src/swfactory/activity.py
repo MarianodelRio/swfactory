@@ -265,6 +265,8 @@ def _claude_subagent(meta_path: Path) -> dict[str, Any] | None:
                "provider": "claude", "type": meta.get("agentType"),
                "label": _text(meta.get("description")), "running": not meta.get("finished", False),
                "started": _first_timestamp(transcript), "last_activity": iso(last)}
+    if len(_claude_cache) > CACHED_PATHS:
+        _claude_cache.clear()
     _claude_cache[meta_path] = (meta_time, last, sub)
     return sub
 

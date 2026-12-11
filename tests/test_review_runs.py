@@ -4,10 +4,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import TASK, cli
 from review_support import commit_work, prove, record_manual, report_data
-from test_claim_launch import TASK
-from test_review import MAJOR, MINOR, cli
-from test_review import project as project  # noqa: F401
+from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
 from swfactory import design, reviews, tasks

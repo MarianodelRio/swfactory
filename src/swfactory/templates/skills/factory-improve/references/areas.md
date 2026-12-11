@@ -1,8 +1,7 @@
 # Areas to investigate
 
-One worker per area (more when an area is big: split by role, task or week). Each gets the scope,
-the relevant part of the extract and audit JSON, read-only limits, and returns `facts` (evidence,
-`verified: ran|read|inferred`), `judgement` apart, then `unknowns`.
+One worker per area (more when an area is big: split by role, task or week), briefed as in
+SKILL step 5: scope and the relevant part of the extract and audit JSON.
 
 1. **Main-checkout sessions** (`repo`): classify each (init, design, launcher, repair, other). What
    did people do by hand that a skill or command should do? Which Factory files did they edit, and why?

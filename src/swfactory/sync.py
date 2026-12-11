@@ -23,10 +23,10 @@ BOOKKEEPING = ".factory/changes/"
 
 def fetch(main_checkout: Path, state_dir: Path, force: bool = True) -> list[str]:
     """`git fetch origin`; without `force`, only if the last fetch is older than a minute."""
-    if not git.has_remote("origin", main_checkout):
-        return []
     stamp = state_dir / STAMP
     if not force and stamp.exists() and time.time() - stamp.stat().st_mtime < FETCH_EVERY_SECONDS:
+        return []  # a stamp only exists after a successful fetch, so there is a remote
+    if not git.has_remote("origin", main_checkout):
         return []
     try:
         git.fetch(main_checkout)
@@ -55,7 +55,7 @@ def update_base(main_checkout: Path, base: str) -> list[str]:
         return []
     ahead = git.commits_in(f"{upstream}..{base}", main_checkout)
     behind = git.commits_in(f"{base}..{upstream}", main_checkout)
-    bookkeeping = _only_bookkeeping(main_checkout, base)
+    bookkeeping = _only_bookkeeping(main_checkout, base, ahead)
     if behind and not ahead:
         try:
             git.run(["merge", "-q", "--ff-only", upstream], main_checkout)
@@ -73,15 +73,14 @@ def update_base(main_checkout: Path, base: str) -> list[str]:
                 pass  # no rebase in progress: the failure below is what matters
             return [f"could not rebase the approval commits of {base} onto {upstream}: {exc.message}"]
     if ahead and bookkeeping:
-        return push_approvals(main_checkout, base)
+        return _push(main_checkout, base)
     return []
 
 
-def _only_bookkeeping(main_checkout: Path, base: str) -> bool:
-    """The base branch is ahead of `origin/<base>` only with Factory bookkeeping commits."""
-    revision_range = f"origin/{base}..{base}"
-    return bool(git.commits_in(revision_range, main_checkout)) and all(
-        path.startswith(BOOKKEEPING) for path in git.paths_in(revision_range, main_checkout))
+def _only_bookkeeping(main_checkout: Path, base: str, ahead: list[str]) -> bool:
+    """The `ahead` commits of the base branch over `origin/<base>` are only Factory bookkeeping."""
+    return bool(ahead) and all(
+        path.startswith(BOOKKEEPING) for path in git.paths_in(f"origin/{base}..{base}", main_checkout))
 
 
 def push_approvals(main_checkout: Path, base: str) -> list[str]:
@@ -89,10 +88,15 @@ def push_approvals(main_checkout: Path, base: str) -> list[str]:
     publish is Factory bookkeeping: the person's own unpushed commits are never pushed."""
     if not git.has_remote("origin", main_checkout) or not git.ref_exists(f"origin/{base}", main_checkout):
         return []
-    if not git.commits_in(f"origin/{base}..{base}", main_checkout):
+    ahead = git.commits_in(f"origin/{base}..{base}", main_checkout)
+    if not ahead:
         return []
-    if not _only_bookkeeping(main_checkout, base):
+    if not _only_bookkeeping(main_checkout, base, ahead):
         return [f"{base} has other unpushed commits besides the approval: push it yourself when ready"]
+    return _push(main_checkout, base)
+
+
+def _push(main_checkout: Path, base: str) -> list[str]:
     try:
         git.push_branch(base, main_checkout)
     except FactoryError as exc:

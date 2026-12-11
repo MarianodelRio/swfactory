@@ -3,14 +3,12 @@
 import json
 
 import pytest
-from test_approve import CHANGE
-from test_task_states import cli, project, store  # noqa: F401  (fixtures)
+from conftest import CHANGE, TASK, cli
 
 from swfactory import cli as swfactory_cli
 from swfactory import git, limits, orca, tasks
 from swfactory.output import FactoryError, compact, error_envelope, render
 
-TASK = "CHG-0012-01"
 LONG = "first line\n" + "x" * 3000
 
 # What the commands with a shape of their own project; the others get `GENERIC`.

@@ -2,10 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import restore_snapshot, save_snapshot
+from conftest import CHANGE, FOLDER, TASK, restore_snapshot, save_snapshot
 from review_support import deliver_review, report_data
-from test_approve import CHANGE, FOLDER
-from test_claim_launch import TASK, orca_calls
+from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
 
 from swfactory.cli import main

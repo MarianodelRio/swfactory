@@ -1,37 +1,12 @@
-import json
 from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, worktree_paths
-from test_approve import CHANGE, DESIGN, FOLDER
+from conftest import TASK, cli, git, load_fixture, worktree_paths
 
 from swfactory import planning
 from swfactory.cli import main
-from swfactory.state import TaskStore
 
-TASK = "CHG-0012-01"
 BRANCH = "user/chg-0012-01-add-recurrence-model-validation"  # Orca names it after the task and its title
-
-
-@pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
-    capsys.readouterr()
-    return repo
-
-
-@pytest.fixture
-def store(project):
-    return TaskStore(project.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def orca_calls(fake_orca, command):
