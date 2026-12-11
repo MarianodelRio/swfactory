@@ -55,8 +55,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
   runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
   asks for it when the repository shows a deploy command (#36).
+- `[verify] exclusive = true`: the verifies of different tasks run one at a time; a waiting one
+  says which task it waits for and gives up after 60 minutes with `verify_busy`.
+- `[verify] ready`: a command that `task verify` and `swfactory check` run first. If it fails they
+  answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
+  shared Compose datastore.
 
 ### Fixed
+- Two `task verify` runs of the same task can no longer overlap: the second one is refused with
+  `verify_running`.
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
   id such as `CHG-1.1` no longer counts as naming `CHG-1`.
 - `design approve` run in a task worktree now says that the person approves from the main checkout,

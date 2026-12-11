@@ -31,6 +31,14 @@ get orca-cli`.
    `test = { command = "make test", ci = true }` in `[checks]`: `task verify` leaves it to CI. Then
    ask the mode, `[verify] ci_checks`: `defer` (default, left to CI) or `local` (run here too).
    Without CI on pull requests, do not ask and never set `ci`.
+   If tasks would share a datastore or another service (`doctor` warns about a long-lived Compose
+   one), also propose these `[verify]` options and add the ones the person accepts after applying:
+   - `ready = "make db-ready"`: a command, written like a check, that fails when the service is
+     down (within 2 minutes). `task verify` and `swfactory check` then answer
+     `environment_not_ready` instead of a failed check. Use a target or script the repo has, or
+     write one with the person's OK;
+   - `exclusive = true`: only one task's verify runs at a time, for tests that slow down or break
+     each other on the shared server or CPU (others wait up to an hour, then `verify_busy`).
 3. **Plan**: `swfactory init --plan --json`. Present the lists and the Orca actions:
    - **Create**, **Modify** (with the diff), **Delete** (each with its reason), **Respect**;
    - **Migrate**: what another workflow left (`migrate`: instruction files, skills, agents and

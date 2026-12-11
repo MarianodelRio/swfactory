@@ -202,6 +202,42 @@ def test_shell_only_checks_are_warned_under_check_commands(project, capsys):
     assert warnings[0].startswith("checks.build uses `&&`") and warnings[1].startswith("checks.lint uses `cd`")
 
 
+def _verify_config(root, body=""):
+    (root / ".factory").mkdir(exist_ok=True)
+    (root / ".factory/config.toml").write_text(f"schema_version = 1\n{body}")
+
+
+def ready_warnings(capsys):
+    return [w for w in doctor(capsys)["warnings"] if "[verify] ready" in w]
+
+
+def test_verify_ready_that_needs_a_shell_is_warned(project, capsys):
+    _verify_config(project.root, '[verify]\nready = "cd infra && make db-ready"\n')
+    warnings = [w for w in doctor(capsys)["warnings"] if w.startswith("verify.ready")]
+    assert len(warnings) == 1 and warnings[0].startswith("verify.ready uses `cd`")
+
+
+def test_verify_ready_is_suggested_for_a_shared_datastore(project, capsys):
+    (project.root / "compose.yaml").write_text("services:\n  db:\n    image: postgres:18\n")
+    assert len(ready_warnings(capsys)) == 1
+    _verify_config(project.root, '[verify]\nready = "make db-ready"\n')
+    assert not ready_warnings(capsys)
+
+
+@pytest.mark.parametrize("name, content", [
+    ("orca.yaml", "scripts:\n  setup: make test-db\n"),
+    ("pyproject.toml", '[project]\nname = "x"\ndependencies = ["testcontainers"]\n'),
+])
+def test_verify_ready_is_not_suggested_when_each_worktree_is_prepared(project, capsys, name, content):
+    (project.root / "compose.yaml").write_text("services:\n  db:\n    image: postgres:18\n")
+    (project.root / name).write_text(content)
+    assert not ready_warnings(capsys)
+
+
+def test_verify_ready_is_not_suggested_without_a_datastore(project, capsys):
+    assert not ready_warnings(capsys)
+
+
 def installed(project, capsys):
     """A repository with the Factory skills installed by `init`, as this CLI ships them."""
     assert main(["init", "--plan", "--json"]) == 0
