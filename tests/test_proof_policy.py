@@ -4,6 +4,7 @@
 import pytest
 from review_support import plan
 from test_claim_launch import TASK
+from test_review import cli
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import project as project  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
@@ -27,6 +28,57 @@ def test_plan_needs_all_obligations_and_a_real_execution():
            "verification": "check:missing", "discrimination": "preview-only guard fails this test"}
     with pytest.raises(FactoryError, match="execution"):
         proof.validate_plan({"AC-01": row}, required, {"check:test"})
+
+
+ROW = {"code": "execute.py", "scenario": "manifest changes after preview", "assertion": "Core not called",
+       "verification": "manual", "discrimination": "preview-only guard fails this test"}
+
+
+def test_plan_error_names_missing_and_extra_ids():
+    required = {"AC-01": "a", "AC-02": "b"}
+    with pytest.raises(FactoryError) as error:
+        proof.validate_plan({"AC-01": ROW, "AC-09": ROW}, required, set())
+    assert "missing: AC-02" in error.value.message and "not in this task: AC-09" in error.value.message
+    assert error.value.details == ["missing: AC-02", "not in this task: AC-09"]
+    with pytest.raises(FactoryError) as error:
+        proof.validate_plan({"AC-01": ROW}, required, set())
+    assert error.value.details == ["missing: AC-02"]
+
+
+def test_plan_error_ids_are_masked():
+    with pytest.raises(FactoryError) as error:
+        proof.validate_plan({"AC-01": ROW, "password=hunter2": ROW}, {"AC-01": "a"}, set())
+    assert "hunter2" not in error.value.message + "".join(error.value.details)
+
+
+def test_unknown_verification_error_lists_the_valid_ones():
+    row = {**ROW, "verification": "check:missing"}
+    with pytest.raises(FactoryError) as error:
+        proof.validate_plan({"AC-01": row}, {"AC-01": "a"}, {"check:test"})
+    assert "'check:missing'" in error.value.message
+    assert error.value.details == ["check:test", "manual", "inspection"]
+    assert "check:test, manual, inspection" in error.value.message
+
+
+def test_proof_plan_template_is_a_skeleton_and_records_nothing(ctx, capsys):
+    before = ctx.store.read_task(TASK)
+    code, out = cli(capsys, "task", "proof-plan", TASK, "--template")
+    assert code == 0, out
+    task = tasks.catalog(ctx)[TASK]
+    required = proof.requirements((ctx.main_checkout / task["design"]).read_text(), task)
+    skeleton = out["data"]["plan"]
+    assert set(skeleton) == set(required)
+    empty = dict.fromkeys(("code", "scenario", "assertion", "verification", "discrimination"), "")
+    assert all(row == empty for row in skeleton.values())
+    executions = proof.execution_ids(task, tasks._config(ctx)["checks"])
+    assert out["data"]["verifications"] == [*sorted(executions), "manual", "inspection"]
+    assert ctx.store.read_task(TASK) == before
+
+
+@pytest.mark.parametrize("extra", [["--template", "--file", "x.json"], ["--template", "--evidence", "x.txt"], []])
+def test_proof_plan_template_or_file_exactly_one(ctx, capsys, extra):
+    code, out = cli(capsys, "task", "proof-plan", TASK, *extra)
+    assert code == 2 and out["error"]["code"] == "usage_error"
 
 
 def test_proof_cli_persists_and_masks_focused_evidence(ctx, tmp_path, capsys):

@@ -8,13 +8,16 @@ Common errors and situations, what they mean and what to do.
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
+| `review_empty_diff` at review | The task's branch changes nothing against the base: the work is already there (for example merged outside swfactory) or nothing was committed | Commit the work; if it is already on the base and you still want it reviewed, `task review <task> --type <type> --allow-empty-diff` |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
+| A conformance review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
 | `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
 | `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know that model or effort | Pick one of the listed ones (`swfactory models`) |
+| `review_agent_unknown` at review | The review's `--agent` is not a known agent, or a `-subagent` label was used for conformance | Pass `claude` or `codex`; for a quality review by the lead's own subagent, leave `--agent` out |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
 | A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |

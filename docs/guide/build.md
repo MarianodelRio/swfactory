@@ -65,12 +65,41 @@ Along the way it:
 `swfactory task verify` runs the project checks and each AC command **in the task's workspace**,
 and saves the output as evidence, in a new folder for each run (`evidence/<task>/<time>/`), so the
 output of an earlier run is never overwritten. Commit before verifying: checks run while the
-workspace had uncommitted changes do not count for finishing. For a `manual` criterion, the agent
-produces real evidence (a note, a screenshot, a page snapshot) and records it. Secret files are
-never accepted as evidence.
+workspace had uncommitted changes do not count for finishing.
+
+### Manual criteria
+
+For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
+and records the evidence. When it needs you (a UI to look at, a message on your phone, a production
+check), the agent tells you what to look at and how, and records your answer. Each entry says whose
+observation it is (`--by person` or `--by agent`, the default). Secret files are never accepted as
+evidence.
+
+Manual evidence belongs to the commit it was taken on: a later change in behavior makes it stale,
+and a conformance review does not start until it is renewed. When the later commits cannot affect
+what was checked, the agent renews it with `swfactory task verify <task> --manual AC-NN --refresh
+--reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
+check is done again.
 
 For proof plans and shared verifications, see
 [Verification internals](../internals/verification.md).
+
+## Keeping a task up to date
+
+Other tasks and quick changes keep merging while a task runs. `swfactory task show` reports
+`behind`: the number of commits of the base branch that the task's branch does not contain, as of
+the last fetch. The base is `origin/<base>`, or your local `<base>` when it already contains it
+(local ahead, or no remote); the task's commits, scope warnings and reviews are compared with the
+same one, so merging it never counts other tasks' work as this task's.
+
+`swfactory task update <task>` fetches and merges the base into the task branch (never a rebase,
+never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
+leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
+neither the task's state nor the design's approval. Code that arrives with the merge makes the
+evidence and reviews stale, so verify and review again.
+
+The lead agent does this before verifying and before finishing. If the task is still behind at
+`finish`, it finishes anyway with a warning.
 
 ## Reviews
 
@@ -82,6 +111,10 @@ Quality runs first; conformance starts after a current quality pass when both ar
 - **Conformance**: Orca launches the reviewer agent you chose in the same workspace. It checks each
   criterion against the code and the evidence, and checks that the change stays in scope and
   respects existing decisions.
+
+Both reviewers also check the change against the repository's rules (`AGENTS.md`,
+`docs/conventions.md` and the rule files they point to) and flag a change that would break stored
+data, configuration or deployed clients.
 
 Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) directly to
 swfactory under its reserved review id, and never edits product files. A review passes only when
