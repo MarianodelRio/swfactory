@@ -86,6 +86,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
 
 ### Fixed
+- `board stop` no longer fails with `IncompleteRead` when the board closes while answering its health check.
 - Relative times on the board ("5m ago") stayed as they were until something else changed.
 - A design open on the board could stay on "Loading the design…" after the board refreshed.
 - A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the

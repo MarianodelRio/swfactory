@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -897,7 +898,7 @@ def _health(info: dict[str, Any]) -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{int(info['port'])}/health", timeout=2) as reply:
             health = json.loads(reply.read())
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):  # also one dying mid-answer
         return None
     return health if isinstance(health, dict) and health.get("factory_board") else None
 
