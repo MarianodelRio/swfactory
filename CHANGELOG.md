@@ -10,6 +10,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- The board is faster and lighter: it answers with what it last read and reads again behind that,
+  reuses each task's row while nothing about it changes, and the page redraws only when something it
+  shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
 - **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
   `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
   `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or
@@ -20,6 +23,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `/factory-init` asks the providers and the model of each role.
 
 ### Fixed
+- Relative times on the board ("5m ago") stayed as they were until something else changed.
+- A design open on the board could stay on "Loading the design…" after the board refreshed.
 - A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the
   lead ran on the agent's own default model. Each provider now has its own models.
 

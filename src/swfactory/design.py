@@ -15,6 +15,8 @@ Plus the codes of factory.git (commit_failed, ...) and factory.orca (base branch
 
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import json
 import re
@@ -44,6 +46,17 @@ OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
 INTEGRATE_MODES = ("pr", "merge")
 COMPLEXITIES = ("trivial", "normal", "complex")
 REVIEW_TYPES = ("quality", "conformance")
+
+
+# The C loader parses several times faster; PyYAML built without libyaml has only the Python one.
+YAML_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=256)
+def load_yaml(text: str) -> Any:
+    """The parsed YAML of `text`, once per content: the board reads the same files every few seconds.
+    The result is shared between callers: read it, never change it."""
+    return yaml.load(text, Loader=YAML_LOADER)  # noqa: S506 - a safe loader
 
 
 def normalize(text: str) -> str:
@@ -157,7 +170,7 @@ def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
         errors.append("the '## Tasks' section has no ```yaml block")
         return None
     try:
-        tasks = yaml.safe_load(fence.group(1))
+        tasks = copy.deepcopy(load_yaml(fence.group(1)))
     except yaml.YAMLError as exc:
         errors.append(f"the task block is not valid YAML: {exc}")
         return None
@@ -493,7 +506,7 @@ def approved_task_ids(folder: Path) -> list[str]:
     path = folder / "tasks.yaml"
     if not path.exists():
         return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = load_yaml(path.read_text(encoding="utf-8")) or {}
     return [str(t["id"]) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t]
 
 
