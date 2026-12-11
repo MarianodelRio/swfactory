@@ -18,6 +18,30 @@ def test_reviewers_carry_the_json_contract(name):
     assert f'{{"type": "{kind}", "commit": "<sha>", "verdict": "pass", "findings": [{{"severity": "major"' in text
 
 
+def role(name):
+    return " ".join(template(f"roles/{name}.md").split())
+
+
+@pytest.mark.parametrize("name, term", [("quality_reviewer", "finding"), ("conformance_reviewer", "deviation")])
+def test_reviewer_roles_check_repository_rules(name, term):
+    text = role(name)
+    for needle in ("`AGENTS.md`", "`docs/conventions.md`", "rule files they point to",
+                   f"a violated repository rule is a {term}"):
+        assert needle in text
+
+
+@pytest.mark.parametrize("name", ["quality_reviewer", "conformance_reviewer", "designer"])
+def test_roles_ask_about_compatibility_with_what_exists(name):
+    text = role(name)
+    for needle in ("persisted", "stored configuration", "earlier versions", "deployed clients"):
+        assert needle in text
+
+
+def test_design_critic_role_checks_repository_rules():
+    text = role("design_critic")
+    assert "`AGENTS.md`" in text and "`docs/conventions.md`" in text
+
+
 DOCS = ["AGENTS.md", "CLAUDE.md", "product.md", "architecture.md", "conventions.md", "working-agreements.md",
         "decisions/index.md", "decisions/adr.md", "index.md", "README.md"]
 

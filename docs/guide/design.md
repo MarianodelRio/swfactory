@@ -58,8 +58,10 @@ How `review` is usually chosen:
 ## Approving and rejecting
 
 - **Approve** with an explicit message that names the change: `approve CHG-1` (Spanish works too:
-  `apruebo CHG-1`). "OK", "vale", "me gusta", "adelante" or a thumbs up are **not** approvals;
-  the agent will ask "do you approve CHG-1?" ("¿apruebas CHG-1?").
+  `apruebo CHG-1`). The id can be written loosely: `CHG 1`, `CHG1`, `chg-1`, `CHG_1` or `CHG-01`
+  name the same change; `CHG-1.1` is a task, so it does not approve `CHG-1`. "OK", "vale",
+  "me gusta", "adelante" or a thumbs up are **not** approvals; the agent will ask
+  "do you approve CHG-1?" ("¿apruebas CHG-1?").
 - The agent shows what you are approving (criteria, tasks, risks and the first characters of the
   design's digest). Then **your client asks you for permission** to run the approval: in Claude
   Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`. If you

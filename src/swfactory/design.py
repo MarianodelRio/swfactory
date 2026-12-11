@@ -548,10 +548,10 @@ def approve(
     if method == "terminal" and message.strip() != change_id:
         message = f"typed '{message.strip()}', expected {change_id}: not approved"
         raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-    if method in ("chat", "board") and not re.search(rf"\b{re.escape(change_id)}\b", message, re.IGNORECASE):
+    if method in ("chat", "board") and not _names_change(message, change_id):
         message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
         raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
-    email, base = _ready_to_commit(folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, store.root, base)
 
     approval = {
@@ -580,7 +580,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    email, base = _ready_to_commit(folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, state_dir, base)
     rejection = {
         "change": change_id,
@@ -594,6 +594,13 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     commit = _write_and_commit(folder, files, f"Reject {change_id}")
     warnings += sync.push_approvals(main_checkout, base)
     return {"change": change_id, "commit": commit}, warnings
+
+
+def _names_change(message: str, change_id: str) -> bool:
+    """Whether `message` names the change, however loosely the id is written (`CHG 1`, `chg1`,
+    `CHG_01`). `CHG-1.1` is a task, not the change."""
+    number = int(change_id.rsplit("-", 1)[1])
+    return re.search(rf"\bCHG[-_ ]?0*{number}(?!\w|\.\d)", message, re.IGNORECASE) is not None
 
 
 def _removed_tasks(text: str, folder: Path) -> list[str]:
@@ -610,13 +617,18 @@ def _refuse_rejected(change_id: str, folder: Path) -> None:
         raise FactoryError("change_rejected", message, EXIT_PRECONDITION)
 
 
-def _ready_to_commit(folder: Path, main_checkout: Path) -> tuple[str, str]:
+def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple[str, str]:
     """The session is on the base branch and has a Git identity; return its email and the base."""
     base = orca.base_branch(main_checkout)
     branch = git.current_branch(folder)
     if branch != base:
         where = branch or "a detached HEAD"
         message = f"this session is on '{where}', not on the base branch '{base}'; run `git switch {base}`"
+        if git.toplevel(folder) != main_checkout.resolve():
+            message = (f"this session is on '{where}' in a worktree: approvals and rejections are made by "
+                       f"the person from the main checkout `{main_checkout}` on '{base}' (`swfactory design "
+                       f"approve {change_id}` or `design reject` there); a lead agent should block its "
+                       "task and tell the person")
         raise FactoryError("not_on_base_branch", message, EXIT_PRECONDITION)
     email = git.config_value("user.email", folder)
     if not email:
