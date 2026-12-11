@@ -29,6 +29,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
 
 ### Changed
+- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
+  and against persisted data, stored configuration and deployed contracts; the designer and the
+  design critic ask about them too.
 - A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
   evidence is missing or stale, instead of failing during the review. `task finish` says which
   manual evidence is stale.
