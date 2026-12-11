@@ -105,6 +105,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   `[init] swfactory_version` (#46).
 
 ### Changed
+- The board is lighter: its ETag ignores what the page never prints (checkpoint minutes, terminal activity), so an idle poll gets a 304 while an agent works; `/api/board` and `board snapshot` drop task fields the page never reads (about a third smaller); and a reviewer's transcript head is read once, not on every snapshot.
 - **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
   `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
   reviewer model of its provider (the lead's provider when `agents.reviewer` is empty; the native
