@@ -112,6 +112,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   subagents and `/factory-improve` no longer miss them.
 
 ### Changed
+- **Breaking:** every command prints compact output by default, in `--json` and in plain text; the
+  new global `--full` returns everything. `task show`, `status`, `task list`, `doctor`, `init --plan`,
+  `design show/register` and `check` have their own compact shape; elsewhere several records are
+  shown as `{count, latest}` and long texts are cut. Errors have a `next` line and at most five
+  details. Run `/factory-init` in each repository to update the skills that need `--full`.
+- `task show` and `task list` no longer look for merges, deploys, usage limits or CI (only
+  `task show --full`, `status` and `sync` do), and `status` looks for them at most once a minute.
+- `task review --full` now also returns the full output.
+- `swfactory check` reports each check's `seconds` and keeps the `log` of one that did not pass.
 - `/factory-init` investigates the repository with subagents (`factory-swarm`), always asks every
   decision with the evidence, a recommendation, alternatives and what it changes (language, checks,
   CI, isolation, integration, conventions, agents, reviews, environments, approvals, sensitive data,

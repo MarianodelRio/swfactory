@@ -1099,7 +1099,8 @@ def apply_init(
     data = plan.data()
     if data["plan_id"] != plan_id:
         message = "the repository changed since that plan was shown (or the --delete options differ): plan again"
-        raise FactoryError("plan_changed", message, EXIT_PRECONDITION)
+        raise FactoryError("plan_changed", message, EXIT_PRECONDITION,
+                           next="swfactory init --plan --json, confirm it, then swfactory init --apply <its plan_id>")
 
     def excluded(path: str) -> bool:
         return any(path == ex.rstrip("/") or path.startswith(ex.rstrip("/") + "/") for ex in excludes)

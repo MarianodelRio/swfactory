@@ -16,6 +16,33 @@ You get:
   waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
   only a warning, never treated as a crash.
 
+## Command output: compact by default, `--full` for everything
+
+The agents read what the CLI prints, so every command prints what is needed to decide the next
+step. `--full` (next to `--json`, on every command) returns everything.
+
+| Command | Compact output |
+|---|---|
+| `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, an open rework, the usage limit that blocks it |
+| `status` | summary counts; each task's id, state, next step and, when there is something, attention |
+| `task list` | id, title and state |
+| `doctor` | problems, warnings, whether the Factory is installed and the check commands |
+| `init --plan` | the plan without diffs (same plan id) |
+| `design show`, `design register` | change, digest, state, tasks (id, title, state) and problems |
+| `check` | each check's status and seconds; for a failure, its last 20 lines and its log |
+
+In any command, a list of several records is shown as `{count, latest}` (unless the list is the
+answer) and a text over 2,000 characters as its first line and its length. An error has its code,
+message, `next` (the command or action that fixes it) and at most five details.
+
+`task show` and `task list` only read swfactory's files: they look for nothing new (merges,
+deploys, usage limits, CI), and `task show --full` does. The one exception is a claimed,
+unfinished task, for which `task show` asks git (and Orca for the base branch), read-only, whether
+its reviews and checks still cover the code. `status` looks for merges, deploys and usage limits at
+most once a minute (`status --full`: every time); `swfactory sync` fetches and records merges and
+deploys now. `task review --full` also reviews the whole task diff instead of only the change since
+the last review.
+
 ## Staying in sync with the remote
 
 You merge on GitHub; swfactory notices. `/factory-status` fetches `origin` (at most once a
@@ -57,7 +84,7 @@ unblock it).
 
 On a subscription plan, agents stop when the usage limit is reached, with their terminals still
 open. swfactory reads the end of their Claude Code or Codex transcripts, and whoever looks first
-(the board, `/factory-status`, `swfactory task show`, a lead waiting for a review) marks the task
+(the board, `/factory-status`, `swfactory task show --full`, a lead waiting for a review) marks the task
 **blocked** (`usage_limit`) with the provider and when it resets. If you type in the agent's
 terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own.
 

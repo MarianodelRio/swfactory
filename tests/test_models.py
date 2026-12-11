@@ -31,7 +31,7 @@ def home(tmp_path, monkeypatch):
 
 
 def cli(capsys, *argv):
-    code = main([*argv, "--json"])
+    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
     return code, json.loads(capsys.readouterr().out)
 
 

@@ -26,7 +26,7 @@ def advance_remote(repo, files, name="other"):
 
 
 def command(capsys, *args):
-    code = main([*args, "--json"])
+    code = main([*args, "--json", "--full"])
     return code, json.loads(capsys.readouterr().out)
 
 

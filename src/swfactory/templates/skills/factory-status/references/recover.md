@@ -25,6 +25,6 @@ another agent or provider to take over ("relaunch CHG-12.1 with claude opus" / "
    stay as they are. A task interrupted in review returns to `in_progress`: the new lead submits
    again and keeps the reviews already recorded.
 5. Launch the lead for the new attempt: `swfactory task launch <task> --agent <agent> --reviewer <reviewer> --json`,
-   with the agents the person chooses (suggest the previous attempt's, from `swfactory task show`),
+   with the agents the person chooses (suggest the previous attempt's, from `swfactory task show --full`),
    leaving out `--reviewer` when the task has no conformance review. It continues from the last
    checkpoint.

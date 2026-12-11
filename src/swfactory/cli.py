@@ -34,6 +34,7 @@ from swfactory.output import (
     EXIT_PRECONDITION,
     EXIT_USAGE,
     FactoryError,
+    compact,
     error_envelope,
     ok_envelope,
     render,
@@ -131,11 +132,12 @@ def task_context() -> tasks.Context:
 
 
 def task_list(args: argparse.Namespace) -> Result:
-    return tasks.list_tasks(task_context()), []
+    return tasks.list_tasks(task_context(), observe=args.full), []
 
 
 def task_show(args: argparse.Namespace) -> Result:
-    return tasks.show_task(args.task, task_context()), []
+    show = tasks.show_task if args.full else tasks.brief_task
+    return show(args.task, task_context()), []
 
 
 def task_update(args: argparse.Namespace) -> Result:
@@ -322,7 +324,7 @@ def env_status(args: argparse.Namespace) -> Result:
 
 
 def status(args: argparse.Namespace) -> Result:
-    return tasks.status(task_context())
+    return tasks.status(task_context(), full=args.full)
 
 
 def check_command(args: argparse.Namespace) -> Result:
@@ -420,6 +422,10 @@ def build_parser() -> Parser:
     json_flag.add_argument(
         "--json", action="store_true", default=argparse.SUPPRESS, help="print one JSON object"
     )
+    json_flag.add_argument(
+        "--full", action="store_true", default=argparse.SUPPRESS,
+        help="print everything, not the compact output (task review: also review the whole task diff "
+             "when only the change since the last review is due)")
 
     description = "swfactory: build software with coding agents on Orca."
     parser = Parser(prog="swfactory", description=description, parents=[json_flag])
@@ -550,8 +556,6 @@ def build_parser() -> Parser:
     review.add_argument("--effort")
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
-    review.add_argument("--full", action="store_true",
-                        help="review the whole task diff even if only the change since the last review is due")
 
     proof_cmd = command(task_cmds, "proof-plan", "task proof-plan", "record requirement scenarios and assertions")
     proof_cmd.add_argument("task", type=task_id)
@@ -728,6 +732,7 @@ def main(argv: list[str] | None = None) -> int:
     as_json = "--json" in argv
     try:
         args = build_parser().parse_args(argv)
+        args.full = getattr(args, "full", False)
         _validate(args)
     except UsageError as exc:
         return _emit(error_envelope(FactoryError("usage_error", str(exc), EXIT_USAGE)), as_json, EXIT_USAGE)
@@ -736,17 +741,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         data, warnings = handler(args)
     except FactoryError as exc:
-        return _emit(error_envelope(exc), as_json, exc.exit_code)
+        return _emit(error_envelope(exc, args.full), as_json, exc.exit_code)
     except Exception as exc:  # noqa: BLE001 - last resort: still answer with the contract
         error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
-    return _emit(ok_envelope(data, warnings), as_json, EXIT_OK, MARKDOWN.get(args.command))
+    markdown = None if as_json else MARKDOWN.get(args.command)  # it renders the whole data
+    if not args.full and markdown is None:
+        data = compact(args.command, data)
+    return _emit(ok_envelope(data, warnings), as_json, EXIT_OK, markdown)
 
 
 def _emit(envelope: dict[str, Any], as_json: bool, code: int,
           markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
     stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
-    text = markdown(envelope["data"]) if markdown and envelope["ok"] and not as_json else render(envelope, as_json)
+    text = markdown(envelope["data"]) if markdown and envelope["ok"] else render(envelope, as_json)
     print(text, file=stream)
     return code
 

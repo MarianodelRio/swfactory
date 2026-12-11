@@ -40,12 +40,12 @@ RESET = re.compile(
     r"resets\s+(?:(?P<month>[A-Za-z]{3})\s+(?P<day>\d{1,2}),?\s+(?:at\s+)?)?"
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>[ap]m)?(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
 RESUME_LEAD = ("The usage limit has reset. Continue {task} where you left off; check "
-               "`swfactory task show {task} --json` first.")
+               "`swfactory task show {task} --json --full` first.")
 RESUME_REVIEWER = ("The usage limit has reset. Continue review {review} of {task} and deliver it with "
                    "`task review-complete`.")
 RELAUNCHED = ("Relaunched after a usage limit: the previous lead (attempt {attempt}) stopped at {time}; its "
               "unfinished reviews were cancelled. Continue from the task's state (`swfactory task show {task} "
-              "--json`), do not start over.")
+              "--json --full`), do not start over.")
 WAIT_NEXT = "wait for the reset and resume, do not cancel it (the person runs swfactory task resume {task})"
 
 
@@ -406,7 +406,8 @@ def check_reviewer(provider: str, ctx: Context) -> None:
     raise FactoryError("agent_limited",
                        f"{NAMES.get(provider, provider)} is at its usage limit"
                        + (f" until {until}" if until else "")
-                       + ": wait for the reset, or review with another agent", EXIT_PRECONDITION)
+                       + ": wait for the reset, or review with another agent", EXIT_PRECONDITION,
+                       next="run the review again with --agent <another agent>")
 
 
 def review_limited(task_id: str, run_id: str, ctx: Context) -> dict[str, Any] | None:
@@ -445,7 +446,8 @@ def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str
 
 def _still_limited(record: State, hint: str) -> FactoryError:
     limit = record.get("limit") or {}
-    return FactoryError("agent_limited", f"{describe(limit).removeprefix('⏸ ')}: {hint}", EXIT_PRECONDITION)
+    return FactoryError("agent_limited", f"{describe(limit).removeprefix('⏸ ')}: {hint}", EXIT_PRECONDITION,
+                        next=f"swfactory task resume {record['task']}, once the limit resets")
 
 
 def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -515,7 +517,8 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
                            EXIT_PRECONDITION)
     if ctx.store.read_claim(task_id) is None:
-        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION)
+        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
+                           next=f"swfactory task show {task_id}")
     if not previous.get("terminal"):
         raise FactoryError("terminal_still_open",
                            f"no terminal is recorded for the lead of {task_id}: close it in Orca, then use "

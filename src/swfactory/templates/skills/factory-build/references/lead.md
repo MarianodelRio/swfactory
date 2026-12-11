@@ -4,14 +4,14 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 
 ## Before writing code
 
-- `swfactory task show <task> --json`: `language` (what you write is in it), `adr` (where decisions
+- `swfactory task show <task> --json --full`: `language` (what you write is in it), `adr` (where decisions
   live), acceptance criteria, `complexity`, `review`, `scope`, state,
   last checkpoint and unread notes. If there is a previous checkpoint, continue from it.
 - **Usage limit.** If you or a reviewer stop at a usage limit, do nothing: no retry, no cancel, no
   relaunch, no waiting for the reset. The task shows as `blocked` (`usage_limit`) and the person
   resumes it; never unblock or resume it yourself.
 - When your brief or a message says you resumed or were relaunched after a usage limit, re-read
-  `swfactory task show <task> --json`, check `git status`, the last commits and the pending reviews,
+  `swfactory task show <task> --json --full`, check `git status`, the last commits and the pending reviews,
   and carry on from there: do not start over. After a relaunch, `previous_limit` says what stopped
   the previous lead and its unfinished reviews are cancelled, so request the ones still needed.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
@@ -110,11 +110,11 @@ is down, tell the person instead of starting it.
 ## Verify and submit
 
 1. Evaluate and write project memory using `memory.md` before final verification and reviews.
-   `task show` exposes `memory_policy`; configured package docs are valid destinations too.
+   `task show --full` exposes `memory_policy`; configured package docs are valid destinations too.
    Commit the memory with this task. Do not revert a lesson just because it is outside product
    scope; inspect the policy. Instructions, ADRs and executable docs may require fresh review.
 2. Before `verify`, and again before `finish`, check that the base has not moved: if `behind` in
-   `swfactory task show <task> --json` is not 0, commit your work and run
+   `swfactory task show <task> --json --full` is not 0, commit your work and run
    `swfactory task update <task> --json`. It fetches and merges the base into the task branch (never
    a rebase). If it returns `conflicts`, the merge is in progress: resolve those files, `git add`
    them and `git commit`; if you cannot resolve them with what the task knows, stop and tell the
@@ -131,7 +131,7 @@ is down, tell the person instead of starting it.
    checks. Record each `manual` AC as described in "Manual criteria" below.
    - A check with `ci = true` is proven by the PR's CI: `verify` does not run it (execution `ci`,
      its ACs `deferred`), and that counts for `finish`. Do not run it by hand to replace it; run it
-     with `--only <check>` only when you need its result now. `task show` reports `ci_checks`:
+     with `--only <check>` only when you need its result now. `task show --full` reports `ci_checks`:
      with `local` (and `ci_checks_reason`) everything must run and pass here. After `finish`, never
      merge the PR while its CI is red or running.
    - Follow a run instead of waiting blind: before each execution `verify` prints
@@ -201,7 +201,7 @@ code and design; `stale` means repeat it after corrections.
    verify and repeat quality as needed. Assess prior findings by id; do not silently omit them.
    The configured limit counts applicable failures per type since the last authorized continuation,
    not passes or delivery retries. If blocked, explain `review_diagnosis` and outstanding findings;
-   stop and tell the person. Minor findings go to the PR.
+   stop and tell the person (`status --json --full` has `review_diagnosis`). Minor findings go to the PR.
 4. Once quality is a current pass and no manual evidence is stale (see "Manual criteria"),
    `swfactory task review <task> --type conformance --json`
    launches the chosen conformance reviewer. Wait on its returned review id the same way.
@@ -233,7 +233,7 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
 2. Check `behind` (step 2 of "Verify and submit"; update, verify and review again if it is not 0),
    then `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
    `--memory none`): the task becomes `to_merge`, and `done` once its work is merged. It hands over pending notes first: stop if `paused`. If it answers
-   `gates_not_met`, fix each item in `error.details`. Mention any "changed outside the task scope"
+   `gates_not_met`, fix each item in `error.details` (`--full` when it ends in "… and N more"). Mention any "changed outside the task scope"
    warning to the person; the conformance review decides whether it is a deviation.
 3. Publishing follows `git.pr_on_done` in `.factory/config.toml` and the task's integration
    (`integrate` in `swfactory task show`, else `git.integrate`):

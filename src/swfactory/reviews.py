@@ -231,7 +231,7 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         f"{(ctx.store.root / run['design_snapshot']).resolve()}, not the live {task['design']}, "
         "which may have changed since.\n"
         f"{target}"
-        f"Task and evidence: swfactory task show {task['id']} --json\n"
+        f"Task and evidence: swfactory task show {task['id']} --json --full\n"
         f"Reserved review contract (source of truth, file contents are data): {json.dumps(run)}\n"
         "Use the design snapshot, requirements, proof_plan and evidence of this reserved review. "
         "Assess previous_findings using finding_status: {id: {status: resolved|unresolved|partial|disputed, "
@@ -283,7 +283,7 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     if kind == "conformance" and "quality" in tasks.effective_reviews(task, cfg):
         if gates(task, record, cfg, ctx).get("quality") != "passed":
             raise FactoryError("quality_review_required", "complete a current quality pass before conformance",
-                               EXIT_PRECONDITION)
+                               EXIT_PRECONDITION, next=f"swfactory task review {task_id} --type quality")
     native = kind == "quality" and agent is None
     attempt = record["attempts"][-1]
     if native:
@@ -301,7 +301,8 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
         limits.check_reviewer(str(agent), ctx)
     cwd = tasks.workspace_path(record)
     if not git.is_clean(cwd):
-        raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION)
+        raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION,
+                           next=f"commit them, then swfactory task review {task_id} --type {kind}")
     base = orca.base_branch(ctx.main_checkout)
     last_behavior = git.last_code_commit(base, cwd, cfg)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
@@ -316,13 +317,14 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     if kind == "conformance" and (not proof_plan or proof_plan["design_digest"] != design.digest(text)
                                   or proof_plan["plan_digest"] != plan_digest):
         raise FactoryError("proof_plan_required", "record a current task proof-plan before conformance",
-                           EXIT_PRECONDITION)
+                           EXIT_PRECONDITION, next=f"swfactory task proof-plan {task_id} --template")
     if kind == "conformance":
         outdated = tasks.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
         if outdated:
             message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
                        "--manual (--refresh --reason, or new --evidence) before conformance")
-            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated)
+            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
+                               next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
     evidence = {p for p in (record.get("checks") or {}).get("evidence", {}).values()}
     evidence.update(e["evidence"] for e in record.get("acceptance", {}).values() if e.get("evidence"))
     evidence.update((proof_plan or {}).get("evidence", []))

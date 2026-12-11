@@ -100,7 +100,7 @@ the result. `task finish` accepts them with a warning naming them, the conforman
 which criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on
 red.**
 
-`swfactory task show` reports `ci_checks`: `defer`, or `local` with `ci_checks_reason` when the
+`swfactory task show --full` reports `ci_checks`: `defer`, or `local` with `ci_checks_reason` when the
 repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
 the branch touches requires them to run and pass locally.
 
@@ -123,7 +123,7 @@ For proof plans and shared verifications, see
 
 ## Keeping a task up to date
 
-Other tasks and quick changes keep merging while a task runs. `swfactory task show` reports
+Other tasks and quick changes keep merging while a task runs. `swfactory task show --full` reports
 `behind`: the number of commits of the base branch that the task's branch does not contain, as of
 the last fetch. The base is `origin/<base>`, or your local `<base>` when it already contains it
 (local ahead, or no remote); the task's commits, scope warnings and reviews are compared with the
@@ -217,7 +217,7 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
   PR stays open for you.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
-`swfactory task show <task>` and the board show the CI of a published task (`ci`).
+`swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
 The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
 the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.

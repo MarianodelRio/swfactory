@@ -7,7 +7,7 @@ from swfactory.cli import main
 
 
 def doctor(capsys):
-    code = main(["doctor", "--json"])
+    code = main(["doctor", "--json", "--full"])
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out
     return out["data"]

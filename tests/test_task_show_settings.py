@@ -23,7 +23,7 @@ def project(repo, fake_orca, monkeypatch, capsys):
 
 def shown(project, capsys, config=""):
     (project.root / ".factory/config.toml").write_text(config)
-    code = main(["task", "show", TASK, "--json"])
+    code = main(["task", "show", TASK, "--json", "--full"])
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out
     return out["data"]
@@ -51,5 +51,5 @@ def test_task_show_language(project, capsys, config, language):
 @pytest.mark.parametrize("value", ['""', "3", '"es\\nEnglish"'])
 def test_an_invalid_language_is_refused(project, capsys, value):
     (project.root / ".factory/config.toml").write_text(f"[language]\nartifacts = {value}\n")
-    code = main(["task", "show", TASK, "--json"])
+    code = main(["task", "show", TASK, "--json", "--full"])
     assert (code, json.loads(capsys.readouterr().out)["error"]["code"]) == (3, "config_invalid")
