@@ -279,3 +279,20 @@ def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):
     reader.start()
     reader.join(5)
     assert not reader.is_alive() and result == [body]
+
+
+def test_the_etag_ignores_what_the_page_never_prints_at_any_depth():
+    def shown(minutes, last, value):
+        return {"generated_at": "t", "value": value,
+                "tasks": [{"minutes_since_checkpoint": minutes, "runs": [{"last_activity": last, "active": True}]}]}
+
+    boards, clock = iter([shown(1, "a", 1), shown(2, "b", 1), shown(2, "b", 2)]), [0.0]
+    snapshot = board.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    _, first = snapshot.get()
+    clock[0] = 3.0
+    snapshot.get()
+    _, same = settled(snapshot)
+    clock[0] = 6.0
+    snapshot.get()
+    _, other = settled(snapshot)
+    assert same == first and other != first

@@ -31,7 +31,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -193,14 +192,4 @@ def _stale(lock: dict[str, Any]) -> bool:
 
 def _write(path: Path, lock: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(mask_secrets(json.dumps(lock, indent=2, ensure_ascii=False)) + "\n")
-            file.flush()
-            os.fsync(file.fileno())
-        system.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    system.write_atomic(path, mask_secrets(json.dumps(lock, indent=2, ensure_ascii=False)) + "\n")
