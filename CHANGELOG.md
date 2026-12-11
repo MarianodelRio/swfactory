@@ -200,6 +200,11 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   `idea drop`, `board --port` and the flag position are documented.
 
 ### Fixed
+- A design with `- AC-01:` and no text, or `- AC-01 : text`, was approved and then refused by `task review`; the design check now refuses the empty one and both read the same lines. A repeated key in a task's `acceptance` is refused instead of keeping the last, and `\"` inside a double-quoted AC command no longer reads as a pipe.
+- `/factory-init` left a top-level `review.quality = …` in place and added `review.mode = "auto"` over it; it now moves it, and `doctor` warns about the old keys. It no longer escapes non-ASCII text in `.claude/settings.json`, and `--apply` warns about what is left, not what it just fixed. The seeded default is `review.max_failed_rounds` (`max_rounds` still works).
+- `improve extract` kept no cost for a session whose continuation had none (it reported `0`), counted resumed sessions twice in the `repo` block, left Codex subagents with the `descendant` attribution, and read transcripts older than `--since`.
+- `memory check` reported valid links such as `/docs/b.md`, `b.md?plain=1` and `HTTP://…` as missing.
+- A `deploy_check` with `&&`, `|` or `>` ran its first command with the rest as arguments; it is now a gap, like a check.
 - Masking caught too little: passwords in URLs (`https://user:pass@host`), `Bearer`/`Basic` credentials, JWTs, quoted and JSON values (`"password": "two words"`), `--password x`, `aws_secret_access_key`, `private_key`, `credentials`, and GitLab, Google, Stripe and `ASIA` keys now go out as `[redacted]`, and masked JSON stays valid. Error messages are masked when printed, text evidence of `task verify --manual` is stored masked (a link is resolved before the secret-file check), and the log of a check is masked as a whole even when the run is interrupted; only the tail of a check's output is kept in memory.
 - The board answers a non-ASCII token with `403` instead of dropping the connection, closes idle connections after 30 s, sends `X-Frame-Options: DENY`, `frame-ancestors 'none'` and `nosniff`, and a refresh that dies no longer blocks the board.
 - File names with accents or other non-ASCII characters now come back from git as they are (they were

@@ -2,6 +2,7 @@
 swfactory errors and verifies."""
 
 import json
+import os
 from datetime import UTC, datetime
 
 import pytest
@@ -274,3 +275,67 @@ def test_compact_extract_keeps_the_summary_without_paths_or_raw_counts(tmp_path)
     assert task["evidence"]["claude"]["sources"][0]["id"] == "lead-1"
     assert task["evidence"]["claude"]["tokens"]["cost_usd"] == 1
     assert short["repo"]["sessions"] == [] and short["coverage_summary"]["requested"] == 1
+
+
+def test_a_continuation_without_a_valid_cost_state_keeps_the_last_valid_one(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, workspace = tmp_path / "home", tmp_path / "work" / "repo"
+    seed(store, TASK, workspace)
+    start = [user("build", at(3), f"m{n}") for n in range(1, 4)]  # the leading messages a resume repeats
+    session(home, workspace, "aaa", *start, cost_state(1.0))
+    session(home, workspace, "bbb", *start, user("more", at(4), "m4"))  # no cost state at all
+    session(home, workspace, "ccc", *start, user("more", at(4), "m4"), user("again", at(5), "m5"), cost_state(2.0))
+
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    assert task["evidence"]["claude"]["tokens"]["cost_usd"] == 2.0  # the last valid one, not 3.0 and not 0
+
+    (claude_project_dir(home, workspace) / "ccc.jsonl").unlink()
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    assert task["evidence"]["claude"]["tokens"]["cost_usd"] == 1.0
+
+
+def test_resumed_sessions_of_the_repo_block_are_not_counted_twice(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    start = [claude_message("user", message={"content": "go"}, timestamp=at(3), uuid="m1"),
+             claude_message("assistant", uuid="m2", timestamp=at(3), message=json.loads(
+                 tool_use_assistant("t1", "Bash", "pytest", {"input_tokens": 10, "output_tokens": 5})
+             )["message"] | {"id": "msg-1"}),
+             claude_message("user", uuid="m3", timestamp=at(3), message=json.loads(
+                 tool_result_user("t1", is_error=True))["message"])]
+    session(home, main_checkout, "first", *start, cost_state(1.0))
+    session(home, main_checkout, "second", *start, user("more", at(4), "m4"), cost_state(1.5))
+
+    repo = improve.extract([], store, home, since=SINCE, main=main_checkout)["repo"]
+
+    assert sum(item["tool_calls"].get("Bash", 0) for item in repo["sessions"]) == 1
+    assert sum(item["failures"] for item in repo["sessions"]) == 1
+    assert repo["cost_usd"] == 1.5
+
+
+def test_a_codex_subagent_follows_its_parents_attribution():
+    sources = [{"id": "root", "start": at(3, 10)},
+               {"id": "child", "parent": "root", "attribution": "descendant"}]
+    record = {"attempts": [{"started_at": at(3, 9), "ended_at": at(3, 20)}]}
+    improve._label_sources(sources, "codex", record)
+    assert [(s["role"], s["attribution"]) for s in sources] == [("lead", "time_window"), ("subagent", "time_window")]
+
+
+def test_a_transcript_older_than_since_is_not_read(tmp_path, monkeypatch):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    old = session(home, main_checkout, "old", user("hi", at(3)))
+    session(home, main_checkout, "new", user("hi", at(3)))
+    os.utime(old, (1.0, 1.0))  # last written long before the window
+    read = []
+    original = improve._claude_facts
+
+    def spy(path, root=None):
+        read.append(path.stem)
+        return original(path, root)
+
+    monkeypatch.setattr(improve, "_claude_facts", spy)
+
+    repo = improve.extract([], store, home, since=SINCE, main=main_checkout)["repo"]
+
+    assert read == ["new"] and [item["id"] for item in repo["sessions"]] == ["new"]

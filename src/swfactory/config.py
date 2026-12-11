@@ -20,7 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"mode": "auto", "max_rounds": 2},  # optional: instructions (repository file paths)
+    "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -95,6 +95,8 @@ def load_config(path: Path) -> dict[str, Any]:
             if not isinstance(value, dict):
                 raise _invalid(f"{key} must be a table, got {value!r}")
             config[key].update(value)
+            if key == "review" and "max_rounds" in value and "max_failed_rounds" not in value:
+                del config[key]["max_failed_rounds"]  # the older name, read when the new one is absent
         else:
             config[key] = value
 

@@ -58,13 +58,14 @@ def check(root: Path, adr: dict[str, str] | None = None) -> dict[str, Any]:
 
     for doc in _documents(root):
         for target in LINK.findall(doc.read_text(encoding="utf-8")):
-            if re.match(r"^[a-z]+:", target) or target.startswith("#"):
+            if re.match(r"^[a-z]+:", target, re.IGNORECASE) or target.startswith("#"):
                 continue
-            path = target.split("#", 1)[0]
-            if not (doc.parent / path).exists():
-                findings.append(_finding("missing_link", doc, root, f"links to {path}, which does not exist"))
-            elif Path(path).name in superseded and doc.parent != decisions:
-                findings.append(_finding("superseded_cited", doc, root, f"cites superseded decision {Path(path).name}"))
+            link = re.split(r"[#?]", target, maxsplit=1)[0]
+            base = root if link.startswith("/") else doc.parent  # `/docs/b.md` is relative to the repo
+            if not (base / link.lstrip("/")).exists():
+                findings.append(_finding("missing_link", doc, root, f"links to {link}, which does not exist"))
+            elif Path(link).name in superseded and doc.parent != decisions:
+                findings.append(_finding("superseded_cited", doc, root, f"cites superseded decision {Path(link).name}"))
     return {"findings": findings}
 
 

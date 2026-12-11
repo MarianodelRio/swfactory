@@ -164,3 +164,13 @@ def test_deploy_command_is_reported_without_a_deploy_check_and_never_run(merged,
     assert out["data"]["checked"] == []
     assert not ran.exists()
     assert store.read_task(TASK)["deploy"] == {}
+
+
+def test_a_shell_only_deploy_check_is_a_gap_not_run_with_literal_arguments(merged, tmp_path, capsys):
+    repo = merged["repo"]
+    log = environment(repo, tmp_path, "staging")
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text().replace('.log"\n', '.log && true"\n'))  # `&&` reaches no shell
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["checked"] == [] and calls(log) == []
