@@ -69,6 +69,11 @@ def worktree_paths(cwd: Path | None = None) -> list[Path]:
     return [Path(line[len(prefix) :]).resolve() for line in output.splitlines() if line.startswith(prefix)]
 
 
+def tracked_files(cwd: Path) -> list[str]:
+    """Every file git tracks, relative to `cwd`'s root, with `/` separators."""
+    return [path for path in run(["ls-files", "-z"], cwd).split("\0") if path]
+
+
 def _try(args: list[str], cwd: Path | None) -> str | None:
     """`run`, or None when git answers with a failure (unknown ref, unset key, ...)."""
     try:
@@ -317,6 +322,21 @@ def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
 
 def gh_version(cwd: Path, timeout: float | None = None) -> str:
     return _gh(["--version"], cwd, timeout)
+
+
+def repo_settings(cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """Visibility, default branch and merge settings of the checkout's GitHub repository."""
+    fields = ("nameWithOwner,visibility,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,"
+              "rebaseMergeAllowed,deleteBranchOnMerge")
+    found: dict[str, Any] = json.loads(_gh(["repo", "view", "--json", fields], cwd, timeout))
+    return found
+
+
+def branch_rules(repo: str, branch: str, cwd: Path, timeout: float | None = None) -> list[dict[str, Any]]:
+    """The rules active on `branch` (URL-encoded) of `repo` (`owner/name`); readable without admin."""
+    path = f"repos/{repo}/rules/branches/{branch}?per_page=100"
+    found: list[dict[str, Any]] = json.loads(_gh(["api", path], cwd, timeout))
+    return found
 
 
 def pr_for_branch(branch: str, cwd: Path) -> dict[str, Any] | None:

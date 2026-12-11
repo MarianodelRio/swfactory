@@ -11,6 +11,8 @@ Supports `gh --version`, `gh auth status`, `gh pr create`, `gh pr list --head <b
 `gh pr checks <number> --json name,bucket` answers the PR's `checks` ([{name, bucket}], set in
 prs.json). A list of lists is a sequence, one per call, the last one repeating. Without checks it
 fails as gh does ("no checks reported"); exit 8 while any is pending. `checks_error` fails with it.
+`gh repo view --json ...` and `gh api repos/<name>/rules/branches/<branch>` print repo.json and
+rules.json; without the file they fail.
 """
 
 import json
@@ -98,6 +100,12 @@ def main():
     elif argv[:2] == ["pr", "list"]:
         head = flag(argv, "--head")
         print(json.dumps([{"number": p["number"], "url": p["url"]} for p in prs if p["head"] == head]))
+    elif argv[:2] == ["repo", "view"] or argv[:1] == ["api"]:
+        answer = STATE / ("repo.json" if argv[0] == "repo" else "rules.json")
+        if not answer.exists():
+            print("no git remotes found" if argv[0] == "repo" else "HTTP 403: Forbidden", file=sys.stderr)
+            sys.exit(1)
+        print(answer.read_text())
     else:
         print(f"fake gh: unsupported command {argv}", file=sys.stderr)
         sys.exit(1)
