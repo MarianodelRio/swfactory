@@ -138,6 +138,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   subagents and `/factory-improve` no longer miss them.
 
 ### Added
+- `[review] instructions`: repository files (a review checklist, security rules) that every review reads and applies; `/factory-init` asks about them (#35).
 - `/factory-init` proposes quieter, cheaper agent sessions for the providers you use (Claude `env` in
   `.claude/settings.json`, `.codex/config.toml`), merged and never overwriting your values; a "no" is
   remembered in `[init] agent_settings`. `doctor --full` reports which values are present and suggests

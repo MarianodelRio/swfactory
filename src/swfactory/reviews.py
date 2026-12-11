@@ -188,6 +188,8 @@ def _requirements(run: dict[str, Any]) -> str:
 
 def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path,
             ctx: Context) -> str:
+    from swfactory import tasks
+
     role = resources.files("swfactory").joinpath("templates/roles/reviewer.md").read_text(encoding="utf-8")
     role = role.partition("\n")[2]  # without the template mark
     parts = [
@@ -201,6 +203,10 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         "Other recorded evidence you may cite: "
         + ", ".join(p for p in run["evidence"] if p not in run["acceptance_evidence"].values()),
     ]
+    instructions = tasks._config(ctx)["review"].get("instructions", [])
+    if instructions:
+        parts.append("This repository's review instructions (read them in the checkout and apply them; a "
+                     "violation is a finding of kind rule): " + ", ".join(instructions))
     if "deferred" in run["acceptance_status"].values():
         parts.append("A deferred criterion is left to the PR's CI and was not run here: judge the code and its "
                      "tests by reading them; being deferred is not a reason to fail.")

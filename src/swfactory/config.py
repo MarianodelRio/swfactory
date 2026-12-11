@@ -20,7 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"mode": "auto", "max_rounds": 2},
+    "review": {"mode": "auto", "max_rounds": 2},  # optional: instructions (repository file paths)
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -161,6 +161,10 @@ def _validate(config: dict[str, Any]) -> None:
             rounds = config["review"][key]
             if type(rounds) is not int or rounds < 1:
                 raise _invalid(f"review.{key} must be a positive integer, got {rounds!r}")
+    instructions = config["review"].get("instructions", [])
+    if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
+        raise _invalid("review.instructions must be a list of repository-relative file paths, "
+                       f"got {instructions!r}")
     _choice("git.pr_on_done", config["git"]["pr_on_done"], PR_MODES)
     _choice("git.integrate", config["git"]["integrate"], INTEGRATE_MODES)
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
@@ -214,6 +218,12 @@ def _check(key: str, value: Any) -> Check:
         if value["ci"]:
             check["ci"] = True
     return check
+
+
+def _relative_path(value: Any) -> bool:
+    """A non-empty path inside the repository: not absolute, no `..`."""
+    return (isinstance(value, str) and bool(value.strip()) and not value.startswith(("/", "\\"))
+            and ":" not in value and ".." not in value.replace("\\", "/").split("/"))
 
 
 def _validate_environments(environments: Any) -> None:

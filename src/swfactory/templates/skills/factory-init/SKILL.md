@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@16 -->
+<!-- factory-template: skills/factory-init@17 -->
 
 # /factory-init
 

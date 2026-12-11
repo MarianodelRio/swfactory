@@ -244,3 +244,16 @@ def test_the_prompt_is_light_and_complete(ctx):
         assert needle in prompt
     for absent in ("task show", "verification_digest", "policy_digest", "task_definition"):
         assert absent not in prompt
+
+
+def test_the_prompt_names_the_repositorys_review_instructions(ctx):
+    cfg = ctx.main_checkout / ".factory/config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    old = cfg.read_text() if cfg.exists() else ""
+    cfg.write_text(old + '\n[review]\ninstructions = ["docs/review.md", "AGENTS.md"]\n')
+    prompt = reserve(ctx)["prompt"]
+    assert "review instructions" in prompt and "docs/review.md, AGENTS.md" in prompt
+
+
+def test_the_prompt_has_no_instructions_line_without_them(ctx):
+    assert "review instructions" not in reserve(ctx)["prompt"]
