@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,28 @@ def commit_paths(paths: list[str], message: str, cwd: Path) -> str:
 def is_ancestor(commit: str, ref: str, cwd: Path | None = None) -> bool:
     """True if `commit` is already contained in `ref`; False if not, or if either is unknown."""
     return _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None
+
+
+def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
+    """When `tip` reached `ref`: the committer date (ISO, UTC) of the first commit on `ref`'s
+    first-parent history that contains it, or of `tip` itself when `ref` fast-forwarded to it.
+    None if `ref` does not contain `tip` or git cannot tell."""
+    commit = _try(["rev-parse", "--verify", "-q", f"{tip}^{{commit}}"], cwd)
+    if commit is None or not is_ancestor(commit, ref, cwd):
+        return None
+    containing = _try(["rev-list", "--ancestry-path", f"{commit}..{ref}"], cwd)
+    chain = _try(["rev-list", "--first-parent", "--parents", f"{commit}..{ref}"], cwd)
+    if containing is None or chain is None:
+        return None
+    # Two lists: with `--first-parent`, git 2.34's `--ancestry-path` misses a `tip` that arrived
+    # through another branch.
+    descendants = set(containing.splitlines())
+    entries = [line.split() for line in chain.splitlines() if line.split()[0] in descendants]
+    # The oldest entry: a commit whose first parent is `tip` means `tip` is on the history itself.
+    if entries and entries[-1][1] != commit:
+        commit = entries[-1][0]
+    seconds = _try(["log", "-1", "--format=%ct", commit], cwd)
+    return datetime.fromtimestamp(int(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if seconds else None
 
 
 def ref_exists(ref: str, cwd: Path | None = None) -> bool:
