@@ -26,7 +26,10 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    the alternatives and what the answer changes: language; each check (folder, time limit); what
    CI proves; `ready`, `exclusive` and worktree isolation; how work is integrated and merged; PR
    title and commit conventions; providers, and the model and effort of each role; review modes; deploy
-   environments; approval categories; sensitive data; and where decision records live. Sensitive
+   environments; approval categories; sensitive data; where decision records live; and quieter, cheaper agent
+   sessions. For checks it also suggests quieter forms of the commands (`pytest -q --no-header -rN
+   --tb=short`, `ruff check --output-format=concise`, `mypy --no-pretty --hide-error-context`,
+   `npm test -- --silent`, `eslint --format=unix`); none is rewritten without your OK. Sensitive
    data (a public repository, content gates in CI, a rule in the docs) is handled with changes to
    your repository, such as a local check, an approval category or a rule in `AGENTS.md`.
 4. **One plan**, with the agreed configuration values and repository changes (Makefile targets,
@@ -65,6 +68,21 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    remaining risks.
 9. **Nothing is committed.** Review the diff and commit it **on the base branch** (usually `main`),
    or ask the agent to. Approvals and task workspaces start from that branch.
+
+**Quieter, cheaper agent sessions.** Tool output and agent chatter are most of an agent's context,
+so the plan proposes these settings for the providers you use. They also apply to your own sessions
+in the repository.
+
+- Claude, `env` in `.claude/settings.json`: `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`,
+  `CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0`, `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1`,
+  `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=0`, `BASH_MAX_OUTPUT_LENGTH=12000`.
+- Codex, `.codex/config.toml` (loads only in projects Codex trusts): `tool_output_token_limit =
+  12000`, `model_reasoning_summary = "none"`, `model_verbosity = "low"`.
+
+They are merged into what the file already has, with a diff and a backup. A value you set
+differently is kept and reported. Say no and `/factory-init` excludes them (`--exclude
+agent-settings`) and records `[init] agent_settings = "declined"`, so it does not ask again; set it
+to `"propose"` to see the proposal again. `swfactory doctor --full` reports which values are present.
 
 **Size-adapted docs.** A small repository gets `AGENTS.md` and `docs/conventions.md`. A normal
 one also gets `docs/index.md` (the index of the docs), `docs/product.md`, `docs/architecture.md`,

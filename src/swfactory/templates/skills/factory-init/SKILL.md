@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@13 -->
+<!-- factory-template: skills/factory-init@14 -->
 
 # /factory-init
 
@@ -45,6 +45,8 @@ reason, and change it when they say so.
    - **Decision records elsewhere** (`detected_adr_location`, id `docs.adr`): the folder, its files
      and the proposed `[docs.adr]` keys, after reading a couple of them (a guess: the person
      confirms it, or excludes it with `--exclude docs.adr`);
+   - **Agent settings** (`agent_settings`, id `agent-settings`): the files that get the quieter,
+     cheaper values of decision 13; if the person said no, exclude the id on apply;
    - **Task workspaces** (`workspaces`, id `workspace:<task>`): live tasks whose branch has older
      Factory skills. Apply writes the current ones there and commits only those files; one with
      uncommitted changes to them is left alone, with a warning;

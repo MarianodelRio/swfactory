@@ -1,7 +1,7 @@
-<!-- factory-template: skills/factory-init/references/decisions.md@2 -->
+<!-- factory-template: skills/factory-init/references/decisions.md@3 -->
 # Decisions to ask
 
-These twelve are the floor, not the ceiling: ask all of them, every time, in this order, a few
+These thirteen are the floor, not the ceiling: ask all of them, every time, in this order, a few
 related ones per message, and then whatever else this repository needs (see the end). Each block: what was
 found (with `path:line` or the command), your recommendation and why, the alternatives, and what
 the answer changes. With no evidence, say so and still recommend. On a re-run, show the current
@@ -22,6 +22,8 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Recommend: an existing target or script that passes in a fresh worktree; at least one check, or
   no task can be finished.
 - Alternatives: another command, a new Makefile target or script, none for that kind.
+- Quieter output (`doctor --full`'s `quiet_checks`): offer each command's quiet variant next to it,
+  as shorter evidence with the same result; never rewrite a command without the person's OK.
 - Changes: `[checks]`, written `test = "make test"` or
   `lint = { command = "ruff check .", cwd = "apps/backend", timeout_minutes = 10 }`. No shell: no
   `cd …`, `&&`, pipes or redirections; several steps go in a target or script.
@@ -118,6 +120,17 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Alternatives: another folder; package docs added to `[memory] paths` in a monorepo.
 - Changes: `[docs.adr] dir`, `filename_regex`, `superseded_marker`.
 
+## 13. Quieter, cheaper agent sessions
+
+- Evidence: `doctor --full`'s `agent_settings` (what each provider's settings file has, lacks or sets
+  differently) and the `agent_settings` item of `init --plan`.
+- Recommend: yes. Less chatter and shorter tool output in every agent's context.
+- Alternatives: no (it also changes the person's own sessions in this repository, and can be undone
+  by removing the keys).
+- Changes: `env` in `.claude/settings.json`; `.codex/config.toml` (loads only in trusted projects).
+  Values already set are kept. A "no" is `--exclude agent-settings` on apply, which records
+  `[init] agent_settings = "declined"` so it is not proposed again.
+
 ## Beyond the list
 
 Ask more whenever the investigation or an answer calls for it, in the same block shape:
@@ -129,4 +142,4 @@ Ask more whenever the investigation or an answer calls for it, in the same block
   which holds;
 - anything you would otherwise have to guess.
 
-Never skip one of the twelve because it looks answered; never invent a question to fill space.
+Never skip one of the thirteen because it looks answered; never invent a question to fill space.

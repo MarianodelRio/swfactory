@@ -646,7 +646,7 @@ def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
     text = cfg.read_text()
     after = tomllib.loads(text)
     after.pop("templates")
-    assert after.pop("init") == {"swfactory_version": __version__}
+    assert after.pop("init") == {"swfactory_version": __version__, "agent_settings": "applied"}
     values = flat(after)
     assert {k: v for k, v in values.items() if k in before} == before
     assert set(values) - set(before) == MISSING_KEYS
@@ -665,7 +665,7 @@ def test_a_fresh_config_is_complete_and_records_the_version(project, capsys):
     assert data["config"] == [] and data["obsolete"] == []
     apply(capsys, data["plan_id"])
     cfg = tomllib.loads((project.root / ".factory/config.toml").read_text())
-    assert cfg["init"] == {"swfactory_version": __version__}
+    assert cfg["init"] == {"swfactory_version": __version__, "agent_settings": "applied"}
     assert cfg["verify"] == config.DEFAULTS["verify"]
     assert plan(capsys)["config"] == []
 
@@ -673,7 +673,8 @@ def test_a_fresh_config_is_complete_and_records_the_version(project, capsys):
 def test_an_older_recorded_version_is_replaced(project, capsys):
     cfg = write_config(project, '[init]\nswfactory_version = "1.0.0"\nnote = "kept"\n')
     apply(capsys, plan(capsys)["plan_id"])
-    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": __version__, "note": "kept"}
+    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": __version__, "agent_settings": "applied",
+                                                  "note": "kept"}
 
 
 def test_the_version_is_not_recorded_when_a_write_fails(project, capsys, monkeypatch):

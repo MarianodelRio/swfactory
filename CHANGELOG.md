@@ -118,6 +118,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   subagents and `/factory-improve` no longer miss them.
 
 ### Added
+- `/factory-init` proposes quieter, cheaper agent sessions for the providers you use (Claude `env` in
+  `.claude/settings.json`, `.codex/config.toml`), merged and never overwriting your values; a "no" is
+  remembered in `[init] agent_settings`. `doctor --full` reports which values are present and suggests
+  quiet forms of pytest, ruff, mypy, npm test and eslint check commands. Run `/factory-init` to update.
 - An advisor: `task show` reports the lead provider's `advisor` and `worker` models in `models`; the
   lead consults the advisor after planning, after the same problem fails twice and before the review,
   and `/factory-swarm` workers use the `worker` model.

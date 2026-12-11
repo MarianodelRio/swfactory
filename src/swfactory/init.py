@@ -25,6 +25,31 @@ from swfactory.state import TaskStore
 
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
 OTHER_INSTRUCTIONS = (".cursorrules", ".cursor/rules", ".windsurfrules", "GEMINI.md", ".github/copilot-instructions.md")
+# Quieter, cheaper sessions: provider -> (file in the repo, the values init proposes there). Claude's go in `env`.
+AGENT_SETTINGS: dict[str, tuple[str, dict[str, Any]]] = {
+    "claude": (".claude/settings.json", {
+        "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false",
+        "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "0",
+        "CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1",
+        "CLAUDE_CODE_GOAL_CHECKIN_MINUTES": "0",
+        "BASH_MAX_OUTPUT_LENGTH": "12000",
+    }),
+    "codex": (".codex/config.toml", {
+        "tool_output_token_limit": 12000,
+        "model_reasoning_summary": "none",
+        "model_verbosity": "low",
+    }),
+}
+AGENT_SETTINGS_ID = "agent-settings"  # the plan item's id, for --exclude
+# Tool as it appears in a check command -> the arguments that make its output shorter. Suggestions only.
+QUIET_FLAGS: dict[str, tuple[str, ...]] = {
+    "pytest": ("-q", "--no-header", "-rN", "--tb=short"),
+    "ruff check": ("--output-format=concise",),
+    "mypy": ("--no-pretty", "--hide-error-context"),
+    "npm test": ("--", "--silent"),
+    "npm run test": ("--", "--silent"),
+    "eslint": ("--format=unix",),
+}
 
 
 def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
@@ -59,6 +84,9 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "factory": {"installed": configured is not None},
         "detected_adr_location": _adr_location(root, configured),
     }
+    report["agent_settings"] = _agent_settings(root, configured, report["agents"])
+    report["quiet_checks"] = {kind: {"command": command, "quiet": quiet}
+                              for kind, command in report["checks"].items() if (quiet := quiet_command(command))}
     if configured is None and any(v == "ask" for v in report["checks"].values()):
         warnings.append("some check commands were not found: ask the person for them")
     if github_problem:
@@ -170,6 +198,50 @@ def _make_checks(root: Path) -> dict[str, str]:
         return {}
     targets = set(re.findall(r"^([A-Za-z][\w-]*):", path.read_text(encoding="utf-8"), re.MULTILINE))
     return {kind: f"make {kind}" for kind in CHECK_KINDS if kind in targets}
+
+
+def quiet_command(command: str) -> str | None:
+    """`command` with the quiet arguments of the tool it names that it does not set yet, or None."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    options = {word.split("=")[0] for word in words}
+    for tool, flags in QUIET_FLAGS.items():
+        names = tool.split()
+        if any(words[i:i + len(names)] == names for i in range(len(words))):
+            extra = [flag for flag in flags if flag.split("=")[0] not in options]
+            return " ".join([command, *extra]) if extra and extra != ["--"] else None
+    return None
+
+
+def _agent_settings(root: Path, configured: dict[str, Any] | None, installed: dict[str, bool | None]) -> dict[str, Any]:
+    """The recorded decision and, for each provider the config names (else each installed one), which
+    of the proposed values its settings file has, lacks or sets differently."""
+    cfg = configured or config.DEFAULTS
+    used = {cfg["agents"]["lead"], cfg["agents"]["reviewer"], *cfg["models"]}
+    providers = [a for a in config.AGENT_NAMES if a in used] or [a for a in config.AGENT_NAMES if installed.get(a)]
+    found: dict[str, Any] = {}
+    for agent in providers:
+        path, wanted = AGENT_SETTINGS[agent]
+        state: dict[str, Any] = {"file": path, "present": [], "missing": [], "different": {}}
+        found[agent] = state
+        try:
+            text = _read(root, path) or ""
+            current = json.loads(text or "{}").get("env", {}) if agent == "claude" else tomllib.loads(text)
+            if not isinstance(current, dict):
+                raise TypeError("env is not an object")
+        except (ValueError, AttributeError, TypeError) as exc:
+            state["invalid"] = str(exc)
+            continue
+        for key, value in wanted.items():
+            if key not in current:
+                state["missing"].append(key)
+            elif str(current[key]) == str(value):
+                state["present"].append(key)
+            else:
+                state["different"][key] = current[key]
+    return {"record": (configured or {}).get("init", {}).get("agent_settings", "propose"), "providers": found}
 
 
 def _instructions(root: Path) -> dict[str, Any]:
@@ -605,6 +677,8 @@ class Plan:
         # 0 or 1 `[docs.adr]` candidate (id "docs.adr"): decision records found outside
         # docs/decisions/, written to .factory/config.toml on apply unless excluded.
         self.detected_adr_location: list[dict[str, Any]] = []
+        # 0 or 1 proposal of AGENT_SETTINGS (id "agent-settings"), with the files it changes.
+        self.agent_settings: list[dict[str, Any]] = []
         # The `[docs.adr]` and `[language]` this plan is made for (see `build_plan`).
         self.adr: dict[str, str] = {}
         self.adr_dir = memory.DEFAULT_ADR_DIR
@@ -638,7 +712,7 @@ class Plan:
     def data(self) -> dict[str, Any]:
         body = {"create": self.create, "modify": self.modify, "delete": self.delete, "respect": self.respect,
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
-                "customized": self.customized, "config": self.config,
+                "agent_settings": self.agent_settings, "customized": self.customized, "config": self.config,
                 "obsolete": self.obsolete, "orca": self.orca, "workspaces": self.workspaces,
                 "warnings": self.warnings}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
@@ -646,9 +720,11 @@ class Plan:
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
 
 
-def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], use_candidate: bool = True) -> Plan:
+def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], use_candidate: bool = True,
+               use_agent_settings: bool = True) -> Plan:
     """What `/factory-init` would do in this repo, without changing anything. A detected `[docs.adr]`
-    candidate counts as the repo's setting unless `use_candidate` is False (the person excluded it)."""
+    candidate counts as the repo's setting unless `use_candidate` is False (the person excluded it);
+    `use_agent_settings` is the same for the agent settings."""
     report = doctor(root, main_checkout)
     configured = config.load_config(root / ".factory" / "config.toml") if (root / ".factory").is_dir() else None
     recorded: dict[str, str] = dict((configured or {}).get("templates", {}))
@@ -677,7 +753,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
 
     _docs(root, plan)
     _deletions(root, plan, deletes)
-    _settings(root, plan)
+    _settings(root, plan, _missing_agent_settings(plan) if use_agent_settings else {})
     gitignore = _read(root, ".gitignore")
     if gitignore is None or GITIGNORE_LINE not in gitignore.splitlines():
         text = (gitignore or "") + ("" if not gitignore or gitignore.endswith("\n") else "\n") + GITIGNORE_LINE + "\n"
@@ -966,8 +1042,37 @@ def _check_deletable(root: Path, path: str, adr: dict[str, str]) -> str:
     return path
 
 
-def _settings(root: Path, plan: Plan) -> None:
-    """`permissions.ask` for approve and reject in Claude Code, merged into existing settings."""
+def _missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
+    """Provider -> the values to add, unless the person declined them. What cannot be merged or is set
+    differently is reported and left as it is."""
+    found = plan.report["agent_settings"]
+    if found["record"] == "declined":
+        return {}
+    missing: dict[str, dict[str, Any]] = {}
+    for agent, state in found["providers"].items():
+        path, wanted = AGENT_SETTINGS[agent]
+        if "invalid" in state:
+            plan.warnings.append(f"{path} could not be merged ({state['invalid']}): add the agent settings by hand")
+        for key, value in state["different"].items():
+            plan.warnings.append(f"{path} keeps {key} = {json.dumps(value, default=str)} "
+                                 f"(proposed: {json.dumps(wanted[key])})")
+        if state["missing"]:
+            missing[agent] = {key: wanted[key] for key in state["missing"]}
+    if missing:
+        plan.agent_settings = [{"id": AGENT_SETTINGS_ID, "files": [AGENT_SETTINGS[a][0] for a in missing]}]
+    return missing
+
+
+def _settings(root: Path, plan: Plan, missing: dict[str, dict[str, Any]]) -> None:
+    """`permissions.ask` for approve and reject in Claude Code and the agent settings that are
+    `missing`, merged into existing settings."""
+    reason = "quieter, cheaper agent sessions"
+    if "codex" in missing:
+        path = AGENT_SETTINGS["codex"][0]
+        lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in missing["codex"].items())
+        # Top-level keys go before any table.
+        plan.write(root, path, lines + (_read(root, path) or ""), reason)
+        plan.warnings.append(f"{path} loads only if this project is trusted in Codex")
     current = _read(root, ".claude/settings.json")
     try:
         settings = json.loads(current) if current else {}
@@ -979,14 +1084,20 @@ def _settings(root: Path, plan: Plan) -> None:
         plan.respect.append({"path": ".claude/settings.json", "reason": "not valid settings JSON"})
         return
     ask.extend(rule for rule in ASK_RULES if rule not in ask)
-    plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", "always ask before approve/reject")
+    why = "always ask before approve/reject"
+    if "claude" in missing:
+        settings.setdefault("env", {}).update(missing["claude"])
+        why += f"; {reason}"
+    plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", why)
 
 
-def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], adr: dict[str, Any] | None) -> str:
+def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], adr: dict[str, Any] | None,
+                 agent_settings: str = "") -> str:
     """`.factory/config.toml`: created from the defaults and detected checks; an existing one keeps
     every value, gets the keys it lacks and has its `[templates]` section replaced. Both record the
-    version in `[init]`. A confirmed `adr` candidate adds its keys to `[docs.adr]` (which, being a
-    candidate, the config does not set yet)."""
+    version in `[init]`, with `agent_settings` ("applied" or "declined") if given. A confirmed
+    `adr` candidate adds its keys to `[docs.adr]` (which, being a candidate, the config does not set
+    yet)."""
     current = _read(root, CONFIG_PATH)
     if current is None:
         checks = {k: v for k, v in report["checks"].items() if v != "ask"}
@@ -998,7 +1109,9 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
         body = "\n".join(lines).rstrip("\n")
     else:
         body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
-    body = _record_version(body)
+    body = _record_init(body, "swfactory_version", __version__)
+    if agent_settings:
+        body = _record_init(body, "agent_settings", agent_settings)
     if adr:
         keys = "\n".join(f"{k} = {json.dumps(adr[k])}" for k in ("dir", "filename_regex", "superseded_marker")
                          if k in adr)
@@ -1101,9 +1214,9 @@ def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
     return body, added, by_hand
 
 
-def _record_version(body: str) -> str:
-    """`[init] swfactory_version`: the version that applied (`apply_init` writes the config last)."""
-    line = f"swfactory_version = {json.dumps(__version__)}"
+def _record_init(body: str, key: str, value: str) -> str:
+    """Set `[init] <key>`: what `apply_init` did (it writes the config last)."""
+    line = f"{key} = {json.dumps(value)}"
     header = _table_header("init").search(body)
     if header is None:
         candidate = f"{body}\n\n[init]\n{line}"
@@ -1114,7 +1227,7 @@ def _record_version(body: str) -> str:
         return candidate
     following = re.search(r"^[ \t]*\[", body[header.end():], re.MULTILINE)
     end = header.end() + following.start() if following else len(body)
-    section, count = re.subn(r"^[ \t]*swfactory_version[ \t]*=[^\n]*$", lambda _: line, body[header.end():end],
+    section, count = re.subn(rf"^[ \t]*{key}[ \t]*=[^\n]*$", lambda _: line, body[header.end():end],
                              flags=re.MULTILINE)
     return body[:header.end()] + (section if count else f"\n{line}{section}") + body[end:]
 
@@ -1158,8 +1271,13 @@ def apply_init(
     def excluded(path: str) -> bool:
         return any(path == ex.rstrip("/") or path.startswith(ex.rstrip("/") + "/") for ex in excludes)
 
-    if plan.detected_adr_location and excluded(ADR_ID):  # decisions stay in the default folder
-        plan = build_plan(root, main_checkout, deletes, use_candidate=False)
+    skip_adr = bool(plan.detected_adr_location) and excluded(ADR_ID)  # decisions stay in the default folder
+    declined = bool(plan.agent_settings) and excluded(AGENT_SETTINGS_ID)
+    record = "declined" if declined else ""
+    if plan.agent_settings and not all(excluded(path) for path in plan.agent_settings[0]["files"]):
+        record = record or "applied"
+    if skip_adr or declined:
+        plan = build_plan(root, main_checkout, deletes, use_candidate=not skip_adr, use_agent_settings=not declined)
 
     # The [templates] table keeps the old hash of an excluded skill file, so it is not seen as customized later.
     def file_of(key: str) -> str:
@@ -1168,7 +1286,7 @@ def apply_init(
     tracked = {p: h for p, h in plan.tracked.items() if not excluded(file_of(p))}
     tracked |= {p: plan.recorded[p] for p in plan.tracked if excluded(file_of(p)) and p in plan.recorded}
     adr = plan.detected_adr_location[0] if plan.detected_adr_location and not excluded(ADR_ID) else None
-    config_text = _config_text(root, plan.report, tracked, adr)
+    config_text = _config_text(root, plan.report, tracked, adr, record)
     if not excluded(CONFIG_PATH):
         plan.create = [i for i in plan.create if i["path"] != CONFIG_PATH]
         plan.modify = [i for i in plan.modify if i["path"] != CONFIG_PATH]
