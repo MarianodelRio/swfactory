@@ -16,12 +16,12 @@ import json
 import os
 import subprocess
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import system
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.state import iso
 
 
 def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
@@ -138,7 +138,7 @@ def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
     if entries and entries[-1][1] != commit:
         commit = entries[-1][0]
     seconds = _try(["log", "-1", "--format=%ct", commit], cwd)
-    return datetime.fromtimestamp(int(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if seconds else None
+    return iso(int(seconds)) if seconds else None
 
 
 def head(cwd: Path) -> str | None:

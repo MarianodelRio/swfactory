@@ -291,20 +291,6 @@ def _regex(key: str, pattern: str) -> None:
         raise _invalid(f"{key} has an invalid regular expression {pattern!r}: {exc}") from exc
 
 
-def environment_agent_may_act_freely(environment: dict[str, Any]) -> bool:
-    """Whether a repo-declared environment's resources are safe for an agent to touch
-    unattended. Never inferred from `tier` alone: a name/tier can claim to be a safe
-    "development" environment while secretly sharing a database or credentials with
-    production (two documented real incidents). Defaults to the safe `False` unless the repo
-    explicitly set `agent_may_act_freely`, or explicitly confirmed `isolated_from_production`
-    on a non-`production` environment."""
-    if "agent_may_act_freely" in environment:
-        return bool(environment["agent_may_act_freely"])
-    if environment.get("tier") == "production":
-        return False
-    return environment.get("isolated_from_production") is True
-
-
 def _positive(key: str, value: Any) -> int:
     if type(value) is not int or value < 1:
         raise _invalid(f"{key} must be a positive integer, got {value!r}")

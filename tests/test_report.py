@@ -426,7 +426,7 @@ def test_an_unreadable_template_file_still_exits_zero(project: Any, capsys: pyte
     from swfactory import init
 
     (project.root / ".factory").mkdir()
-    rel = next(iter(init.shipped_template_marks()))
+    rel = next(rel for rel, text in init._skill_files().items() if init.MARK.search(text))
     file = project.root / ".claude/skills" / rel
     file.parent.mkdir(parents=True)
     file.write_text("x")

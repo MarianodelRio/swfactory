@@ -9,13 +9,12 @@ import json
 import os
 import re
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import orca, system
 from swfactory.output import FactoryError, mask_secrets
-from swfactory.state import State
+from swfactory.state import State, iso
 
 ACTIVE_SECONDS = 30  # a terminal that wrote less than this ago is "active"
 TEXT_LIMIT = 160
@@ -35,11 +34,7 @@ def iso_ms(value: Any) -> str | None:
     """A millisecond epoch (Orca's timestamps) as the state's ISO format."""
     if not isinstance(value, int | float) or value <= 0:
         return None
-    return datetime.fromtimestamp(value / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _iso_s(value: float) -> str:
-    return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(value / 1000)
 
 
 def _text(value: Any) -> str | None:
@@ -269,7 +264,7 @@ def _claude_subagent(meta_path: Path) -> dict[str, Any] | None:
         sub = {"id": meta_path.name.removesuffix(".meta.json").removeprefix("agent-"),
                "provider": "claude", "type": meta.get("agentType"),
                "label": _text(meta.get("description")), "running": not meta.get("finished", False),
-               "started": _first_timestamp(transcript), "last_activity": _iso_s(last)}
+               "started": _first_timestamp(transcript), "last_activity": iso(last)}
     _claude_cache[meta_path] = (meta_time, last, sub)
     return sub
 
@@ -319,7 +314,7 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
             "id": meta.get("id") or path.stem, "provider": "codex",
             "subagent": "subagent" in json.dumps(meta.get("source", "")).lower(),
             "label": _text(meta.get("agent_nickname") or meta.get("agent_role")),
-            "started": meta.get("timestamp"), "last_activity": _iso_s(modified),
+            "started": meta.get("timestamp"), "last_activity": iso(modified),
             "running": time.time() - modified < 2 * ACTIVE_SECONDS})
     return by_cwd
 

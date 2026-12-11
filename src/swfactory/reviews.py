@@ -367,7 +367,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if selected["id"] != run["id"]:
         return {**data, "reused": True}, warnings
     try:
-        orca.check(tasks._min_version(ctx))
+        orca.check(tasks.min_version(ctx))
     except FactoryError as exc:
         _update(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)

@@ -8,7 +8,6 @@ runs in the background and stops by itself when nobody looks at it."""
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import http.client
 import json
@@ -45,7 +44,8 @@ from swfactory.output import (
     mask_secrets,
     ok_envelope,
 )
-from swfactory.state import TaskStore, now
+from swfactory.state import TaskStore, iso, now
+from swfactory.state import parse as parse_stamp
 
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 START_TIMEOUT = 10.0
@@ -63,8 +63,6 @@ TOKEN_HEADER = "X-Swfactory-Token"
 # launcher, so the server's pid is not the pid `start` sees).
 LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
-# Where a task appears: in Planning (not planned yet) or in one of Development's columns.
-COLUMNS = ("planning", "todo", "in_progress", "in_review", "done")
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
 SET_GROUP = "/api/changes/group"
@@ -131,9 +129,9 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["attention"] = _attention(row)
-        row["lead_terminal"] = (record["attempts"][-1].get("terminal")
-                                if record and record["attempts"] and record["state"] in tasks.ACTIVE else None)
-        row["updated_at"] = _iso(_state_mtime(ctx, task["id"])) if record else None
+        row["lead_terminal"] = (tasks.last_attempt(record).get("terminal")
+                                if record and record["state"] in tasks.ACTIVE else None)
+        row["updated_at"] = iso(_state_mtime(ctx, task["id"])) if record else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in (record or {}).get("category_approvals") or []]
@@ -225,7 +223,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
         row = compute()
         _rows[cache_key] = (key, time.monotonic(), row)
         return dict(row)
-    attempt = record["attempts"][-1] if record["attempts"] else {}
+    attempt = tasks.last_attempt(record)
     checkpoint = record.get("last_checkpoint") or {}
     return {**cached[2], "liveness": live, "broken_link": missing,
             "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
@@ -269,10 +267,6 @@ def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
         return 0.0
 
 
-def _iso(timestamp: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
-
-
 def _number(task_id: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", task_id))
 
@@ -289,8 +283,7 @@ def _order(row: dict[str, Any]) -> tuple[Any, ...]:
 def _epoch(timestamp: str | None) -> float:
     """Seconds of an ISO timestamp; 0 (oldest) when there is none."""
     try:
-        return datetime.datetime.strptime(str(timestamp), "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=datetime.UTC).timestamp()
+        return parse_stamp(str(timestamp)).timestamp()
     except ValueError:
         return 0.0
 
@@ -348,7 +341,7 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
     record = record or {}
     stored = record.get("acceptance") or {}
-    attempt = record["attempts"][-1] if record.get("attempts") else {}
+    attempt = tasks.last_attempt(record)
     notes = record.get("notes") or []
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
@@ -528,7 +521,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""
         record = ctx.store.read_task(task_id)
-        previous = (record["attempts"][-1] if record and record["attempts"] else {})
+        previous = tasks.last_attempt(record)
         agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
         # a bad choice must fail before the task moves back to In progress
         tasks.launch_choices(agent, reviewer, ctx)
@@ -572,7 +565,7 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     else:
         subject = design.full_id(_text(body, "task"))
         record = ctx.store.read_task(subject)
-        handle = record["attempts"][-1].get("terminal") if record and record["attempts"] else None
+        handle = tasks.last_attempt(record).get("terminal")
     if not handle:
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
     orca.focus_terminal(str(handle))
