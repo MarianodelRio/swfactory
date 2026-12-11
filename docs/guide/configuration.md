@@ -148,7 +148,7 @@ waits for and since when (then every minute), and gives up after 60 minutes with
 
 `ready` says whether the environment your checks need is up. It follows the [rules of a
 check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)
-and `check` run it before anything else; if it exits non-zero, times out or can't run, they fail
+and `check` run it before anything else (`verify` only when something has to run); if it exits non-zero, times out or can't run, they fail
 with `environment_not_ready`, run no check and record nothing. `verify` saves its output as
 evidence and gives the path. swfactory never starts the environment itself.
 

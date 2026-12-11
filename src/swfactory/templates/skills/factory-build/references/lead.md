@@ -65,27 +65,7 @@ use a subagent anyway and say so. Skip it for trivial tasks.
   missed), block it with `--reason "missing dependency: <task>"` and tell the person: the design
   is adjusted (`depends_on`) and approved again.
 
-## Long commands and shared environments
-
-A long command (the project checks, a build, `swfactory task verify`) must not block your turn
-while you wait on it, nor be re-read in full on every check.
-- If your harness has a native background task that notifies you when it ends (Claude Code's
-  Bash tool with `run_in_background`), use it and do not poll.
-- Otherwise (e.g. Codex CLI; do not use its built-in polling of a running command, which re-sends
-  the whole conversation on every poll) launch it detached, with its output and a completion
-  sentinel in a log outside the repo, and return at once:
-  `LOG=/tmp/<task>-verify.log nohup sh -c '<cmd> > "$LOG" 2>&1; echo "SWFACTORY_DONE:$?" >> "$LOG"'
-  </dev/null >/dev/null 2>&1 & echo $! > /tmp/<task>-verify.pid` (`setsid` instead of `nohup`
-  where available). Then poll with growing waits (about 15 s, 30 s, 60 s, then every 2 min):
-  `sleep 30; grep -q '^SWFACTORY_DONE:' <log> && tail -n 40 <log> || tail -n 3 <log>`. Read only
-  the sentinel and the tail, never the whole growing log; the exit code is after `SWFACTORY_DONE:`.
-  Wait at most 60 minutes (a native background task too): with no sentinel by then, or if the process
-  is gone without writing it, stop it if it still runs and run it once more; the second time, block
-  the task (`swfactory task block <task> --reason "..." --json`) and tell the person, with the command
-  and the log's path.
-- `nohup`/`setsid` have been seen to silently fail to detach in some sandboxes. The first time in
-  a workspace, check from a separate command that the process outlived its launcher
-  (`kill -0 $(cat <pid file>)`); if it did not, run long commands in the foreground there.
+## Shared environments
 
 A repo may declare `[[environments]]` in `.factory/config.toml`. Before touching one that is
 shared between tasks rather than created per task, or that is not confirmed safe to act on freely
@@ -120,35 +100,19 @@ is down, tell the person instead of starting it.
    needs the design approved again.
 3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
-   Use focused tests while developing. For final acceptance run
-   `swfactory task verify <task> --json` directly: it runs the configured checks, so do not launch
-   them (or a whole test suite) yourself first.
-   It runs project checks and AC commands; explicit shared references reuse one execution in
-   that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A verify without options runs everything again; do not edit the approved design to remove
-   checks. Record each `manual` AC as described in "Manual criteria" below.
-   - A check with `ci = true` is proven by the PR's CI: `verify` does not run it (execution `ci`,
-     its ACs `deferred`), and that counts for `finish`. Do not run it by hand to replace it; run it
-     with `--only <check>` only when you need its result now. `task show --full` reports `ci_checks`:
-     with `local` (and `ci_checks_reason`) everything must run and pass here. After `finish`, never
-     merge the PR while its CI is red or running.
-   - Follow a run instead of waiting blind: before each execution `verify` prints
-     `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
-     tell a slow command from a stuck one. A command that passes its time limit is killed and
-     `failed`. Do not kill the verify by hand: nothing of that run would be recorded.
-   - While fixing failures, repeat only what is needed: `swfactory task verify <task> --failed
-     --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
-     executions you name (ids from `--plan`, or check names).
-   - Results kept from an older commit are `stale`. Before finishing, every execution must be
-     `passed` (or left to CI) on the current commit: `--failed` or a full verify gets you there.
-   Never start a second verify of a task while one is running:
-   - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
-     finish and read its result with `task show`.
-   - `verify_busy`: with `[verify] exclusive`, another task's verify held the machine for an hour.
-     Verify again later, or tell the person which task the message names.
-   - `environment_not_ready`: the `[verify] ready` command failed, so no check ran and nothing was
-     recorded. It is not your code: stop and tell the person, with the evidence path. Never start
-     shared services from the task's worktree.
+   While coding run only the tests you touch (the narrowest command). When the work is done run
+   `swfactory task verify <task> --json` once; after a fix run it again: it re-runs only what
+   changed. Never run the whole suite yourself, and never run checks again after a pass. A long
+   verify goes in your client's background mechanism: wait for its single result, do not poll its
+   output. Record each `manual` AC as described in "Manual criteria" below.
+   - A check with `ci = true` is proven by the PR's CI (execution `ci`, its ACs `deferred`, which
+     counts for `finish`). Run it with `--only <check>` only when you need its result now. With
+     `ci_checks` = `local` (`task show --full`) it must pass here. Never merge the PR while its CI
+     is red or running.
+   - `verify_running`: wait for the running one, then read its result with `task show`.
+   - `verify_busy`: another task holds the machine; verify later or tell the person which one.
+   - `environment_not_ready`: not your code; tell the person, with the evidence path, and never
+     start shared services from the task's worktree.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    go to "Memory, finish and publish". Otherwise go to "Reviews".

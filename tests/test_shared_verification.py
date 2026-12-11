@@ -32,7 +32,7 @@ def define(repo, acceptance, named=None):
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
-def test_one_check_serves_two_criteria_and_next_verify_runs_again(claimed, store, capsys, tmp_path):
+def test_one_check_serves_two_criteria_and_is_reused_until_forced(claimed, store, capsys, tmp_path):
     counter = tmp_path / "count"
     configure(claimed, {"test": command(counter)})
     define(claimed, {"AC-01": {"check": "test"}, "AC-02": {"check": "test"}})
@@ -43,6 +43,8 @@ def test_one_check_serves_two_criteria_and_next_verify_runs_again(claimed, store
     assert all(r["evidence"] == shared and r["execution"] == "check:test" for r in record["acceptance"].values())
     assert len(out["data"]["executions"]) == 1
     cli(capsys, "task", "verify", TASK)
+    assert counter.read_text() == "1"
+    cli(capsys, "task", "verify", TASK, "--force")
     assert counter.read_text() == "2"
     assert store.read_task(TASK)["checks"]["evidence"]["test"] != shared
 
@@ -88,17 +90,6 @@ def test_identical_legacy_commands_stay_independent(claimed, capsys, tmp_path):
     assert counter.read_text() == "3"
     warnings = design.command_warnings([{"id": TASK, "acceptance": {"AC-01": cmd}}], claimed.root)
     assert any("duplicate command" in w and "explicit shared" in w for w in warnings)
-
-
-def test_plan_is_inspectable_without_execution_or_state_changes(claimed, store, capsys, tmp_path):
-    counter = tmp_path / "count"
-    configure(claimed, {"test": command(counter)})
-    define(claimed, {"AC-01": {"check": "test"}, "AC-02": "manual"})
-    before = (store.root / f"{TASK}.events.jsonl").read_bytes()
-    code, out = cli(capsys, "task", "verify", TASK, "--plan")
-    assert code == 0 and out["data"]["plan"][0]["acceptance"] == ["AC-01"]
-    assert not counter.exists()
-    assert (store.root / f"{TASK}.events.jsonl").read_bytes() == before
 
 
 @pytest.mark.parametrize("value", [{"check": "missing"}, {"verification": "missing"},

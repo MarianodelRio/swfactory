@@ -160,6 +160,15 @@ def test_docs_only_changes_after_review_still_hold(ready_to_finish, capsys):
     assert code == 0, out
 
 
+def test_finish_passes_after_a_verify_that_only_reused(ready_to_finish, capsys):
+    repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
+    repo.commit("docs/decisions/0003-recurrence.md", "# 0003\n", "ADR", cwd=workspace)
+    assert main(["task", "verify", TASK, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["ran"] == []
+    code, out = finish(capsys)
+    assert code == 0, out
+
+
 def test_gate_review_not_passing(ready_to_finish, capsys):
     store = ready_to_finish["store"]
     store.update_task(TASK, lambda s: {**s, "reviews": [{**s["reviews"][0], "verdict": "fail"}]}, "x")

@@ -38,7 +38,7 @@ from swfactory.output import (
     error_envelope,
     ok_envelope,
     render,
-    wait_line,
+    verify_line,
 )
 from swfactory.state import TaskStore
 
@@ -339,7 +339,7 @@ def task_verify(args: argparse.Namespace) -> Result:
         return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
                                    args.by or "agent")
     only = None if args.only is None else _ids(args.only)
-    return tasks.verify(args.task, task_context(), args.plan, only, args.failed)
+    return tasks.verify(args.task, task_context(), only, args.force)
 
 
 # Command name ("task launch") -> handler.
@@ -510,7 +510,6 @@ def build_parser() -> Parser:
 
     verify = command(task_cmds, "verify", "task verify", "run checks and acceptance criteria")
     verify.add_argument("task", type=task_id)
-    verify.add_argument("--plan", action="store_true", help="show executions and their obligations without running")
     verify.add_argument("--manual", metavar="AC", help="acceptance criterion verified by hand")
     verify.add_argument("--evidence", metavar="FILE", help="evidence file for --manual")
     verify.add_argument("--by", choices=["person", "agent"],
@@ -519,9 +518,9 @@ def build_parser() -> Parser:
                         help="bind the earlier --manual evidence to the current HEAD")
     verify.add_argument("--reason", help="why the evidence still holds, for --refresh")
     verify.add_argument("--only", metavar="ID[,ID...]",
-                        help="run only these executions (ids from --plan, or check names)")
-    verify.add_argument("--failed", action="store_true",
-                        help="run only what has not passed on the current commit")
+                        help="run only these executions (check:NAME, ac:AC-NN, verification:NAME or a check name)")
+    verify.add_argument("--force", action="store_true",
+                        help="run everything again, also what is already proven for the code as it is")
 
     review = command(task_cmds, "review", "task review", "launch a review; the first one moves the task to in_review")
     review.add_argument("task", type=task_id)
@@ -651,8 +650,6 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("design register --idea only goes with reserving a new change (no id)")
     if args.command == "design group" and (args.name is None) == (not args.clear):
         raise UsageError("swfactory design group: give a name or --clear")
-    if args.command == "task verify" and args.plan and args.manual:
-        raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify":
         _check_partial_flags(args)
         _check_manual_flags(args)
@@ -663,12 +660,12 @@ def _ids(text: str) -> list[str]:
 
 
 def _check_partial_flags(args: argparse.Namespace) -> None:
-    if args.only is None and not args.failed:
+    if args.only is None and not args.force:
         return
-    if args.only is not None and args.failed:
-        raise UsageError("swfactory task verify: use --only or --failed, not both")
-    if args.plan or args.manual is not None:
-        raise UsageError("swfactory task verify: --only and --failed cannot be combined with --plan or --manual")
+    if args.only is not None and args.force:
+        raise UsageError("swfactory task verify: use --only or --force, not both")
+    if args.manual is not None:
+        raise UsageError("swfactory task verify: --only and --force cannot be combined with --manual")
     if args.only is not None and not _ids(args.only):
         raise UsageError("swfactory task verify: --only needs at least one id")
 
@@ -709,9 +706,13 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
     # A renderer gets the whole data; `task wait --full` prints it as any other command.
     markdown = None if as_json or (args.full and args.command == "task wait") else MARKDOWN.get(args.command)
+    handled = data
     if not args.full and markdown is None:
         data = compact(args.command, data)
-    return _emit(ok_envelope(data, warnings), as_json, EXIT_OK, markdown)
+    envelope = ok_envelope(data, warnings)
+    if args.command == "task verify" and not as_json and not args.full and (line := verify_line(handled)):
+        markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
+    return _emit(envelope, as_json, EXIT_OK, markdown)
 
 
 def _emit(envelope: dict[str, Any], as_json: bool, code: int,
