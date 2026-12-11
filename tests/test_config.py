@@ -225,6 +225,30 @@ def test_environment_commands_must_be_strings(tmp_path):
     assert "environments[x].deploy_check" in message
 
 
+@pytest.mark.parametrize("command", [
+    "make deploy SHA={sha}",
+    "./deploy.sh --ref {ref} --sha {sha}",
+    "make deploy ENV=${ENV} SHA={sha}",  # shell variables are not placeholders
+    "find . -name x -exec rm {} ;",
+])
+def test_environment_deploy_command_accepts_sha_and_ref(tmp_path, command):
+    cfg = load_config(write(tmp_path, f'[[environments]]\nname = "x"\ndeploy_command = "{command}"\n'))
+    assert cfg["environments"][0]["deploy_command"] == command
+
+
+def test_environment_deploy_command_must_be_a_string(tmp_path):
+    message = invalid(write(tmp_path, '[[environments]]\nname = "x"\ndeploy_command = ["make"]\n'))
+    assert "environments[x].deploy_command" in message
+
+
+@pytest.mark.parametrize("placeholder", ["{shaa}", "{environment}", "{SHA}", "{ sha }", "{short-sha}"])
+def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, placeholder):
+    text = f'[[environments]]\nname = "x"\ndeploy_command = "make deploy {placeholder}"\n'
+    message = invalid(write(tmp_path, text))
+    assert "environments[x].deploy_command" in message
+    assert placeholder in message and "{sha}" in message and "{ref}" in message
+
+
 @pytest.mark.parametrize(
     ("environment", "expected"),
     [

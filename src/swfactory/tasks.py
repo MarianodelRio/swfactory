@@ -415,18 +415,38 @@ def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any
 
 
 def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`task check-deploy`: run every environment's deploy check for one merged task now."""
+    """`task check-deploy`: run every environment's deploy check for one merged task now, and
+    report each environment's `deploy_command` (never run) for the commit checked."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
-    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
-    if not environments:
-        return ({"task": task_id, "checked": [], "deploy": record.get("deploy") or {}},
-                ["no environment in .factory/config.toml has a deploy_check"])
-    checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
-    updated = ctx.store.read_task(task_id) or record
-    return {"task": task_id, "checked": checked, "deploy": updated.get("deploy") or {}}, warnings
+    declared = _config(ctx)["environments"]
+    environments = [env for env in declared if env.get("deploy_check")]
+    checked: list[str] = []
+    warnings: list[str] = []
+    if environments:
+        checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
+        record = ctx.store.read_task(task_id) or record
+    else:
+        warnings.append("no environment in .factory/config.toml has a deploy_check")
+    data = {"task": task_id, "checked": checked, "deploy": record.get("deploy") or {}}
+    commands = _deploy_commands(record, declared, ctx)
+    if commands:
+        data["deploy_commands"] = commands
+    return data, warnings
+
+
+def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Context) -> dict[str, str]:
+    """Each environment's `deploy_command` for a merged task: `{sha}` is the commit its deploy was
+    checked for (or the base head), `{ref}` the base branch. Unknown values stay as written."""
+    declared = [env for env in environments if env.get("deploy_command")]
+    if not declared:
+        return {}
+    head, ref = _base_head(ctx), ctx.base()
+    return {env["name"]: config.fill_deploy_command(
+        env["deploy_command"], ((record.get("deploy") or {}).get(env["name"]) or {}).get("checked_sha") or head, ref)
+        for env in declared}
 
 
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:

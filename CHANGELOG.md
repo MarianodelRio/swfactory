@@ -9,6 +9,12 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `[[environments]]` entries accept `deploy_command` (placeholders `{sha}` and `{ref}`):
+  `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
+  runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
+  asks for it when the repository shows a deploy command (#36).
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
