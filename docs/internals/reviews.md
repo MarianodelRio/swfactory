@@ -14,7 +14,10 @@ The lead uses `task review-wait <task> --review <id> --timeout 60`, without term
 or scheduled wakeups. A timeout is still pending. Use `task review-cancel` with a reason to
 abandon a launch explicitly; it does not terminate the agent. Late results remain in history.
 `task show`, status and the board expose `review_status`, including stale passes. Finish uses
-that same freshness check. Existing `task review --record` remains for historical/manual reports.
+that same freshness check. A review of a branch that changes nothing against its base is refused (`review_empty_diff`);
+`--allow-empty-diff` reserves it anyway, records `empty_diff: true` on the run and asks the reviewer
+to check the tree at the target commit against the requirements.
+Existing `task review --record` remains for historical/manual reports.
 Imports cannot replace managed results. A bare conformance pass cannot satisfy the new coverage
 contract. Existing reservations retain their delivery format, but old conformance passes need a
 new covered review before closing. New reports declare their version in the reserved request.

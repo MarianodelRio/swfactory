@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import socket
@@ -386,6 +387,53 @@ def test_finished_tasks_wait_in_review_to_be_merged_and_a_closed_pr_needs_you(wo
 
 
 # --- The person's actions from the page -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError, ConnectionResetError, ValueError])
+def test_broken_pipe_leaves_no_traceback_in_the_board_log(working, home, monkeypatch, capsys, error):
+    original_server = board._Server
+    failed = threading.Event()
+
+    def server_with_failing_writes(address, handler):
+        setup = handler.setup
+
+        def failing_setup(self):
+            setup(self)
+            write = self.wfile.write
+
+            def failing_write(data):
+                if self.path == "/api/board":
+                    failed.set()
+                    raise error("simulated")
+                return write(data)
+
+            self.wfile.write = failing_write
+
+        handler.setup = failing_setup
+        return original_server(address, handler)
+
+    monkeypatch.setattr(board, "_Server", server_with_failing_writes)
+    state = working.root / ".factory/state"
+    thread = threading.Thread(target=board.serve, args=(working.root, state, 0, 60, home), daemon=True)
+    thread.start()
+    info = {}
+    try:
+        deadline = time.monotonic() + 10
+        while not info and time.monotonic() < deadline:
+            info = board._read_info(state)
+            time.sleep(0.02)
+        assert info, "board did not start"
+        with pytest.raises(http.client.RemoteDisconnected):  # not a timeout: a loaded machine is slow here
+            urllib.request.urlopen(info["url"] + "api/board", timeout=60)
+        assert failed.is_set()
+        assert get(info["url"] + "health")[0] == 200  # the server keeps serving
+    finally:
+        if info:
+            board.stop(working.root, state)
+        thread.join(timeout=10)
+    logged = capsys.readouterr().err
+    # a client that went away is not an error; anything else is still logged as before
+    assert ("Traceback" in logged) is (error is ValueError), logged
 
 
 @pytest.fixture

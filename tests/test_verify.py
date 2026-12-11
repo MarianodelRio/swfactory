@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import git
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK
 from test_design_parse import VALID
@@ -120,6 +121,75 @@ def test_manual_evidence_errors(claimed, capsys, tmp_path):
     assert (code, out["error"]["code"]) == (3, "ac_not_manual")
     code, out = cli(capsys, "task", "verify", TASK, "--manual", "AC-09", "--evidence", str(tmp_path / "note.txt"))
     assert (code, out["error"]["code"]) == (3, "ac_not_in_task")
+
+
+def manual(capsys, *extra):
+    return cli(capsys, "task", "verify", TASK, "--manual", "AC-02", *extra)
+
+
+@pytest.mark.parametrize(("flags", "expected"), [([], "agent"), (["--by", "person"], "person"),
+                                                  (["--by", "agent"], "agent")])
+def test_manual_by_is_stored(claimed, store, capsys, tmp_path, flags, expected):
+    (tmp_path / "note.txt").write_text("looks right")
+    code, out = manual(capsys, "--evidence", str(tmp_path / "note.txt"), *flags)
+    assert code == 0, out
+    assert store.read_task(TASK)["acceptance"]["AC-02"]["by"] == expected
+
+
+def test_manual_by_only_goes_with_new_evidence(claimed, capsys, tmp_path):
+    (tmp_path / "note.txt").write_text("ok")
+    for argv in (["--by", "person"], ["--manual", "AC-02", "--refresh", "--reason", "x", "--by", "person"],
+                 ["--manual", "AC-02", "--evidence", str(tmp_path / "note.txt"), "--by", "robot"]):
+        code, _ = cli(capsys, "task", "verify", TASK, *argv)
+        assert code == 2, argv
+
+
+def test_manual_refresh_rebinds_the_existing_evidence(claimed, store, capsys, tmp_path):
+    (tmp_path / "note.txt").write_text("looks right")
+    assert manual(capsys, "--evidence", str(tmp_path / "note.txt"), "--by", "person")[0] == 0
+    before = store.read_task(TASK)["acceptance"]["AC-02"]
+    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    head = claimed.commit("tests/test_x.py", "x = 1\n", "only tests", cwd=workspace)
+    code, out = manual(capsys, "--refresh", "--reason", "only tests changed")
+    assert code == 0, out
+    after = store.read_task(TASK)["acceptance"]["AC-02"]
+    assert after["commit"] == git("rev-parse", "HEAD", cwd=workspace) != before["commit"], head
+    assert after["previous_commit"] == before["commit"]
+    assert after["reason"] == "only tests changed" and after["refreshed_at"]
+    assert (after["evidence"], after["by"], after["status"]) == (before["evidence"], "person", "verified")
+
+
+def test_manual_refresh_masks_the_reason(claimed, store, capsys, tmp_path):
+    (tmp_path / "note.txt").write_text("ok")
+    assert manual(capsys, "--evidence", str(tmp_path / "note.txt"))[0] == 0
+    secret = "ghp_" + "a1B2" * 9
+    code, out = manual(capsys, "--refresh", "--reason", f"token {secret}")
+    assert code == 0, out
+    assert secret not in json.dumps(store.read_task(TASK)) + json.dumps(out)
+
+
+def test_manual_refresh_needs_earlier_evidence(claimed, store, capsys, tmp_path):
+    code, out = manual(capsys, "--refresh", "--reason", "still holds")
+    assert (code, out["error"]["code"]) == (3, "evidence_not_found")
+    (tmp_path / "note.txt").write_text("ok")
+    assert manual(capsys, "--evidence", str(tmp_path / "note.txt"))[0] == 0
+    (claimed.root / ".factory/state" / store.read_task(TASK)["acceptance"]["AC-02"]["evidence"]).unlink()
+    code, out = manual(capsys, "--refresh", "--reason", "still holds")
+    assert (code, out["error"]["code"]) == (3, "evidence_not_found")
+
+
+@pytest.mark.parametrize("argv", [
+    ["--manual", "AC-02", "--refresh"],
+    ["--manual", "AC-02", "--refresh", "--reason", "  "],
+    ["--manual", "AC-02", "--refresh", "--reason", "x", "--evidence", "note.txt"],
+    ["--manual", "AC-02", "--reason", "x", "--evidence", "note.txt"],
+    ["--manual", "AC-02"],
+    ["--refresh", "--reason", "x"],
+])
+def test_manual_refresh_flags_are_refused(claimed, store, capsys, argv):
+    code, _ = cli(capsys, "task", "verify", TASK, *argv)
+    assert code == 2
+    assert store.read_task(TASK)["acceptance"].get("AC-02", {}).get("status") != "verified"
 
 
 def test_verify_needs_a_started_task(claimed, capsys):
