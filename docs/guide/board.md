@@ -16,7 +16,7 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
   add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
   checkout; designing is a conversation, so it continues in that agent's terminal (**Open
   terminal**). When the agent reserves the change, the idea leaves the list and becomes that feature
-  (*in design*, with its agent). **Dismiss** removes the idea.
+  (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
@@ -24,7 +24,7 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
   second click confirms; rejecting needs your own words, in chat with `/factory-design`).
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
-  Development's *To do* and starts nothing.
+  Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
 ## Usage
 
@@ -77,8 +77,12 @@ It is a small local server (`127.0.0.1` only) that runs in the background. It an
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
-with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
+with `swfactory board status`. `swfactory board start` (or `open`) takes `--port` instead of
+`board.port`, and `swfactory board serve` runs it in the foreground. `swfactory board snapshot board.html` writes a single file with the
 current board, to keep or share (without actions).
+The page and what it reads are protected only by the loopback bind and the `Host` check, so any
+process or user on the same machine can read the board and act on it: it is meant for a
+single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it

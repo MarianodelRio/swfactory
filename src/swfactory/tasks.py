@@ -82,6 +82,7 @@ from swfactory.output import (
 from swfactory.state import State, TaskStore, now, parse
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
+TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 PAUSED = "paused"
 DESIGN_CHANGED = "design_changed"
 REVIEW_NOT_CONVERGING = "review_not_converging"
@@ -836,6 +837,11 @@ def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     cwd = workspace_path(record) if record.get("workspace") else None
     if cwd is None or not cwd.is_dir():
         raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
+    with locks.task_verify(ctx.store.root, task_id):  # not while a verify runs in this worktree
+        return _update(task_id, record, cwd, ctx)
+
+
+def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     base = orca.base_branch(ctx.main_checkout)
     changed, _untracked = git.uncommitted(cwd)
     if changed or git.ref_exists("MERGE_HEAD", cwd):
@@ -843,9 +849,14 @@ def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                            "discard them (or finish the merge) before updating", EXIT_PRECONDITION, changed[:20])
     warnings = sync.fetch(ctx.main_checkout, ctx.store.root, force=True)
     ref = git.base_ref(base, cwd)
+    before = git.run(["rev-parse", "HEAD"], cwd)
     conflicts = git.merge(ref, cwd)
+    head = git.run(["rev-parse", "HEAD"], cwd)
+    if head != before and record["state"] in ("in_review", "to_merge"):
+        warnings.append(f"{task_id} is {record['state']} and its branch moved: the checks and reviews recorded "
+                        "so far ran on the previous commit")
     data: dict[str, Any] = {"task": task_id, "base": ref, "conflicts": conflicts,
-                            "commit": None if conflicts else git.run(["rev-parse", "HEAD"], cwd),
+                            "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if conflicts:
         data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
@@ -911,7 +922,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
             return state
 
         ctx.store.update_task(task_id, start, "claim")
-    except Exception:
+    except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
     synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
@@ -1526,13 +1537,18 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     record = _manual_ac(task_id, ac, ctx)
     if not evidence.is_file():
         raise FactoryError("evidence_not_found", f"{evidence} does not exist", EXIT_PRECONDITION)
+    suffix = evidence.suffix
+    evidence = evidence.resolve()  # a link named notes.txt can point at a key
     if is_secret_file(str(evidence)):
         message = f"{evidence.name} looks like a secret (key or .env file) and cannot be evidence"
         raise FactoryError("secret_file_refused", message, EXIT_PRECONDITION)
-    target = _evidence_dir(task_id, ctx) / f"{ac}{evidence.suffix}"
+    target = _evidence_dir(task_id, ctx) / f"{ac}{suffix}"
     cwd = workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    shutil.copyfile(evidence, target)
+    if suffix.lower() in TEXT_EVIDENCE:
+        target.write_text(mask_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    else:
+        shutil.copyfile(evidence, target)
     relative = target.relative_to(ctx.store.root).as_posix()
     changed, _ = git.uncommitted(cwd)
 
@@ -1810,6 +1826,14 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
     merge) is left to the person."""
     if wait_ci < 0:
         raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
+    with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
+        if not free:
+            raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
+                               next=f"once it ends, read the result: swfactory task show {task_id}")
+        return _publish(task_id, ctx, wait_ci)
+
+
+def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
         _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
@@ -1826,7 +1850,7 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
             base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record)), ctx.main_checkout
         )
     except FactoryError as exc:
-        if exc.code not in ("gh_unavailable", "gh_failed"):
+        if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
@@ -1836,6 +1860,7 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
     blocker: str | None = None
 
     def apply(state: State) -> State:
+        _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = pull_request or state.get("pull_request")
         state["published_at"] = now()
         return state

@@ -169,3 +169,24 @@ def test_swarm_names_the_model_codex_fact_and_throwaway_workspace_rules():
                    "`facts`", "`evidence`", "`verified: ran|read|inferred`", "`unknowns`",
                    "only in a throwaway workspace", "never the main checkout", "never a deploy"):
         assert needle in text
+
+
+def test_quick_merge_waits_for_the_pr_checks_and_uses_the_repos_merge_method():
+    text = flat_file("factory-quick")
+    assert "gh pr checks <number> --watch" in text and "gh pr merge <number> --merge" not in text
+
+
+def test_agents_template_lists_every_shipped_skill():
+    text = resources.files("swfactory").joinpath("templates/docs/AGENTS.md").read_text()
+    shipped = [d.name for d in resources.files("swfactory").joinpath("templates/skills").iterdir() if d.is_dir()]
+    assert not [name for name in sorted(shipped) if f"`/{name}" not in text]
+
+
+def test_only_skill_files_carry_a_template_mark():
+    """`pr_checks.py` enforces the mark of SKILL.md, which covers its folder: its references carry none."""
+    folder = resources.files("swfactory").joinpath("templates/skills")
+    marked = [f"{skill.name}/{ref.name}" for skill in folder.iterdir()
+              if skill.is_dir() and skill.joinpath("references").is_dir()
+              for ref in skill.joinpath("references").iterdir()
+              if ref.is_file() and "factory-template:" in ref.read_text()]
+    assert not marked

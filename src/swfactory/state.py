@@ -122,11 +122,21 @@ class TaskStore:
         with self._locked(task_id) as log:
             current = self._load(task_id)
             updated = fn(copy.deepcopy(current))
+            if not self._ends_with_newline(self._events(task_id)):
+                log.write("\n")  # a crash left half a line: keep it apart from this event
             log.write(mask_secrets(json.dumps({"at": now(), "event": event, "state": updated})) + "\n")
             log.flush()
             os.fsync(log.fileno())
             self._write_json(task_id, updated)
         return updated
+
+    @staticmethod
+    def _ends_with_newline(path: Path) -> bool:
+        with path.open("rb") as file:
+            if file.seek(0, os.SEEK_END) == 0:
+                return True
+            file.seek(-1, os.SEEK_END)
+            return file.read(1) == b"\n"
 
     def rebuild_from_events(self, task_id: str) -> State:
         path = self._events(task_id)

@@ -81,9 +81,11 @@ class Check(TypedDict):
 def load_config(path: Path) -> dict[str, Any]:
     """Return the config at `path` merged over the defaults; a missing file gives the defaults."""
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raw = {}
+    except (UnicodeDecodeError, OSError) as exc:
+        raise _invalid(f"{path} cannot be read as UTF-8 text: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise _invalid(f"{path} is not valid TOML: {exc}") from exc
 

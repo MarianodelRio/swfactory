@@ -80,7 +80,9 @@ Before each execution `verify` prints one line to stderr,
 is written to that file as it arrives, so `tail -f <path>` shows whether a slow command is still
 working. A program that buffers its own output when piped shows it later. A command that runs
 longer than its [time limit](configuration.md#checks) is killed, with everything it started: it is
-`failed` and its evidence ends with `timed out after N minutes`.
+`failed` and its evidence ends with `timed out after N minutes`. That includes a command that exits 0
+but leaves a background process holding its output: `verify` waits for that output until the limit,
+so start such processes detached from the command's output.
 
 `swfactory check` does the same, except that the file is temporary and removed at the end.
 
