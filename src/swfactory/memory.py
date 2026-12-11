@@ -31,9 +31,8 @@ def check(root: Path, adr: dict[str, str] | None = None) -> dict[str, Any]:
     one says so (`superseded_marker`). Each key falls back to `docs/decisions`, `ADR_FILE` and
     `SUPERSEDED`. Configured regexes are compiled as given: a repo that wants case-insensitive or
     per-line matching writes the inline flags itself (`(?im)...`)."""
-    adr = adr or {}
-    adr_file = re.compile(adr["filename_regex"]) if adr.get("filename_regex") else ADR_FILE
-    superseded_marker = re.compile(adr["superseded_marker"]) if adr.get("superseded_marker") else SUPERSEDED
+    adr = adr_settings(adr or {})
+    adr_file, superseded_marker = re.compile(adr["filename_regex"]), re.compile(adr["superseded_marker"])
     findings: list[dict[str, str]] = []
     agents = root / "AGENTS.md"
     if agents.exists():
@@ -41,7 +40,7 @@ def check(root: Path, adr: dict[str, str] | None = None) -> dict[str, Any]:
         if lines > AGENTS_MAX_LINES:
             findings.append(_finding("agents_md_size", agents, root, f"{lines} lines (keep it within 120)"))
 
-    decisions = root / adr_dir(adr)
+    decisions = root / adr["dir"]
     numbers: dict[str, str] = {}
     for path in sorted(decisions.glob("*.md")) if decisions.is_dir() else []:
         match = adr_file.match(path.name)
