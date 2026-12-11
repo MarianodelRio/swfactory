@@ -10,13 +10,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
-- Usage limits: a task whose lead or reviewer stopped at one shows as `blocked` (`usage_limit`) with
-  the reset time, in `status`, `task show`, `review-wait` and the board. `task review` refuses a
-  reviewer of a provider at 100 % (`agent_limited`).
-- `swfactory task resume <task>` continues the stopped sessions after the reset; `--relaunch` closes
-  them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
-- The board shows each provider's usage, warns before starting a task near the limit and offers
-  Resume and Relaunch.
+- Check and acceptance commands have a time limit (`[verify] timeout_minutes`, default 30, or a
+  check's own `timeout_minutes`): past it, the command and everything it started are killed and it
+  is `failed`.
+- Their output can be followed while they run: it is written to the evidence file as it arrives
+  (stdout and stderr together, under `--- output ---`), and `task verify` and `check` print its path.
+- `swfactory task verify --failed` and `--only <id>[,<id>...]` run part of the verification. Results
+  kept from an older commit are `stale`, and `task finish` still requires all of them on the current
+  one (#40).
 - `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
   older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
   `swfactory report` counts it as `skills_outdated`.
@@ -49,10 +50,22 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
   runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
   asks for it when the repository shows a deploy command (#36).
+- `[verify] exclusive = true`: the verifies of different tasks run one at a time; a waiting one
+  says which task it waits for and gives up after 60 minutes with `verify_busy`.
+- `[verify] ready`: a command that `task verify` and `swfactory check` run first. If it fails they
+  answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
+  shared Compose datastore.
+- Usage limits: a task whose lead or reviewer stopped at one shows as `blocked` (`usage_limit`) with
+  the reset time, in `status`, `task show`, `review-wait` and the board. `task review` refuses a
+  reviewer of a provider at 100 % (`agent_limited`).
+- `swfactory task resume <task>` continues the stopped sessions after the reset; `--relaunch` closes
+  them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
+- The board shows each provider's usage, warns before starting a task near the limit and offers
+  Resume and Relaunch.
 
 ### Fixed
-- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
-  subagents and `/factory-improve` no longer miss them.
+- Two `task verify` runs of the same task can no longer overlap: the second one is refused with
+  `verify_running`.
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
   id such as `CHG-1.1` no longer counts as naming `CHG-1`.
 - `design approve` run in a task worktree now says that the person approves from the main checkout,
@@ -72,8 +85,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The board no longer logs a traceback when the browser closes a connection while it is answering.
 - A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
   to-do list in `planning.json`, as one started from the board does.
+- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
+  subagents and `/factory-improve` no longer miss them.
 
 ### Changed
+- Review runs no longer store the design (`design_text`): the approved design is kept once per
+  version in a file, named by the run's new `design_snapshot`. Review prompts and `task review --json`
+  are now a few KB, a prompt over 24 KB is handed to the reviewer as a file, and `/factory-build`
+  passes the prompt unchanged.
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
   and against persisted data, stored configuration and deployed contracts; the designer and the
   design critic ask about them too.

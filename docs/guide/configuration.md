@@ -5,7 +5,10 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
+| `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
+| `verify.ready` | unset, or a command or `{ command, cwd }` | Run first by `verify` and `check`; if it fails, the environment is not ready ([verify](#verify)) |
 | `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
 | `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
@@ -47,22 +50,50 @@ makes the config invalid, while shell variables such as `${NAME}` are left as wr
 
 ## Checks
 
-A check is a command, or a table that also says which folder to run it in:
+A check is a command, or a table that also says which folder to run it in and how long it may take:
 
 ```toml
 [checks]
 test = "uv run pytest"
 lint = { command = "uv run ruff check .", cwd = "apps/backend" }
+e2e = { command = "make e2e", timeout_minutes = 60 }
 ```
 
 `cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
-or contain `..`, and the table takes no other keys. A folder that doesn't exist leaves the check
-`not_run`.
+or contain `..`. A folder that doesn't exist leaves the check `not_run`. The table takes no other
+keys than `command`, `cwd` and `timeout_minutes`.
+
+Every command has a time limit, a positive number of minutes: the check's own `timeout_minutes`,
+otherwise `[verify] timeout_minutes` (default 30), which also applies to acceptance commands. See
+[Following a run](build.md#following-a-run).
 
 Checks run **without a shell**. A command that starts with `cd`, or has `&&`, `||`, `;`, `|`, `>`,
 `>>`, `<` or `&` as an unquoted word of its own, is not run: it is `not_run`, and `swfactory doctor`
 warns about it. Move it to a Makefile target or a script, or use `cwd`. Quoted text
 (`pytest -k "a or b"`, `grep "a|b" file`) is an ordinary argument.
+
+## Verify
+
+```toml
+[verify]
+exclusive = true
+ready = "make db-ready"
+```
+
+A task's `verify` never overlaps itself: while one runs, a second one of the same task is refused
+with `verify_running`. The operating system releases that lock when the process ends, so a killed
+verify blocks nothing.
+
+With `exclusive = true` the verifies of different tasks also run one at a time, for tests that
+share a database server or slow each other down. A waiting `verify` says on stderr which task it
+waits for and since when (then every minute), and gives up after 60 minutes with `verify_busy`.
+`swfactory check` does not wait.
+
+`ready` says whether the environment your checks need is up. It follows the [rules of a
+check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)
+and `check` run it before anything else; if it exits non-zero, times out or can't run, they fail
+with `environment_not_ready`, run no check and record nothing. `verify` saves its output as
+evidence and gives the path. swfactory never starts the environment itself.
 
 ## Shared environments
 

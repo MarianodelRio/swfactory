@@ -126,8 +126,25 @@ is down, tell the person instead of starting it.
    `swfactory task verify <task> --json` directly, without launching the same full suite first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A new verify always runs again; do not edit the approved design to remove checks. Record each
-   `manual` AC as described in "Manual criteria" below.
+   A verify without options runs everything again; do not edit the approved design to remove
+   checks. Record each `manual` AC as described in "Manual criteria" below.
+   - Follow a run instead of waiting blind: before each execution `verify` prints
+     `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
+     tell a slow command from a stuck one. A command that passes its time limit is killed and
+     `failed`. Do not kill the verify by hand: nothing of that run would be recorded.
+   - While fixing failures, repeat only what is needed: `swfactory task verify <task> --failed
+     --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
+     executions you name (ids from `--plan`, or check names).
+   - Results kept from an older commit are `stale`. Before finishing, every execution must be
+     `passed` on the current commit: `--failed` or a full verify gets you there.
+   Never start a second verify of a task while one is running:
+   - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
+     finish and read its result with `task show`.
+   - `verify_busy`: with `[verify] exclusive`, another task's verify held the machine for an hour.
+     Verify again later, or tell the person which task the message names.
+   - `environment_not_ready`: the `[verify] ready` command failed, so no check ran and nothing was
+     recorded. It is not your code: stop and tell the person, with the evidence path. Never start
+     shared services from the task's worktree.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
    skip `submit` and go to "Memory, finish and publish". Otherwise run
@@ -159,7 +176,8 @@ review is outstanding. `task show` reports `review_status`: only `passed` covers
 code and design; `stale` means repeat it after corrections.
 
 1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. Launch a read-only native subagent with exactly that prompt. If your client has no
+   `prompt`. Launch a read-only native subagent with exactly that prompt: pass it as returned,
+   never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
    subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted

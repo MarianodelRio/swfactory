@@ -340,7 +340,8 @@ def task_verify(args: argparse.Namespace) -> Result:
     if args.manual:
         return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
                                    args.by or "agent")
-    return tasks.verify(args.task, task_context(), args.plan)
+    only = None if args.only is None else _ids(args.only)
+    return tasks.verify(args.task, task_context(), args.plan, only, args.failed)
 
 
 def task_proof_plan(args: argparse.Namespace) -> Result:
@@ -527,6 +528,10 @@ def build_parser() -> Parser:
     verify.add_argument("--refresh", action="store_true",
                         help="bind the earlier --manual evidence to the current HEAD")
     verify.add_argument("--reason", help="why the evidence still holds, for --refresh")
+    verify.add_argument("--only", metavar="ID[,ID...]",
+                        help="run only these executions (ids from --plan, or check names)")
+    verify.add_argument("--failed", action="store_true",
+                        help="run only what has not passed on the current commit")
 
     review = command(task_cmds, "review", "task review", "launch or record a review")
     review.add_argument("task", type=task_id)
@@ -667,7 +672,23 @@ def _validate(args: argparse.Namespace) -> None:
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify":
+        _check_partial_flags(args)
         _check_manual_flags(args)
+
+
+def _ids(text: str) -> list[str]:
+    return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def _check_partial_flags(args: argparse.Namespace) -> None:
+    if args.only is None and not args.failed:
+        return
+    if args.only is not None and args.failed:
+        raise UsageError("swfactory task verify: use --only or --failed, not both")
+    if args.plan or args.manual is not None:
+        raise UsageError("swfactory task verify: --only and --failed cannot be combined with --plan or --manual")
+    if args.only is not None and not _ids(args.only):
+        raise UsageError("swfactory task verify: --only needs at least one id")
 
 
 def _check_manual_flags(args: argparse.Namespace) -> None:

@@ -13,13 +13,15 @@ published to PyPI via GitHub Actions trusted publishing.
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
-  locks in `.factory/state/locks/` for shared declared environments.
+  locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
+  `task verify` (one per task, and a shared one with `[verify] exclusive`).
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
   and `task resume` (same session, or a fresh lead).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
 - `proof.py` — requirement sources, proof plans, structured conformance coverage.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
+- `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.

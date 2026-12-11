@@ -711,9 +711,12 @@ def test_usage_and_limits_on_the_board(working, home, fake_orca):
     assert task["attention"]["text"].startswith("⏸ Claude limit until ")
     assert task["limit"]["resets_at"] == resets.strftime("%Y-%m-%dT%H:%M:%SZ")
     assert (task["can_resume"], task["can_relaunch"]) == (False, False)
-    accounts(fake_orca, active="acc-2", used=5)
+    accounts(fake_orca, active="acc-2", used=5)  # another account: only a fresh lead can use it
     task = task_in(collect(working, home))
-    assert (task["can_resume"], task["can_relaunch"]) == (True, True)
+    assert (task["can_resume"], task["can_relaunch"]) == (False, True)
+    accounts(fake_orca, used=5)  # the same account below its limit: the session itself can go on
+    task = task_in(collect(working, home))
+    assert (task["can_resume"], task["can_relaunch"]) == (True, False)
 
 
 def test_usage_is_not_shown_without_account_list(working, home):
