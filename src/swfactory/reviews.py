@@ -12,7 +12,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from swfactory import design, file_policy, git, models, orca, proof, review_policy, verification
+from swfactory import config, design, file_policy, git, models, orca, proof, review_policy, verification
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, now
 
@@ -138,6 +138,22 @@ def _prompt(task: dict[str, Any], run: dict[str, Any]) -> str:
     )
 
 
+def _checked_agent(kind: str, agent: str | None) -> str | None:
+    """The agent to launch, or None for the lead's own subagent. `<agent>-subagent` is the label
+    runs show for the native review, so quality takes it as that."""
+    if agent is None or agent in config.AGENT_NAMES:
+        return agent
+    name = agent.removesuffix("-subagent")
+    valid = ", ".join(config.AGENT_NAMES)
+    if name == agent or name not in config.AGENT_NAMES:
+        message = f"unknown review agent '{agent}'; use one of: {valid}"
+    elif kind == "quality":
+        return None
+    else:
+        message = f"conformance cannot be a subagent review: pass --agent {name} (valid agents: {valid})"
+    raise FactoryError("review_agent_unknown", message, EXIT_USAGE)
+
+
 def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
           effort: str | None = None, allow_empty_diff: bool = False) -> tuple[dict[str, Any], list[str]]:
     from swfactory import tasks
@@ -145,6 +161,7 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     task, record = tasks._started(task_id, ctx)
     if kind not in tasks.REVIEW_TYPES:
         raise FactoryError("review_invalid", "unknown review type", EXIT_USAGE)
+    agent = _checked_agent(kind, agent)
     if record["state"] != "in_review":
         tasks._reject(record, "review", f"it is {record['state']}; submit it first")
     cfg = tasks._config(ctx)
@@ -156,7 +173,10 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
                                EXIT_PRECONDITION)
     native = kind == "quality" and agent is None
     attempt = record["attempts"][-1]
-    if not native:
+    if native:
+        if model is None:  # the subagent runs as the lead does
+            model, effort = attempt.get("model"), effort or attempt.get("effort")
+    else:
         if agent is None or agent == attempt.get("reviewer"):
             model, effort = model or attempt.get("reviewer_model"), effort or attempt.get("reviewer_effort")
         agent = agent or attempt.get("reviewer")
