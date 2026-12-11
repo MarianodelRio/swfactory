@@ -36,6 +36,7 @@ from swfactory.output import (
     FactoryError,
     compact,
     error_envelope,
+    mask_secrets,
     ok_envelope,
     render,
     verify_line,
@@ -580,7 +581,7 @@ def _emit(envelope: dict[str, Any], as_json: bool, code: int,
           markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
     stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
     text = markdown(envelope["data"]) if markdown and envelope["ok"] else render(envelope, as_json)
-    print(text, file=stream)
+    print(mask_secrets(text), file=stream)  # every error message too: git's stderr may carry a remote URL
     return code
 
 

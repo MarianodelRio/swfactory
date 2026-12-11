@@ -81,3 +81,57 @@ def test_cards_are_masked(claimed, fake_orca, capsys):  # noqa: F811
 def test_prefixed_secret_names_are_masked(text):
     masked = mask_secrets(text)
     assert "[redacted]" in masked and not any(v in masked for v in ("hunter2", "abc123", "s3cr3t"))
+
+
+@pytest.mark.parametrize(("text", "secret"), [
+    ("git clone https://user:hunter2pass@github.com/x/y.git", "hunter2pass"),
+    ("postgres://admin:s3cr3t@db:5432/x", "s3cr3t"),
+    ("Authorization: Bearer abcdef1234567890abcdef", "abcdef1234567890abcdef"),
+    ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"),
+    ("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dozjgNryP4J3jVmNHl0w5N", "eyJzdWIi"),
+    ('PASSWORD="hunter two"', "hunter two"),
+    ("{'password': 'hunter two'}", "hunter two"),
+    ('{"password": "hunter2"}', "hunter2"),
+    ("run --password hunter2 --verbose", "hunter2"),
+    ("aws_secret_access_key=AbC/123+xyz", "AbC/123+xyz"),
+    ("private_key: abc123def", "abc123def"),
+    ("glpat-" + "a1" * 12, "a1a1a1a1"),
+    ("AIza" + "b" * 35, "bbbbbbbbbb"),
+    ("sk_live_" + "c" * 24, "cccccccccc"),
+    ("ASIA" + "ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOP"),
+])
+def test_more_secret_shapes_are_masked(text, secret):
+    assert secret not in mask_secrets(text)
+
+
+def test_masked_json_stays_valid_and_ordinary_text_stays():
+    inner = json.dumps({"password": "two words", "url": "https://u:p4ss@h/x"})
+    text = json.dumps({"a": inner, "b": {"token": "t k", "cmd": "x --token abc"}, "c": "http://host:8080/p@q"})
+    masked = json.loads(mask_secrets(text))
+    assert "two words" not in masked["a"] and "p4ss" not in masked["a"] and json.loads(masked["a"])
+    assert masked["b"]["token"] == "[redacted]" and "abc" not in masked["b"]["cmd"]
+    assert masked["c"] == "http://host:8080/p@q"
+    assert mask_secrets("basic configuration of the token-file flag") == "basic configuration of the token-file flag"
+
+
+def test_text_evidence_is_masked_and_links_are_resolved(claimed, capsys, tmp_path):  # noqa: F811
+    log = tmp_path / "run.log"
+    log.write_text(f"deploy ok\ntoken: {TOKENS[0]}\n{KEY}\n")
+    code, out = cli(capsys, "task", "verify", TASK, "--manual", "AC-02", "--evidence", str(log))
+    assert code == 0, out
+    stored = (claimed.root / ".factory/state" / out["data"]["acceptance"]["AC-02"]["evidence"]).read_text()
+    assert "deploy ok" in stored and TOKENS[0] not in stored and "b3BlbnNzaC1rZXk" not in stored
+    (tmp_path / "id_rsa").write_text("secret")
+    (tmp_path / "notes.txt").symlink_to(tmp_path / "id_rsa")
+    code, out = cli(capsys, "task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "notes.txt"))
+    assert (code, out["error"]["code"]) == (3, "secret_file_refused")
+
+
+def test_error_messages_are_masked_when_printed(capsys):
+    from swfactory import cli as cli_module
+    from swfactory.output import FactoryError, error_envelope
+
+    error = FactoryError("git_failed", "fatal: https://u:hunter2pass@github.com/x.git not found", 1)
+    cli_module._emit(error_envelope(error), True, 1)
+    captured = capsys.readouterr()
+    assert "hunter2pass" not in captured.err + captured.out and "[redacted]" in captured.out

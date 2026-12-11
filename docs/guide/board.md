@@ -79,6 +79,9 @@ later. It does nothing while nobody is looking, and it stops by itself after `bo
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
 with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
 current board, to keep or share (without actions).
+The page and what it reads are protected only by the loopback bind and the `Host` check, so any
+process or user on the same machine can read the board and act on it: it is meant for a
+single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
