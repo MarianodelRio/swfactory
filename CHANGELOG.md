@@ -69,6 +69,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Resume and Relaunch.
 
 ### Fixed
+- A task merged without a pull request to ask now records as `merged_at` the time of the merge, not
+  the time swfactory noticed it, and `task merged` takes it from the pull request or git. Running
+  `task merged` on a `done` task succeeds with `already: true` (#75).
 - Two `task verify` runs of the same task can no longer overlap: the second one is refused with
   `verify_running`.
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
