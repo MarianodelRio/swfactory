@@ -1,11 +1,8 @@
-import json
 from pathlib import Path
 
 import pytest
-from conftest import load_fixture
-from test_approve import FOLDER
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import FOLDER, TASK, cli, load_fixture
+from test_claim_launch import orca_calls
 
 from swfactory.cli import main
 from swfactory.state import TaskStore
@@ -25,11 +22,6 @@ def working(project, capsys):  # noqa: F811
 @pytest.fixture
 def store(working):
     return TaskStore(working.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def status(capsys):

@@ -26,8 +26,6 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from swfactory import config, git, orca, sync, system, tasks, verification
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
@@ -57,32 +55,35 @@ COMPLEXITIES = ("trivial", "normal", "complex")
 OLD_REVIEW_TYPES = ("quality", "conformance")
 
 
-# The C loader parses several times faster; PyYAML built without libyaml has only the Python one.
-_SAFE_LOADER: type = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+@functools.cache
+def _loader() -> type:
+    """The safe YAML loader, built on first use: importing `yaml` costs about 50 ms. The C loader parses
+    several times faster; PyYAML built without libyaml has only the Python one."""
+    import yaml
 
+    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
+        """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
 
-class _UniqueKeyLoader(_SAFE_LOADER):  # type: ignore[misc]
-    """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            seen: set[Any] = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=True)
+                if isinstance(key, Hashable) and key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"found duplicate key {key!r}", key_node.start_mark)
+                seen.add(key)
+            return super().construct_mapping(node, deep)
 
-    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
-        seen: set[Any] = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=True)
-            if isinstance(key, Hashable) and key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"found duplicate key {key!r}", key_node.start_mark)
-            seen.add(key)
-        return super().construct_mapping(node, deep)
-
-
-YAML_LOADER: type = _UniqueKeyLoader
+    return UniqueKeyLoader
 
 
 @functools.lru_cache(maxsize=256)
 def load_yaml(text: str) -> Any:
     """The parsed YAML of `text`, once per content: the board reads the same files every few seconds.
     The result is shared between callers: read it, never change it."""
-    return yaml.load(text, Loader=YAML_LOADER)  # noqa: S506 - a safe loader
+    import yaml
+
+    return yaml.load(text, Loader=_loader())  # noqa: S506 - a safe loader
 
 
 def normalize(text: str) -> str:
@@ -187,6 +188,8 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
 
 
 def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
+    import yaml
+
     body = section(text, "Tasks")
     if body is None:
         errors.append("missing section '## Tasks'")
@@ -337,11 +340,18 @@ def command_problem(command: str) -> str | None:
     return None
 
 
-def command_warnings(tasks: list[dict[str, Any]], root: Path) -> list[str]:
+def definition(task: dict[str, Any]) -> dict[str, Any]:
+    """The part of a task that the approved design defines (what `tasks.yaml` keeps)."""
+    return {key: task[key] for key in REQUIRED + OPTIONAL if key in task}
+
+
+def command_warnings(tasks: list[dict[str, Any]], root: Path, checks: dict[str, Any] | None = None) -> list[str]:
     """AC commands whose program is not found here: a sentence instead of a command, or a tool
-    that `task verify` will not find either. A warning, since the workspace may differ."""
+    that `task verify` will not find either. A warning, since the workspace may differ. `checks`
+    are the project's, when the caller already loaded them."""
     warnings = []
-    checks = config.load_config(root / ".factory/config.toml")["checks"]
+    if checks is None:
+        checks = config.load_config(root / ".factory/config.toml")["checks"]
     for task in tasks:
         commands: dict[tuple[str, str], list[str]] = {}  # (command, cwd) -> what runs it
         for name, check in checks.items():
@@ -461,9 +471,9 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id),
-                              config.load_config(changes_dir.parent / "config.toml")["checks"])
-    warnings = scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent)
+    checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
+    parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
+    warnings = scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     return {"change": change_id, "digest": digest(text), **parsed}, warnings
 
 
@@ -515,11 +525,16 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
 def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> None:
     """Block or restore the change's tasks from the main checkout's design and approval."""
     folder = change_folder(main_changes_dir, change_id)
-    approval = _read_json(folder / "approval.json") if folder else None
-    if folder is None or approval is None or not (folder / "design.md").exists():
+    if folder is None or approval_of(folder) is None or not (folder / "design.md").exists():
         return
-    approved = approval.get("design_digest") == digest((folder / "design.md").read_text(encoding="utf-8"))
-    tasks.sync_with_design(approved_task_ids(folder), approved, store)
+    tasks.sync_with_design(approved_task_ids(folder), is_current(folder), store)
+
+
+def is_current(folder: Path) -> bool:
+    """Whether the change is approved for the design it has now."""
+    approval = approval_of(folder)
+    return approval is not None and approval.get("design_digest") == digest(
+        (folder / "design.md").read_text(encoding="utf-8"))
 
 
 def approval_of(folder: Path) -> dict[str, Any] | None:
@@ -575,9 +590,9 @@ def approve(
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
     removed = _removed_tasks(text, folder)
+    checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
     try:
-        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id),
-                              config.load_config(changes_dir.parent / "config.toml")["checks"])
+        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
     except FactoryError as exc:
         exc.details += removed
         raise
@@ -605,6 +620,8 @@ def approve(
         "method": method,
         "message": message,
     }
+    import yaml
+
     tasks_yaml = {"change": change_id, "design_digest": current, "tasks": parsed["tasks"]}
     files = {
         "approval.json": json.dumps(approval, indent=2, ensure_ascii=False) + "\n",
@@ -613,7 +630,7 @@ def approve(
     commit = _write_and_commit(folder, files, f"Approve {change_id}")
     tasks.sync_with_design(approved_task_ids(folder), True, store)
     warnings += sync.push_approvals(main_checkout, base)
-    warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent)
+    warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     return {"change": change_id, "digest": current, "commit": commit, "tasks": parsed["tasks"]}, warnings
 
 

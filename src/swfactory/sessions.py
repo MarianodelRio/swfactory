@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -60,13 +59,9 @@ def _parent(source: Any) -> str | None:
 
 def codex_index(home: Path) -> list[dict[str, Any]]:
     indexed = []
-    for path in sorted((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl")):
-        try:
-            with path.open(encoding="utf-8") as handle:
-                meta = json.loads(handle.readline()).get("payload", {})
-        except (OSError, ValueError, AttributeError):
-            continue
-        if not isinstance(meta, dict) or not isinstance(meta.get("cwd"), str):
+    for path in sorted(activity.codex_rollouts(home / ".codex" / "sessions")):
+        meta = activity.codex_meta(path)
+        if meta is None or not isinstance(meta.get("cwd"), str):
             continue
         indexed.append({"id": str(meta.get("id") or path.stem), "path": path, "cwd": meta["cwd"],
                         "parent": _parent(meta.get("source")), "source": meta.get("source"),

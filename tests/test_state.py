@@ -170,3 +170,16 @@ def test_released_claim_leaves_no_state(tmp_path):
     store.create_claim(TASK, 1)
     store.release_claim(TASK)
     assert store.read_task(TASK) is None
+
+
+def test_corrupted_json_with_an_empty_events_file_is_an_error(tmp_path):
+    (tmp_path / f"{TASK}.json").write_text("{not json")
+    (tmp_path / f"{TASK}.events.jsonl").write_text("")
+    with pytest.raises(FactoryError) as exc:
+        TaskStore(tmp_path).read_task(TASK)
+    assert exc.value.code == "state_corrupted"
+
+
+def test_empty_events_file_without_json_is_no_task(tmp_path):
+    (tmp_path / f"{TASK}.events.jsonl").write_text("")
+    assert TaskStore(tmp_path).read_task(TASK) is None

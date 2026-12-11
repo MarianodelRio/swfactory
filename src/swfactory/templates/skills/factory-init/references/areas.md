@@ -5,14 +5,9 @@ with `/factory-init`). If it is missing, apply its rules from here, which are en
 
 ## Every brief
 
-- The sub-question, what decision it feeds, the repo's path and the relevant parts of
-  `swfactory doctor --json --full` (pasted, so they are not rediscovered), and which area covers what.
-- Read-only: no edits, commits or Factory state changes. Never read secrets' values (`.env`, keys):
-  their names and where they are used are enough.
-- A lighter model than yours when the client lets you choose (Claude: `sonnet` or `haiku`; Codex:
-  a lighter model or lower effort). In Codex, ask in plain words to spawn the subagents.
-- Answer shape, the same for all: `facts`, each with `evidence` (`path:line`, or the command and
-  its result) and `verified: ran|read|inferred`; then `unknowns`.
+The `factory-swarm` rules apply. Add the repo's path and the relevant parts of
+`swfactory doctor --json --full` (pasted, so they are not rediscovered), and which area covers what.
+Never read secrets' values (`.env`, keys): their names and where they are used are enough.
 
 ## Running commands
 

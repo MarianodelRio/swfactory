@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import __version__, config, git, init, orca, paths, system
+from swfactory import config, git, init, orca, paths, system
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -141,6 +141,8 @@ def _gh(cwd: Path) -> dict[str, Any]:
 
 
 def _swfactory() -> dict[str, Any]:
+    from swfactory import __version__
+
     return {
         "version": __version__,
         "install": _install_method(),

@@ -1,8 +1,6 @@
-import json
-
 import pytest
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401 - reuse the approved project fixture
+from conftest import TASK, cli
+from test_claim_launch import orca_calls
 
 from swfactory.cli import main
 from swfactory.state import TaskStore
@@ -18,11 +16,6 @@ def claimed(project, capsys):  # noqa: F811
 @pytest.fixture
 def store(claimed):
     return TaskStore(claimed.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def test_checkpoint_saves_progress_and_updates_the_card(claimed, store, fake_orca, capsys):

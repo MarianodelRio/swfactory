@@ -18,9 +18,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -63,18 +61,7 @@ def read(state_dir: Path) -> dict[str, Any]:
 
 
 def _write(state_dir: Path, data: dict[str, Any]) -> None:
-    text = mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n"
-    fd, name = tempfile.mkstemp(dir=state_dir, prefix=".", suffix=".tmp")
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(text)
-            file.flush()
-            os.fsync(file.fileno())
-        system.replace(tmp, _file(state_dir))
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
 def _update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:

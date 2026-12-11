@@ -2,7 +2,7 @@
 name: factory-improve
 description: Evidence-based self-improvement runs for swfactory itself, over a person-named period or set of past tasks — a swarm of parallel subagents reading the whole adoption (main-checkout and task sessions, errors, verifies, git history, installed skills against repo rules), separating deterministic counts from judgment calls, and proposing evidence-cited ways to reduce rework and quota spend, writing a design_<slug>.md only after the person confirms each one. Use for "/factory-improve", "how to improve the factory" / "cómo mejorar la factory", "why did this error repeat" / "por qué se repitió este error", "audit the skills" / "audita las skills" or "propose improvements to swfactory" / "propón mejoras a swfactory".
 ---
-<!-- factory-template: skills/factory-improve@9 -->
+<!-- factory-template: skills/factory-improve@10 -->
 
 # /factory-improve
 

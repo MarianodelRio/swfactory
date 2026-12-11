@@ -7,10 +7,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import load_fixture, set_home
+from conftest import TASK, cli, load_fixture, set_home
 from review_support import commit_work, prove, report_data
-from test_claim_launch import TASK, cli, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from test_claim_launch import orca_calls
 
 from swfactory import improve, limits, orca, reviews, tasks
 from swfactory.output import FactoryError
@@ -483,3 +482,19 @@ def test_usage_limit_detected_account_home_sessions_reach_improve(working, home,
     lead_transcript(home, working, assistant("done", datetime.now(UTC)), base=managed)
     found = improve.extract([TASK], store_of(working), home)["tasks"][0]
     assert found["evidence"]["claude"]["sessions"] == 1
+
+
+def test_a_long_transcripts_head_is_read_once_and_a_growing_one_again(tmp_path, monkeypatch):
+    path = tmp_path / "session.jsonl"
+    write(path, [user("x" * 100, ago(minutes=5))])
+    reads = []
+    real = limits._lines
+    monkeypatch.setattr(limits, "_lines", lambda *args, **kwargs: reads.append(args) or real(*args, **kwargs))
+    limits._heads.clear()
+    assert limits._review_of(path, ["R1"]) is None  # short: read again as it grows
+    write(path, [user("x" * 100 + " --review R1", ago(minutes=4))])
+    assert limits._review_of(path, ["R1"]) == "R1" and len(reads) == 2
+    monkeypatch.setattr(limits, "HEAD_BYTES", 50)
+    assert limits._review_of(path, ["R1"]) is None  # only the first 50 bytes count
+    path.write_text(path.read_text() + "more\n")  # beyond the head: the answer cannot change
+    assert limits._review_of(path, ["R1"]) is None and len(reads) == 3

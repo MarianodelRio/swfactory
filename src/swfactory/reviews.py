@@ -44,9 +44,8 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
         current_plan = verification.digest(verification.plan(task, cfg["checks"]))
     except FactoryError:
         return False
-    definition = {key: task[key] for key in design.REQUIRED + design.OPTIONAL if key in task}
     if (run["verification_digest"] != current_plan or run["policy_digest"] != file_policy.digest(cfg)
-            or run["task_definition"] != definition):
+            or run["task_definition"] != design.definition(task)):
         return False
     changed = git.run(["diff", "--name-only", run["commit"], "HEAD"], workspace_path(record)).splitlines()
     return not any(file_policy.memory(p, cfg) for p in changed)
@@ -57,9 +56,10 @@ def _runs(record: State) -> list[dict[str, Any]]:
     return [r for r in record.get("review_runs", []) if r["type"] == REVIEW and r["status"] != "cancelled"]
 
 
-def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context) -> dict[str, str]:
+def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
+          last_behavior: str | None = None) -> dict[str, str]:
     """{"review": missing/running/failed/stale/passed/...}, or {} when the task needs none; shared by
-    views and finish."""
+    views and finish. `last_behavior` is `git.last_code_commit` when the caller already holds it."""
     from swfactory import tasks
 
     runs = _runs(record)
@@ -73,8 +73,9 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
         return {REVIEW: "missing"}
     run = runs[-1]
     report = _report(record, run["id"])
+    last_behavior = last_behavior or git.last_code_commit(base, cwd, cfg)
     if (run["design_digest"] != digest(task, ctx)
-            or not git.is_ancestor(git.last_code_commit(base, cwd, cfg), run["commit"], cwd)
+            or (last_behavior != run["commit"] and not git.is_ancestor(last_behavior, run["commit"], cwd))
             or not context_matches(run, task, record, cfg, ctx)):
         status = "stale"
     elif run["status"] != "completed":
@@ -282,7 +283,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])
     definition = next((t for t in parsed["tasks"] if t["id"] == task_id), None)
-    if definition != {key: task[key] for key in design.REQUIRED + design.OPTIONAL if key in task}:
+    if definition != design.definition(task):
         raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
     required = proof.requirements(text, task)
     plan_digest = verification.digest(verification.plan(task, cfg["checks"]))

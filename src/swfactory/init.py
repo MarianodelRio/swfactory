@@ -20,7 +20,7 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import __version__, config, facts, git, memory, orca, system
+from swfactory import config, facts, git, memory, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
@@ -1095,6 +1095,8 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
         body = "\n".join(lines).rstrip("\n")
     else:
         body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
+    from swfactory import __version__
+
     body = _record_init(body, "swfactory_version", __version__)
     if agent_settings:
         body = _record_init(body, "agent_settings", agent_settings)
@@ -1199,6 +1201,8 @@ def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
                    and not (key == "max_failed_rounds" and "max_rounds" in present)}
         if not missing:
             continue
+        from swfactory import __version__
+
         lines = [f"{key} = {json.dumps(value)}  # added by swfactory {__version__}: default"
                  for key, value in missing.items()]
         wanted = {**data, table: {**present, **missing}}

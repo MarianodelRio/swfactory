@@ -127,7 +127,10 @@ def commit_date(ref: str, cwd: Path | None = None) -> str:
 
 
 def is_ancestor(commit: str, ref: str, cwd: Path | None = None) -> bool:
-    """True if `commit` is already contained in `ref`; False if not, or if either is unknown."""
+    """True if `commit` is already contained in `ref`; False if not, or if either is unknown. A
+    commit is its own ancestor, so the same name twice needs no git call."""
+    if commit == ref:
+        return True
     return _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None
 
 
@@ -163,8 +166,13 @@ def ref_tips(refs: list[str], cwd: Path) -> str:
     return _try(["for-each-ref", "--format=%(refname) %(objectname)", *refs], cwd) or ""
 
 
+def commit_of(ref: str, cwd: Path | None = None) -> str | None:
+    """The commit `ref` names; None when there is no such commit."""
+    return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd)
+
+
 def ref_exists(ref: str, cwd: Path | None = None) -> bool:
-    return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd) is not None
+    return commit_of(ref, cwd) is not None
 
 
 def has_remote(name: str, cwd: Path) -> bool:

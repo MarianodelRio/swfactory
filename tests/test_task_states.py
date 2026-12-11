@@ -1,32 +1,4 @@
-import json
-
-import pytest
-from conftest import git
-from test_approve import CHANGE, DESIGN, FOLDER
-
-from swfactory.cli import main
-from swfactory.state import TaskStore
-
-
-@pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
-    capsys.readouterr()
-    return repo
-
-
-@pytest.fixture
-def store(project):
-    return TaskStore(project.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
+from conftest import CHANGE, FOLDER, cli, git
 
 
 def tasks_by_id(capsys):

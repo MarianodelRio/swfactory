@@ -3,23 +3,16 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import CHANGE, cli
 from test_design_parse import VALID
 
-from swfactory.cli import main
 from swfactory.state import TaskStore
-
-CHANGE = "CHG-0012"
 
 
 @pytest.fixture
 def project(repo, monkeypatch):
     monkeypatch.chdir(repo.root)
     return repo
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def write_design(root, change=CHANGE, text=VALID):

@@ -4,12 +4,11 @@ task or a sensitive category asks for local proof."""
 import json
 
 import pytest
+from conftest import CHANGE, FOLDER, TASK, cli
 from review_support import coverage, report_data
-from test_approve import CHANGE, FOLDER
-from test_claim_launch import TASK
 from test_finish import failing_gates, finish
 from test_shared_verification import command
-from test_verify import DESIGN, cli
+from test_verify import DESIGN
 
 from swfactory import board, proof, reviews, tasks
 from swfactory.cli import main

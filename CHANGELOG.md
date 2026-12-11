@@ -106,6 +106,16 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 
 ### Changed
 - `swfactory improve` reads transcripts as a stream (lower memory on large sessions) and skips a regex scan that matched nothing (about half of a Claude transcript parse); `init` and `doctor` make fewer `orca` and `gh` calls, and `init --apply` no longer re-runs doctor when `--exclude` names the ADR or agent settings.
+- **Breaking:** compact `task review` no longer has `prompt` and `run`, and compact `task review-complete`
+  no longer has `review.submitted_report`, `review.diagnosis` and `review.design_digest` (about 5 KB and
+  1.2 KB less per call, repeated each review round); `--full` has them all. Compact `task show` of a
+  claimed, unfinished task adds `behind`, so the lead no longer reads `task show --full` for it, and the
+  `factory-build` skill reads `task show --full` once instead of twice.
+- Faster: the commands start about 130 ms sooner (modules, `yaml` and the version are loaded when a
+  command needs them), and writing a task's state no longer scans the whole text for every secret shape
+  (a 64 KB text without a trigger word: 114 ms to under 1 ms). What is masked does not change.
+- The board is lighter: its ETag ignores what the page never prints (checkpoint minutes, terminal activity), so an idle poll gets a 304 while an agent works; `/api/board` and `board snapshot` drop task fields the page never reads (about a third smaller); and a reviewer's transcript head is read once, not on every snapshot.
+- Every command runs fewer `git` processes: the main checkout is looked up once, a commit compared with itself needs no call, `status` skips the remote probe while the fetch is throttled, and pushing approvals repeats no checks. Task, lock and planning files share one atomic write. Same output.
 - **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
   `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
   reviewer model of its provider (the lead's provider when `agents.reviewer` is empty; the native
@@ -199,6 +209,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   its brief gives no evidence.
 - Docs: the 3.x to 4.0 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
   `idea drop`, `board --port` and the flag position are documented.
+- `task finish`, `task review`, `status` and `task list` run fewer git commands (finish 30 → 22, review 18 → 14, status 22 → 15 on a small repository), and task commands no longer re-read each change to sync it.
 
 ### Fixed
 - A design with `- AC-01:` and no text, or `- AC-01 : text`, was approved and then refused by `task review`; the design check now refuses the empty one and both read the same lines. A repeated key in a task's `acceptance` is refused instead of keeping the last, and `\"` inside a double-quoted AC command no longer reads as a pipe.
