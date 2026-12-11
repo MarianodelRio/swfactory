@@ -24,7 +24,7 @@ Raises FactoryError with these codes:
   with uncommitted changes (or a merge in progress).
 - archive_hook_failed (EXIT_PRECONDITION): `task cleanup` refused because the repo's archive hook failed.
 - checks_missing (EXIT_PRECONDITION): `swfactory check` without any check configured.
-- not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
+- not_merged (EXIT_PRECONDITION): `task merged` for a task that is neither waiting to be merged nor done.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
 - workspace_missing (EXIT_PRECONDITION): `recover --confirm` or `task update` when the workspace no longer
   exists.
@@ -267,31 +267,44 @@ def _computed(task: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
     return "ready", None
 
 
-def _merged(record: State, base: str, cwd: Path) -> bool:
-    """The task's last commit is in the base branch (local or remote). A squashed or rebased merge
-    is not: the pull request's state tells those."""
+def _merged(record: State, base: str, cwd: Path) -> tuple[str, str] | None:
+    """(tip, ref) when the task's last commit is in the base branch (`ref`, local or remote). A
+    squashed or rebased merge is not: the pull request's state tells those."""
     branch = (record.get("workspace") or {}).get("branch")
     tip = branch if branch and git.ref_exists(branch, cwd) else (record.get("commits") or [None])[-1]
     if not tip:
-        return False
+        return None
     targets = [ref for ref in (f"origin/{base}", base) if git.ref_exists(ref, cwd)]
-    return any(git.is_ancestor(tip, ref, cwd) for ref in targets)
+    return next(((tip, ref) for ref in targets if git.is_ancestor(tip, ref, cwd)), None)
+
+
+def _merge_time(record: State, found: tuple[str, str] | None, cwd: Path) -> str:
+    """When the commits `_merged` found reached the base; now if git cannot tell. A task without
+    commits of its own has no merge to date."""
+    when = git.merged_at(*found, cwd) if found and record.get("commits") else None
+    return when or now()
+
+
+def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
+    """What GitHub says of the task's pull request; None without one or without a usable `gh`."""
+    pull_request = record.get("pull_request")
+    if not pull_request:
+        return None
+    try:
+        return git.pr_state(int(pull_request["number"]), ctx.main_checkout)
+    except FactoryError:
+        return None  # the commits tell
 
 
 def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
     """(merged, when, pull request closed without merging) for a finished task: merged if its pull
     request is (GitHub knows about squash and rebase merges) or if its commits are in the base."""
-    pull_request = record.get("pull_request")
-    state = None
-    if pull_request:
-        try:
-            state = git.pr_state(int(pull_request["number"]), ctx.main_checkout)
-        except FactoryError:
-            state = None  # no usable gh: the commits tell
+    state = _pull_request_state(record, ctx)
     if state and state.get("state") == "MERGED":
         return True, state.get("mergedAt") or now(), False
-    if base and _merged(record, base, ctx.main_checkout):
-        return True, now(), False
+    found = _merged(record, base, ctx.main_checkout) if base else None
+    if found:
+        return True, _merge_time(record, found, ctx.main_checkout), False
     return False, None, bool(state and state.get("state") == "CLOSED")
 
 
@@ -558,12 +571,20 @@ def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
 
 
 def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person says a `to_merge` task is merged (for example squashed without `gh`)."""
+    """The person says a `to_merge` task is merged (for example squashed without `gh`). On a task
+    already `done` it changes nothing."""
     task, record = _started(task_id, ctx)
+    if record["state"] == "done":
+        return {"task": task_id, "state": "done", "already": True}, []
     if record["state"] != "to_merge":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}, not waiting to be merged",
                            EXIT_PRECONDITION)
-    return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, now(), False, ctx)
+    when = (_pull_request_state(record, ctx) or {}).get("mergedAt")
+    if not when:
+        base = ctx.base()
+        found = _merged(record, base, ctx.main_checkout) if base else None
+        when = _merge_time(record, found, ctx.main_checkout)
+    return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, when, False, ctx)
 
 
 def list_tasks(ctx: Context) -> dict[str, Any]:
