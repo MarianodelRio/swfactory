@@ -26,7 +26,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, git, sessions, system, telemetry
+from swfactory import activity, config, git, init, sessions, system, telemetry
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
@@ -36,6 +36,9 @@ REPEATED_LIMIT = 20
 SKILL_MD_MAX_LINES = 120
 REFERENCES_MAX_LINES = 300
 DUPLICATE_MIN_WORDS = 8
+RULE_LINE = re.compile(r"\b(must|never|always|do not|don't)\b", re.IGNORECASE)
+RULE_FILES = ("AGENTS.md", "docs/conventions.md")
+RULE_MAX_CHARS = 200
 
 PROMPT_CHARS = 200
 LEADING_IDS = 3  # messages that identify a transcript's start; a resumed session copies them
@@ -726,6 +729,76 @@ def audit(base: Any = None) -> dict[str, Any]:
                                              f"{len(ref_lines)} lines (keep it within {REFERENCES_MAX_LINES})"))
                 findings += _check_duplicates(skill, f"references/{ref.name}", ref_lines, seen_lines)
     return {"findings": findings}
+
+
+def audit_installed(root: Path) -> dict[str, Any]:
+    """The skills a repository has installed, not the shipped ones: the size and duplicate checks of
+    `audit` per skills folder, which shipped files are `drifted` (mark older), `customized` (edited
+    by hand), `missing`, the `unknown` factory skills the CLI no longer ships, and the `rules` (lines
+    saying must/never/always/do not) of the installed skills, `AGENTS.md` and `docs/conventions.md`
+    for a subagent to compare. Code finds the lines; it never judges contradictions."""
+    bases = [base for base in init.SKILL_BASES if (root / base).is_dir()]
+    findings: list[dict[str, str]] = []
+    for base in bases:
+        folder = root / base
+        if not any((d / "SKILL.md").is_file() for d in folder.iterdir() if d.is_dir()):
+            continue
+        for found in audit(_WithSkills(folder))["findings"]:
+            findings.append({**found, "file": f"{base}/{found['file']}"})
+    recorded = config.load_config(root / ".factory" / "config.toml").get("templates", {}) \
+        if (root / ".factory").is_dir() else {}
+    drifted, customized, missing = [], [], []
+    for file in init.skill_files_status(root, recorded):
+        if file.missing:
+            missing.append(file.path)
+            continue
+        if file.unreadable:
+            continue
+        if file.installed is None or file.installed < file.shipped:
+            drifted.append(file.path)
+        if file.customized:
+            customized.append(file.path)
+    shipped = {rel.split("/")[0] for rel in init._skill_files()}
+    unknown = sorted(f"{base}/{d.name}" for base in bases for d in (root / base).glob("factory-*")
+                     if d.is_dir() and d.name not in shipped)
+    return {"findings": findings,
+            "installed": {"drifted": drifted, "customized": customized, "missing": missing, "unknown": unknown},
+            "rules": _rules(root, bases)}
+
+
+class _WithSkills:
+    """The installed skills folder as `audit` reads a base: only folders that have a SKILL.md."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+
+    def iterdir(self) -> list[Path]:
+        return [d for d in self.folder.iterdir() if (d / "SKILL.md").is_file()]
+
+    def joinpath(self, name: str) -> Path:
+        return self.folder / name
+
+
+def _rules(root: Path, bases: list[str]) -> list[dict[str, Any]]:
+    """Rule-like lines with file and line (masked, cut): a skill file identical to one already
+    scanned in another skills folder is skipped."""
+    files = [f"{base}/{p.relative_to(root / base).as_posix()}" for base in bases
+             for p in sorted((root / base).rglob("*.md"))] + [f for f in RULE_FILES if (root / f).is_file()]
+    seen: set[tuple[str, str]] = set()
+    rules = []
+    for rel in files:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        key = (rel.partition("/")[2].partition("/")[2] if rel.startswith(init.SKILL_BASES) else rel, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        for number, line in enumerate(text.splitlines(), 1):
+            if RULE_LINE.search(line):
+                rules.append({"file": rel, "line": number, "text": mask_secrets(line.strip())[:RULE_MAX_CHARS]})
+    return rules
 
 
 def _frontmatter_description(text: str) -> str | None:

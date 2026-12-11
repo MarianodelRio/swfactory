@@ -249,7 +249,7 @@ HANDLERS: dict[str, Handler] = {
     "check": lambda _: tasks.run_checks(paths.repo_root(), task_context()),
     "memory check": memory_check,
     "improve extract": lambda a: (improve_extract(a), []),
-    "improve audit": lambda _: (improve.audit(), []),
+    "improve audit": lambda a: (improve.audit_installed(paths.repo_root()) if a.installed else improve.audit(), []),
     "env lock": env_lock,
     "env unlock": env_unlock,
     "env heartbeat": env_heartbeat,
@@ -465,7 +465,10 @@ def build_parser() -> Parser:
     extract_cmd.add_argument("--since", metavar="DATE|COMMIT",
                              help="every task and main-checkout session from a date or a commit's date on")
     extract_cmd.add_argument("--until", metavar="DATE|COMMIT", help="with --since, up to this date or commit")
-    command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
+    audit_cmd = command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
+    audit_cmd.add_argument("--installed", action="store_true",
+                           help="check the skills installed in this repository (drifted, customized, "
+                                "missing, unknown) and list their rule lines")
 
     env_group = groups.add_parser("env", help="exclusive locks on shared declared environments")
     env_cmds = env_group.add_subparsers(dest="action", required=True, metavar="<action>")

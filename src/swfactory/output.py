@@ -274,7 +274,7 @@ COMPACT: dict[str, Compact] = {
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
     "improve extract": Compact(_improve_extract, ("tasks", "repo", "coverage_summary")),
-    "improve audit": Compact(payload=("findings",)),
+    "improve audit": Compact(payload=("findings", "installed", "rules")),
     "models": Compact(payload=(ALL,)),
     "report": Compact(payload=(ALL,)),
 }

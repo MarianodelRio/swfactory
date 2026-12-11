@@ -10,6 +10,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- `swfactory improve audit --installed` checks the skills installed in the repository: `drifted` (older mark), `customized` (edited), `missing` and `unknown` files, the size and duplicate checks, and the `rules` lines (must/never/always/do not) of the skills, `AGENTS.md` and `docs/conventions.md`.
 - `swfactory improve extract --since DATE|COMMIT [--until …]` takes every task that started in the
   window (with or without `--tasks`) and adds a `repo` block: the Claude and Codex sessions of the
   main checkout in it, with first prompt, skills used, Factory files edited, cost and failures.
@@ -20,6 +21,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `seconds`, `exit_code` and `timed_out`.
 
 ### Changed
+- `/factory-improve` investigates the whole adoption: a swarm of subagents (`models.worker`), one per area (main-checkout sessions, task sessions by role, errors and verifies, installed skills against repo rules, git history and CI, `.factory` state), scoped by period or tasks, with no cap on transcripts. It ends in one merged list of swfactory issues and repo fixes.
 - More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
 - Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
   criteria, stuck reviews, publish problems, deploy workflow) from references only when they happen.
