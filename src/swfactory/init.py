@@ -1263,6 +1263,9 @@ def _default_branch(root: Path) -> str:
     try:
         return git.run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root).removeprefix("origin/")
     except FactoryError:
+        for name in ("main", "master"):  # origin/HEAD is unset after `git remote add` + `fetch`
+            if git.ref_exists(f"origin/{name}", root):
+                return name
         return git.current_branch(root) or "main"
 
 

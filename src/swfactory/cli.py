@@ -567,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
         data, warnings = handler(args)
     except FactoryError as exc:
         return _emit(error_envelope(exc, args.full), as_json, exc.exit_code)
+    except KeyboardInterrupt:
+        return 130
     except Exception as exc:  # noqa: BLE001 - last resort: still answer with the contract
         error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
@@ -585,7 +587,10 @@ def _emit(envelope: dict[str, Any], as_json: bool, code: int,
           markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
     stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
     text = markdown(envelope["data"]) if markdown and envelope["ok"] else render(envelope, as_json)
-    print(text, file=stream)
+    try:
+        print(text, file=stream)
+    except BrokenPipeError:  # `swfactory ... | head`: the reader left, nothing to report
+        pass
     return code
 
 

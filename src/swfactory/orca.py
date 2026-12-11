@@ -76,6 +76,8 @@ def _exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> su
     except FileNotFoundError as exc:
         message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA)"
         raise unavailable("orca_unavailable", message) from exc
+    except OSError as exc:  # e.g. the arguments are too long for the system
+        raise OrcaError(f"orca {' '.join(args[:2])} could not be started: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         if timeout is not None:
             raise OrcaTimeout(f"orca {' '.join(args)} did not answer in {timeout:g}s") from exc
