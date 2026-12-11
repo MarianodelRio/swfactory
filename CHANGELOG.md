@@ -28,6 +28,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `swfactory task show` reports `behind`, the base commits the task's branch lacks, and
   `task finish` warns when it is not 0. The lead agent updates the task before verifying and
   finishing.
+- `swfactory task cleanup --ignore-hook-failure`: remove a workspace although the repository's
+  archive hook failed; it is reported as a warning and as `archive_hook_failed: true`.
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -43,6 +45,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   (`review_agent_unknown`). `<agent>-subagent` means the native quality review.
 - A task that merged a newer `origin/<base>` while the local base branch was behind no longer
   counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
+- `task cleanup`, including the automatic one after a merge, now runs the repository's `orca.yaml`
+  archive hooks, so per-task resources are no longer left behind. A failing hook keeps the workspace
+  (`archive_hook_failed`).
 
 ### Changed
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)

@@ -21,6 +21,7 @@ Raises FactoryError with these codes:
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
 - workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files, or `task update`
   with uncommitted changes (or a merge in progress).
+- archive_hook_failed (EXIT_PRECONDITION): `task cleanup` refused because the repo's archive hook failed.
 - checks_missing (EXIT_PRECONDITION): `swfactory check` without any check configured.
 - not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
@@ -452,9 +453,25 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     return warnings
 
 
-def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, Any], list[str]]:
+def _remove_workspace(task_id: str, workspace_id: str, ignore_hook_failure: bool) -> dict[str, Any] | None:
+    try:
+        return orca.remove_workspace(workspace_id, ignore_hook_failure)
+    except orca.OrcaError as exc:
+        if exc.orca_code != "worktree_archive_hook_failed":
+            raise
+        message = (
+            f"the archive hook failed, so Orca kept the workspace of {task_id}. Fix the cause and run "
+            f"`swfactory task cleanup {task_id}` again, or add --ignore-hook-failure to remove it anyway. "
+            f"{mask_secrets(exc.message)}"
+        )
+        raise FactoryError("archive_hook_failed", message, EXIT_PRECONDITION) from exc
+
+
+def cleanup(task_id: str, ctx: Context, keep: bool = False,
+            ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Remove a merged task's Orca workspace and its local branch (or, with `keep`, record that the
-    person keeps them). Refused while the workspace has uncommitted or untracked files."""
+    person keeps them). Refused while the workspace has uncommitted or untracked files, and when the
+    repo's archive hook fails (unless `ignore_hook_failure`)."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         _reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
@@ -468,8 +485,14 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, A
         if leftovers:
             raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted files",
                                EXIT_PRECONDITION, leftovers[:20])
-        orca.remove_workspace(workspace["orca_id"])
+        waived = _remove_workspace(task_id, workspace["orca_id"], ignore_hook_failure)
+    else:
+        waived = None
     warnings: list[str] = []
+    if waived:
+        output = mask_secrets(str(waived.get("output") or "")).strip()
+        warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
+                        f"may be left behind{f' ({output})' if output else ''}")
     branch = workspace.get("branch")
     if branch and git.ref_exists(f"refs/heads/{branch}", ctx.main_checkout):
         try:
@@ -478,7 +501,10 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, A
             warnings.append(f"the local branch {branch} was kept: {exc.message}")
 
     ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "done"}, "cleanup")
-    return {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}, warnings
+    data = {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}
+    if waived:
+        data["archive_hook_failed"] = True
+    return data, warnings
 
 
 def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:

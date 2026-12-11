@@ -181,6 +181,12 @@ When the task is merged it becomes `done`, its remote branch is deleted, and swf
 remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
 a workspace with uncommitted files.
 
+Removing a workspace runs the repo's `orca.yaml` archive hooks (for example, dropping a per-task test
+database). If a hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
+`swfactory task cleanup <task>` again (with `cleanup = "always"` it is not retried on its own), or
+add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by hand, use
+`orca worktree rm --worktree <selector> --run-hooks`: without that flag Orca skips the hooks.
+
 ## Quick changes: `/factory-quick`
 
 For a fix, a rename or a small tweak that needs no design: `/factory-quick <what>` ("quick fix …",
