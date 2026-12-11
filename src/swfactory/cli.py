@@ -101,81 +101,13 @@ def design_approve(args: argparse.Namespace) -> Result:
     return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store)
 
 
-def design_reject(args: argparse.Namespace) -> Result:
-    return design.reject(args.change, paths.changes_dir(), args.reason, paths.main_checkout(), paths.state_dir())
-
-
-def idea_list(args: argparse.Namespace) -> Result:
-    return {"ideas": planning.read(paths.state_dir())["ideas"]}, []
-
-
-def idea_add(args: argparse.Namespace) -> Result:
-    return planning.add_idea(paths.state_dir(), args.text)
-
-
-def idea_drop(args: argparse.Namespace) -> Result:
-    return planning.drop_idea(paths.state_dir(), args.idea)
-
-
-def idea_design(args: argparse.Namespace) -> Result:
-    return planning.design_idea(args.idea, args.agent, task_context())
-
-
-def design_group(args: argparse.Namespace) -> Result:
-    return planning.set_group(args.change, None if args.clear else args.name, task_context())
-
-
-def task_todo(args: argparse.Namespace) -> Result:
-    return planning.set_todo(args.task, args.remove, task_context())
-
-
 def task_context() -> tasks.Context:
     return tasks.Context(paths.main_checkout(), TaskStore(paths.state_dir()))
-
-
-def task_list(args: argparse.Namespace) -> Result:
-    return tasks.list_tasks(task_context(), observe=args.full), []
 
 
 def task_show(args: argparse.Namespace) -> Result:
     show = tasks.show_task if args.full else tasks.brief_task
     return show(args.task, task_context()), []
-
-
-def task_update(args: argparse.Namespace) -> Result:
-    return tasks.update(args.task, task_context())
-
-
-def task_claim(args: argparse.Namespace) -> Result:
-    return tasks.claim(args.task, task_context())
-
-
-def task_launch(args: argparse.Namespace) -> Result:
-    return tasks.launch(args.task, args.agent, args.reviewer, task_context())
-
-
-def task_checkpoint(args: argparse.Namespace) -> Result:
-    return tasks.checkpoint(args.task, args.done, args.next, task_context())
-
-
-def task_note(args: argparse.Namespace) -> Result:
-    return tasks.note(args.task, args.text, args.pause, task_context())
-
-
-def task_block(args: argparse.Namespace) -> Result:
-    return tasks.block(args.task, args.reason, task_context())
-
-
-def task_unblock(args: argparse.Namespace) -> Result:
-    return tasks.unblock(args.task, task_context())
-
-
-def task_resume(args: argparse.Namespace) -> Result:
-    return limits.resume(args.task, task_context(), args.relaunch)
-
-
-def task_review(args: argparse.Namespace) -> Result:
-    return reviews.start(args.task, args.agent, task_context(), args.allow_empty_diff, args.whole)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -189,45 +121,9 @@ def review_complete(args: argparse.Namespace) -> Result:
     return reviews.complete(args.task, args.review, Path(args.file).resolve(), task_context())
 
 
-def task_wait(args: argparse.Namespace) -> Result:
-    return reviews.wait(args.task, args.review, args.timeout, task_context()), []
-
-
-def review_cancel(args: argparse.Namespace) -> Result:
-    return reviews.cancel(args.task, args.review, args.reason, task_context()), []
-
-
 def session_attach(args: argparse.Namespace) -> Result:
     return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
                            TaskStore(paths.state_dir())), []
-
-
-def task_publish(args: argparse.Namespace) -> Result:
-    return tasks.publish(args.task, task_context(), args.wait_ci)
-
-
-def task_cleanup(args: argparse.Namespace) -> Result:
-    return tasks.cleanup(args.task, task_context(), args.keep, args.ignore_hook_failure)
-
-
-def task_merged(args: argparse.Namespace) -> Result:
-    return tasks.mark_merged(args.task, task_context())
-
-
-def task_check_deploy(args: argparse.Namespace) -> Result:
-    return tasks.check_deploy(args.task, task_context())
-
-
-def task_approve_category(args: argparse.Namespace) -> Result:
-    return tasks.approve_category(args.task, args.category, args.note, task_context())
-
-
-def task_recover(args: argparse.Namespace) -> Result:
-    return tasks.recover(args.task, args.confirm, task_context(), args.replace)
-
-
-def task_rework(args: argparse.Namespace) -> Result:
-    return tasks.rework(args.task, args.feedback, task_context())
 
 
 def init_command(args: argparse.Namespace) -> Result:
@@ -261,33 +157,9 @@ def board_command(args: argparse.Namespace) -> Result:
     return {"stopped": True}, []
 
 
-def install_skill(args: argparse.Namespace) -> Result:
-    return init.install_skill(Path.home()), []
-
-
-def models_command(args: argparse.Namespace) -> Result:
-    return models.list_models(Path.home(), args.agent), []
-
-
-def doctor(args: argparse.Namespace) -> Result:
-    return init.doctor(paths.repo_root(), paths.main_checkout()), []
-
-
-def report_command(args: argparse.Namespace) -> Result:
-    return report.build(Path.cwd()), []
-
-
 def memory_check(args: argparse.Namespace) -> Result:
     root = paths.repo_root()
     return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
-
-
-def improve_extract(args: argparse.Namespace) -> Result:
-    return improve.extract(args.tasks, TaskStore(paths.state_dir()), Path.home()), []
-
-
-def improve_audit(args: argparse.Namespace) -> Result:
-    return improve.audit(), []
 
 
 def env_lock(args: argparse.Namespace) -> Result:
@@ -313,26 +185,6 @@ def env_heartbeat(args: argparse.Namespace) -> Result:
     return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
 
 
-def env_status(args: argparse.Namespace) -> Result:
-    return {"environment": args.environment, "lock": locks.status(paths.state_dir(), args.environment)}, []
-
-
-def status(args: argparse.Namespace) -> Result:
-    return tasks.status(task_context(), full=args.full)
-
-
-def check_command(args: argparse.Namespace) -> Result:
-    return tasks.run_checks(paths.repo_root(), task_context())
-
-
-def sync_command(args: argparse.Namespace) -> Result:
-    return tasks.sync_command(task_context())
-
-
-def task_finish(args: argparse.Namespace) -> Result:
-    return tasks.finish(args.task, args.memory, task_context())
-
-
 def task_verify(args: argparse.Namespace) -> Result:
     if args.refresh:
         return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
@@ -348,52 +200,54 @@ HANDLERS: dict[str, Handler] = {
     "design register": design_register,
     "design show": design_show,
     "design approve": design_approve,
-    "design reject": design_reject,
-    "idea list": idea_list,
-    "idea add": idea_add,
-    "idea drop": idea_drop,
-    "idea design": idea_design,
-    "design group": design_group,
-    "task todo": task_todo,
-    "task list": task_list,
+    "design reject": lambda a: design.reject(a.change, paths.changes_dir(), a.reason, paths.main_checkout(),
+                                             paths.state_dir()),
+    "idea list": lambda _: ({"ideas": planning.read(paths.state_dir())["ideas"]}, []),
+    "idea add": lambda a: planning.add_idea(paths.state_dir(), a.text),
+    "idea drop": lambda a: planning.drop_idea(paths.state_dir(), a.idea),
+    "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
+    "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
+    "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
+    "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
     "task show": task_show,
-    "task update": task_update,
-    "task claim": task_claim,
-    "task launch": task_launch,
-    "task checkpoint": task_checkpoint,
-    "task note": task_note,
-    "task block": task_block,
-    "task unblock": task_unblock,
+    "task update": lambda a: tasks.update(a.task, task_context()),
+    "task claim": lambda a: tasks.claim(a.task, task_context()),
+    "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
+    "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
+    "task note": lambda a: tasks.note(a.task, a.text, a.pause, task_context()),
+    "task block": lambda a: tasks.block(a.task, a.reason, task_context()),
+    "task unblock": lambda a: tasks.unblock(a.task, task_context()),
     "task verify": task_verify,
-    "task review": task_review,
+    "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
     "task review-complete": review_complete,
-    "task wait": task_wait,
-    "task review-cancel": review_cancel,
+    "task wait": lambda a: (reviews.wait(a.task, a.review, a.timeout, task_context()), []),
+    "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
     "task session-attach": session_attach,
-    "task finish": task_finish,
-    "task publish": task_publish,
-    "task merged": task_merged,
-    "task check-deploy": task_check_deploy,
-    "task approve-category": task_approve_category,
-    "task cleanup": task_cleanup,
-    "task recover": task_recover,
-    "task rework": task_rework,
-    "task resume": task_resume,
-    "status": status,
-    "sync": sync_command,
-    "check": check_command,
+    "task finish": lambda a: tasks.finish(a.task, a.memory, task_context()),
+    "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
+    "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
+    "task check-deploy": lambda a: tasks.check_deploy(a.task, task_context()),
+    "task approve-category": lambda a: tasks.approve_category(a.task, a.category, a.note, task_context()),
+    "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
+    "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
+    "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
+    "task resume": lambda a: limits.resume(a.task, task_context(), a.relaunch),
+    "status": lambda a: tasks.status(task_context(), full=a.full),
+    "sync": lambda _: tasks.sync_command(task_context()),
+    "check": lambda _: tasks.run_checks(paths.repo_root(), task_context()),
     "memory check": memory_check,
-    "improve extract": improve_extract,
-    "improve audit": improve_audit,
+    "improve extract": lambda a: (improve.extract(a.tasks, TaskStore(paths.state_dir()), Path.home()), []),
+    "improve audit": lambda _: (improve.audit(), []),
     "env lock": env_lock,
     "env unlock": env_unlock,
     "env heartbeat": env_heartbeat,
-    "env status": env_status,
-    "doctor": doctor,
-    "report": report_command,
-    "models": models_command,
+    "env status": lambda a: ({"environment": a.environment,
+                              "lock": locks.status(paths.state_dir(), a.environment)}, []),
+    "doctor": lambda _: (init.doctor(paths.repo_root(), paths.main_checkout()), []),
+    "report": lambda _: (report.build(Path.cwd()), []),
+    "models": lambda a: (models.list_models(Path.home(), a.agent), []),
     "init": init_command,
-    "install-skill": install_skill,
+    "install-skill": lambda _: (init.install_skill(Path.home()), []),
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
 
@@ -635,56 +489,45 @@ def build_parser() -> Parser:
     return parser
 
 
-def _validate(args: argparse.Namespace) -> None:
-    if args.command == "init" and len(args.delete) != len(args.reason):
-        raise UsageError("swfactory init: each --delete needs its --reason")
-    if args.command == "init" and args.timeout_minutes is not None:
-        if not args.trial:
-            raise UsageError("swfactory init: --timeout-minutes only goes with --trial")
-        if args.timeout_minutes < 1:
-            raise UsageError("swfactory init: --timeout-minutes must be a positive integer")
-    if args.command == "task wait" and not 0 <= args.timeout <= reviews.WAIT_MAX_SECONDS:
-        raise UsageError(f"wait --timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds")
-    if args.command == "env lock" and args.ttl <= 0:
-        raise UsageError("env lock --ttl must be a positive number of seconds")
-    if args.command == "design register" and args.idea and args.change:
-        raise UsageError("design register --idea only goes with reserving a new change (no id)")
-    if args.command == "design group" and (args.name is None) == (not args.clear):
-        raise UsageError("swfactory design group: give a name or --clear")
-    if args.command == "task verify":
-        _check_partial_flags(args)
-        _check_manual_flags(args)
-
-
 def _ids(text: str) -> list[str]:
     return [name.strip() for name in text.split(",") if name.strip()]
 
 
-def _check_partial_flags(args: argparse.Namespace) -> None:
-    if args.only is None and not args.force:
-        return
-    if args.only is not None and args.force:
-        raise UsageError("swfactory task verify: use --only or --force, not both")
-    if args.manual is not None:
-        raise UsageError("swfactory task verify: --only and --force cannot be combined with --manual")
-    if args.only is not None and not _ids(args.only):
-        raise UsageError("swfactory task verify: --only needs at least one id")
+# (command, wrong when, usage error), checked in this order.
+FLAG_RULES: tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...] = (
+    ("init", lambda a: len(a.delete) != len(a.reason), "swfactory init: each --delete needs its --reason"),
+    ("init", lambda a: a.timeout_minutes is not None and not a.trial,
+     "swfactory init: --timeout-minutes only goes with --trial"),
+    ("init", lambda a: a.timeout_minutes is not None and a.timeout_minutes < 1,
+     "swfactory init: --timeout-minutes must be a positive integer"),
+    ("task wait", lambda a: not 0 <= a.timeout <= reviews.WAIT_MAX_SECONDS,
+     f"wait --timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds"),
+    ("env lock", lambda a: a.ttl <= 0, "env lock --ttl must be a positive number of seconds"),
+    ("design register", lambda a: a.idea and a.change,
+     "design register --idea only goes with reserving a new change (no id)"),
+    ("design group", lambda a: (a.name is None) == (not a.clear), "swfactory design group: give a name or --clear"),
+    ("task verify", lambda a: a.only is not None and a.force, "swfactory task verify: use --only or --force, not both"),
+    ("task verify", lambda a: (a.only is not None or a.force) and a.manual is not None,
+     "swfactory task verify: --only and --force cannot be combined with --manual"),
+    ("task verify", lambda a: a.only is not None and not _ids(a.only),
+     "swfactory task verify: --only needs at least one id"),
+    ("task verify", lambda a: a.refresh and (a.manual is None or not (a.reason or "").strip()),
+     "swfactory task verify: --refresh needs --manual and --reason"),
+    ("task verify", lambda a: a.refresh and (a.evidence is not None or a.by is not None),
+     "swfactory task verify: --refresh keeps the earlier evidence; it cannot be combined with --evidence or --by"),
+    ("task verify", lambda a: not a.refresh and a.reason is not None,
+     "swfactory task verify: --reason only goes with --refresh"),
+    ("task verify", lambda a: not a.refresh and (a.manual is None) != (a.evidence is None),
+     "swfactory task verify: --manual and --evidence go together"),
+    ("task verify", lambda a: not a.refresh and a.by is not None and a.manual is None,
+     "swfactory task verify: --by only goes with --manual"),
+)
 
 
-def _check_manual_flags(args: argparse.Namespace) -> None:
-    if args.refresh:
-        if args.manual is None or not (args.reason or "").strip():
-            raise UsageError("swfactory task verify: --refresh needs --manual and --reason")
-        if args.evidence is not None or args.by is not None:
-            raise UsageError("swfactory task verify: --refresh keeps the earlier evidence; "
-                             "it cannot be combined with --evidence or --by")
-        return
-    if args.reason is not None:
-        raise UsageError("swfactory task verify: --reason only goes with --refresh")
-    if (args.manual is None) != (args.evidence is None):
-        raise UsageError("swfactory task verify: --manual and --evidence go together")
-    if args.by is not None and args.manual is None:
-        raise UsageError("swfactory task verify: --by only goes with --manual")
+def _validate(args: argparse.Namespace) -> None:
+    for command, wrong, message in FLAG_RULES:
+        if args.command == command and wrong(args):
+            raise UsageError(message)
 
 
 def main(argv: list[str] | None = None) -> int:

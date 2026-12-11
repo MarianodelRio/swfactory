@@ -34,8 +34,20 @@ State = dict[str, Any]
 TASK_STATES = ("pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done")
 
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # how every stored and shown time is written (UTC)
+
+
 def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime(STAMP)
+
+
+def iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime(STAMP)
+
+
+def parse(timestamp: str) -> datetime:
+    """The reverse of `iso`; ValueError for text written any other way."""
+    return datetime.strptime(timestamp, STAMP).replace(tzinfo=UTC)
 
 
 def empty_state(task_id: str) -> State:

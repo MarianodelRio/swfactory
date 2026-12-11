@@ -79,7 +79,7 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
-from swfactory.state import State, TaskStore, now
+from swfactory.state import State, TaskStore, now, parse
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
 PAUSED = "paused"
@@ -169,6 +169,11 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore) -> N
             store.update_task(task_id, _if_state(("blocked",), "reapprove", None), "reapproved")
 
 
+def _require(task: State, states: tuple[str, ...], action: str) -> None:
+    if task["state"] not in states:
+        _reject(task, action, f"it is {task['state']}")
+
+
 def _if_state(states: tuple[str, ...], action: str, reason: str | None) -> Callable[[State], State]:
     """A transition applied inside the task lock only if the state is still one of `states`."""
 
@@ -244,6 +249,11 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
     return tasks
 
 
+def _base_name(ctx: Context, ask: bool) -> str:
+    """The base branch for a message; without `ask`, only if Orca was already asked."""
+    return (ctx.base() if ask else ctx.known_base()) or "the base branch"
+
+
 def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]:
     """The task with its state and the reason it is not ready. Without `ask`, Orca is not asked
     for the base branch's name."""
@@ -270,40 +280,40 @@ def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str
     for dep in task.get("depends_on", []):
         record = ctx.store.read_task(dep)
         if record is not None and record["state"] == "to_merge":
-            base = ctx.base() if ask else ctx.known_base()
-            return "pending", f"waiting for {dep} to be merged into {base or 'the base branch'}"
+            return "pending", f"waiting for {dep} to be merged into {_base_name(ctx, ask)}"
         if record is None or record["state"] != "done":
             return "pending", f"waiting for {dep} to be done"
     return "ready", None
 
 
-def _merged(record: State, base: str, cwd: Path) -> tuple[str, str] | None:
-    """(tip, ref) when the task's last commit is in the base branch (`ref`, local or remote). A
-    squashed or rebased merge is not: the pull request's state tells those."""
+def _merged(record: State, base: str, cwd: Path) -> str | None:
+    """When the task's last commit reached the base branch (local or remote), or None if it has not
+    (a squashed or rebased merge has not: the pull request's state tells those). Now if git cannot
+    tell, or for a task without commits of its own, which has no merge to date."""
     branch = (record.get("workspace") or {}).get("branch")
     tip = branch if branch and git.ref_exists(branch, cwd) else (record.get("commits") or [None])[-1]
     if not tip:
         return None
     targets = [ref for ref in (f"origin/{base}", base) if git.ref_exists(ref, cwd)]
-    return next(((tip, ref) for ref in targets if git.is_ancestor(tip, ref, cwd)), None)
+    found = next((ref for ref in targets if git.is_ancestor(tip, ref, cwd)), None)
+    if not found:
+        return None
+    return (git.merged_at(tip, found, cwd) if record.get("commits") else None) or now()
 
 
-def _merge_time(record: State, found: tuple[str, str] | None, cwd: Path) -> str:
-    """When the commits `_merged` found reached the base; now if git cannot tell. A task without
-    commits of its own has no merge to date."""
-    when = git.merged_at(*found, cwd) if found and record.get("commits") else None
-    return when or now()
-
-
-def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
+def _pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, Any] | None:
     """What GitHub says of the task's pull request; None without one or without a usable `gh`."""
     pull_request = record.get("pull_request")
     if not pull_request:
         return None
     try:
-        return git.pr_state(int(pull_request["number"]), ctx.main_checkout)
+        return call(int(pull_request["number"]))
     except FactoryError:
-        return None  # the commits tell
+        return None
+
+
+def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
+    return _pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
 
 
 def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
@@ -312,9 +322,8 @@ def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, 
     state = _pull_request_state(record, ctx)
     if state and state.get("state") == "MERGED":
         return True, state.get("mergedAt") or now(), False
-    found = _merged(record, base, ctx.main_checkout) if base else None
-    if found:
-        return True, _merge_time(record, found, ctx.main_checkout), False
+    if base and (when := _merged(record, base, ctx.main_checkout)):
+        return True, when, False
     return False, None, bool(state and state.get("state") == "CLOSED")
 
 
@@ -592,8 +601,7 @@ def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     when = (_pull_request_state(record, ctx) or {}).get("mergedAt")
     if not when:
         base = ctx.base()
-        found = _merged(record, base, ctx.main_checkout) if base else None
-        when = _merge_time(record, found, ctx.main_checkout)
+        when = (_merged(record, base, ctx.main_checkout) if base else None) or now()
     return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, when, False, ctx)
 
 
@@ -626,11 +634,15 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     attempts = (record or {}).get("attempts") or []
     if attempts and attempts[-1].get("relaunched_after"):
         shown["previous_limit"] = attempts[-2].get("limit")
+    try:
+        mode, why = ci_mode(task, record, cfg, ctx)
+    except FactoryError as exc:  # showing a task never fails for this
+        mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
             "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
-            **_shown_ci_mode(task, record, cfg, ctx),
+            "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
             **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
 
 
@@ -646,8 +658,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     state = row["state"]
     unfinished = state in ACTIVE
     statuses = reviews.gates(task, stored, cfg, ctx) if record and unfinished else {}
-    acceptance = stored.get("acceptance") or {}
-    pending = [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
+    pending = _unverified(task, stored)
     workspace = stored.get("workspace")
     pull_request = stored.get("pull_request")
     data: dict[str, Any] = {
@@ -665,12 +676,32 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     }
     if record and unfinished:
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
-    rounds, attempts = stored.get("rework") or [], stored.get("attempts") or []
-    if unfinished and rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]:
-        data["rework"] = rounds[-1]
+    if unfinished and (rework_round := _open_rework(stored)):
+        data["rework"] = rework_round
     if limits.limited(record):
         data["limit"] = stored.get("limit")
     return data
+
+
+def last_attempt(record: State | None) -> dict[str, Any]:
+    """The task's current attempt; {} before the first one."""
+    attempts = (record or {}).get("attempts") or [{}]
+    return dict(attempts[-1])
+
+
+def _open_rework(record: State) -> dict[str, Any] | None:
+    """The rework round the current attempt was opened for, if any."""
+    rounds = record.get("rework") or []
+    return rounds[-1] if rounds and rounds[-1]["attempt"] == last_attempt(record).get("id") else None
+
+
+def _unverified(task: dict[str, Any], record: State) -> list[str]:
+    acceptance = record.get("acceptance") or {}
+    return [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
+
+
+def _verified_count(record: State | None) -> int:
+    return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
 
 
 def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: bool) -> str | None:
@@ -723,14 +754,6 @@ def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx
     return "defer", None
 
 
-def _shown_ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> dict[str, str]:
-    try:
-        mode, reason = ci_mode(task, record, cfg, ctx)
-    except FactoryError as exc:  # showing a task never fails for this
-        mode, reason = "local", f"sensitive categories cannot be checked: {exc.message}"
-    return {"ci_checks": mode, **({"ci_checks_reason": reason} if reason else {})}
-
-
 def deferred_to_ci(record: State) -> tuple[list[str], list[str]]:
     """The checks and ACs the last verification left to the PR's CI."""
     runs = [run for run in record.get("verification_runs", []) if run["status"] == "ci"]
@@ -751,13 +774,7 @@ CI_GRACE_SECONDS = 90
 
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
-    pull_request = record.get("pull_request")
-    if not pull_request:
-        return None
-    try:
-        return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
-    except FactoryError:
-        return None
+    return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
 
 
 def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tuple[dict[str, Any] | None, str]:
@@ -871,7 +888,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if ctx.store.read_claim(task_id) is not None:
         raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
                            next=f"swfactory task show {task_id}")
-    orca.check(_min_version(ctx))
+    orca.check(min_version(ctx))
     base = orca.base_branch(ctx.main_checkout)
     synced = sync_repo(ctx)
     shown = view(task, ctx)
@@ -933,7 +950,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
     model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
-    orca.check(_min_version(ctx))
+    orca.check(min_version(ctx))
 
     before: dict[str, Any] = {}
 
@@ -1008,13 +1025,9 @@ def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str)
     ctx.store.update_task(task_id, apply, event)
 
 
-def _min_version(ctx: Context) -> str:
-    return str(_config(ctx)["orca"]["min_version"])
-
-
 def min_version(ctx: Context) -> str:
     """The Orca version the config requires."""
-    return _min_version(ctx)
+    return str(_config(ctx)["orca"]["min_version"])
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
@@ -1045,11 +1058,9 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     state = record["state"]
     if state == "in_progress":
         checkpoint = record.get("last_checkpoint") or {}
-        rounds = record.get("rework") or []
-        attempts = record.get("attempts") or []
-        if (rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]
-                and (checkpoint.get("at") or "") <= (attempts[-1].get("started_at") or "")):
-            return "changes requested: " + str(rounds[-1]["feedback"])[:80]
+        asked = _open_rework(record)
+        if asked and (checkpoint.get("at") or "") <= (last_attempt(record).get("started_at") or ""):
+            return "changes requested: " + str(asked["feedback"])[:80]
         return checkpoint.get("next") or "lead agent working"
     if state == "in_review":
         return "review pending" if pending else "review passed: finish"
@@ -1058,10 +1069,9 @@ def card_detail(record: State, pending: bool = False) -> str | None:
             return limits.describe(record.get("limit"))
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
-        acceptance = record.get("acceptance") or {}
-        verified = sum(1 for ac in acceptance.values() if ac.get("status") == "verified")
         pr = (record.get("pull_request") or {}).get("number")
-        return orca.done_comment(verified, len(acceptance), pr, merged=state == "done")
+        total = len(record.get("acceptance") or {})
+        return orca.done_comment(_verified_count(record), total, pr, merged=state == "done")
     return None
 
 
@@ -1079,8 +1089,7 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     delivered: list[dict[str, Any]] = []
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "checkpoint", f"it is {state['state']}")
+        _require(state, WORKING, "checkpoint")
         state["last_checkpoint"] = {"at": now(), "done": [done], "next": next_step}
         return _deliver_notes(state, delivered)
 
@@ -1167,8 +1176,7 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = _started(task_id, ctx)
-    if record["state"] not in ("in_progress", "in_review"):
-        _reject(record, "verify", f"it is {record['state']}")
+    _require(record, WORKING, "verify")
     return task, record
 
 
@@ -1258,7 +1266,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     def apply(state: State) -> State:
         nonlocal executions, discarded
-        if state["state"] not in ("in_progress", "in_review"):
+        if state["state"] not in WORKING:
             _reject(state, "verify", f"it became {state['state']} while verifying")
         kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
         discarded = partial and not kept and bool(state.get("verification_runs"))
@@ -1480,9 +1488,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
     """The record of a started task whose `ac` is a `manual` one that can be recorded now."""
-    task, record = _started(task_id, ctx)
-    if record["state"] not in ("in_progress", "in_review"):
-        _reject(record, "verify", f"it is {record['state']}")
+    task, record = _verifiable(task_id, ctx)
     if ac not in task["acceptance"]:
         raise FactoryError("ac_not_in_task", f"{task_id} has no {ac}", EXIT_PRECONDITION)
     if task["acceptance"][ac] != "manual":
@@ -1525,7 +1531,7 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     changed, _ = git.uncommitted(cwd)
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
+        if state["state"] not in WORKING:
             _reject(state, "verify", "the task changed while attaching evidence")
         state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit, "by": by,
                                    "dirty": bool(changed) or git.run(["rev-parse", "HEAD"], cwd) != commit}
@@ -1544,7 +1550,7 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     refreshed: State = {}
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
+        if state["state"] not in WORKING:
             _reject(state, "verify", "the task changed while refreshing evidence")
         entry = state["acceptance"].get(ac) or {}
         if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):
@@ -1616,8 +1622,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
 
     def read_notes(state: State) -> State:
         """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "finish", f"it is {state['state']}")
+        _require(state, WORKING, "finish")
         return _deliver_notes(state, delivered)
 
     record = ctx.store.update_task(task_id, read_notes, "finish_notes")
@@ -1772,8 +1777,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     entry = {"category": category, "approved_at": now(), "note": note_text}
 
     def apply(state: State) -> State:
-        if state["state"] not in ACTIVE:
-            _reject(state, "approve a category for", f"it is {state['state']}")
+        _require(state, ACTIVE, "approve a category for")
         state["category_approvals"] = [*(state.get("category_approvals") or []), entry]
         return state
 
@@ -1935,8 +1939,7 @@ def _broken_link(record: State | None) -> bool | None:
 def _minutes_since(timestamp: str | None) -> int | None:
     if not timestamp:
         return None
-    then = datetime.datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.UTC)
-    return int((datetime.datetime.now(datetime.UTC) - then).total_seconds() // 60)
+    return int((datetime.datetime.now(datetime.UTC) - parse(timestamp)).total_seconds() // 60)
 
 
 def sync_repo(ctx: Context, force: bool = True) -> list[str]:
@@ -1992,9 +1995,8 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
     skips computing it (the board reuses a done task's, which costs git calls); `review_status`
     False skips the review gates (git calls too) for a task whose reviews no longer matter."""
     row = view(task, ctx)
-    attempt = record["attempts"][-1] if record and record["attempts"] else {}
+    attempt = last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
-    acceptance = (record or {}).get("acceptance") or {}
     row.update(
         agent=attempt.get("agent"),
         model=attempt.get("model"),
@@ -2003,8 +2005,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
-        acceptance={"verified": sum(1 for a in acceptance.values() if a.get("status") == "verified"),
-                    "total": len(task["acceptance"])},
+        acceptance={"verified": _verified_count(record), "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
         review_status=reviews.gates(task, record, cfg, ctx) if record and review_status else {},
         review_runs=(record or {}).get("review_runs", []),
@@ -2081,13 +2082,13 @@ def _next_step(
     if state == "done":
         if cleanup_pending(record, cfg):
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
-        return f"nothing: merged into {(ctx.base() if ask else ctx.known_base()) or 'the base branch'}"
+        return f"nothing: merged into {_base_name(ctx, ask)}"
     return "nothing"
 
 
 def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
     """Next step of a finished task: publish it, then the person merges it (or its PR)."""
-    base = ctx.base() if ask else ctx.known_base()
+    base = _base_name(ctx, ask)
     branch = record["workspace"]["branch"]
     pull_request = record.get("pull_request")
     if pull_request and pull_request.get("closed"):
@@ -2096,7 +2097,7 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool =
     if pull_request:
         return f"merge PR #{pull_request['number']} when ready (the person decides)"
     if record.get("published_at"):
-        return f"{branch} is pushed: open its PR or merge it into {base or 'the base branch'} (the person decides)"
+        return f"{branch} is pushed: open its PR or merge it into {base} (the person decides)"
     return f"swfactory task publish {task['id']}"
 
 
@@ -2122,8 +2123,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     if record["state"] == "done":
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
                            EXIT_PRECONDITION)
-    if record["state"] != "to_merge":
-        _reject(record, "request changes on", f"it is {record['state']}")
+    _require(record, ("to_merge",), "request changes on")
     if not orca.workspace_exists(record["workspace"]["orca_id"]):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
                            EXIT_PRECONDITION)
@@ -2131,8 +2131,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     ctx.store.create_claim(task_id, number)
 
     def apply(state: State) -> State:
-        if state["state"] != "to_merge":
-            _reject(state, "request changes on", f"it is {state['state']}")
+        _require(state, ("to_merge",), "request changes on")
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="rework")
         inherited = {key: last.get(key) for key in AGENT_CHOICES}
@@ -2168,8 +2167,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     liveness, current = _liveness_and_interrupt(task, ctx)
     assert current is not None
     record = current
-    if record["state"] not in RECOVERABLE:
-        _reject(record, "recover", f"it is {record['state']}")
+    _require(record, RECOVERABLE, "recover")
     if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
         _reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
@@ -2191,8 +2189,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                            next=f"swfactory task show {task_id}")
 
     def apply(state: State) -> State:
-        if state["state"] not in RECOVERABLE:
-            _reject(state, "recover", f"it is {state['state']}")
+        _require(state, RECOVERABLE, "recover")
         if state["state"] == "blocked" and state["blocked_reason"] == REVIEW_NOT_CONVERGING:
             state["review_period"] = state.get("review_period", 0) + 1
             state["review_diagnosis"] = None
@@ -2225,8 +2222,7 @@ def _recovery_report(
         "branch": record["workspace"]["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
-        "missing_acceptance": [ac for ac in task["acceptance"]
-                               if (record["acceptance"].get(ac) or {}).get("status") != "verified"],
+        "missing_acceptance": _unverified(task, record),
         "reviews": [{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in record.get("reviews", [])],
         "git_status": None,
         "commits": None,

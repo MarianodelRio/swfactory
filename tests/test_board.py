@@ -582,7 +582,7 @@ def test_plan_tasks_and_keep_ideas_from_the_board(live, project, fake_orca):  # 
     assert board_task(url)["column"] == "todo"
     assert post(url + "api/tasks/todo", {"task": TASK, "remove": "yes"}, token)[0] == 400
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
-    assert planning.todo_ids(state) == []  # started: no longer on the to-do list
+    assert planning.read(state)["todo"] == []  # started: no longer on the to-do list
     assert board_task(url)["column"] == "in_progress"
     status, answer = post(url + "api/ideas/add", {"text": "  Import\nfrom a calendar "}, token)
     assert (status, answer["data"]["text"]) == (200, "Import from a calendar")

@@ -19,12 +19,12 @@ import os
 import re
 import subprocess
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import system
 from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.state import iso
 
 TIMEOUT = 120
 # `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
@@ -403,9 +403,7 @@ def _window(window: Any) -> dict[str, Any] | None:
     if not isinstance(window, dict) or not isinstance(window.get("usedPercent"), int | float):
         return None
     resets = window.get("resetsAt")
-    when = None
-    if isinstance(resets, int | float) and resets > 0:
-        when = datetime.fromtimestamp(resets / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = iso(resets / 1000) if isinstance(resets, int | float) and resets > 0 else None
     return {"used_percent": window["usedPercent"], "resets_at": when}
 
 

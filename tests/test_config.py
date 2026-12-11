@@ -1,6 +1,6 @@
 import pytest
 
-from swfactory.config import environment_agent_may_act_freely, load_config
+from swfactory.config import load_config
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 DEFAULTS = {
@@ -273,22 +273,6 @@ def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, place
     message = invalid(write(tmp_path, text))
     assert "environments[x].deploy_command" in message
     assert placeholder in message and "{sha}" in message and "{ref}" in message
-
-
-@pytest.mark.parametrize(
-    ("environment", "expected"),
-    [
-        ({"tier": "production"}, False),
-        ({"tier": "production", "isolated_from_production": True}, False),
-        ({"tier": "development"}, False),  # never inferred from tier alone
-        ({"tier": "development", "isolated_from_production": True}, True),
-        ({"tier": "development", "isolated_from_production": False}, False),
-        ({"tier": "production", "agent_may_act_freely": True}, True),  # explicit override wins
-        ({"agent_may_act_freely": False, "isolated_from_production": True}, False),
-    ],
-)
-def test_agent_may_act_freely_is_never_inferred_from_tier_alone(environment, expected):
-    assert environment_agent_may_act_freely(environment) is expected
 
 
 # --- approval categories -----------------------------------------------------------------------

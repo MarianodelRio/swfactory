@@ -118,12 +118,12 @@ def test_todo_add_idempotent_remove(project, state, capsys):
     assert code == 0, out
     assert out["data"] == {"task": TASK, "todo": True}
     cli(capsys, "task", "todo", TASK)
-    assert planning.todo_ids(state) == [TASK]
+    assert planning.read(state)["todo"] == [TASK]
     code, out = cli(capsys, "task", "todo", TASK, "--remove")
     assert code == 0 and out["data"] == {"task": TASK, "todo": False} and out["warnings"] == []
     code, out = cli(capsys, "task", "todo", TASK, "--remove")
     assert code == 0 and out["warnings"]
-    assert planning.todo_ids(state) == []
+    assert planning.read(state)["todo"] == []
 
 
 def test_todo_unknown_and_started(project, capsys):
@@ -146,7 +146,7 @@ def test_prune_todo(state):
     state.mkdir(parents=True, exist_ok=True)
     (state / "planning.json").write_text(json.dumps({"todo": ["A", "B", "C"]}))
     planning.prune_todo(state, lambda task: task != "B")
-    assert planning.todo_ids(state) == ["A", "C"]
+    assert planning.read(state)["todo"] == ["A", "C"]
 
 
 def test_prune_without_file_writes_nothing(state):

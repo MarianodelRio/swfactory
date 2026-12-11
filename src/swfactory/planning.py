@@ -230,11 +230,6 @@ def set_todo(task_id: str, remove: bool, ctx: tasks.Context) -> tuple[dict[str, 
     return {"task": task_id, "todo": not remove}, warnings
 
 
-def todo_ids(state_dir: Path) -> list[str]:
-    """The task ids on the to-do list, in order."""
-    return [str(t) for t in read(state_dir)["todo"]]
-
-
 def prune_todo(state_dir: Path, keep: Callable[[str], bool]) -> None:
     """Drop the to-do ids for which `keep` is False (e.g. tasks that have since been started)."""
     if not _file(state_dir).exists():

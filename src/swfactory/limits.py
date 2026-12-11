@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from swfactory import activity, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.state import State, now
+from swfactory.state import State, iso, now
 
 if TYPE_CHECKING:
     from swfactory.tasks import Context
@@ -60,10 +60,6 @@ def parse_time(value: Any) -> datetime | None:
     except ValueError:
         return None
     return found if found.tzinfo else found.replace(tzinfo=UTC)
-
-
-def _iso(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def zone(name: str | None) -> tzinfo | None:
@@ -286,7 +282,7 @@ def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     reported = parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
-    return {"window": window, "resets_at": _iso(reported) if reported else None}
+    return {"window": window, "resets_at": iso(reported.timestamp()) if reported else None}
 
 
 def active_account(accounts: dict[str, Any], provider: str) -> str | None:
