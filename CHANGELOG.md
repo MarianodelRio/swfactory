@@ -9,6 +9,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory improve extract --since DATE|COMMIT [--until …]` takes every task that started in the
+  window (with or without `--tasks`) and adds a `repo` block: the Claude and Codex sessions of the
+  main checkout in it, with first prompt, skills used, Factory files edited, cost and failures.
+  Each task session gets a `role` and `attribution` (`registered`, `time_window`, `unknown`); a
+  resumed session is marked `continues` and counted once. New per task: `swfactory_errors` (error
+  codes seen in Claude transcripts, per command), `verifies` and attempt and review durations. The
+  default (compact) answer is a summary without paths. `task verify` now records each execution's
+  `seconds`, `exit_code` and `timed_out`.
+
 ### Changed
 - More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
 - Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
