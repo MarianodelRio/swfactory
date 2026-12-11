@@ -30,6 +30,27 @@ Imports cannot replace managed results. A bare conformance pass cannot satisfy t
 contract. Existing reservations retain their delivery format, but old conformance passes need a
 new covered review before closing. New reports declare their version in the reserved request.
 
+## Delta runs
+
+A review that is stale only because of a small new change does not start over. `task review` makes a
+delta run when all of this holds for the latest completed run of the same type and its report:
+
+- the report applies (it is not historical) and the run was not an `empty_diff` one;
+- the design digest is the same, and so are the verification plan, the policy and, for conformance,
+  the proof plan and the project memory;
+- the base commit is the same (merging the base in between, as `task update` does, means a full
+  review, since the diff would carry other work);
+- its commit is an ancestor of `HEAD`, which differs from it by at most 200 added plus removed
+  lines (a binary file counts none);
+- fewer than 2 delta runs of that type in a row since the last full one.
+
+Otherwise the review is full; `--full` forces that (with a delta still reserved, cancel it first).
+A delta run records `delta: {from_run, from_commit, lines}`, also in the `task review --json`
+answer. Its prompt asks to review `git diff <from_commit> <commit>`, with the whole task diff as
+context, to assess the previous findings and, for conformance, to start from the previous coverage.
+The report, its validation and the gates are those of a full review: a passed delta run covers the
+current commit.
+
 ## Review failures and continuation
 
 Reports retain lifetime round numbers separately from the failure allowance. Applicable failures

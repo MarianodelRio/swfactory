@@ -226,6 +226,16 @@ def has_diff(old: str, new: str, cwd: Path) -> bool:
     return bool(run(["diff", "--name-only", old, new], cwd))
 
 
+def diff_lines(old: str, new: str, cwd: Path) -> int | None:
+    """Added plus removed lines between two commits, all paths; None when a binary file changed,
+    since its size in lines says nothing."""
+    stats = run(["diff", "--numstat", "--no-ext-diff", "--no-textconv", old, new], cwd)
+    counts = [count for line in stats.splitlines() for count in line.split("\t")[:2]]
+    if "-" in counts:
+        return None
+    return sum(int(count) for count in counts)
+
+
 def changed_files(base: str, cwd: Path) -> list[str]:
     """Files changed on the branch since it left `base`."""
     start = merge_base(base, cwd)

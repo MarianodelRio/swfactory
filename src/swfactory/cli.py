@@ -173,7 +173,7 @@ def task_review(args: argparse.Namespace) -> Result:
     if args.record:
         return tasks.record_review(args.task, Path(args.record).resolve(), args.agent, task_context())
     return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort,
-                        args.allow_empty_diff)
+                        args.allow_empty_diff, args.full)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -537,6 +537,8 @@ def build_parser() -> Parser:
     review.add_argument("--effort")
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
+    review.add_argument("--full", action="store_true",
+                        help="review the whole task diff even if only the change since the last review is due")
 
     proof_cmd = command(task_cmds, "proof-plan", "task proof-plan", "record requirement scenarios and assertions")
     proof_cmd.add_argument("task", type=task_id)
@@ -658,6 +660,8 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("proof-plan --template cannot be combined with --evidence")
     if args.command == "task review" and args.record and args.allow_empty_diff:
         raise UsageError("review --allow-empty-diff only goes with --type")
+    if args.command == "task review" and args.record and args.full:
+        raise UsageError("review --full only goes with --type")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
     if args.command == "task verify":

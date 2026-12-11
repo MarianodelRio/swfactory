@@ -144,6 +144,10 @@ Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) di
 swfactory under its reserved review id, and never edits product files. A review passes only when
 the reviewer says `pass` and there are no `blocker` or `major` findings: a reviewer's `fail` is
 kept even without findings. Otherwise the agent fixes them, verifies again and repeats that review.
+When the fix is small (up to 200 changed lines, same design and base), the repeated review is a
+**delta**: it looks at the change since the last one, at its findings and at what the change could
+break, instead of the whole task again. After two deltas in a row the next one is full; so is one
+requested with `task review --full`.
 **After two rounds without a pass, the task is blocked** (`review_not_converging`), the findings
 are kept, and it is your call. `minor` findings don't block anything; they go in the PR
 description.

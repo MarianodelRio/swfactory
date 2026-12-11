@@ -27,6 +27,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   the current commit without a new file, recording the reason and the previous commit.
 - `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
   evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
+- Delta re-reviews: after a small fix (up to 200 changed lines, same design and base), `task review`
+  asks the reviewer to look at the change since the last review of that type and at its findings,
+  not at the whole task diff again. The run and the `--json` answer carry `delta`; `--full` forces a
+  full review (#45).
 - `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
   Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
 - `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
