@@ -27,8 +27,8 @@ swfactory does not run agents or manage worktrees itself. **Orca** does: it crea
 (a Git worktree with its own branch) for each task, launches the agents in it and shows each task
 as a card in its sidebar. swfactory brings the method and keeps the record.
 
-You can talk to the agents in English or Spanish; everything written to the repository is in
-English.
+You can talk to the agents in English or Spanish; what they write to the repository is in the
+language set by [`language.artifacts`](configuration.md) (English by default).
 
 ### What it is good for
 

@@ -42,6 +42,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -55,6 +56,7 @@ from swfactory import (
     git,
     models,
     orca,
+    planning,
     proof,
     review_policy,
     reviews,
@@ -62,6 +64,7 @@ from swfactory import (
     system,
     verification,
 )
+from swfactory import memory as project_memory
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_PRECONDITION,
@@ -421,18 +424,38 @@ def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any
 
 
 def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`task check-deploy`: run every environment's deploy check for one merged task now."""
+    """`task check-deploy`: run every environment's deploy check for one merged task now, and
+    report each environment's `deploy_command` (never run) for the commit checked."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
-    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
-    if not environments:
-        return ({"task": task_id, "checked": [], "deploy": record.get("deploy") or {}},
-                ["no environment in .factory/config.toml has a deploy_check"])
-    checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
-    updated = ctx.store.read_task(task_id) or record
-    return {"task": task_id, "checked": checked, "deploy": updated.get("deploy") or {}}, warnings
+    declared = _config(ctx)["environments"]
+    environments = [env for env in declared if env.get("deploy_check")]
+    checked: list[str] = []
+    warnings: list[str] = []
+    if environments:
+        checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
+        record = ctx.store.read_task(task_id) or record
+    else:
+        warnings.append("no environment in .factory/config.toml has a deploy_check")
+    data = {"task": task_id, "checked": checked, "deploy": record.get("deploy") or {}}
+    commands = _deploy_commands(record, declared, ctx)
+    if commands:
+        data["deploy_commands"] = commands
+    return data, warnings
+
+
+def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Context) -> dict[str, str]:
+    """Each environment's `deploy_command` for a merged task: `{sha}` is the commit its deploy was
+    checked for (or the base head), `{ref}` the base branch. Unknown values stay as written."""
+    declared = [env for env in environments if env.get("deploy_command")]
+    if not declared:
+        return {}
+    head, ref = _base_head(ctx), ctx.base()
+    return {env["name"]: config.fill_deploy_command(
+        env["deploy_command"], ((record.get("deploy") or {}).get(env["name"]) or {}).get("checked_sha") or head, ref)
+        for env in declared}
 
 
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
@@ -543,8 +566,62 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
+    cfg = _config(ctx)
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
-            "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {}}
+            "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
+            "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
+            **({"ci": _ci_status(record, ctx)} if record and record.get("published_at") else {})}
+
+
+CI_TIMEOUT_SHOW = 10.0
+CI_TIMEOUT_PUBLISH = 30.0
+CI_POLL_SECONDS = 30
+# Right after a push GitHub may not have registered the PR's checks yet: "no checks" this soon is
+# treated as still pending, so a fresh push is never merged before its CI starts.
+CI_GRACE_SECONDS = 90
+
+
+def _ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
+    """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
+    pull_request = record.get("pull_request")
+    if not pull_request:
+        return None
+    try:
+        return git.pr_checks(int(pull_request["number"]), ctx.main_checkout, CI_TIMEOUT_SHOW)
+    except FactoryError:
+        return None
+
+
+def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tuple[dict[str, Any] | None, str]:
+    """The PR's CI, polled while it is pending (or unreadable) for up to `minutes`. Returns the last
+    answer, or None and why it could not be read. `pushed` is when the branch was pushed
+    (`time.monotonic()`): no checks within `CI_GRACE_SECONDS` of it counts as pending."""
+    deadline = time.monotonic() + minutes * 60
+    while True:
+        ci, error = None, ""
+        try:
+            ci = git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_PUBLISH)
+        except FactoryError as exc:
+            error = exc.message
+        if ci and ci["status"] == "none" and time.monotonic() - pushed < CI_GRACE_SECONDS:
+            ci = {**ci, "status": "pending", "pending": ["(no checks registered yet)"]}
+        remaining = deadline - time.monotonic()
+        if (ci and ci["status"] != "pending") or remaining <= 0:
+            return ci, error
+        time.sleep(min(CI_POLL_SECONDS, remaining))
+
+
+def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str) -> str | None:
+    """Why the PR must not be merged given its CI, or None when it may."""
+    again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
+    if ci is None:
+        return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
+    if ci["status"] == "failed":
+        return (f"PR #{number} was not merged: CI failed ({', '.join(ci['failed'])}); fix the task, "
+                "do not merge it by hand")
+    if ci["status"] == "pending":
+        return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
+    return None
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -606,6 +683,15 @@ def new_attempt(number: int) -> dict[str, Any]:
     }
 
 
+def _off_todo(task_id: str, ctx: Context) -> list[str]:
+    """Take a started task off the to-do list. The claim is already made: a failure only warns."""
+    try:
+        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)
+    except (FactoryError, OSError) as exc:
+        return [f"{task_id} was not taken off the to-do list: {exc}"]
+    return []
+
+
 def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Claim a ready task and create its Orca workspace from the latest base branch (fetched first,
     so the work starts from what is on the remote)."""
@@ -636,7 +722,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     except Exception:
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
-    synced += _push_quietly(workspace["branch"], ctx)
+    synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
     warnings = synced + orca.update_card(workspace["id"], task_id, task["title"], "in_progress", next_action)
     data = {"task": task_id, "state": "in_progress", "workspace": workspace["id"], "path": workspace["path"],
@@ -972,7 +1058,8 @@ def verify(task_id: str, ctx: Context, plan_only: bool = False) -> tuple[dict[st
     acceptance: dict[str, dict[str, Any]] = {}
     executions = []
     for number, entry in enumerate(entries, start=1):
-        outcome, evidence = _run_evidence(entry["command"], cwd, evidence_dir / f"execution-{number}.txt", ctx)
+        output = evidence_dir / f"execution-{number}.txt"
+        outcome, evidence = _run_evidence(entry["command"], cwd, output, ctx, entry.get("cwd", ""))
         executions.append({**entry, "status": outcome, "evidence": evidence, "commit": commit})
         for name in entry["checks"]:
             results[name], check_evidence[name] = outcome, evidence
@@ -1035,18 +1122,31 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def _run_evidence(command: str, cwd: Path, output: Path, ctx: Context) -> tuple[str, str]:
-    """Run one check or AC command (an argument list, never a shell) and save its evidence.
-    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
+def _run_command(command: str, root: Path, subdir: str) -> subprocess.CompletedProcess[str] | str:
+    """Run one check or AC command (an argument list, never a shell) in `root/subdir`; the reason,
+    as text, when it cannot run."""
+    if reason := system.shell_only(command):
+        return reason
+    if subdir and not (root / subdir).is_dir():
+        return f"cwd `{subdir}` is not a folder in {root}"
     try:
-        done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
+        return subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
     except (ValueError, OSError) as exc:
-        output.write_text(f"command: {command}\nnot run: {exc}\n", encoding="utf-8")
+        return str(exc)
+
+
+def _run_evidence(command: str, root: Path, output: Path, ctx: Context, subdir: str = "") -> tuple[str, str]:
+    """Run one check or AC command and save its evidence.
+    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
+    header = f"command: {command}\n" + (f"cwd: {subdir}\n" if subdir else "")
+    done = _run_command(command, root, subdir)
+    if isinstance(done, str):
+        output.write_text(mask_secrets(f"{header}not run: {done}\n"), encoding="utf-8")
         return "not_run", output.relative_to(ctx.store.root).as_posix()
     output.write_text(
         mask_secrets(
-            f"command: {command}\nexit code: {done.returncode}\n\n"
+            f"{header}exit code: {done.returncode}\n\n"
             f"--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
         ),
         encoding="utf-8",
@@ -1061,12 +1161,11 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if not checks:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
     results: dict[str, dict[str, str]] = {}
-    for name, command in checks.items():
-        try:
-            done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace")
-        except (ValueError, OSError) as exc:
-            results[name] = {"command": command, "status": "not_run", "output": str(exc)}
+    for name, check in checks.items():
+        command = check["command"]
+        done = _run_command(command, cwd, check["cwd"])
+        if isinstance(done, str):
+            results[name] = {"command": command, "status": "not_run", "output": mask_secrets(done)}
             continue
         failed = done.returncode != 0
         results[name] = {"command": command, "status": "failed" if failed else "passed",
@@ -1447,16 +1546,20 @@ def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any] |
     ]
 
 
-def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
-    reuse the open one; a task that integrates by `merge` has its PR merged right away. Without a
-    usable `gh` the PR (and the merge) is left to the person."""
+    reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
+    CI failed or is still running after `wait_ci` minutes. Without a usable `gh` the PR (and the
+    merge) is left to the person."""
+    if wait_ci < 0:
+        raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
         _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
     base = orca.base_branch(ctx.main_checkout)
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
+    pushed = time.monotonic()
 
     warnings: list[str] = []
     pull_request = None
@@ -1472,6 +1575,7 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     mode = integration(task, _config(ctx))
     merged, merged_at = False, None
+    ci: dict[str, Any] | None = None
 
     def apply(state: State) -> State:
         state["pull_request"] = pull_request or state.get("pull_request")
@@ -1483,12 +1587,17 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if pull_request:
         warnings += orca.link_pull_request(record["workspace"]["orca_id"], pull_request["number"])
         if mode == "merge":
-            try:
-                git.pr_merge(pull_request["number"], ctx.main_checkout)
-                merged = True
-            except FactoryError as exc:
-                warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
-                                "it stays open for the person")
+            ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
+            blocker = _ci_blocker(pull_request["number"], ci, error)
+            if blocker:
+                warnings.append(blocker)
+            else:
+                try:
+                    git.pr_merge(pull_request["number"], ctx.main_checkout)
+                    merged = True
+                except FactoryError as exc:
+                    warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
+                                    "it stays open for the person")
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -1501,7 +1610,7 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
-            "merged": merged, "state": "done" if merged else "to_merge"}
+            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     return data, warnings
 
 

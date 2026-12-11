@@ -201,7 +201,7 @@ def session_attach(args: argparse.Namespace) -> Result:
 
 
 def task_publish(args: argparse.Namespace) -> Result:
-    return tasks.publish(args.task, task_context())
+    return tasks.publish(args.task, task_context(), args.wait_ci)
 
 
 def task_cleanup(args: argparse.Namespace) -> Result:
@@ -475,10 +475,14 @@ def build_parser() -> Parser:
         ("unblock", "return a blocked task to its previous state"),
         ("submit", "move a task to in_review"),
         ("update", "merge the base branch into the task branch"),
-        ("publish", "push the task branch and open a PR"),
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),
     ):
         command(task_cmds, name, f"task {name}", help_text).add_argument("task", type=task_id)
+
+    publish = command(task_cmds, "publish", "task publish", "push the task branch and open a PR")
+    publish.add_argument("task", type=task_id)
+    publish.add_argument("--wait-ci", type=int, default=0, metavar="MINUTES",
+                         help="with integrate = merge, wait up to this long for the PR's pending checks")
 
     todo = command(task_cmds, "todo", "task todo", "put an approved task on the to-do list")
     todo.add_argument("task", type=task_id)

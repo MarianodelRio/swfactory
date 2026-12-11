@@ -47,7 +47,8 @@ task in progress (running tasks keep their own copy). `swfactory doctor` warns w
 
 **Size-adapted docs.** A small repository gets `AGENTS.md` and `docs/conventions.md`. A normal
 one also gets `docs/index.md` (the index of the docs), `docs/product.md`, `docs/architecture.md`,
-`docs/working-agreements.md` and `docs/decisions/` (with its own `index.md`). The root `README.md` is
+`docs/working-agreements.md` and `docs/decisions/` (with its own `index.md`, unless
+`[docs.adr].dir` keeps decisions elsewhere). The root `README.md` is
 for people: if the repository has none, a short one is created and filled from the code. Indexes
 are never called `README.md` inside `docs/`; running `/factory-init` again renames the old
 `docs/decisions/README.md` and fixes the links to it.

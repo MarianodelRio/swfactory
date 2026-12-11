@@ -139,7 +139,7 @@ def test_design_accepts_named_verification_and_check_references():
     text = text.replace('AC-01: "pytest tests/bookings/test_recurrence.py::test_weekly"',
                         'AC-01: {verification: suite}').replace("AC-02: manual", "AC-02: {check: test}")
     task = design.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})["tasks"][0]
-    plan = verification.plan(task, {"test": "pytest"})
+    plan = verification.plan(task, {"test": {"command": "pytest", "cwd": ""}})
     assert {p["id"] for p in plan} == {"check:test", "verification:suite"}
 
 
