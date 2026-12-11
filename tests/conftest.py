@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -226,6 +227,12 @@ def save_snapshot(snapshots: Path, name: str, tmp_path: Path) -> None:
     (snapshots / f"{name}.base").write_text(str(tmp_path), encoding="utf-8")
 
 
+def _writable_then_retry(function, path, _exc) -> None:  # type: ignore[no-untyped-def]
+    """Git makes its objects read-only, which Windows refuses to delete: clear the flag and retry."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
 def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
     """Put the snapshot in `tmp_path` (False if nobody saved it yet). Copies keep what the first
     test wrote, with its folder name swapped for this test's in every text file but Git objects."""
@@ -236,7 +243,7 @@ def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
     for entry in source.iterdir():
         target = tmp_path / entry.name
         if target.is_dir():
-            shutil.rmtree(target)
+            shutil.rmtree(target, **{"onexc" if sys.version_info >= (3, 12) else "onerror": _writable_then_retry})
         shutil.copytree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
     swaps = list(zip(_spellings(old), _spellings(tmp_path), strict=True))
     for folder, dirs, files in os.walk(tmp_path):
