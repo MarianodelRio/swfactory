@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@8 -->
+<!-- factory-template: skills/factory-design@9 -->
 
 # /factory-design
 
@@ -50,6 +50,9 @@ product code. Small changes need no design: suggest `/factory-quick`.
    criteria. A reference shares an execution, not proof of behavior: confirm the suite actually
    tests that criterion. Avoid repeating a full suite as both a check and a literal AC command;
    choose `complexity` and `review` with `references/reviews.md`.
+   When `.factory/config.toml` has checks with `ci = true` (proven by the PR's CI, not run locally),
+   propose `ci_checks: local` on a high-risk task (data migrations, authentication, payments) so
+   it must pass them locally too; say so in the outline.
 7. **Self-review** with a subagent playing `references/roles/design_critic.md`: could another
    agent implement this correctly without this conversation? Fix what it finds.
 8. **Validate**: `swfactory design register <id> --json`. Fix every problem in `error.details`

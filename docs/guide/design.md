@@ -39,6 +39,7 @@ The **Tasks** section is a YAML block. Each task has:
 | `review` | `[]`, `[quality]` or `[quality, conformance]` |
 | `scope` | Optional globs of the files the task should touch; changes outside it are flagged at finish |
 | `integrate` | Optional: `pr` (you merge its PR) or `merge` (merged as soon as it is finished); default `git.integrate` |
+| `ci_checks` | Optional: `local`, to run the [checks proven by CI](configuration.md#checks-proven-by-ci) locally too (high-risk changes) |
 | `acceptance` | Each AC of this task, with its command or `manual` |
 
 An AC command is one program with its arguments, run in the task's workspace **without a shell**.

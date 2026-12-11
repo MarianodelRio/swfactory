@@ -7,6 +7,13 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 - `swfactory task show <task> --json`: `language` (what you write is in it), `adr` (where decisions
   live), acceptance criteria, `complexity`, `review`, `scope`, state,
   last checkpoint and unread notes. If there is a previous checkpoint, continue from it.
+- **Usage limit.** If you or a reviewer stop at a usage limit, do nothing: no retry, no cancel, no
+  relaunch, no waiting for the reset. The task shows as `blocked` (`usage_limit`) and the person
+  resumes it; never unblock or resume it yourself.
+- When your brief or a message says you resumed or were relaunched after a usage limit, re-read
+  `swfactory task show <task> --json`, check `git status`, the last commits and the pending reviews,
+  and carry on from there: do not start over. After a relaunch, `previous_limit` says what stopped
+  the previous lead and its unfinished reviews are cancelled, so request the ones still needed.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
 - If this is a recovered attempt and the task already has reviews, verify and submit again, then run
@@ -62,7 +69,7 @@ explicitly partial in `/factory-improve`.
 
 ## Long commands and shared environments
 
-A long command (the full test suite, a build, `swfactory task verify`) must not block your turn
+A long command (the project checks, a build, `swfactory task verify`) must not block your turn
 while you wait on it, nor be re-read in full on every check.
 - If your harness has a native background task that notifies you when it ends (Claude Code's
   Bash tool with `run_in_background`), use it and do not poll.
@@ -116,11 +123,17 @@ is down, tell the person instead of starting it.
 3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
    Use focused tests while developing. For final acceptance run
-   `swfactory task verify <task> --json` directly, without launching the same full suite first.
+   `swfactory task verify <task> --json` directly: it runs the configured checks, so do not launch
+   them (or a whole test suite) yourself first.
    It runs project checks and AC commands; explicit shared references reuse one execution in
    that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
    A verify without options runs everything again; do not edit the approved design to remove
    checks. Record each `manual` AC as described in "Manual criteria" below.
+   - A check with `ci = true` is proven by the PR's CI: `verify` does not run it (execution `ci`,
+     its ACs `deferred`), and that counts for `finish`. Do not run it by hand to replace it; run it
+     with `--only <check>` only when you need its result now. `task show` reports `ci_checks`:
+     with `local` (and `ci_checks_reason`) everything must run and pass here. After `finish`, never
+     merge the PR while its CI is red or running.
    - Follow a run instead of waiting blind: before each execution `verify` prints
      `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
      tell a slow command from a stuck one. A command that passes its time limit is killed and
@@ -129,7 +142,7 @@ is down, tell the person instead of starting it.
      --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
      executions you name (ids from `--plan`, or check names).
    - Results kept from an older commit are `stale`. Before finishing, every execution must be
-     `passed` on the current commit: `--failed` or a full verify gets you there.
+     `passed` (or left to CI) on the current commit: `--failed` or a full verify gets you there.
    Never start a second verify of a task while one is running:
    - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
      finish and read its result with `task show`.
@@ -175,6 +188,8 @@ code and design; `stale` means repeat it after corrections.
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted
    result. If `pending` is true, the review is still unresolved: wait again on the same id.
+   If it returns `limited`, the reviewer stopped at a usage limit: tell the person when it resets
+   and stop; do not cancel that review.
    Terminal silence, a timeout or an idle TUI is never a verdict. Do not schedule continuation
    wakeups or relaunch on silence. A repeated launch request reuses the reserved review.
    Wait at most 30 minutes from the launch; then check the reviewer's terminal (or subagent).

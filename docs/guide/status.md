@@ -38,7 +38,8 @@ remote moved too, it only warns: pull it yourself.
 
 ## Blocked tasks
 
-A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`, or a reason
+A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`,
+[`usage_limit`](#usage-limits), or a reason
 the lead gave (for example `missing dependency: …` when the design missed one). Once you have
 resolved it, unblocking returns the task to where it was. A `design_changed` task returns by itself
 when you approve the design again.
@@ -51,6 +52,28 @@ terminal is still open it asks you to confirm that session is abandoned
 new attempt and the new agent continues from the last checkpoint. Don't just open a new agent in
 the workspace by hand: while the task is blocked its commands are refused (the message says how to
 unblock it).
+
+## Usage limits
+
+On a subscription plan, agents stop when the usage limit is reached, with their terminals still
+open. swfactory reads the end of their Claude Code or Codex transcripts, and whoever looks first
+(the board, `/factory-status`, `swfactory task show`, a lead waiting for a review) marks the task
+**blocked** (`usage_limit`) with the provider and when it resets. If you type in the agent's
+terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own.
+
+There are two ways to resume, from the [board](board.md) or the CLI:
+
+- **In the same session**, after the reset (or once Orca reports usage below 100 %):
+  `swfactory task resume <task>`. The task unblocks and the stopped lead and reviewers are told to
+  continue. If the lead's terminal is gone, the task stays blocked: use the second way.
+- **With a fresh lead on another account**: make that account active in Orca (swfactory can't switch
+  it, and a running session keeps its old account), then `swfactory task resume <task> --relaunch`.
+  It closes the task's agent terminals, cancels its unfinished reviews, opens a new attempt and
+  launches the lead with the same agent, model and effort; it continues from the task's state. If a
+  terminal can't be closed, nothing is launched.
+
+While a provider's active account is at 100 %, `task review` does not launch a reviewer of that
+provider (`agent_limited`); a reviewer of another provider is launched as usual.
 
 ## Interrupted tasks and recovery
 

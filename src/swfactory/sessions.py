@@ -100,16 +100,17 @@ def select_codex(index: list[dict[str, Any]], workspace: Path, registered: list[
 
 
 def claude_files(home: Path, workspace: Path, registered: list[dict[str, Any]],
-                 gaps: list[str]) -> tuple[list[Path], list[Path]]:
-    project = activity.claude_project_dir(home, workspace)
-    roots = set(project.glob("*.jsonl"))
-    children = set(project.glob("*/subagents/*.jsonl"))
+                 gaps: list[str], folders: list[Path] | None = None) -> tuple[list[Path], list[Path]]:
+    folders = activity.claude_roots(home) if folders is None else folders
+    projects = activity.claude_project_dirs(folders, workspace)
+    roots = {p for project in projects for p in project.glob("*.jsonl")}
+    children = {p for project in projects for p in project.glob("*/subagents/*.jsonl")}
     explicit = {s["id"] for s in registered if s["provider"] == "claude"}
     if explicit:
-        for path in (home / ".claude/projects").glob("*/*.jsonl"):
+        for path in (p for folder in folders for p in folder.glob("*/*.jsonl")):
             if path.stem in explicit:
                 roots.add(path)
-        for path in (home / ".claude/projects").glob("*/*/subagents/*.jsonl"):
+        for path in (p for folder in folders for p in folder.glob("*/*/subagents/*.jsonl")):
             if {path.stem, path.stem.removeprefix("agent-")} & explicit:
                 children.add(path)
         found = {p.stem for p in roots | children} | {p.stem.removeprefix("agent-") for p in children}

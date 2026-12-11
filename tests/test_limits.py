@@ -1,0 +1,485 @@
+"""Usage limits: detection, blocking, reviews, resume and relaunch (issue #49)."""
+
+import json
+import re
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from conftest import load_fixture, set_home
+from review_support import commit_work
+from test_claim_launch import TASK, cli, orca_calls
+from test_claim_launch import project as project  # noqa: F401
+
+from swfactory import improve, limits, orca, reviews, tasks
+from swfactory.output import FactoryError
+from swfactory.state import TaskStore
+
+LEAD = load_fixture("agent-launch")["result"]["outcome"]["handle"]
+REVIEWER = "term_reviewer"
+
+
+def iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def ago(**delta):
+    return datetime.now(UTC) - timedelta(**delta)
+
+
+def ahead(**delta):
+    return datetime.now(UTC) + timedelta(**delta)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    path = tmp_path / "home"
+    path.mkdir()
+    set_home(monkeypatch, path)
+    return path
+
+
+@pytest.fixture
+def working(project, home, capsys):  # noqa: F811
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")[0] == 0
+    return project
+
+
+def store_of(repo):
+    return TaskStore(repo.root / ".factory" / "state")
+
+
+def context(repo):
+    return tasks.Context(repo.root, store_of(repo))
+
+
+def workspace(repo):
+    return tasks.workspace_path(store_of(repo).read_task(TASK))
+
+
+def accounts(fake_orca, active="acc-1", used=100, resets=None, others=(), homes=None, provider="claude"):
+    """Answer `orca account list` like Orca does."""
+    window = {"usedPercent": used, "windowMinutes": 300,
+              "resetsAt": int(resets.timestamp() * 1000) if resets else None}
+    listed = [{"id": i, "home": str((homes or {}).get(i, f"/nowhere/{i}")), "email": "someone@example.com"}
+              for i in dict.fromkeys([active, *others])]
+    result = {name: {"accounts": [], "activeAccountId": None} for name in ("claude", "codex")}
+    result[provider] = {"accounts": listed, "activeAccountId": active}
+    result["rateLimits"] = {provider: {"session": window, "weekly": {**window, "usedPercent": 10}, "status": "ok"}}
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": result})
+
+
+# --- Transcripts ----------------------------------------------------------------------------------
+
+
+def claude_dir(base, cwd):
+    folder = base / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def user(text, at):
+    return {"type": "user", "timestamp": iso(at), "message": {"role": "user", "content": text}}
+
+
+def assistant(text, at, **extra):
+    return {"type": "assistant", "timestamp": iso(at),
+            "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]}, **extra}
+
+
+def limit_error(at, text="You've hit your 5-hour limit · resets 9:40pm (Europe/Madrid)"):
+    entry = assistant(text, at, isApiErrorMessage=True, error="rate_limit", apiErrorStatus=429)
+    entry["message"]["model"] = "<synthetic>"
+    return entry
+
+
+# What Claude Code writes after the error: none of it is activity.
+NOISE = [{"type": "system", "subtype": "turn_duration"}, {"type": "cost-state"}, {"type": "last-prompt"}]
+
+
+def write(path, entries):
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    return path
+
+
+def lead_transcript(home, repo, *entries, name="lead.jsonl", base=None):
+    folder = claude_dir(base or home / ".claude", workspace(repo))
+    return write(folder / name, [user("<command-message>factory-build</command-message>", ago(minutes=5)), *entries])
+
+
+def limited_lead(home, repo, **kwargs):
+    return lead_transcript(home, repo, limit_error(datetime.now(UTC)), *NOISE, **kwargs)
+
+
+def codex_rollout(home, cwd, *payloads, name="rollout-1.jsonl"):
+    folder = home / ".codex" / "sessions" / "2026" / "12" / "11"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [{"type": "session_meta", "payload": {"id": name, "cwd": str(cwd), "source": "cli"}}]
+    lines += [{"timestamp": iso(datetime.now(UTC)), "type": "event_msg", "payload": p} for p in payloads]
+    return write(folder / name, lines)
+
+
+def show(capsys):
+    code, out = cli(capsys, "task", "show", TASK)
+    assert code == 0, out
+    return out["data"]
+
+
+# --- orca.accounts --------------------------------------------------------------------------------
+
+
+def test_usage_limit_detected_accounts_are_parsed_and_optional(working, fake_orca):
+    assert orca.accounts() == {}  # no `account list` in this Orca
+    resets = ahead(hours=2).replace(microsecond=0)
+    accounts(fake_orca, used=41, resets=resets, others=("acc-2",))
+    claude = orca.accounts()["claude"]
+    assert [(a["id"], a["active"]) for a in claude["accounts"]] == [("acc-1", True), ("acc-2", False)]
+    assert "email" not in claude["accounts"][0]
+    assert claude["session"] == {"used_percent": 41, "resets_at": resets.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+# --- Detection and blocking -----------------------------------------------------------------------
+
+
+def test_usage_limit_detected_and_blocks_with_orcas_reset(working, home, fake_orca, capsys):
+    resets = ahead(hours=2).replace(microsecond=0)
+    accounts(fake_orca, resets=resets)
+    limited_lead(home, working)
+    shown = show(capsys)
+    assert (shown["state"], shown["reason"]) == ("blocked", "usage_limit")
+    limit = shown["record"]["limit"]
+    assert (limit["provider"], limit["window"], limit["account"]) == ("claude", "session", "acc-1")
+    assert limit["resets_at"] == resets.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert shown["record"]["blocked_from"] == "in_progress"
+    card = orca_calls(fake_orca, "worktree set")[-1]
+    assert "Claude limit until" in card[card.index("--comment") + 1]
+    events = (working.root / ".factory/state" / f"{TASK}.events.jsonl").read_text()
+    show(capsys)  # idempotent
+    assert (working.root / ".factory/state" / f"{TASK}.events.jsonl").read_text() == events
+
+
+def test_usage_limit_detected_falls_back_to_the_text(working, home, capsys):
+    limited_lead(home, working)  # this Orca has no `account list`
+    limit = show(capsys)["record"]["limit"]
+    local = limits.parse_time(limit["resets_at"]).astimezone(limits.zone("Europe/Madrid"))
+    assert (local.hour, local.minute, limit["account"]) == (21, 40, None)
+    assert limits.parse_time(limit["resets_at"]) > datetime.now(UTC)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("You've hit your 5-hour limit · resets 9:40pm", (12, 11, 21, 40)),
+    ("You've hit your 5-hour limit · resets 8am", (12, 12, 8, 0)),
+    ("You've hit your weekly limit · resets Dec 23, 9am", (12, 23, 9, 0)),
+    ("You've hit your weekly limit · resets Jan 2, 9am", (1, 2, 9, 0)),
+    ("You've hit your usage limit · resets soon", None),
+])
+def test_usage_limit_detected_reset_text(text, expected):
+    seen = datetime(2026, 12, 11, 12, 0).astimezone()
+    found = limits.reset_from_text(text, seen)
+    local = found.astimezone() if found else None
+    assert (local and (local.month, local.day, local.hour, local.minute)) == expected
+
+
+def test_usage_limit_detected_in_an_orca_account_home_and_config_dir(working, home, fake_orca, tmp_path, monkeypatch,
+                                                                     capsys):
+    managed = tmp_path / "profile" / "home"
+    accounts(fake_orca, resets=ahead(hours=1), homes={"acc-1": managed})
+    limited_lead(home, working, base=managed)
+    assert show(capsys)["reason"] == "usage_limit"
+
+    assert cli(capsys, "task", "unblock", TASK)[0] == 0
+    assert show(capsys)["state"] == "in_progress"  # the same error is not applied twice
+    configured = tmp_path / "configured"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(configured))
+    limited_lead(home, working, base=configured, name="other.jsonl")
+    assert show(capsys)["reason"] == "usage_limit"
+
+
+def test_usage_limit_detected_in_a_codex_rollout(working, home, capsys):
+    codex_rollout(home, workspace(working),
+                  {"type": "agent_message", "message": "You've hit your weekly limit · resets Dec 30, 9am"},
+                  {"type": "token_count"}, {"type": "task_complete"})
+    limit = show(capsys)["record"]["limit"]
+    assert (limit["provider"], limit["window"]) == ("codex", "weekly")
+
+
+def test_usage_limit_detected_only_for_this_workspace_and_attempt(working, home, tmp_path, capsys):
+    codex_rollout(home, tmp_path, {"type": "error", "message": "You've hit your 5-hour limit · resets 9pm"})
+    lead_transcript(home, working, limit_error(ago(days=1)))  # before this attempt started
+    codex_rollout(home, workspace(working), {"type": "agent_message", "message": "the text says: You've hit your "
+                                             "5-hour limit · resets 9pm"}, name="rollout-2.jsonl")
+    assert show(capsys)["state"] == "in_progress"
+
+
+def test_usage_limit_detected_then_unblocked_by_new_activity(working, home, capsys):
+    at = datetime.now(UTC)
+    error = limit_error(at)
+    lead_transcript(home, working, error)
+    assert show(capsys)["state"] == "blocked"
+    # an automatic notification is not the person
+    lead_transcript(home, working, error, user("<task-notification>done</task-notification>", at))
+    assert show(capsys)["state"] == "blocked"
+    lead_transcript(home, working, error, user("sigue", at + timedelta(seconds=1)))
+    shown = show(capsys)
+    assert (shown["state"], shown["record"]["limit"]) == ("in_progress", None)
+
+
+def test_usage_limit_detected_by_status_and_reads_only_the_tail(working, home, capsys):
+    lead_transcript(home, working, assistant("x" * 200_000, ago(minutes=1)), limit_error(datetime.now(UTC)))
+    code, out = cli(capsys, "status")
+    row = next(r for r in out["data"]["tasks"] if r["id"] == TASK)
+    assert code == 0 and (row["state"], row["reason"]) == ("blocked", "usage_limit")
+    assert any("task resume" in line for line in out["data"]["attention"])
+    assert "task resume" in row["next_step"]
+
+
+def test_usage_limit_detected_never_fails_the_caller(working, home, capsys):
+    path = limited_lead(home, working)
+    path.write_bytes(b"\xff\xfe not json\n{\n[1]\n")
+    assert show(capsys)["state"] == "in_progress"
+
+
+# --- Reviews --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def in_review(working, fake_orca, capsys):
+    commit_work(working)
+    assert cli(capsys, "task", "submit", TASK)[0] == 0
+    return working
+
+
+def launch_reviewer(repo, fake_orca, handle=REVIEWER):
+    answer = load_fixture("agent-launch")
+    answer["result"]["outcome"]["handle"] = handle
+    fake_orca.respond_sequence("agent launch", [{"exit": 0, "stdout": answer}])
+    data, _ = reviews.start(TASK, "quality", "claude", context(repo))
+    return data
+
+
+def limited_reviewer(home, repo, data):
+    folder = claude_dir(home / ".claude", workspace(repo))
+    return write(folder / "reviewer.jsonl", [user(data["prompt"], ago(seconds=30)), limit_error(datetime.now(UTC))])
+
+
+def test_review_limited_wait_says_so_and_blocks(in_review, home, fake_orca, capsys):
+    resets = ahead(hours=2).replace(microsecond=0)
+    data = launch_reviewer(in_review, fake_orca)
+    accounts(fake_orca, resets=resets)
+    limited_reviewer(home, in_review, data)
+    lead_transcript(home, in_review, assistant("waiting for the review", datetime.now(UTC)))
+    code, out = cli(capsys, "task", "review-wait", TASK, "--review", data["review_id"], "--timeout", "0")
+    assert code == 0, out
+    assert out["data"]["pending"] is False
+    assert out["data"]["limited"] == {"provider": "claude", "resets_at": resets.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    assert "do not cancel" in out["data"]["next_step"]
+    record = store_of(in_review).read_task(TASK)
+    assert (record["state"], record["blocked_from"]) == ("blocked", "in_review")
+
+
+def test_review_limited_provider_refuses_a_new_reviewer(in_review, home, fake_orca, capsys):
+    accounts(fake_orca, resets=ahead(hours=2))
+    launched = len(orca_calls(fake_orca, "agent launch"))
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "claude")
+    assert (code, out["error"]["code"]) == (3, "agent_limited"), out
+    assert re.search(r"until .*\d\d:\d\d", out["error"]["message"])
+    assert store_of(in_review).read_task(TASK)["review_runs"] == []
+    assert len(orca_calls(fake_orca, "agent launch")) == launched
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality", "--agent", "codex")
+    assert code == 0 and out["data"]["launched"], out
+
+
+def test_review_limited_does_not_discard_a_report_delivered_meanwhile(in_review, home, fake_orca, tmp_path):
+    data = launch_reviewer(in_review, fake_orca)
+    lead_transcript(home, in_review, limit_error(datetime.now(UTC)))
+    limits.refresh(TASK, context(in_review))
+    assert store_of(in_review).read_task(TASK)["state"] == "blocked"
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"type": "quality", "commit": data["run"]["commit"], "verdict": "pass",
+                                  "findings": []}))
+    saved, _ = reviews.complete(TASK, data["review_id"], report, context(in_review))
+    assert saved["review"]["historical"] is False and saved["state"] == "blocked"
+
+
+# --- Resume in the same session -------------------------------------------------------------------
+
+
+@pytest.fixture
+def stopped(in_review, home, fake_orca, capsys):
+    """The lead and a launched reviewer both stopped at the limit, which has not reset yet."""
+    data = launch_reviewer(in_review, fake_orca)
+    accounts(fake_orca, resets=ahead(hours=2))
+    limited_reviewer(home, in_review, data)
+    limited_lead(home, in_review)
+    assert show(capsys)["reason"] == "usage_limit"
+    return data
+
+
+def sent(fake_orca):
+    return {c[c.index("--terminal") + 1]: c[c.index("--text") + 1] for c in orca_calls(fake_orca, "terminal send")
+            if "--enter" in c}
+
+
+def test_task_resume_is_refused_before_the_reset(stopped, in_review, fake_orca, capsys):
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "agent_limited"), out
+    assert sent(fake_orca) == {}
+    assert store_of(in_review).read_task(TASK)["state"] == "blocked"
+
+
+def test_task_resume_unblocks_and_tells_each_limited_agent(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3, resets=ahead(hours=5))
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0 and out["data"]["state"] == "in_review", out
+    messages = sent(fake_orca)
+    assert set(messages) == {LEAD, REVIEWER}
+    assert "usage limit has reset" in messages[LEAD] and f"swfactory task show {TASK} --json" in messages[LEAD]
+    assert stopped["review_id"] in messages[REVIEWER] and "task review-complete" in messages[REVIEWER]
+    assert "usage limit has reset" in messages[REVIEWER]
+    assert show(capsys)["state"] == "in_review"  # the old error does not block it again
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert out["error"]["code"] == "invalid_transition"
+
+
+def test_task_resume_after_the_reset_time_passed(working, home, fake_orca, capsys):
+    accounts(fake_orca, resets=ahead(hours=1))
+    limited_lead(home, working)
+    show(capsys)
+
+    def past(state):
+        state["limit"]["resets_at"] = "2026-01-01T00:00:00Z"
+        return state
+
+    store_of(working).update_task(TASK, past, "test")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0 and list(sent(fake_orca)) == [LEAD], out
+
+
+def test_task_resume_keeps_the_block_when_the_leads_terminal_is_gone(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    fake_orca.respond_fixture("terminal show", "terminal-show-stale", exit=1, target=LEAD)
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0 and out["data"]["state"] == "blocked", out
+    assert sent(fake_orca) == {} and any("--relaunch" in w for w in out["warnings"])
+
+
+def test_task_resume_skips_a_reviewer_that_is_gone(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    fake_orca.respond_fixture("terminal show", "terminal-show-stale", exit=1, target=REVIEWER)
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0 and list(sent(fake_orca)) == [LEAD], out
+    assert any("review-cancel" in w for w in out["warnings"])
+
+
+def test_task_resume_blocks_again_when_nothing_could_be_sent(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    fake_orca.fail("terminal send")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 5, out
+    record = store_of(in_review).read_task(TASK)
+    assert (record["state"], record["blocked_reason"], record["limit"]["provider"]) == (
+        "blocked", "usage_limit", "claude")
+
+
+# --- Resume with the active account ---------------------------------------------------------------
+
+
+def test_task_resume_same_session_ignores_another_active_account(stopped, in_review, fake_orca, capsys):
+    """The stopped session keeps its own account: another account below 100 % is for --relaunch."""
+    accounts(fake_orca, active="acc-2", used=5, others=("acc-1",))
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "agent_limited"), out
+    assert sent(fake_orca) == {}
+
+
+def test_task_resume_relaunch_needs_another_account(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)  # below 100 %, but the same account
+    code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
+    assert (code, out["error"]["code"]) == (3, "agent_limited"), out
+    accounts(fake_orca, active="acc-2", used=100, resets=ahead(hours=1))
+    assert cli(capsys, "task", "resume", TASK, "--relaunch")[1]["error"]["code"] == "agent_limited"
+    assert orca_calls(fake_orca, "terminal close") == []
+
+
+def test_task_resume_relaunch_replaces_the_lead_in_order(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, active="acc-2", used=5, others=("acc-1",))
+    before = len(fake_orca.calls())
+    code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
+    assert code == 0, out
+    calls = fake_orca.calls()[before:]
+    steps = [(" ".join(c[:2]), c[c.index("--terminal") + 1] if "--terminal" in c else None) for c in calls
+             if " ".join(c[:2]) in ("terminal close", "terminal show", "agent launch")]
+    assert steps == [("terminal close", LEAD), ("terminal close", REVIEWER), ("terminal show", LEAD),
+                     ("terminal show", REVIEWER), ("agent launch", None)]
+    assert all("--tab" in c for c in calls if c[:2] == ["terminal", "close"])
+    record = store_of(in_review).read_task(TASK)
+    assert (record["state"], record["limit"]) == ("in_progress", None)
+    [run] = record["review_runs"]
+    assert (run["status"], run["cancel_reason"]) == ("cancelled", "usage limit: relaunched")
+    old, new = record["attempts"]
+    assert old["result"] == "replaced" and old["limit"]["account"] == "acc-1"
+    assert (new["agent"], new["reviewer"], new["relaunched_after"]) == ("claude", "claude", "usage_limit")
+    assert store_of(in_review).read_claim(TASK)["attempt"] == 2
+    launch = next(c for c in calls if c[:2] == ["agent", "launch"])
+    prompt = launch[launch.index("--prompt") + 1]
+    assert prompt.startswith(f"/factory-build {TASK} --reviewer claude\n")
+    assert "Relaunched after a usage limit: the previous lead (attempt 1) stopped at" in prompt
+    assert "task show" in prompt and "do not start over" in prompt
+    shown = show(capsys)
+    assert shown["state"] == "in_progress"  # the old transcripts belong to the previous attempt
+    assert shown["previous_limit"]["provider"] == "claude"
+
+
+def test_task_resume_relaunch_stops_if_a_terminal_stays_open(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, active="acc-2", used=5)
+    fake_orca.respond_fixture("terminal show", "terminal-show-alive", target=REVIEWER)
+    launched = len(orca_calls(fake_orca, "agent launch"))
+    code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
+    assert (code, out["error"]["code"]) == (3, "terminal_still_open"), out
+    assert len(orca_calls(fake_orca, "agent launch")) == launched
+    record = store_of(in_review).read_task(TASK)
+    assert (record["state"], len(record["attempts"]), record["review_runs"][0]["status"]) == ("blocked", 1, "running")
+
+
+def test_task_resume_relaunch_twice_launches_once(stopped, in_review, fake_orca):
+    accounts(fake_orca, active="acc-2", used=5)
+    launched = len(orca_calls(fake_orca, "agent launch"))
+    results = []
+
+    def go():
+        try:
+            limits.resume(TASK, context(in_review), relaunch=True)
+            results.append("ok")
+        except FactoryError as exc:
+            results.append(exc.code)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert sorted(results) == ["invalid_transition", "ok"]
+    assert len(orca_calls(fake_orca, "agent launch")) == launched + 1
+
+
+def test_task_resume_needs_a_usage_limit_block(working, capsys):
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "invalid_transition"), out
+
+
+def test_skills_describe_the_usage_limit():
+    root = Path(limits.__file__).parent / "templates" / "skills"
+    lead = (root / "factory-build" / "references" / "lead.md").read_text()
+    status = (root / "factory-status" / "SKILL.md").read_text()
+    assert "usage limit" in lead and "git status" in lead
+    assert "usage_limit" in status and "task resume" in status and "--relaunch" in status
+
+
+def test_usage_limit_detected_account_home_sessions_reach_improve(working, home, fake_orca, tmp_path, capsys):
+    managed = tmp_path / "profile" / "home"
+    accounts(fake_orca, homes={"acc-1": managed})
+    lead_transcript(home, working, assistant("done", datetime.now(UTC)), base=managed)
+    found = improve.extract([TASK], store_of(working), home)["tasks"][0]
+    assert found["evidence"]["claude"]["sessions"] == 1
