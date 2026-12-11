@@ -131,8 +131,10 @@ too: "investiga esto en paralelo", "compara estas opciones en paralelo"), decide
 several parallel subagents is actually worth their multiplied cost, gives each one a self-contained
 brief, and synthesizes their reports into one answer that keeps disagreements visible — never for
 splitting implementation work across workspaces, which stays `/factory-build`'s job.
-`/factory-design`, `/factory-improve` and a build's review step call on it when their own research
-or review has independent angles.
+`/factory-init`, `/factory-design`, `/factory-improve` and a build's review step call on it when their
+own research or review has independent angles. Its subagents use a lighter model than the one that
+directs them when the client lets it choose, and are read-only; a calling skill (today
+`/factory-init`) may let one run commands, only in a throwaway workspace.
 
 ## Getting ready to deploy: `/factory-deploy`
 

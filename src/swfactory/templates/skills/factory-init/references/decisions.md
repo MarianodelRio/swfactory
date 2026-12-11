@@ -1,0 +1,111 @@
+<!-- factory-template: skills/factory-init/references/decisions.md@1 -->
+# Decisions to ask
+
+Ask all of them, every time, in this order, a few related ones per message. Each block: what was
+found (with `path:line` or the command), your recommendation and why, the alternatives, and what
+the answer changes. With no evidence, say so and still recommend. On a re-run, show the current
+value and keep it unless there is a reason to change it. Keys are of `.factory/config.toml`.
+
+## 1. Language
+
+- Evidence: the language of recent commits, PRs and docs.
+- Recommend: the one the team already writes.
+- Alternatives: `en` or any other code or name.
+- Changes: `[language] artifacts`, and the language named in `AGENTS.md`.
+
+## 2. Checks
+
+One answer per check (test, lint, typecheck, build, and per package in a monorepo).
+
+- Evidence: the command, what it really runs, its folder, how long it takes.
+- Recommend: an existing target or script that passes in a fresh worktree; at least one check, or
+  no task can be finished.
+- Alternatives: another command, a new Makefile target or script, none for that kind.
+- Changes: `[checks]`, written `test = "make test"` or
+  `lint = { command = "ruff check .", cwd = "apps/backend", timeout_minutes = 10 }`. No shell: no
+  `cd …`, `&&`, pipes or redirections; several steps go in a target or script.
+
+## 3. What CI proves
+
+- Evidence: the jobs that run on pull requests, their duration, path filters and required checks.
+- Recommend: leave to CI only what its CI runs on every pull request and is slow or needs a
+  service. Without CI on pull requests, never `ci = true`.
+- Alternatives: run everything locally; `ci_checks = "local"`.
+- Changes: `ci = true` on the check and `[verify] ci_checks` (`defer`, the default, or `local`).
+
+## 4. Environment and worktree isolation
+
+- Evidence: services the tests need, Compose, `orca.yaml` hooks, per-worktree database and ports,
+  what a fresh worktree lacks.
+- Recommend: a setup hook that leaves a new worktree ready (and an archive hook that removes what it
+  created); `ready` when a service must be up; `exclusive` when tasks would share one.
+- Alternatives: shared environment as it is, with its risk; no hook.
+- Changes: `[verify] ready` (a command written like a check, failing within 2 minutes when the
+  service is down), `[verify] exclusive`, `[verify] timeout_minutes`, `orca.yaml` hooks.
+
+## 5. Integration
+
+- Evidence: merge methods, rules, required checks, who merges today.
+- Recommend: `pr` (the person merges) unless the team already merges without review. `merge` makes
+  a merge commit, so it needs that method allowed.
+- Alternatives: `merge`; publish `always`, `offer` or `never`; cleanup `ask`, `always`, `never`.
+- Changes: `[git] integrate`, `pr_on_done`, `cleanup`.
+
+## 6. PR title and commit conventions
+
+- Evidence: written conventions, recent history, a title or commit check in CI.
+- Recommend: record what the team does today. swfactory titles a task's PR `CHG-N.M: <task title>`:
+  if a CI check or the team demands another format, say that PRs need retitling before merge.
+- Alternatives: another convention; none.
+- Changes: `docs/conventions.md`, `## Commits and branches`.
+
+## 7. Lead and reviewer agents
+
+- Evidence: the agents Orca finds (`agents`) and their models (`swfactory models --json`).
+- Recommend: a strong model to lead, and a reviewer from the other agent when both are installed.
+- Alternatives: the same agent for both; leave empty to be asked at each launch.
+- Changes: `[agents] lead`, `lead_model`, `lead_effort`, `reviewer`, `reviewer_model`,
+  `reviewer_effort` (a model or effort only counts next to its agent).
+
+## 8. Review modes
+
+- Evidence: how risky the code is and how the team reviews today.
+- Recommend: `auto` for both (each task's design decides).
+- Alternatives: `always` or `never`, per review; more or fewer failed rounds.
+- Changes: `[review] quality`, `conformance`, `max_failed_rounds`.
+
+## 9. Deploy environments
+
+- Evidence: deploy workflows, `deploy*` targets, scripts, docs; GitHub environments in workflows.
+- Recommend: declare only environments the repo shows, with the command the person uses. Never
+  invent one, never run it, never assume it is isolated from production.
+- Alternatives: none declared; add `deploy_check`, `start_command`, `stop_command`,
+  `reset_command`.
+- Changes: `[[environments]]` with `name`, `tier`, `isolated_from_production` (only if the person
+  confirms), `agent_may_act_freely`, `deploy_command` (`{sha}` and `{ref}` stand for the commit and
+  the base branch, for example `make deploy SHA={sha}`).
+
+## 10. Approval categories
+
+- Evidence: rules that ask for a person's OK, risky paths (migrations, auth, billing, CI).
+- Recommend: one category per rule found, with narrow paths.
+- Alternatives: leave the rule to the reviews; none.
+- Changes: `[approvals.categories.<name>]` with `description`, `paths`, `content_patterns`: a task
+  touching them cannot finish until the person approves that category.
+
+## 11. Sensitive data
+
+- Evidence: public repository, content gates in CI, rules in the docs. An approved design is
+  committed to the base branch directly, with no PR or CI in front of it.
+- Recommend: when there is a risk, the repo changes that fit it: a local check running the same
+  gate, an approval category, a rule in `AGENTS.md`. Name what stays unprotected.
+- Alternatives: any subset of them; accept the risk.
+- Changes: `[checks]`, `[approvals.categories]`, `AGENTS.md`, a script. swfactory itself adds no
+  content filter beyond masking secrets.
+
+## 12. Decision records
+
+- Evidence: `detected_adr_location`, the current folder, how records are named and superseded.
+- Recommend: keep records where the team has them; `docs/decisions/` otherwise.
+- Alternatives: another folder; package docs added to `[memory] paths` in a monorepo.
+- Changes: `[docs.adr] dir`, `filename_regex`, `superseded_marker`.

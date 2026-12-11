@@ -1194,10 +1194,14 @@ def restore(root: Path, state_dir: Path, name: str) -> dict[str, Any]:
     return {"backup": name, "restored": restored, "created_left": manifest["created"]}
 
 
+# The skills `install-skill` puts in the user's folders, before any repository has the Factory.
+USER_SKILLS = ("factory-init/", "factory-swarm/")
+
+
 def install_skill(home: Path) -> dict[str, Any]:
     """Install the `factory-init` skill for this user (Claude and Codex), so `/factory-init` works in
-    a repository that has no Factory yet."""
-    files = {rel: content for rel, content in _skill_files().items() if rel.startswith("factory-init/")}
+    a repository that has no Factory yet, with `factory-swarm`, which it investigates with."""
+    files = {rel: content for rel, content in _skill_files().items() if rel.startswith(USER_SKILLS)}
     written = []
     for base in (".claude/skills", ".agents/skills"):
         for rel, content in files.items():
@@ -1206,5 +1210,6 @@ def install_skill(home: Path) -> dict[str, Any]:
             if not target.exists() or target.read_text(encoding="utf-8") != content:
                 target.write_text(content, encoding="utf-8", newline="\n")
                 written.append(str(target))
-    return {"installed": [str(home / base / "factory-init") for base in (".claude/skills", ".agents/skills")],
+    return {"installed": [str(home / base / skill.rstrip("/")) for base in (".claude/skills", ".agents/skills")
+                          for skill in USER_SKILLS],
             "written": written}
