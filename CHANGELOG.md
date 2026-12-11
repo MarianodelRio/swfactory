@@ -9,6 +9,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+- `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
+  in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
+  to update installed skills).
+
 ## [3.4.0] - 2026-12-08
 
 ### Added
