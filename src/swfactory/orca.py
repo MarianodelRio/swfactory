@@ -26,6 +26,8 @@ from swfactory import system
 from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError, mask_secrets
 
 TIMEOUT = 120
+# `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
+REMOVE_TIMEOUT = 300
 
 # Commands and flags the CLI uses; `check` verifies them against `orca agent-context`.
 REQUIRED: dict[str, tuple[str, ...]] = {
@@ -278,9 +280,16 @@ def link_pull_request(workspace_id: str, number: int) -> list[str]:
     return []
 
 
-def remove_workspace(workspace_id: str) -> None:
-    """Remove a workspace (its worktree folder) from Orca; never forced."""
-    run(["worktree", "rm", "--worktree", f"id:{workspace_id}"])
+def remove_workspace(workspace_id: str, allow_failed_hook: bool = False) -> dict[str, Any] | None:
+    """Remove a workspace (its worktree folder) from Orca, running the repo's archive hooks; never
+    forced. A failing hook refuses the removal unless `allow_failed_hook`; the waived failure is
+    returned (Orca's `archiveHookOverride`), else None."""
+    args = ["worktree", "rm", "--worktree", f"id:{workspace_id}", "--run-hooks"]
+    if allow_failed_hook:
+        args.append("--allow-failed-archive-hook")
+    result = run(args, timeout=REMOVE_TIMEOUT)
+    override = result.get("archiveHookOverride") if isinstance(result, dict) else None
+    return override if isinstance(override, dict) else None
 
 
 def workspace_exists(workspace_id: str) -> bool:

@@ -136,6 +136,10 @@ def task_show(args: argparse.Namespace) -> Result:
     return tasks.show_task(args.task, task_context()), []
 
 
+def task_update(args: argparse.Namespace) -> Result:
+    return tasks.update(args.task, task_context())
+
+
 def task_claim(args: argparse.Namespace) -> Result:
     return tasks.claim(args.task, task_context())
 
@@ -168,7 +172,8 @@ def task_submit(args: argparse.Namespace) -> Result:
 def task_review(args: argparse.Namespace) -> Result:
     if args.record:
         return tasks.record_review(args.task, Path(args.record).resolve(), args.agent, task_context())
-    return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort)
+    return tasks.review(args.task, args.type, args.agent, task_context(), args.model, args.effort,
+                        args.allow_empty_diff)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -200,7 +205,7 @@ def task_publish(args: argparse.Namespace) -> Result:
 
 
 def task_cleanup(args: argparse.Namespace) -> Result:
-    return tasks.cleanup(args.task, task_context(), args.keep)
+    return tasks.cleanup(args.task, task_context(), args.keep, args.ignore_hook_failure)
 
 
 def task_merged(args: argparse.Namespace) -> Result:
@@ -325,12 +330,17 @@ def task_finish(args: argparse.Namespace) -> Result:
 
 
 def task_verify(args: argparse.Namespace) -> Result:
+    if args.refresh:
+        return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
     if args.manual:
-        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context())
+        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
+                                   args.by or "agent")
     return tasks.verify(args.task, task_context(), args.plan)
 
 
 def task_proof_plan(args: argparse.Namespace) -> Result:
+    if args.template:
+        return tasks.proof_plan_template(args.task, task_context()), []
     return tasks.proof_plan(args.task, Path(args.file).resolve(),
                             [Path(p).resolve() for p in args.evidence], task_context()), []
 
@@ -349,6 +359,7 @@ HANDLERS: dict[str, Handler] = {
     "task todo": task_todo,
     "task list": task_list,
     "task show": task_show,
+    "task update": task_update,
     "task claim": task_claim,
     "task launch": task_launch,
     "task checkpoint": task_checkpoint,
@@ -463,6 +474,7 @@ def build_parser() -> Parser:
         ("claim", "claim a task and create its Orca workspace"),
         ("unblock", "return a blocked task to its previous state"),
         ("submit", "move a task to in_review"),
+        ("update", "merge the base branch into the task branch"),
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),
     ):
         command(task_cmds, name, f"task {name}", help_text).add_argument("task", type=task_id)
@@ -504,6 +516,11 @@ def build_parser() -> Parser:
     verify.add_argument("--plan", action="store_true", help="show executions and their obligations without running")
     verify.add_argument("--manual", metavar="AC", help="acceptance criterion verified by hand")
     verify.add_argument("--evidence", metavar="FILE", help="evidence file for --manual")
+    verify.add_argument("--by", choices=["person", "agent"],
+                        help="whose observation the --evidence is (default: agent)")
+    verify.add_argument("--refresh", action="store_true",
+                        help="bind the earlier --manual evidence to the current HEAD")
+    verify.add_argument("--reason", help="why the evidence still holds, for --refresh")
 
     review = command(task_cmds, "review", "task review", "launch or record a review")
     review.add_argument("task", type=task_id)
@@ -513,10 +530,14 @@ def build_parser() -> Parser:
     review.add_argument("--agent")
     review.add_argument("--model", help="default: the reviewer model chosen at launch")
     review.add_argument("--effort")
+    review.add_argument("--allow-empty-diff", action="store_true",
+                        help="review even if the branch changes nothing against the base")
 
     proof_cmd = command(task_cmds, "proof-plan", "task proof-plan", "record requirement scenarios and assertions")
     proof_cmd.add_argument("task", type=task_id)
-    proof_cmd.add_argument("--file", required=True, help="proof plan JSON, keyed by AC-NN and C-NN")
+    proof_mode = proof_cmd.add_mutually_exclusive_group(required=True)
+    proof_mode.add_argument("--file", help="proof plan JSON, keyed by AC-NN and C-NN")
+    proof_mode.add_argument("--template", action="store_true", help="print an empty proof plan; records nothing")
     proof_cmd.add_argument("--evidence", action="append", default=[], help="attach focused UTF-8 test evidence")
 
     for name, handler in (("review-complete", "deliver a reserved review result"),
@@ -554,7 +575,10 @@ def build_parser() -> Parser:
 
     cleanup = command(task_cmds, "cleanup", "task cleanup", "remove a merged task's workspace and local branch")
     cleanup.add_argument("task", type=task_id)
-    cleanup.add_argument("--keep", action="store_true", help="keep them, and stop offering it")
+    removal = cleanup.add_mutually_exclusive_group()
+    removal.add_argument("--keep", action="store_true", help="keep them, and stop offering it")
+    removal.add_argument("--ignore-hook-failure", action="store_true",
+                         help="remove them even if the repo's archive hook fails")
 
     recover = command(task_cmds, "recover", "task recover", "inspect an interrupted or blocked task")
     recover.add_argument("task", type=task_id)
@@ -625,10 +649,30 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError("design register --idea only goes with reserving a new change (no id)")
     if args.command == "design group" and (args.name is None) == (not args.clear):
         raise UsageError("swfactory design group: give a name or --clear")
+    if args.command == "task proof-plan" and args.template and args.evidence:
+        raise UsageError("proof-plan --template cannot be combined with --evidence")
+    if args.command == "task review" and args.record and args.allow_empty_diff:
+        raise UsageError("review --allow-empty-diff only goes with --type")
     if args.command == "task verify" and args.plan and args.manual:
         raise UsageError("verify --plan cannot be combined with --manual")
-    if args.command == "task verify" and (args.manual is None) != (args.evidence is None):
+    if args.command == "task verify":
+        _check_manual_flags(args)
+
+
+def _check_manual_flags(args: argparse.Namespace) -> None:
+    if args.refresh:
+        if args.manual is None or not (args.reason or "").strip():
+            raise UsageError("swfactory task verify: --refresh needs --manual and --reason")
+        if args.evidence is not None or args.by is not None:
+            raise UsageError("swfactory task verify: --refresh keeps the earlier evidence; "
+                             "it cannot be combined with --evidence or --by")
+        return
+    if args.reason is not None:
+        raise UsageError("swfactory task verify: --reason only goes with --refresh")
+    if (args.manual is None) != (args.evidence is None):
         raise UsageError("swfactory task verify: --manual and --evidence go together")
+    if args.by is not None and args.manual is None:
+        raise UsageError("swfactory task verify: --by only goes with --manual")
 
 
 def main(argv: list[str] | None = None) -> int:

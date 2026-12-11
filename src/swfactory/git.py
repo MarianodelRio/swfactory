@@ -167,6 +167,40 @@ def uncommitted(cwd: Path) -> tuple[list[str], list[str]]:
     return [p for p in changed if work(p)], [p for p in untracked if work(p)]
 
 
+def base_ref(base: str, cwd: Path) -> str:
+    """The ref a task is compared with: `origin/<base>`, unless there is none or the local `<base>`
+    already contains it (local ahead, or no remote); then `<base>`."""
+    upstream = f"origin/{base}"
+    if not ref_exists(upstream, cwd) or is_ancestor(upstream, base, cwd):
+        return base
+    return upstream
+
+
+def merge_base(base: str, cwd: Path) -> str:
+    """Where the checked-out branch left the base branch (see `base_ref`)."""
+    return run(["merge-base", base_ref(base, cwd), "HEAD"], cwd)
+
+
+def behind(base: str, cwd: Path) -> int:
+    """Commits of the base branch (see `base_ref`) that `HEAD` does not contain, as last fetched."""
+    return int(run(["rev-list", "--count", f"HEAD..{base_ref(base, cwd)}"], cwd))
+
+
+def merge(ref: str, cwd: Path) -> list[str]:
+    """`git merge --no-edit <ref>`. Returns the conflicting files, with the merge left in progress;
+    empty when it merged. Any other failure raises."""
+    try:
+        run(["merge", "-q", "--no-edit", ref], cwd)
+    except FactoryError as exc:
+        if exc.code != "git_failed":
+            raise
+        conflicts = run(["diff", "--name-only", "--diff-filter=U"], cwd).splitlines()
+        if not conflicts:
+            raise
+        return conflicts
+    return []
+
+
 def show_file(ref: str, path: str, cwd: Path | None = None) -> str | None:
     """Content of `path` in `ref`, or None if it is not there."""
     return _try(["show", f"{ref}:{path}"], cwd)
@@ -177,27 +211,32 @@ def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any] | None = None) ->
     from swfactory import config, file_policy
 
     cfg = cfg if cfg is not None else config.load_config(cwd / ".factory/config.toml")
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
+    start = merge_base(base, cwd)
     # One Git call for the whole range, including merge parents and rename sources.
-    history = run(["log", "-m", "--format=%x00%H", "--name-only", "--no-renames", f"{merge_base}..HEAD"], cwd)
+    history = run(["log", "-m", "--format=%x00%H", "--name-only", "--no-renames", f"{start}..HEAD"], cwd)
     for entry in history.split("\0"):
         lines = [line for line in entry.splitlines() if line]
         if lines and any(file_policy.behavioral(p, cfg) for p in lines[1:]):
             return lines[0]
-    return merge_base
+    return start
+
+
+def has_diff(old: str, new: str, cwd: Path) -> bool:
+    """True if the trees of `old` and `new` differ."""
+    return bool(run(["diff", "--name-only", old, new], cwd))
 
 
 def changed_files(base: str, cwd: Path) -> list[str]:
     """Files changed on the branch since it left `base`."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    return run(["diff", "--name-only", merge_base, "HEAD"], cwd).splitlines()
+    start = merge_base(base, cwd)
+    return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
 
 
 def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
     """Added and removed lines (no context, no file headers) of `paths` on the branch since it
     left `base`."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    diff = run(["diff", "--unified=0", "--no-color", merge_base, "HEAD", "--", *paths], cwd)
+    start = merge_base(base, cwd)
+    diff = run(["diff", "--unified=0", "--no-color", start, "HEAD", "--", *paths], cwd)
     return [line[1:] for line in diff.splitlines()
             if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))]
 
@@ -295,8 +334,8 @@ def pr_create(base: str, head: str, title: str, body: str, cwd: Path) -> dict[st
 
 def branch_commits(base: str, cwd: Path) -> list[str]:
     """Commits of the branch since it left `base`, oldest first."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    return run(["log", "--reverse", "--format=%H", f"{merge_base}..HEAD"], cwd).splitlines()
+    start = merge_base(base, cwd)
+    return run(["log", "--reverse", "--format=%H", f"{start}..HEAD"], cwd).splitlines()
 
 
 def gh_authenticated(cwd: Path, timeout: float | None = None) -> bool:
