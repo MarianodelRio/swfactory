@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import restore_snapshot, save_snapshot
 from review_support import deliver_review, report_data
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK, orca_calls
@@ -11,11 +12,7 @@ from swfactory.cli import main
 from swfactory.state import TaskStore
 
 
-@pytest.fixture
-def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
-    """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), with
-     a passing review on its last commit."""
-    monkeypatch.chdir(repo.root)
+def build_ready_to_finish(repo, tmp_path):
     folder = repo.root / FOLDER
     folder.mkdir(parents=True)
     (folder / "design.md").write_text(DESIGN)
@@ -31,6 +28,19 @@ def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
     deliver_review(tmp_path)
 
+
+@pytest.fixture
+def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path, snapshots):
+    """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), with
+     a passing review on its last commit. The first test builds it; the others copy it."""
+    monkeypatch.chdir(tmp_path)  # the copy replaces the repository folder
+    if not restore_snapshot(snapshots, "ready", tmp_path):
+        monkeypatch.chdir(repo.root)
+        build_ready_to_finish(repo, tmp_path)
+        save_snapshot(snapshots, "ready", tmp_path)
+    monkeypatch.chdir(repo.root)
+    store = TaskStore(repo.root / ".factory" / "state")
+    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
     capsys.readouterr()
     return {"repo": repo, "store": store, "workspace": workspace}
 
@@ -351,3 +361,22 @@ def test_a_record_with_a_proof_plan_from_an_earlier_version_still_gates_and_fini
                                        "review_runs": [{**r, "proof_plan": old} for r in s["review_runs"]]}, "old")
     code, out = finish(capsys)
     assert code == 0, out
+
+
+def change_checks(repo):
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text() + 'lint = \'python -c "print(2)"\'\n')
+
+
+def test_finish_refuses_when_the_checks_changed_after_verify(ready_to_finish, capsys):
+    change_checks(ready_to_finish["repo"])
+    assert any("verification commands or acceptance bindings changed" in d for d in failing_gates(capsys))
+    assert ready_to_finish["store"].read_task(TASK)["state"] != "to_merge"
+
+
+def test_review_refuses_when_the_checks_changed_after_verify(ready_to_finish, capsys):
+    change_checks(ready_to_finish["repo"])
+    code = main(["task", "review", TASK, "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert code != 0, out
+    assert "verification commands or acceptance bindings changed" in json.dumps(out)

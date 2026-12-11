@@ -199,6 +199,52 @@ def repo(tmp_path: Path, repo_template: Path) -> Repo:
     return Repo(root=root, remote=remote)
 
 
+@pytest.fixture(scope="session")
+def snapshots(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where this worker keeps the expensive states (a task ready to finish, a finished one) that
+    the first test needing one builds and the rest copy."""
+    return tmp_path_factory.mktemp("snapshots")
+
+
+def _spellings(path: Path) -> list[str]:
+    """How `path` can appear in a text file: as printed, resolved, with slashes, JSON-escaped."""
+    return [text for item in (path, path.resolve())
+            for text in (str(item), item.as_posix(), str(item).replace("\\", "\\\\"))]
+
+
+def save_snapshot(snapshots: Path, name: str, tmp_path: Path) -> None:
+    """Keep everything the test built under `tmp_path`, to restore it in another test."""
+    target = snapshots / name
+    shutil.copytree(tmp_path, target, ignore=shutil.ignore_patterns("gitconfig"))
+    (snapshots / f"{name}.base").write_text(str(tmp_path), encoding="utf-8")
+
+
+def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
+    """Put the snapshot in `tmp_path` (False if nobody saved it yet). Copies keep what the first
+    test wrote, with its folder name swapped for this test's in every text file but Git objects."""
+    source = snapshots / name
+    if not source.exists():
+        return False
+    old = Path((snapshots / f"{name}.base").read_text(encoding="utf-8"))
+    for entry in source.iterdir():
+        target = tmp_path / entry.name
+        if target.is_dir():
+            shutil.rmtree(target)
+        shutil.copytree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
+    swaps = list(zip(_spellings(old), _spellings(tmp_path), strict=True))
+    for folder, dirs, files in os.walk(tmp_path):
+        dirs[:] = [d for d in dirs if d != "objects"]
+        for file in files:
+            path = Path(folder, file)
+            data = path.read_bytes()
+            changed = data
+            for before, after in swaps:
+                changed = changed.replace(before.encode(), after.encode())
+            if changed != data:
+                path.write_bytes(changed)
+    return True
+
+
 class FakeTool:
     def __init__(self, state: Path) -> None:
         self.state = state
