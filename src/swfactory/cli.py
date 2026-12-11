@@ -39,6 +39,7 @@ from swfactory.output import (
     ok_envelope,
     render,
     verify_line,
+    wait_line,
 )
 from swfactory.state import TaskStore
 
