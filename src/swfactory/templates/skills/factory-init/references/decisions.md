@@ -1,7 +1,8 @@
 <!-- factory-template: skills/factory-init/references/decisions.md@1 -->
 # Decisions to ask
 
-Ask all of them, every time, in this order, a few related ones per message. Each block: what was
+These twelve are the floor, not the ceiling: ask all of them, every time, in this order, a few
+related ones per message, and then whatever else this repository needs (see the end). Each block: what was
 found (with `path:line` or the command), your recommendation and why, the alternatives, and what
 the answer changes. With no evidence, say so and still recommend. On a re-run, show the current
 value and keep it unless there is a reason to change it. Keys are of `.factory/config.toml`.
@@ -109,3 +110,16 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Recommend: keep records where the team has them; `docs/decisions/` otherwise.
 - Alternatives: another folder; package docs added to `[memory] paths` in a monorepo.
 - Changes: `[docs.adr] dir`, `filename_regex`, `superseded_marker`.
+
+## Beyond the list
+
+Ask more whenever the investigation or an answer calls for it, in the same block shape:
+- a follow-up an answer opens (a new environment named, a check to write, a rule to record);
+- what is specific to this repository and shapes how tasks run: a generated file that must be
+  committed, a step only CI runs, a custom test selection, a second base branch, a monorepo
+  package with its own rules;
+- facts that disagree (the docs say one thing, the Makefile or CI another): show both and ask
+  which holds;
+- anything you would otherwise have to guess.
+
+Never skip one of the twelve because it looks answered; never invent a question to fill space.

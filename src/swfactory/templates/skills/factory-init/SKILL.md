@@ -28,7 +28,9 @@ reason, and change it when they say so.
    rules; the existing setup. Verify every fact a decision or a change rests on yourself.
 3. **Decide**: ask every question, always, as `references/decisions.md` lists them, one block each
    with what was found (evidence), your recommendation, the alternatives and what each changes.
-   Evidence that makes an answer obvious does not remove the question. On a re-run each starts from
+   Evidence that makes an answer obvious does not remove the question. The list is the floor: also
+   ask what the findings or the answers raise (follow-ups, what is specific to this repository,
+   facts that disagree, anything you would otherwise guess). On a re-run each starts from
    the current value. Wait for the answers; nothing is written yet.
 4. **Plan**: `swfactory init --plan --json`. Present, each with its reason:
    - **Create**, **Modify** (with the diff), **Delete**, **Respect**, and the Orca actions
