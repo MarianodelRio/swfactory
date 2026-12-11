@@ -191,6 +191,13 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 - The board is faster and lighter: it answers with what it last read and reads again behind that,
   reuses each task's row while nothing about it changes, and the page redraws only when something it
   shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
+- The skills are tighter: the lead reads `task show --full` once and works from the open findings
+  of `task wait`; `task launch` without `--agent` reuses the last agent; the design self-review and
+  the init trial loop are bounded; reference files carry no `factory-template` mark of their own
+  (the skill's covers them); the `AGENTS.md` template lists all ten skills; the reviewer says so when
+  its brief gives no evidence.
+- Docs: the 3.x to 4.0 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
+  `idea drop`, `board --port` and the flag position are documented.
 
 ### Fixed
 - File names with accents or other non-ASCII characters now come back from git as they are (they were
@@ -239,6 +246,11 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   to-do list in `planning.json`, as one started from the board does.
 - Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
   subagents and `/factory-improve` no longer miss them.
+- `/factory-quick` with a merge waits for the PR's checks (`gh pr checks --watch`, bounded), stops
+  if one fails and uses the repository's merge method, instead of a fixed `--merge` without looking
+  at CI.
+- Usage errors carry a `next` (`swfactory <command> --help`), and `task review --agent` offers the
+  same choices as `task launch`.
 
 ## [3.4.0] - 2026-12-08
 

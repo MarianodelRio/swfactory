@@ -4,7 +4,7 @@ Role: `roles/lead.md`. Follow each answer's `next_step` or `next`.
 
 ## Start
 
-1. `swfactory task show <task> --json --full`. Continue from the last checkpoint and read unread
+1. `swfactory task show <task> --json --full` (once: it replaces the plain read). Continue from the last checkpoint and read unread
    notes. Read the design at `design_path` (the main checkout's copy; yours may be older),
    `docs/conventions.md`, `docs/working-agreements.md` and the cited decisions.
 2. If the task is `blocked`, a recovered attempt, has `record.rework`, or you were resumed or
@@ -55,10 +55,12 @@ the current code and design. Do not change code while it runs.
 1. `swfactory task review <task> --json`; never launch the reviewer or relay its report yourself.
 2. `swfactory task wait <task> --review <id> --json` (up to 300 s: give your shell longer). While
    `pending`, wait on the same id (no relaunch or scheduled wakeups); silence or a timeout is never
-   a verdict. If it is `limited`, the
-   launch fails, 30 minutes pass or the task blocks as not converging: read `review-stuck.md`.
-3. Fix blocker and major findings (`task show --full`), commit, verify and review again; minor ones
-   go to the PR. A re-review covers the delta; add `--whole` only when a fix reached beyond its
+   a verdict. Read `review-stuck.md` when:
+   - it is `limited`;
+   - the launch fails;
+   - 30 minutes pass, or the task blocks as not converging.
+3. Fix the blocker and major findings in `open` (id, problem, file, line) of the answer, commit, verify and review again; use `task show --full` only for details or the minor ones,
+   which go to the PR. A re-review covers the delta; add `--whole` only when a fix reached beyond its
    lines.
 
 For extra angles (security, performance) use `factory-swarm`; they are not recorded reviews.

@@ -1,4 +1,3 @@
-<!-- factory-template: skills/factory-init/references/decisions.md@4 -->
 # Decisions to ask
 
 These thirteen are the floor, not the ceiling: ask all of them, every time, in this order, a few
@@ -6,6 +5,8 @@ related ones per message, and then whatever else this repository needs (see the 
 found (with `path:line` or the command), your recommendation and why, the alternatives, and what
 the answer changes. With no evidence, say so and still recommend. On a re-run, show the current
 value and keep it unless there is a reason to change it. Keys are of `.factory/config.toml`.
+
+Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktree isolation · 5 Integration · 6 PR title and commit conventions · 7 Providers and models · 8 Review modes · 9 Deploy environments · 10 Approval categories · 11 Sensitive data · 12 Decision records · 13 Quieter, cheaper agent sessions · Beyond the list.
 
 ## 1. Language
 

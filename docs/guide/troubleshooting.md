@@ -5,6 +5,8 @@ command or action that fixes it) and at most five details; `--full` prints all o
 
 | You see | What it means | What to do |
 |---|---|---|
+| Exit code other than 0 | The [exit codes](#exit-codes) | See below |
+| `unrecognized arguments: --json` | `--json` and `--full` go before the command group or at the end, not between (`swfactory task show X --json`, not `swfactory task --json show X`) | Move the flag |
 | The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`). From a task workspace, approve or reject yourself in the main checkout (the message gives its path): agents there only block the task and tell you |
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
@@ -27,7 +29,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
 | `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know a model or effort of `[models.<provider>]` | Set one of the listed ones (`swfactory models`) |
-| `review_agent_unknown` at review | The review's `--agent` is not a known agent | Pass `claude` or `codex`, or leave `--agent` out for the task's reviewer |
+| A usage error at `task review --agent` | The agent is not `claude` or `codex` | Pass one of them, or leave `--agent` out for the task's reviewer |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
 | A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or make another account active in Orca and add `--relaunch` ([usage limits](status.md#usage-limits)) |
 | `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch the account in Orca and `resume --relaunch`, or review with another agent |
@@ -38,6 +40,19 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
 | The [board](board.md#where-the-information-comes-from) shows an agent source as *unavailable* | That source's internal files (Orca, its hooks, `~/.claude/projects`, `~/.codex/sessions`) weren't found or couldn't be read; the rest of the board keeps working | Open Orca, or start that agent once so its folder exists, then `swfactory doctor` |
 | A model name is not completed to an id | [Orca's model catalog](limits.md) (`agent-model-catalog.json` in its settings folder) couldn't be read; Claude and GPT names still complete to their provider's id scheme, any other name is passed as written | `swfactory models` lists what Orca knows |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done (`doctor` also answers 0 with `ok: true` when it finds problems: read its `problems`) |
+| 1 | The command failed (an error with its `code`, `message` and `next`) |
+| 2 | Usage error: a wrong flag or value; `next` points to the command's `--help` |
+| 3 | A precondition is not met (not a Git repository, the wrong branch, a gate not passed) |
+| 4 | A conflict: another process holds a lock, or the state moved |
+| 5 | Something outside swfactory is unavailable or failed (`git`, `gh`, Orca, a busy board port) |
+
+With `--json` the error is the same envelope on stdout.
 
 ## Reporting a bug
 

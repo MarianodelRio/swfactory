@@ -1,4 +1,3 @@
-<!-- factory-template: skills/factory-improve/references/areas.md@1 -->
 # Areas to investigate
 
 One worker per area (more when an area is big: split by role, task or week). Each gets the scope,
