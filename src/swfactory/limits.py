@@ -509,9 +509,8 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     if not can_relaunch(record, ctx.accounts()):
         raise _still_limited(record, "relaunch needs another active account below 100 % in Orca, or the reset")
     previous = record["attempts"][-1]
-    choices = [previous.get(key) for key in tasks.AGENT_CHOICES]
-    agent, model, effort, reviewer, reviewer_model, reviewer_effort = choices
-    tasks.launch_choices(agent, reviewer, model, effort, ctx, reviewer_model, reviewer_effort)  # fail early
+    agent, reviewer = previous.get("agent"), previous.get("reviewer")  # their models: the config's
+    tasks.launch_choices(agent, reviewer, ctx)  # fail early
     orca.check(tasks.min_version(ctx))
     if not orca.workspace_exists(record["workspace"]["orca_id"]):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
@@ -557,8 +556,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     stopped = clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:
-        data, warnings = tasks.launch(task_id, agent, reviewer, model, effort, ctx, reviewer_model,
-                                      reviewer_effort, note=note)
+        data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note)
     except FactoryError as exc:
         if exc.code != "launch_unconfirmed":
             exc.message = (f"{task_id} has a new attempt but its lead agent did not start: {exc.message}. "

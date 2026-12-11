@@ -48,7 +48,7 @@ reason, and change it when they say so.
    - **Task workspaces** (`workspaces`, id `workspace:<task>`): live tasks whose branch has older
      Factory skills. Apply writes the current ones there and commits only those files; one with
      uncommitted changes to them is left alone, with a warning;
-   - on a re-run, `config` (keys added with their default) and `obsolete` (workarounds a release no
+   - on a re-run, `config` (keys added with their default, or old model keys moved to `[models.<provider>]`) and `obsolete` (workarounds a release no
      longer needs: propose removing each; the CLI rewrites none).
 
    The CLI proposes only safe deletions by itself. For each other one the person accepts, plan

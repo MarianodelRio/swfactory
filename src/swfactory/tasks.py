@@ -626,6 +626,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     if attempts and attempts[-1].get("relaunched_after"):
         shown["previous_limit"] = attempts[-2].get("limit")
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
+            "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             **_shown_ci_mode(task, record, cfg, ctx),
@@ -661,6 +662,8 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
                else "open"} if pull_request else None,
         "last_checkpoint": stored.get("last_checkpoint"),
     }
+    if record and unfinished:
+        data["models"] = _helper_models(stored.get("attempts") or [], cfg)
     rounds, attempts = stored.get("rework") or [], stored.get("attempts") or []
     if unfinished and rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]:
         data["rework"] = rounds[-1]
@@ -684,6 +687,21 @@ def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: 
             return "stale"  # the commit they ran on cannot be placed
     status = str(checks.get("status", "not_run"))
     return {"passed": "pass", "failed": "fail"}.get(status, status)
+
+
+def _helper_models(attempts: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, dict[str, str | None]]:
+    """The advisor and worker of the lead's provider, so the lead need not read the config. A model
+    the catalog refuses is shown as written: showing a task never fails for this."""
+    agent = (attempts[-1].get("agent") if attempts else None) or cfg["agents"]["lead"]
+    found: dict[str, dict[str, str | None]] = {}
+    for role in ("advisor", "worker"):
+        try:
+            model, effort, _ = models.for_role(cfg, agent, role, Path.home())
+        except FactoryError:
+            table = cfg["models"][agent]
+            model, effort = table.get(role) or None, table.get(f"{role}_effort") or None
+        found[role] = {"model": model, "effort": effort}
+    return found
 
 
 def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
@@ -885,54 +903,36 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return data, warnings
 
 
-def agent_choice(role: str, agent: str | None, model: str | None, effort: str | None,
-                 cfg: dict[str, Any]) -> tuple[str | None, str | None, str | None]:
-    """The agent, model and effort of the lead or the reviewer: what the person asked, else
-    `[agents]` in the config. A configured model only applies to its configured agent."""
-    defaults = cfg["agents"]
-    chosen = agent or defaults[role] or None
-    if chosen and chosen == defaults[role]:
-        model = model or defaults[f"{role}_model"] or None
-        effort = effort or defaults[f"{role}_effort"] or None
-    return chosen, model, effort
-
-
-def launch_choices(
-    agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None,
-) -> tuple[dict[str, str | None], list[str]]:
-    """The lead's and reviewer's agent, model id and effort `launch` would use, or the usage error it
-    would give; the board checks this before claiming, so a bad choice claims nothing."""
+def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tuple[dict[str, str | None], list[str]]:
+    """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
+    each; a provider not given comes from `[agents]`, and the reviewer's else is the lead's. Raises the
+    usage error `launch` would give; the board checks this before claiming, so a bad choice claims
+    nothing."""
     cfg = _config(ctx)
-    agent, model, effort = agent_choice("lead", agent, model, effort, cfg)
+    agent = agent or cfg["agents"]["lead"] or None
     if not agent:
         raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
                            EXIT_USAGE)
-    reviewer, reviewer_model, reviewer_effort = agent_choice("reviewer", reviewer, reviewer_model, reviewer_effort, cfg)
-    model, warnings = models.resolve(agent, model, effort, Path.home())
-    if effort and not model:
-        raise FactoryError("effort_needs_model", "--effort requires --model", EXIT_USAGE)
-    if reviewer:
-        reviewer_model, more = models.resolve(reviewer, reviewer_model, reviewer_effort, Path.home())
-        warnings += more
+    reviewer = reviewer or cfg["agents"]["reviewer"] or agent
+    model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home())
+    reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home())
     return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
-            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings
+            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
 
 
-def launch(
-    task_id: str, agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None, note: str | None = None,
-) -> tuple[dict[str, Any], list[str]]:
-    """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Agents,
-    models and efforts not given come from `[agents]` in the config; a model may be named as the
-    person says it ("opus 5.5"): Orca's model catalog gives its id."""
+def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
+           note: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
+    given are those of the previous attempt, else `[agents]`; their models come from the config."""
     task = _task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
-    chosen, warnings = launch_choices(agent, reviewer, model, effort, ctx, reviewer_model, reviewer_effort)
-    agent, reviewer, model, effort = chosen["agent"], chosen["reviewer"], chosen["model"], chosen["effort"]
+    attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
+    previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
+    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer or previous.get("reviewer"), ctx)
+    agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
+    model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
-    assert agent is not None  # launch_choices refuses a missing lead
     orca.check(_min_version(ctx))
 
     before: dict[str, Any] = {}
@@ -948,12 +948,11 @@ def launch(
         before.update({key: attempt.get(key) for key in (*AGENT_CHOICES, "inherited") if key in attempt})
         attempt.pop("inherited", None)
         attempt.update(agent=agent, reviewer=reviewer, model=model, effort=effort,
-                       reviewer_model=reviewer_model if reviewer else None,
-                       reviewer_effort=reviewer_effort if reviewer else None)
+                       reviewer_model=reviewer_model, reviewer_effort=reviewer_effort)
         return state
 
     record = ctx.store.update_task(task_id, mark, "launch")
-    prompt = f"/{_build_skill(ctx)} {task_id}" + (f" --reviewer {reviewer}" if reviewer else "")
+    prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
     if note:
         prompt += f"\n{note}"
     workspace_id = record["workspace"]["orca_id"]
@@ -973,7 +972,7 @@ def launch(
                  "launched")
     warnings += orca.update_card(workspace_id, task_id, task["title"], "in_progress", f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
-            "reviewer_model": reviewer_model if reviewer else None,
+            "reviewer_model": reviewer_model,
             "operation_id": launched["operation_id"], "terminal": launched["terminal"],
             "message": f"{task_id} launched; open it from the Orca sidebar"}
     return data, warnings
@@ -1625,10 +1624,9 @@ def submit(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return data, _card(task, record, ctx)
 
 
-def review(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-           effort: str | None = None, allow_empty_diff: bool = False,
+def review(task_id: str, kind: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
            full: bool = False) -> tuple[dict[str, Any], list[str]]:
-    return reviews.start(task_id, kind, agent, ctx, model, effort, allow_empty_diff, full)
+    return reviews.start(task_id, kind, agent, ctx, allow_empty_diff, full)
 
 
 def record_review(task_id: str, path: Path, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:

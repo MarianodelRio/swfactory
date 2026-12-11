@@ -96,7 +96,7 @@ There are two ways to resume, from the [board](board.md) or the CLI:
 - **With a fresh lead on another account**: make that account active in Orca (swfactory can't switch
   it, and a running session keeps its old account), then `swfactory task resume <task> --relaunch`.
   It closes the task's agent terminals, cancels its unfinished reviews, opens a new attempt and
-  launches the lead with the same agent, model and effort; it continues from the task's state. If a
+  launches the lead with the same providers (models from the config); it continues from the task's state. If a
   terminal can't be closed, nothing is launched.
 
 While a provider's active account is at 100 %, `task review` does not launch a reviewer of that
@@ -159,8 +159,9 @@ several parallel subagents is actually worth their multiplied cost, gives each o
 brief, and synthesizes their reports into one answer that keeps disagreements visible — never for
 splitting implementation work across workspaces, which stays `/factory-build`'s job.
 `/factory-init`, `/factory-design`, `/factory-improve` and a build's review step call on it when their
-own research or review has independent angles. Its subagents use a lighter model than the one that
-directs them when the client lets it choose, and are read-only; a calling skill (today
+own research or review has independent angles. Its subagents use the `worker` model of
+[`[models.<provider>]`](configuration.md#models-per-provider), or a lighter one than the one that
+directs them, when the client lets it choose, and are read-only; a calling skill (today
 `/factory-init`) may let one run commands, only in a throwaway workspace.
 
 ## Getting ready to deploy: `/factory-deploy`

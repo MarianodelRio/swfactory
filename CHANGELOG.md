@@ -9,7 +9,24 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
+  `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
+  `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or
+  `--effort`, and the board asks only which provider implements and which reviews. The old
+  `agents.*_model` / `*_effort` keys are still read; `/factory-init` moves them and `doctor` warns.
+- Every review runs with the reviewer model of its provider, the quality subagent included (it
+  inherited the lead's model). Without `agents.reviewer`, the reviewer is the lead's provider.
+- `/factory-init` asks the providers and the model of each role.
+
+### Fixed
+- A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the
+  lead ran on the agent's own default model. Each provider now has its own models.
+
 ### Added
+- An advisor: `task show` reports the lead provider's `advisor` and `worker` models in `models`; the
+  lead consults the advisor after planning, after the same problem fails twice and before the review,
+  and `/factory-swarm` workers use the `worker` model.
 - `swfactory doctor` reports the repository's `projects` (manifests tracked by git, up to three folders
   deep), the `commands` they offer (Makefile targets, `package.json` scripts, `justfile` recipes), each
   workflow's `ci_jobs`, the `compose` services, the `worktree_hooks` of `orca.yaml` and the `github`

@@ -17,9 +17,9 @@ external tools.
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
-| `agents.lead`, `agents.reviewer` | `""`, `claude`, `codex` | Default lead agent and conformance reviewer; empty means it asks |
-| `agents.lead_model`, `agents.reviewer_model` | `""` or a model ("opus 5.5" or its id) | Default model, only used with the agent configured next to it |
-| `agents.lead_effort`, `agents.reviewer_effort` | `""` or an effort (`low`, `high`, …) | Default reasoning effort (needs a model) |
+| `agents.lead` | `""`, `claude`, `codex` | Provider that implements by default; empty means it asks |
+| `agents.reviewer` | `""`, `claude`, `codex` | Provider that reviews by default; empty means the lead's |
+| `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
 | `orca.min_version` | `1.4.229` | Oldest Orca swfactory accepts |
@@ -32,6 +32,40 @@ external tools.
 
 For how `memory.paths` and `memory.behavior_paths` affect freshness, see [Memory paths and final
 review order](../internals/verification.md#memory-paths-and-final-review-order).
+
+## Models per provider
+
+Which model each role runs is decided once per repository (`/factory-init` asks), one table per
+provider you use. Launching a task only picks the providers.
+
+```toml
+[agents]
+lead = "claude"
+reviewer = "codex"
+
+[models.claude]
+lead = "sonnet 5.5"
+lead_effort = "medium"
+reviewer = "sonnet 5.5"
+advisor = "opus 5.5"
+advisor_effort = "high"
+worker = "haiku 5.5"
+worker_effort = "low"
+
+[models.codex]
+reviewer = "sol 6.1"
+```
+
+- `lead`: the agent that implements a task (and the one that designs an idea from the board).
+- `reviewer`: every review of that provider, the quality subagent included. Never the lead's model.
+- `advisor`: a stronger model the lead consults after planning, when a problem has failed twice and
+  before asking for the review.
+- `worker`: subagents for wide reading (`/factory-swarm`).
+
+Every key is optional: empty means the agent's own default, and an effort only counts next to its
+model. `task show` reports the lead's `advisor` and `worker` in `models`. The `agents.lead_model`,
+`lead_effort`, `reviewer_model` and `reviewer_effort` keys of 3.x are still read, as the models of
+the agent set next to them; `/factory-init` moves them here and `doctor` warns until then.
 
 ## Your own deploy command
 

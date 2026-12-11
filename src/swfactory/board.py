@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import socketserver
@@ -157,8 +158,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "tasks": rows,
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
-        "lead_defaults": {k: cfg["agents"][f"lead{suffix}"] or None
-                          for k, suffix in (("agent", ""), ("model", "_model"), ("effort", "_effort"))},
+        "providers": {"installed": [a for a in config.AGENT_NAMES if shutil.which(a)] or list(config.AGENT_NAMES),
+                      "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
     }
 
 
@@ -442,11 +443,10 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
         task_id = design.full_id(_text(body, "task"))
         agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
-        model, effort = _optional(body, "model"), _optional(body, "effort")
-        tasks.launch_choices(agent, reviewer, model, effort, ctx)  # a bad choice claims nothing
+        tasks.launch_choices(agent, reviewer, ctx)  # a bad choice claims nothing
         _, warnings = tasks.claim(task_id, ctx)
         try:
-            data, more = tasks.launch(task_id, agent, reviewer, model, effort, ctx)
+            data, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
             if exc.code != "launch_unconfirmed":  # that one says itself: check Orca, never launch again
                 exc.message = (f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
@@ -456,20 +456,14 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""
-        agent = _agent(body, "agent")
-        model, effort = _optional(body, "model"), _optional(body, "effort")
         record = ctx.store.read_task(task_id)
         previous = (record["attempts"][-1] if record and record["attempts"] else {})
-        if agent is None or agent == previous.get("agent"):  # the same agent keeps its model unless told
-            agent = previous.get("agent")
-            model, effort = model or previous.get("model"), effort or previous.get("effort")
+        agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
         # a bad choice must fail before the task moves back to In progress
-        tasks.launch_choices(agent, previous.get("reviewer"), model, effort, ctx,
-                             previous.get("reviewer_model"), previous.get("reviewer_effort"))
+        tasks.launch_choices(agent, reviewer, ctx)
         data, warnings = tasks.rework(task_id, feedback, ctx)
         try:
-            launched, more = tasks.launch(task_id, agent, previous.get("reviewer"), model, effort, ctx,
-                                          previous.get("reviewer_model"), previous.get("reviewer_effort"))
+            launched, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
             if exc.code != "launch_unconfirmed":
                 exc.message = (f"changes were requested on {task_id} but its lead agent did not start: {exc.message}. "
@@ -491,8 +485,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DROP_IDEA:
         return planning.drop_idea(ctx.store.root, _text(body, "idea"))
     if route == DESIGN_IDEA:
-        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), _optional(body, "model"),
-                                    _optional(body, "effort"), ctx)
+        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
 
 

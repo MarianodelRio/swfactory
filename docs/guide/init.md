@@ -25,7 +25,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
 3. **Decisions.** It asks all of them, every time, each with what it found, its recommendation,
    the alternatives and what the answer changes: language; each check (folder, time limit); what
    CI proves; `ready`, `exclusive` and worktree isolation; how work is integrated and merged; PR
-   title and commit conventions; lead and reviewer agent, model and effort; review modes; deploy
+   title and commit conventions; providers, and the model and effort of each role; review modes; deploy
    environments; approval categories; sensitive data; and where decision records live. Sensitive
    data (a public repository, content gates in CI, a rule in the docs) is handled with changes to
    your repository, such as a local check, an approval category or a rule in `AGENTS.md`.

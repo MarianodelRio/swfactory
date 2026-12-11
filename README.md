@@ -25,7 +25,7 @@ evidence → independent review → pull request.** It is one system with three 
 
 - **From idea to approved design.** Write an idea, click **Design** to open an agent on it, read
   the design and **Approve** it from the board.
-- **Start picks the agent.** **Start** asks for the agent, model and effort, creates the task's own
+- **Start picks the agent.** **Start** asks which agent implements and which reviews, creates the task's own
   workspace and launches the agent there.
 - **"Needs you" on top.** Questions from blocked agents, work ready to merge and anything that
   changed under you. **Request changes** sends your feedback back to the same task and PR.

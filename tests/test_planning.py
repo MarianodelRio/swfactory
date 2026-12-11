@@ -156,7 +156,7 @@ def test_prune_without_file_writes_nothing(state):
 
 def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, capsys):
     cli(capsys, "idea", "add", "Import bookings\nfrom Calendar")
-    code, out = cli(capsys, "idea", "design", "1", "--agent", "claude", "--model", "opus", "--effort", "high")
+    code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
     assert code == 0, out
     launch = orca_calls(fake_orca, "agent launch")[0]
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"

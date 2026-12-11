@@ -47,7 +47,8 @@ KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "git": ("pr_on_done", "integrate", "cleanup"),
     "language": ("artifacts",),
     "board": ("port", "idle_minutes"),
-    "agents": ("lead", "lead_model", "lead_effort", "reviewer", "reviewer_model", "reviewer_effort"),
+    "agents": ("lead", "reviewer", *config.OLD_MODEL_KEYS),
+    "models": config.AGENT_NAMES,
     "memory": ("paths", "behavior_paths"),
     "docs": ("adr",),
 }

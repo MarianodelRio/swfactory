@@ -63,6 +63,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings.append("some check commands were not found: ask the person for them")
     if github_problem:
         warnings.append(github_problem if github else f"GitHub settings were not read: {github_problem}")
+    warnings += _old_model_key_warnings(configured)
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
@@ -280,6 +281,14 @@ STALE_NAMES = (
     (re.compile(r"/factory-implement\b"), "/factory-implement", "/factory-build"),
     (re.compile(r"`factory (?:task|design|board|doctor|init|status)\b"), "the `factory` command", "`swfactory`"),
 )
+
+
+def _old_model_key_warnings(configured: dict[str, Any] | None) -> list[str]:
+    keys = config.old_model_keys(configured) if configured else []
+    if not keys:
+        return []
+    return [f"{', '.join(keys)}: models are now set per provider in [models.<agent>]; /factory-init moves them "
+            "(one with no agent in agents.lead or agents.reviewer is ignored: move it by hand)"]
 
 
 def _stale_references(root: Path) -> list[str]:
@@ -676,7 +685,9 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     adr = plan.detected_adr_location[0] if plan.detected_adr_location else None
     current = _read(root, CONFIG_PATH)
     if current is not None:
-        _, plan.config, by_hand = _add_missing_keys(_without_templates(current))
+        moved_body, moved = _move_model_keys(_without_templates(current))
+        _, added, by_hand = _add_missing_keys(moved_body)
+        plan.config = moved + added
         if by_hand:
             plan.warnings.append(f"{CONFIG_PATH} lacks {', '.join(by_hand)}, which could not be inserted "
                                  "safely: add them by hand")
@@ -986,7 +997,7 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
             lines += [f"[{table}]", *[f"{_written_key(table, k)} = {json.dumps(v)}" for k, v in d[table].items()], ""]
         body = "\n".join(lines).rstrip("\n")
     else:
-        body = _add_missing_keys(_without_templates(current))[0]
+        body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
     body = _record_version(body)
     if adr:
         keys = "\n".join(f"{k} = {json.dumps(adr[k])}" for k in ("dir", "filename_regex", "superseded_marker")
@@ -1011,6 +1022,48 @@ def _written_key(table: str, key: str) -> str:
 
 def _table_header(table: str) -> re.Pattern[str]:
     return re.compile(rf"^[ \t]*\[[ \t]*{table}[ \t]*\][ \t]*(?:#[^\n]*)?$", re.MULTILINE)
+
+
+def _move_model_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
+    """`body` with each old `agents.*_model` / `*_effort` key moved to `[models.<its agent>]`, and
+    what moved. A key with a value and no agent, or one written in a way this cannot edit without
+    changing anything else, stays where it is (`doctor` keeps warning)."""
+    moved: list[dict[str, Any]] = []
+    for key in config.OLD_MODEL_KEYS:
+        data = tomllib.loads(body)
+        agents = data.get("agents", {})
+        role, _, kind = key.partition("_")
+        agent, value = agents.get(role), agents.get(key)
+        if value is None or (value and agent not in config.AGENT_NAMES):
+            continue
+        header = _table_header("agents").search(body)
+        if header is None:
+            continue
+        end = re.compile(r"^[ \t]*\[", re.MULTILINE).search(body, header.end())
+        stop = end.start() if end else len(body)
+        section, count = re.subn(rf"^[ \t]*{key}[ \t]*=[^\n]*(?:\n|$)", "", body[header.end():stop],
+                                 flags=re.MULTILINE)
+        if not count:
+            continue
+        candidate = (body[:header.end()] + section + body[stop:]).rstrip("\n")
+        wanted = {**data, "agents": {k: v for k, v in agents.items() if k != key}}
+        target = role if kind == "model" else f"{role}_effort"
+        if value and target not in data.get("models", {}).get(agent, {}):
+            line = f"{target} = {json.dumps(value)}"
+            table = _table_header(rf"models\.{agent}").search(candidate)
+            candidate = (f"{candidate[:table.end()]}\n{line}{candidate[table.end():]}" if table
+                         else f"{candidate}\n\n[models.{agent}]\n{line}")
+            models_ = data.get("models", {})
+            wanted["models"] = {**models_, agent: {**models_.get(agent, {}), target: value}}
+        try:
+            if tomllib.loads(candidate) != wanted:
+                continue
+        except tomllib.TOMLDecodeError:
+            continue
+        body = candidate
+        moved.append({"key": f"agents.{key}", "action": "move",
+                      "to": f"models.{agent}.{target}" if value else None, "value": value})
+    return body, moved
 
 
 def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:

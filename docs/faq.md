@@ -10,8 +10,8 @@ its own branch) and launches its agents; swfactory brings the method and keeps t
 ## Is there a UI, or is it all terminal?
 
 Both. The live board (`/factory-board`) opens in Orca or any browser on your machine, on
-`127.0.0.1` only. From it you turn ideas into designs, approve them, start tasks with the agent and
-model you choose, see what needs you and request changes. Designing and answering an agent's
+`127.0.0.1` only. From it you turn ideas into designs, approve them, start tasks with the agents
+you choose, see what needs you and request changes. Designing and answering an agent's
 question are conversations, so they happen in that agent's terminal, which the board opens for
 you. See [the board](guide/board.md).
 

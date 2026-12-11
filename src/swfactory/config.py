@@ -24,10 +24,12 @@ DEFAULTS: dict[str, Any] = {
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
-    # Default agents for /factory-build; empty means "ask". Models are named as the person
-    # says them ("opus 5.5") or by id, and only apply to the agent next to them.
-    "agents": {"lead": "", "lead_model": "", "lead_effort": "",
-               "reviewer": "", "reviewer_model": "", "reviewer_effort": ""},
+    # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
+    # means the lead's own provider.
+    "agents": {"lead": "", "reviewer": ""},
+    # `[models.<provider>]`: the model and effort of each role (`MODEL_ROLES`), named as the person
+    # says them ("opus 5.5") or by id. Empty or absent means the agent's own default.
+    "models": {},
     # Named environments this repo actually has (0..N; absent means none declared). Each is a
     # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
     # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
@@ -51,6 +53,9 @@ DEFAULTS: dict[str, Any] = {
 # The coding agents swfactory can drive. Adding one starts here.
 AGENT_NAMES = ("claude", "codex")
 AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
+MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
+# Replaced by `[models.<provider>]` in 4.0; still read, and moved by `init`.
+OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effort")
 
 REVIEW_MODES = ("auto", "always", "never")
 PR_MODES = ("offer", "always", "never")
@@ -99,7 +104,22 @@ def load_config(path: Path) -> dict[str, Any]:
             raise _invalid(f"memory.{name} must contain relative repository path globs")
 
     _validate(config)
+    _read_old_models(config)
     return config
+
+
+def old_model_keys(config: dict[str, Any]) -> list[str]:
+    """The `agents.*_model` / `*_effort` keys a loaded config still has."""
+    return [f"agents.{key}" for key in OLD_MODEL_KEYS if config["agents"].get(key)]
+
+
+def _read_old_models(config: dict[str, Any]) -> None:
+    """An old key is the model (or effort) of the agent configured next to it; the new one wins."""
+    for key in OLD_MODEL_KEYS:
+        role, _, kind = key.partition("_")
+        agent, value = config["agents"][role], config["agents"].get(key)
+        if agent and value:
+            config["models"].setdefault(agent, {}).setdefault(role if kind == "model" else f"{role}_effort", value)
 
 
 def _validate(config: dict[str, Any]) -> None:
@@ -133,9 +153,10 @@ def _validate(config: dict[str, Any]) -> None:
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
-        for key in (f"{role}_model", f"{role}_effort"):
-            if not isinstance(config["agents"][key], str):
-                raise _invalid(f"agents.{key} must be a string, got {config['agents'][key]!r}")
+    for key in OLD_MODEL_KEYS:
+        if not isinstance(config["agents"].get(key, ""), str):
+            raise _invalid(f"agents.{key} must be a string, got {config['agents'][key]!r}")
+    _validate_models(config["models"])
     port, idle = config["board"]["port"], config["board"]["idle_minutes"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
@@ -206,6 +227,17 @@ def _validate_environments(environments: Any) -> None:
             if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
                 raise _invalid(f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
                                f"allowed: {', '.join(DEPLOY_COMMAND_PLACEHOLDERS)}")
+
+
+def _validate_models(models: dict[str, Any]) -> None:
+    for agent, table in models.items():
+        _choice("a [models] table", agent, AGENT_NAMES)
+        if not isinstance(table, dict):
+            raise _invalid(f"models.{agent} must be a table, got {table!r}")
+        for role in MODEL_ROLES:
+            for key in (role, f"{role}_effort"):
+                if not isinstance(table.get(key, ""), str):
+                    raise _invalid(f"models.{agent}.{key} must be a string, got {table[key]!r}")
 
 
 def _validate_approval_categories(categories: Any) -> None:

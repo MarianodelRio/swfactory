@@ -124,18 +124,16 @@ def drop_idea(state_dir: Path, idea_id: str) -> tuple[dict[str, Any], list[str]]
     return _update(state_dir, change), []
 
 
-def design_idea(
-    idea_id: str, agent: str | None, model: str | None, effort: str | None, ctx: tasks.Context
-) -> tuple[dict[str, Any], list[str]]:
-    """Start `/factory-design <idea>` with an agent in the main checkout's Orca workspace. The agent,
-    model and effort are chosen like a lead launch does. On an Orca error the idea stays open."""
+def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Start `/factory-design <idea>` with an agent in the main checkout's Orca workspace. The provider
+    and its lead model are chosen like a lead launch does. On an Orca error the idea stays open."""
 
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
         if idea["state"] != "open":
             raise FactoryError("idea_designing", f"{idea['id']} already has a design conversation",
                                EXIT_PRECONDITION)
-        chosen, warnings = tasks.launch_choices(agent, None, model, effort, ctx)
+        chosen, warnings = tasks.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         orca.check(tasks.min_version(ctx))

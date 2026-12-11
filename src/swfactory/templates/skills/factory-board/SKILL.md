@@ -2,7 +2,7 @@
 name: factory-board
 description: Open, close or check the Software Factory board — a live board of the repository in two tabs, Planning (ideas, features and their designs) and Development (the tasks being built, who builds them and how they go). Use for "/factory-board", "open the board" / "abre el tablero", "close the board" / "cierra el tablero", "is the board open?" / "¿está el tablero abierto?", "give me the board URL" / "dame la URL del tablero", or "save a snapshot of the board" / "haz una foto del tablero".
 ---
-<!-- factory-template: skills/factory-board@5 -->
+<!-- factory-template: skills/factory-board@6 -->
 
 # /factory-board
 
@@ -10,8 +10,8 @@ Reply in the person's language. Use only the `swfactory board` commands below, w
 read each answer. On its own the board only records facts it sees (merges, deploys); nothing here
 needs confirmation. The person's own clicks on the page go through the same commands the skills
 use, so you never repeat them from here: approve a design awaiting approval, keep ideas and start
-designing one, group changes, send tasks to To do, start them (agent, model and effort, like
-`/factory-build`), request changes on a finished task, and approve a sensitive category with a note.
+designing one, group changes, send tasks to To do, start them (which provider implements and
+which reviews, like `/factory-build`), request changes on a finished task, and approve a sensitive category with a note.
 Rejecting a design stays in chat (`/factory-design`).
 
 - **Open** (the default for `/factory-board` with nothing else): `swfactory board open --json`. It

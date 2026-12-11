@@ -192,7 +192,8 @@ def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys): 
     from review_support import manual_evidence, plan
 
     assert main(["task", "claim", TASK]) == 0
-    assert main(["task", "launch", TASK, "--agent", "claude", "--model", "sonnet", "--reviewer", "codex"]) == 0
+    (project.root / ".factory/config.toml").write_text('[models.claude]\nreviewer = "sonnet"\n')
+    assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "codex"]) == 0
     assert main(["task", "submit", TASK]) == 0
     ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
     cwd = tasks.workspace_path(ctx.store.read_task(TASK))

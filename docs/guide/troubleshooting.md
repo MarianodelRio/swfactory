@@ -21,7 +21,7 @@ Common errors and situations, what they mean and what to do.
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
 | `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
-| `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know that model or effort | Pick one of the listed ones (`swfactory models`) |
+| `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know a model or effort of `[models.<provider>]` | Set one of the listed ones (`swfactory models`) |
 | `review_agent_unknown` at review | The review's `--agent` is not a known agent, or a `-subagent` label was used for conformance | Pass `claude` or `codex`; for a quality review by the lead's own subagent, leave `--agent` out |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
 | A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or make another account active in Orca and add `--relaunch` ([usage limits](status.md#usage-limits)) |

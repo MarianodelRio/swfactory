@@ -132,8 +132,8 @@ def test_card_failure_does_not_fail_the_claim(project, store, fake_orca, capsys)
 
 def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex", "--reviewer", "claude",
-                    "--model", "gpt-x", "--effort", "high")
+    (project.root / ".factory/config.toml").write_text('[models.codex]\nlead = "gpt-x"\nlead_effort = "high"\n')
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex", "--reviewer", "claude")
     assert code == 0, out
     attempt = store.read_task(TASK)["attempts"][0]
     body = load_fixture("agent-launch")["result"]
@@ -148,11 +148,11 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     assert out["data"]["message"].startswith(f"{TASK} launched")
 
 
-def test_launch_without_reviewer_and_model(project, store, fake_orca, capsys):
+def test_launch_without_a_configured_reviewer_or_model(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
     cli(capsys, "task", "launch", TASK, "--agent", "claude")
     launch = orca_calls(fake_orca, "agent launch")[0]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK}"
+    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
     assert "--model" not in launch
     assert store.read_task(TASK)["attempts"][0]["model"] is None
 
@@ -207,13 +207,6 @@ def test_launch_without_an_answer_is_not_repeated(project, store, fake_orca, cap
     assert len(orca_calls(fake_orca, "agent launch")) == 1
 
 
-def test_effort_without_model_is_a_usage_error(project, fake_orca, capsys):
-    cli(capsys, "task", "claim", TASK)
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--effort", "high")
-    assert code == 2
-    assert orca_calls(fake_orca, "agent launch") == []
-
-
 def _launch(root, results):
     import os
     os.chdir(root)
@@ -239,4 +232,4 @@ def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, fa
     cli(capsys, "task", "claim", TASK)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
     launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-implement {TASK}"
+    assert launch[launch.index("--prompt") + 1] == f"/factory-implement {TASK} --reviewer claude"
