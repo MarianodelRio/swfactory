@@ -4,7 +4,8 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 
 ## Before writing code
 
-- `swfactory task show <task> --json`: acceptance criteria, `complexity`, `review`, `scope`, state,
+- `swfactory task show <task> --json`: `language` (what you write is in it), `adr` (where decisions
+  live), acceptance criteria, `complexity`, `review`, `scope`, state,
   last checkpoint and unread notes. If there is a previous checkpoint, continue from it.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
@@ -73,6 +74,10 @@ while you wait on it, nor be re-read in full on every check.
   where available). Then poll with growing waits (about 15 s, 30 s, 60 s, then every 2 min):
   `sleep 30; grep -q '^SWFACTORY_DONE:' <log> && tail -n 40 <log> || tail -n 3 <log>`. Read only
   the sentinel and the tail, never the whole growing log; the exit code is after `SWFACTORY_DONE:`.
+  Wait at most 60 minutes (a native background task too): with no sentinel by then, or if the process
+  is gone without writing it, stop it if it still runs and run it once more; the second time, block
+  the task (`swfactory task block <task> --reason "..." --json`) and tell the person, with the command
+  and the log's path.
 - `nohup`/`setsid` have been seen to silently fail to detach in some sandboxes. The first time in
   a workspace, check from a separate command that the process outlived its launcher
   (`kill -0 $(cat <pid file>)`); if it did not, run long commands in the foreground there.
@@ -85,9 +90,10 @@ well within its TTL (default 900 s), e.g. at each checkpoint:
 `swfactory env heartbeat <environment> --task <task> --json`. Release it as soon as you are done
 with the environment, and before `finish` or `block`: `swfactory env unlock <environment> --task
 <task> --json`. If `env lock` answers `environment_locked`, another task holds it: wait and retry
-with growing waits, or tell the person who holds it (`swfactory env status <environment> --json`);
-never use the environment without the lock. The lock adds no permission: what the person and the
-environment's flags allow still applies.
+with growing waits for at most 30 minutes. Then block the task
+(`swfactory task block <task> --reason "..." --json`) and tell the person who holds it
+(`swfactory env status <environment> --json`). Never use the environment without the lock. The lock
+adds no permission: what the person and the environment's flags allow still applies.
 
 Shared services (Compose databases, queues) are started only from the main checkout, never from a
 task worktree: every worktree has the same Compose project name, so `docker compose up` there
@@ -154,13 +160,19 @@ review is outstanding. `task show` reports `review_status`: only `passed` covers
 code and design; `stale` means repeat it after corrections.
 
 1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. Launch a read-only native subagent with exactly that prompt. If your client has no
+   `prompt`. Launch a read-only native subagent with exactly that prompt: pass it as returned,
+   never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
    subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted
    result. If `pending` is true, the review is still unresolved: wait again on the same id.
    Terminal silence, a timeout or an idle TUI is never a verdict. Do not schedule continuation
    wakeups or relaunch on silence. A repeated launch request reuses the reserved review.
+   Wait at most 30 minutes from the launch; then check the reviewer's terminal (or subagent).
+   If it is still working, give it 30 more minutes, once. If it is gone or stuck, or has still not
+   delivered after those, `swfactory task review-cancel <task> --review <id> --reason "..." --json`
+   and start the review again, once. If the replacement ends the same way, cancel it too,
+   `swfactory task block <task> --reason "..." --json` and tell the person which review is stuck.
 3. Read the recorded findings. Fix blocker/major findings or the reason for a `fail`, commit,
    verify and repeat quality as needed. Assess prior findings by id; do not silently omit them.
    The configured limit counts applicable failures per type since the last authorized continuation,
@@ -172,8 +184,9 @@ code and design; `stale` means repeat it after corrections.
    If its corrections change code, verify and obtain a current quality pass before repeating
    conformance. Use `task show` to identify obsolete passes before attempting finish.
 5. A failed launch or abandoned reviewer remains visible. Inspect it; only when it is known to
-   be abandoned use `swfactory task review-cancel <task> --review <id> --reason "..." --json`
-   before starting a replacement. Cancellation does not stop its agent. Late reports remain
+   be abandoned, or step 2's limit is reached, use
+   `swfactory task review-cancel <task> --review <id> --reason "..." --json` before starting a
+   replacement. Cancellation does not stop its agent. Late reports remain
    in history, without replacing a newer result or reopening a closed task.
 
 Reviewers do not edit product files or approve designs. Their permitted write is their own
@@ -215,7 +228,9 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
    CI is red or running.
 5. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`
    (the number is `pull_request.number` from the publish answer). If `mergeable` is `UNKNOWN`,
-   GitHub is still computing it: wait a few seconds and check again. If it is `CONFLICTING`,
+   GitHub is still computing it: check again about every 30 seconds, at most 10 times (5 minutes);
+   if it is still `UNKNOWN`, stop and tell the person that PR's mergeability could not be confirmed
+   (the task stays as it is; `/factory-status` shows it). If it is `CONFLICTING`,
    `git fetch origin <base>` and `git merge origin/<base>` in the workspace (never rebase: it would
    need a force push), resolve the conflicts yourself, commit, re-run
    `swfactory task verify <task> --json` (merging the base can change behavior), then

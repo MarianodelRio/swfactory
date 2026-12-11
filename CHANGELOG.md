@@ -43,6 +43,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Plain command strings work as before, and their verification plan digest does not change.
 - `swfactory doctor` (and so `init --plan`) warns about check commands that can never run without a
   shell; `swfactory report` counts them as `check_commands`.
+- `[[environments]]` entries accept `deploy_command` (placeholders `{sha}` and `{ref}`):
+  `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
+  runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
+  asks for it when the repository shows a deploy command (#36).
 
 ### Fixed
 - Two `task verify` runs of the same task can no longer overlap: the second one is refused with
@@ -68,6 +72,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   to-do list in `planning.json`, as one started from the board does.
 
 ### Changed
+- Review runs no longer store the design (`design_text`): the approved design is kept once per
+  version in a file, named by the run's new `design_snapshot`. Review prompts and `task review --json`
+  are now a few KB, a prompt over 24 KB is handed to the reviewer as a file, and `/factory-build`
+  passes the prompt unchanged.
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
   and against persisted data, stored configuration and deployed contracts; the designer and the
   design critic ask about them too.
@@ -83,6 +91,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `doctor` and `init --plan` no longer warn about a shared Compose datastore when the repository's
   `orca.yaml` has a `scripts.setup` hook, and `/factory-build` leads start shared services only from
   the main checkout, never from a task worktree.
+- `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
+  in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
+  to update installed skills).
+- Agents write decision records where the repository keeps them: `task show --json` has `adr`
+  (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
+  with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects
+  that folder from deletion instead (#32).
+- `[language] artifacts` now sets the language of what agents write (it was always English):
+  `task show --json` has `language`, and the skills and the `AGENTS.md` section follow it. An empty
+  or non-text value is now refused. Run `/factory-init` in each repository to update (#34).
 
 ## [3.4.0] - 2026-12-08
 

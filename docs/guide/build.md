@@ -132,7 +132,7 @@ Before finishing, the agent asks itself what the project should remember:
 
 | Question | Where it goes |
 |---|---|
-| Was a lasting decision made? | A new ADR in `docs/decisions/`, or one that supersedes an old one |
+| Was a lasting decision made? | A new ADR in the decisions folder (`[docs.adr].dir`, default `docs/decisions/`), or one that supersedes an old one |
 | Did you or a reviewer correct something that will come up again? | A working agreement, **only if you accept it** |
 | Did a pitfall of the repo appear? | "Known pitfalls" in `docs/conventions.md` |
 | Did the structure, a flow or an integration change? | `docs/architecture.md` |

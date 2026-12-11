@@ -2,8 +2,8 @@
 
 What you need, how to install and upgrade swfactory, and the commands for your first change.
 
-You can talk to the agents in English or Spanish; everything written to the repository is in
-English.
+You can talk to the agents in English or Spanish; what they write to the repository is in the
+language set by [`language.artifacts`](configuration.md) (English by default).
 
 ## Requirements
 

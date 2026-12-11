@@ -1,6 +1,7 @@
-<!-- factory-template: design/design.md@6 -->
+<!-- factory-template: design/design.md@7 -->
 <!-- Replace CHG-N with the id reserved by `swfactory design register` (e.g. CHG-12; tasks CHG-12.1, CHG-12.2). Keep the design proportional
-     to the change; delete these comments. Everything here is in English. -->
+     to the change; delete these comments. Headings stay in English; the content is in the
+     configured language (`[language] artifacts`). -->
 # CHG-N — Title
 
 ## Context
