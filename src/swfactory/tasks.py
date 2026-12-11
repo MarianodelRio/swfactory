@@ -77,6 +77,7 @@ from swfactory.output import (
     EXIT_PRECONDITION,
     EXIT_UNAVAILABLE,
     EXIT_USAGE,
+    FAILURE_LINES,
     FactoryError,
     is_secret_file,
     mask_secrets,
@@ -1196,26 +1197,25 @@ def proof_plan_template(task_id: str, ctx: Context) -> dict[str, Any]:
             "verifications": proof.verification_ids(proof.execution_ids(task, _config(ctx)["checks"]))}
 
 
-def verify(task_id: str, ctx: Context, plan_only: bool = False, only: list[str] | None = None,
-           failed: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """Run the project checks and each AC command in the task's workspace. An AC is
-    `verified` only on exit code 0; a command that cannot run is `not_run`, never passed.
-    In `ci_mode` `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`,
-    unless `only` names it.
+def verify(task_id: str, ctx: Context, only: list[str] | None = None,
+           force: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Run, in the task's workspace, the project checks and AC commands that are not proven for the
+    code as it is; the others are reused. `force` runs all of them. An AC is `verified`
+    only on exit code 0; a command that cannot run is `not_run`, never passed. In `ci_mode`
+    `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`, unless `only`
+    names it.
 
-    `only` (execution ids or check names) and `failed` run part of the plan and keep the other
-    results with the commit they ran on, so those of an older commit are `stale`."""
+    `only` (execution ids or check names) runs just those and keeps the other results with the
+    commit they ran on, so one that no longer covers the code is `stale`."""
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     entries = verification.plan(task, cfg["checks"])
-    if plan_only:
-        return {"task": task_id, "plan": entries, "plan_digest": verification.digest(entries)}, []
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
     shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
               else contextlib.nullcontext())
     with locks.task_verify(ctx.store.root, task_id), shared:
-        return _run_verify(task_id, ctx, only, failed)
+        return _run_verify(task_id, ctx, only, force)
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1226,8 +1226,9 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
 
 
 def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
-                failed: bool) -> tuple[dict[str, Any], list[str]]:
+                force: bool) -> tuple[dict[str, Any], list[str]]:
     """`verify` once its locks are held: everything is read again, as the wait may have been long."""
+    started = time.monotonic()
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     cwd = workspace_path(record)
@@ -1239,9 +1240,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         output.write_text(mask_secrets(report), encoding="utf-8")
         return [f"evidence: {output}"]
 
-    _require_ready(cfg, cwd, evidence_of_ready)
     selected = None if only is None else _selected(only, entries)
-    partial = failed or selected is not None
+    partial = not force
     policy_digest = file_policy.digest(cfg)
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
@@ -1249,18 +1249,35 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     deferrable = {entry["id"] for entry in entries if entry.get("ci")}
     if deferrable and ci_mode(task, record, cfg, ctx)[0] == "local":
         deferrable = set()
+    base = ctx.base()
+    code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
+
+    def current(run: dict[str, Any]) -> bool:
+        """Whether a result still speaks for the branch: taken on `HEAD`, or on committed code of
+        this branch with only memory or docs committed since."""
+        return run["commit"] == commit or (covers_behavior(run, code_commit, cwd)
+                                           and git.is_ancestor(run["commit"], commit, cwd))
+
     kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
-    if failed:
+    if selected is None and not force:
+        # Nothing is proven for code that is edited and not committed.
+        edited = any(file_policy.behavioral(path, cfg) for path in changed)
+        proven = {key for key, run in kept_before.items()
+                  if not edited and run["status"] == "passed" and not run["dirty"] and current(run)}
         # A deferred check runs again only when it was run here and did not pass.
         selected = {entry["id"] for entry in entries
                     if (kept_before.get(entry["id"], {}).get("status") in ("failed", "not_run")
-                        if entry["id"] in deferrable else _needs_run(kept_before.get(entry["id"]), commit, dirty))}
+                        if entry["id"] in deferrable else entry["id"] not in proven)}
     numbered = list(enumerate(entries, start=1))
     to_run = [(number, entry) for number, entry in numbered
               if (entry["id"] not in deferrable if selected is None else entry["id"] in selected)]
     running = {entry["id"] for _, entry in to_run}
     to_defer = [(number, entry) for number, entry in numbered
-                if entry["id"] in deferrable - running and kept_before.get(entry["id"], {}).get("commit") != commit]
+                if entry["id"] in deferrable - running
+                and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
+    if to_run:
+        _require_ready(cfg, cwd, evidence_of_ready)
+    reasons: dict[str, str] = {}  # why each execution run now did not pass
     ran: dict[str, dict[str, Any]] = {}
     deferred: dict[str, dict[str, Any]] = {}
     evidence_dir = _evidence_dir(task_id, ctx) if to_run or to_defer else None
@@ -1278,6 +1295,11 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
         ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
                             "evidence": output.relative_to(ctx.store.root).as_posix()}
+        if done.status != "passed":
+            reasons[entry["id"]] = ("not run" if done.status == "not_run" else
+                                    "timed out" if done.timed_out else f"exit {done.exit_code}")
+            tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+            _announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
     after_changed, after_untracked = git.uncommitted(cwd)
     changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
     dirty = dirty or bool(after_changed) or changed_during_run
@@ -1297,6 +1319,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in deferrable}
         merged = {**kept, **deferred, **ran}
         executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
+        up_to_date = {key for key, run in merged.items() if current(run)}
         results: dict[str, str] = {}
         check_evidence: dict[str, str] = {}
         for ac, how in task["acceptance"].items():
@@ -1306,13 +1329,13 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         for execution in executions:
             for name in execution["checks"]:
                 results[name], check_evidence[name] = execution["status"], execution["evidence"]
-            outcome = execution["status"] if execution["commit"] == commit else "stale"
+            outcome = execution["status"] if execution["id"] in up_to_date else "stale"
             for ac in execution["acceptance"]:
                 state["acceptance"][ac] = {
                     "status": {"passed": "verified", "ci": "deferred"}.get(outcome, outcome),
                     "evidence": execution["evidence"],
                     "execution": execution["id"], "commit": execution["commit"]}
-        state["checks"] = {"status": _checks_status(entries, merged, commit), "at": now(), "commit": commit,
+        state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
                            "dirty": dirty or any(e.get("dirty") for e in executions),
                            "results": results, "evidence": check_evidence,
                            "plan_digest": plan_digest, "policy_digest": policy_digest,
@@ -1323,10 +1346,24 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     updated = ctx.store.update_task(task_id, apply, "verify")
     warnings = [UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
     warnings += _untracked_warning(untracked)
+    by_id = {execution["id"]: execution for execution in executions}
+    passed = {key for key, run in by_id.items() if run["status"] in ("passed", "ci") and current(run)}
     if partial:
-        warnings += _partial_warnings(entries, executions, commit, discarded, bool(to_run))
-    return {"task": task_id, "checks": updated["checks"], "acceptance": updated["acceptance"],
-            "executions": executions}, warnings
+        warnings += _partial_warnings(entries, executions, {k for k, run in by_id.items() if current(run)},
+                                      discarded)
+    failures = []
+    for entry in entries:
+        key = entry["id"]
+        if key in passed:
+            continue
+        run = by_id.get(key)
+        reason = reasons.get(key) or ("no result" if run is None else "stale" if not current(run) else "failed")
+        evidence = str(ctx.store.root / run["evidence"]) if run else None
+        failures.append({"id": key, "evidence": evidence, "reason": reason})
+    return {"task": task_id, "status": "fail" if failures else "pass",
+            "ran": list(ran), "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
+            "failed": failures, "seconds": round(time.monotonic() - started),
+            "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
 
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
@@ -1355,39 +1392,29 @@ def _kept_runs(record: State, plan_digest: str, policy_digest: str, ctx: Context
             for run in record.get("verification_runs", []) if _evidence_exists(run.get("evidence"), ctx)}
 
 
-def _needs_run(previous: dict[str, Any] | None, commit: str, dirty: bool) -> bool:
-    """What `--failed` runs: no result, not passed, or not taken on this commit. A result taken
-    with uncommitted changes is replaced once the workspace is clean."""
-    return (previous is None or previous["status"] != "passed" or previous["commit"] != commit
-            or (previous["dirty"] and not dirty))
-
-
-def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], commit: str) -> str:
-    """`not_run`, `failed`, `stale` (a result of an older commit) or `passed` (counting those left
-    to CI, `ci`)."""
+def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], current: set[str]) -> str:
+    """`not_run`, `failed`, `stale` (a result that no longer covers the code) or `passed` (counting
+    those left to CI, `ci`)."""
     project = [entry["id"] for entry in entries if entry["checks"]]
-    current = {key: run["status"] for key, run in runs.items() if run["commit"] == commit}
-    if not project or any(key not in runs or current.get(key) == "not_run" for key in project):
+    status = {key: run["status"] for key, run in runs.items() if key in current}
+    if not project or any(key not in runs or status.get(key) == "not_run" for key in project):
         return "not_run"
-    if any(current.get(key) == "failed" for key in project):
+    if any(status.get(key) == "failed" for key in project):
         return "failed"
-    return "stale" if len(current) < len(runs) else "passed"
+    return "stale" if len(status) < len(runs) else "passed"
 
 
-def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], commit: str,
-                      discarded: bool, ran_any: bool) -> list[str]:
-    left = " or is left to CI" if any(e["status"] == "ci" for e in executions) else ""
-    warnings = [] if ran_any else [f"nothing to run: every execution already passed on this commit{left}"]
+def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], current: set[str],
+                      discarded: bool) -> list[str]:
     recorded = {e["id"] for e in executions}
     missing = [entry["id"] for entry in entries if entry["id"] not in recorded]
+    warnings = []
     if discarded and missing:
-        warnings.append("the verification plan or file policy changed: earlier results were discarded; "
-                        "run a full verify")
-    if stale := [e["id"] for e in executions if e["commit"] != commit]:
-        warnings.append(f"results of an older commit ({', '.join(stale)}): run them again (`--failed`) "
-                        "or a full verify before finishing")
+        warnings.append("the verification plan or file policy changed: earlier results were discarded")
+    if stale := [e["id"] for e in executions if e["id"] not in current]:
+        warnings.append(f"results of older code ({', '.join(stale)}): run task verify again before finishing")
     if missing:
-        warnings.append(f"no result yet ({', '.join(missing)}): run them (`--failed`) or a full verify")
+        warnings.append(f"no result yet ({', '.join(missing)}): run task verify before finishing")
     return warnings
 
 

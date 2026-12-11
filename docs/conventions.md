@@ -39,6 +39,6 @@
 - Codex's reasoning content is usually encrypted and its session schema drifts across `codex-cli`
   versions — `improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
   (2026-10-28, CHG around `/factory-improve`)
-- Agents run long commands (full suite, builds) in the background and poll only a completion
-  sentinel and the log's tail, never the whole log; the single source for how is the lead flow,
-  `templates/skills/factory-build/references/lead.md` § "Long commands and shared environments".
+- Agents run long commands (full suite, builds) in their client's background mechanism and wait
+  for the single result instead of polling the output; the lead's rule is in
+  `templates/skills/factory-build/references/lead.md` § "Verify and submit".

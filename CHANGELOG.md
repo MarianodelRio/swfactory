@@ -10,6 +10,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `task verify` runs only what is not already proven for the code as it is and reuses
+  the rest; `--force` runs everything again. `--failed` (now the default) and `--plan` are removed.
+- **Breaking:** `task verify` answers in one line, and with `--json` returns `status`, `ran`,
+  `reused`, `failed`, `acceptance` and `seconds` (`--full` keeps the previous data too). The end of a
+  failing command's output goes to stderr.
+- The lead verifies once when the work is done and again after a fix, and no longer runs the whole
+  suite itself or follows the `nohup` and polling recipe.
 - **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
   `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
   `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or
