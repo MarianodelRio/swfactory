@@ -58,6 +58,16 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
   For a blocked task, **Open terminal** brings its agent's terminal to the front in Orca, to answer
   it there.
 
+## On a phone
+
+On a screen up to 600 px wide (a phone, for example through Orca mobile) the board keeps its names,
+tabs, colours and actions, and only moves and trims: the columns stack into one list, a task or
+design opens as a sheet from the bottom with its main action pinned, and the buttons and fields are
+large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
+running, what is next, and their actions, plus approving designs and ideas in Planning). Search,
+groups, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
+copying a command, technical details and keyboard shortcuts are on the desktop only.
+
 ## Running, closing and snapshots
 
 The board refreshes itself while it is visible: every 3 seconds while an agent works or a review

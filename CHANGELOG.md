@@ -10,6 +10,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- The board adapts to a phone (screens up to 600 px, such as Orca mobile): one column, details as a bottom sheet with the main action pinned, tap-sized controls, and desktop-only actions hidden. Same names and actions.
 - `swfactory improve audit --installed` checks the skills installed in the repository: `drifted` (older mark), `customized` (edited), `missing` and `unknown` files, the size and duplicate checks, and the `rules` lines (must/never/always/do not) of the skills, `AGENTS.md` and `docs/conventions.md`.
 - `swfactory improve extract --since DATE|COMMIT [--until …]` takes every task that started in the
   window (with or without `--tasks`) and adds a `repo` block: the Claude and Codex sessions of the

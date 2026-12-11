@@ -278,6 +278,34 @@
     .feat-row { grid-template-columns: 14px minmax(0, 1fr) auto 14px; } .feat-row > .id, .feat-row > .progress,
     .feat-row > .n, .feat-row > .acts { display: none; }
   }
+  /* Phone (<= 600 px): the same board, moved and simplified: one column, a bottom sheet, 44 px targets, 16 px inputs. */
+  body.phone header { gap: 10px; padding: 0 12px; height: 48px; }
+  body.phone .brand .sep, body.phone .branch, body.phone .search, body.phone .usage, body.phone .spacer,
+  body.phone kbd, body.phone .desk, body.phone .seg, body.phone details.tech, body.phone .trow.static { display: none; }
+  body.phone .col[data-col="done"], body.phone .card .card-foot .tag, body.phone .acs { display: none; }
+  body.phone #repo { display: none; } body.phone .brand { flex: 1; } body.phone nav { gap: 6px; }
+  body.phone .tab { min-height: 44px; padding: 0 8px; }
+  body.phone main { padding: 14px 12px 40px; } body.phone .page { gap: 20px; }
+  body.phone .banner { margin: 10px 12px 0; }
+  body.phone .columns { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  body.phone .btn, body.phone .btn.sm, body.phone .btn.icon { min-height: 44px; height: auto; padding: 0 14px; }
+  body.phone .btn.icon { width: 44px; padding: 0; }
+  body.phone .field, body.phone input, body.phone select, body.phone textarea { font-size: 16px; min-height: 44px; }
+  body.phone .fold, body.phone details > summary { min-height: 44px; display: flex; align-items: center; }
+  body.phone .link { min-height: 44px; }
+  body.phone .row { flex-wrap: wrap; row-gap: 6px; }
+  body.phone .attn .row .grow { flex-basis: 100%; white-space: normal; }
+  body.phone .drawer { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 88vh; max-height: 88dvh;
+                       border-left: 0; border-top: 1px solid var(--n5); border-radius: 14px 14px 0 0; transform: translateY(100%); }
+  body.phone.drawer-open .drawer { transform: none; }
+  body.phone .d-in { padding: 14px 16px 0; gap: 14px; } body.phone .md { padding-bottom: 24px; }
+  body.phone .pin { position: sticky; bottom: 0; z-index: 1; background: var(--surface); border-top: 1px solid var(--n4);
+                    margin: 0 -16px; padding: 10px 16px max(12px, env(safe-area-inset-bottom)); display: flex; gap: 8px; }
+  body.phone .pin .btn { flex: 1; }
+  body.phone details > .sec > h3 { display: none; }
+  body.phone dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 14px 14px 0 0; }
+  body.phone .form { grid-template-columns: minmax(0, 1fr); }
+  body.phone .toasts { left: 12px; right: 12px; bottom: 12px; } body.phone .toast { max-width: none; }
 </style>
 </head>
 <body>
@@ -326,6 +354,8 @@ const AGENTS = {
 
 let data = null, lastKey = "", etag = "", fetchedAt = 0, failing = false;
 let tasksById = new Map(), changesById = new Map();
+const phoneQuery = window.matchMedia("(max-width: 600px)");
+let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
              group: "", query: "", pending: {}, armed: {}, design: {} };
 
@@ -704,7 +734,7 @@ function ideasBlock(ideas) {
       designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
         "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
-        ? [idea.designing && idea.designing.terminal ? button("Open terminal", { cls: "sm", icon: ICON.terminal(), key: "term:" + idea.id,
+        ? [idea.designing && idea.designing.terminal ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost")]
         : [button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
@@ -758,7 +788,7 @@ function featureRow(change) {
       armedButton("approve:" + change.id, "Approve", `Approve ${change.id}?`,
         () => act("approve:" + change.id, "api/changes/approve", { change: change.id }, () => toast(`${change.id} approved`)), "sm")];
   } else if (canAct() && sendable.length) {
-    actions = button(sendable.length === 1 ? "Send to To do" : `Send ${sendable.length} to To do`, { cls: "sm", key: "send:" + change.id,
+    actions = button(sendable.length === 1 ? "Send to To do" : `Send ${sendable.length} to To do`, { cls: "sm desk", key: "send:" + change.id,
       onclick: () => sendable.reduce((p, t) => p.then(() => sendToDo(t)), Promise.resolve()) });
   }
   const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
@@ -768,7 +798,7 @@ function featureRow(change) {
     h("span", { class: "ell title" }, change.title),
     h("span", { class: `st ${phase.tone} who` }, change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
-    progress(tasks) || h("span", {}), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
+    progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
     h("span", { class: "acts" }, actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
   return h("div", { class: "feat" + (change.phase === "awaiting_approval" ? " waiting" : "") + (change.phase === "done" ? " done" : "") },
@@ -778,9 +808,9 @@ function featureBody(change, tasks) {
   const rows = tasks.map((task) => {
     const phase = phaseOf(task);
     let action = null;
-    if (canAct() && !task.todo && task.state === "ready") action = button("Send to To do", { cls: "sm", key: "todo:" + task.id, onclick: () => sendToDo(task) });
-    else if (canAct() && task.todo && task.column === "todo") action = button("In To do", { cls: "sm ghost", title: "Move it back to Planning", key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
-    else if (canAct() && !task.todo && task.state === "pending" && change.phase !== "awaiting_approval") action = button("Send to To do", { cls: "sm ghost", key: "todo:" + task.id, onclick: () => sendToDo(task) });
+    if (canAct() && !task.todo && task.state === "ready") action = button("Send to To do", { cls: "sm desk", key: "todo:" + task.id, onclick: () => sendToDo(task) });
+    else if (canAct() && task.todo && task.column === "todo") action = button("In To do", { cls: "sm ghost desk", title: "Move it back to Planning", key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
+    else if (canAct() && !task.todo && task.state === "pending" && change.phase !== "awaiting_approval") action = button("Send to To do", { cls: "sm ghost desk", key: "todo:" + task.id, onclick: () => sendToDo(task) });
     return h("div", { class: "trow", "data-key": "trow:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id),
         onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
@@ -792,7 +822,7 @@ function featureBody(change, tasks) {
     h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
     h("span", { class: "st grey" }, "Proposed"), h("span", {}), h("span", {})));
   const groups = data.groups || [];
-  const groupPicker = canAct() ? h("label", { class: "meta" }, "Group",
+  const groupPicker = canAct() ? h("label", { class: "meta desk" }, "Group",
     h("select", { class: "field group-select", "data-key": "group:" + change.id, disabled: busyWith("group:" + change.id), onclick: (e) => e.stopPropagation(), onchange: (e) => {
         let value = e.target.value;
         if (value === "__new") { value = (prompt("New group name") || "").trim(); if (!value) { render(); return; } }
@@ -845,10 +875,10 @@ function attentionAction(task) {
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_terminal && task.liveness === "alive")
-    return button("Open terminal", { cls: "sm", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
+    return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
   if (kind === "design_changed") return button("Review design", { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
   if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind))
-    return button("Copy command", { cls: "sm", onclick: () => copy(`/factory-status recover ${shortId(task.id)}`) });
+    return button("Copy command", { cls: "sm desk", onclick: () => copy(`/factory-status recover ${shortId(task.id)}`) });
   if (kind === "pr_closed") return prTag(task);
   return null;
 }
@@ -885,14 +915,14 @@ function column(key, label, color, tasks) {
     const recent = list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
     const older = list.length - recent.length;
     body = (ui.showOldDone ? list : recent).map(card);
-    if (older && !ui.showOldDone) extra = h("button", { class: "more", "data-key": "more", onclick: () => { ui.showOldDone = true; render(); } }, `Show ${older} older`);
+    if (older && !ui.showOldDone) extra = h("button", { class: "more desk", "data-key": "more", onclick: () => { ui.showOldDone = true; render(); } }, `Show ${older} older`);
   } else body = list.map(card);
   const startable = key === "todo" ? list.filter((t) => t.state === "ready") : [];
   const empty = { todo: "Send tasks here from Planning.", in_progress: "Nothing being built.", in_review: "Nothing to review or merge.",
     done: "Nothing merged this week." }[key];
   const col = h("div", { class: "col", "data-col": key },
     h("div", { class: "col-h" }, h("i", { class: "dot", style: `background:${color}` }), label, h("span", { class: "count" }, list.length),
-      canAct() && startable.length > 1 ? button(`Start all ${startable.length}`, { cls: "sm ghost", onclick: () => startAll(startable) }) : null),
+      canAct() && startable.length > 1 ? button(`Start all ${startable.length}`, { cls: "sm ghost desk", onclick: () => startAll(startable) }) : null),
     list.length ? body : h("div", { class: "empty panel", style: "border-style:dashed" }, empty), extra);
   if (key === "in_progress" && canAct()) {
     col.addEventListener("dragover", (e) => { if (ui.dragging) { e.preventDefault(); col.classList.add("drop"); } });
@@ -933,7 +963,7 @@ function card(task) {
         h("span", { class: `st ${task.state === "ready" ? "grey" : "grey"}`, style: "font-size:12px" }, task.state === "ready" ? "Ready to start" : waitWords(task)),
         h("span", { class: "spacer" }),
         canAct() ? [button("Start", { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
-          button("", { cls: "sm ghost icon", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
+          button("", { cls: "sm ghost icon desk", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
           h("span", { class: "ell", style: stopped ? "color:var(--amber)" : activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
@@ -1013,13 +1043,14 @@ function taskDrawer(task) {
     task.agent ? h("div", { class: "people" },
       h("div", { class: "person" }, avatar(task.agent, { lg: true }), h("div", {}, h("small", {}, "Builds"), [agentName(task.agent), task.model].filter(Boolean).join(" · "))),
       task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
-    nextBox(task),
-    task.criteria && task.criteria.length ? h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits) : null,
-    task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
+    phone ? null : nextBox(task),
+    task.criteria && task.criteria.length ? (phone ? lazy("crit:" + task.id, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`, () => crits)
+      : h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits)) : null,
+    !phone && task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
       h("div", { class: "callout" }, h("div", {}, `${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed review rounds`),
         h("div", { class: "dim" }, task.review_diagnosis.explanation))) : null,
-    categoriesSection(task),
-    timeline(task),
+    phone ? null : categoriesSection(task),
+    phone ? lazy("hist:" + task.id, "History", () => timeline(task) || []) : timeline(task),
     h("details", { class: "tech" }, h("summary", {}, "Technical details"),
       h("div", { class: "kv" },
         h("span", {}, "Branch"), h("span", { class: "mono" }, task.branch || "—"),
@@ -1028,7 +1059,8 @@ function taskDrawer(task) {
         h("span", {}, "Review"), h("span", {}, ((task.review_status || {}).review || "").replaceAll("_", " ") || ((task.required_reviews || []).length ? "required" : "none")),
         h("span", {}, "Next step"), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
         h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role === "lead" ? "lead" : r.label || "terminal"} (${r.state})`).join(", ") || "—"),
-        h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))));
+        h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))),
+    phone ? nextBox(task) : null);
 }
 function nextBox(task) {
   const att = task.attention;
@@ -1036,10 +1068,10 @@ function nextBox(task) {
   if (task.column === "todo") {
     text = task.state === "ready" ? "Ready to start. Starting creates its workspace and launches the lead agent." : `${waitWords(task)}: it can start once that is merged.`;
     if (canAct()) actions = [button("Start", { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
-      button("Move back to Planning", { key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
+      button("Move back to Planning", { cls: "desk", key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
   } else if (task.column === "planning") {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
-    if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
+    if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
     text = att && ["ci_failed", "ci_pending"].includes(att.kind) ? att.text
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
@@ -1054,7 +1086,9 @@ function nextBox(task) {
     text = activityOf(task).text;
   }
   if (!text) return null;
-  return h("div", { class: "callout" }, h("div", {}, text), actions.flat().filter(Boolean).length ? h("div", { class: "actions" }, actions) : null);
+  const has = actions.flat().filter(Boolean).length > 0;
+  if (phone) return [h("div", { class: "callout" }, h("div", {}, text)), has ? h("div", { class: "pin" }, actions) : null];  // the action stays at the bottom
+  return h("div", { class: "callout" }, h("div", {}, text), has ? h("div", { class: "actions" }, actions) : null);
 }
 function categoriesSection(task) {
   const pending = (data.approval_categories || []);
@@ -1093,26 +1127,50 @@ function timeline(task) {
       h("div", {}, h("div", { class: "what" }, e.what), e.detail ? h("div", { class: "detail", style: "white-space:pre-line" }, e.detail) : null),
       h("time", { datetime: e.at, title: new Date(e.at).toLocaleString() }, when(e.at))))));
 }
+// [what to read, the button]: on the phone the button comes after the design and stays at the bottom
+function approveBox(change) {
+  const text = change.reapproval ? "The design changed after it was approved: its tasks in progress wait until you approve it again."
+    : "Read the design. Approving it makes its tasks ready to plan. To reject it, say so in the chat (/factory-design).";
+  const approve = armedButton("approve:" + change.id, `Approve ${change.id}`, `Confirm: approve ${change.id}`,
+    () => act("approve:" + change.id, "api/changes/approve", { change: change.id }, () => toast(`${change.id} approved`)));
+  return phone ? [h("div", { class: "callout" }, h("div", {}, text)), h("div", { class: "pin" }, approve)]
+    : [h("div", { class: "callout" }, h("div", {}, text), h("div", { class: "actions" }, approve)), null];
+}
+// A <details> whose content is built only when it is open.
+function lazy(key, title, build) {
+  const box = h("details", { open: ui.open.has(key) ? true : null, ontoggle: () => {
+    if (box.open) { ui.open.add(key); fill(); } else ui.open.delete(key); } }, h("summary", {}, title));
+  const fill = () => { if (!box.dataset.built) { box.dataset.built = "1"; box.append(...[].concat(build())); } };
+  if (ui.open.has(key)) fill();
+  return box;
+}
+// The design's sections: the Goal (or summary) open, the others folded.
+function foldedDesign(id, text) {
+  const parts = String(text || "").split(/^(?=##\s)/m);
+  const heads = parts.map((part) => (part.match(/^##\s+(.*)/) || [])[1]);
+  const first = heads.findIndex((t) => t && /goal|summary/i.test(t));
+  const shown = first >= 0 ? first : heads.findIndex(Boolean);
+  return parts.map((part, i) => !heads[i] || i === shown ? h("div", {}, markdown(part))
+    : lazy(`sec:${id}:${i}`, heads[i], () => markdown(part.replace(/^##.*\n/, ""))));
+}
 function changeDrawer(change) {
   if (!change) return null;
+  const approval = canAct() && change.phase === "awaiting_approval" ? approveBox(change) : null;
   const phase = PHASES[change.phase] || PHASES.in_design;
   const loaded = ui.design[change.id];
   const embeddedDesign = EMBEDDED && (EMBEDDED.designs || {})[change.id];
-  const body = embeddedDesign ? markdown(embeddedDesign.markdown)
+  const show = phone ? (text) => foldedDesign(change.id, text) : markdown;
+  const body = embeddedDesign ? show(embeddedDesign.markdown)
     : EMBEDDED ? h("div", { class: "dim" }, "The design is in the repository: ", h("span", { class: "mono" }, change.path || ".factory/changes"))
     : !loaded ? h("div", { class: "faint" }, "Loading the design…")
-    : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : markdown(loaded.markdown);
+    : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : show(loaded.markdown);
   return h("div", { class: "d-in" },
     h("div", { class: "d-top" }, h("span", { class: "mono" }, change.id), change.group ? ["·", h("span", {}, change.group)] : null,
       button("", { cls: "ghost icon", aria: "Close", icon: ICON.close(), onclick: closeDrawer })),
     h("div", {}, h("h2", { class: "d-title" }, change.title),
       h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, ring(phase.ring), phase.label)),
-    canAct() && change.phase === "awaiting_approval" ? h("div", { class: "callout" },
-      h("div", {}, change.reapproval ? "The design changed after it was approved: its tasks in progress wait until you approve it again."
-        : "Read the design. Approving it makes its tasks ready to plan. To reject it, say so in the chat (/factory-design)."),
-      h("div", { class: "actions" }, armedButton("approve:" + change.id, `Approve ${change.id}`, `Confirm: approve ${change.id}`,
-        () => act("approve:" + change.id, "api/changes/approve", { change: change.id }, () => toast(`${change.id} approved`))))) : null,
-    h("div", { class: "md" }, body));
+    approval && approval[0],
+    h("div", { class: "md" }, body), approval && approval[1]);
 }
 // Markdown to DOM nodes (headings, paragraphs, lists, code), never through innerHTML.
 function markdown(text) {
@@ -1290,7 +1348,7 @@ $("search").addEventListener("input", (e) => { ui.query = e.target.value; clearT
 document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
   if (event.key === "Escape") { if ($("dialog").open) return; if (typing) document.activeElement.blur(); else closeDrawer(); return; }
-  if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (phone || typing || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === "/") { event.preventDefault(); $("search").focus(); }
   else if (event.key === "1") switchView("planning");
   else if (event.key === "2") switchView("development");
@@ -1300,6 +1358,10 @@ window.addEventListener("hashchange", () => {  // the hash was edited by hand; s
   ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open");
   route(); render();
 });
+// Crossing 600 px (rotating, resizing) switches the layout and rebuilds the open sheet.
+function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; if (data) render(); }
+phoneQuery.addEventListener("change", setPhone);
+document.body.classList.toggle("phone", phone);
 if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
 else {
   poll(true).then(() => { route(); render(); });
