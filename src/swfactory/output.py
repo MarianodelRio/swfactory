@@ -252,7 +252,7 @@ COMPACT: dict[str, Compact] = {
     "task wait": Compact(_wait, ("findings", "open", "limited", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
-    "improve audit": Compact(payload=("findings",)),
+    "improve audit": Compact(payload=("findings", "installed", "rules")),
     "models": Compact(payload=(ALL,)),
     "report": Compact(payload=(ALL,)),
 }

@@ -1,6 +1,9 @@
+import json
+
 import pytest
 
 from swfactory import improve
+from swfactory.cli import main
 
 
 def skill(base, name, skill_md, references=None):
@@ -63,3 +66,71 @@ def test_unconditional_reference_in_description_is_flagged(base):
     findings = improve.audit(base)["findings"]
     assert [f["check"] for f in findings] == ["unconditional_reference"]
     assert findings[0]["file"] == "factory-a/SKILL.md"
+
+
+# --- audit --installed ------------------------------------------------------------------------------
+
+
+def shipped_text(rel):
+    from swfactory import init
+    return init._skill_files()[rel]
+
+
+def install(root, rel, text, base=".claude/skills"):
+    path = root / base / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_installed_reports_drifted_customized_missing_and_unknown(tmp_path):
+    rel = "factory-help/SKILL.md"
+    text = shipped_text(rel)
+    mark = improve.init.MARK.search(text)
+    older = text.replace(mark.group(0), f"<!-- factory-template: {mark.group(1)}@0 -->")
+    install(tmp_path, rel, older)  # drifted (and different text: customized too)
+    install(tmp_path, "factory-status/SKILL.md", shipped_text("factory-status/SKILL.md") + "\nlocal note\n")
+    install(tmp_path, "factory-retired/SKILL.md", "---\nname: x\ndescription: old\n---\n")
+    install(tmp_path, "own-skill/SKILL.md", "---\nname: own\ndescription: mine\n---\n")
+    result = improve.audit_installed(tmp_path)["installed"]
+    assert ".claude/skills/factory-help/SKILL.md" in result["drifted"]
+    assert ".claude/skills/factory-status/SKILL.md" in result["customized"]
+    assert ".claude/skills/factory-init/SKILL.md" in result["missing"]
+    assert ".agents/skills/factory-help/SKILL.md" in result["missing"]
+    assert result["unknown"] == [".claude/skills/factory-retired"]
+
+
+def test_installed_current_files_are_not_reported(tmp_path):
+    from swfactory import init
+    for rel, text in init._skill_files().items():
+        install(tmp_path, rel, text)
+        install(tmp_path, rel, text, ".agents/skills")
+    result = improve.audit_installed(tmp_path)
+    assert result["installed"] == {"drifted": [], "customized": [], "missing": [], "unknown": []}
+
+
+def test_installed_rules_have_file_and_line(tmp_path):
+    install(tmp_path, "mine/SKILL.md", "# mine\nYou must run the tests.\nplain line\nNever push to main.\n")
+    (tmp_path / "AGENTS.md").write_text("intro\nAlways use uv. token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "conventions.md").write_text("Do not hand-edit state.\n")
+    rules = improve.audit_installed(tmp_path)["rules"]
+    found = {(r["file"], r["line"]) for r in rules}
+    assert {(".claude/skills/mine/SKILL.md", 2), (".claude/skills/mine/SKILL.md", 4),
+            ("AGENTS.md", 2), ("docs/conventions.md", 1)} <= found
+    assert not any("ghp_abcdefghijkl" in r["text"] for r in rules)
+
+
+def test_installed_without_skills_is_all_missing_or_empty(tmp_path):
+    result = improve.audit_installed(tmp_path)
+    assert result["rules"] == []
+    assert result["installed"]["drifted"] == []
+    assert result["installed"]["missing"]
+
+
+def test_installed_cli_flag(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr("swfactory.paths.repo_root", lambda cwd=None: tmp_path)
+    code = main(["improve", "audit", "--installed", "--json", "--full"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert {"findings", "installed", "rules"} <= set(out["data"])
