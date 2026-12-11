@@ -167,7 +167,9 @@ def env_lock(args: argparse.Namespace) -> Result:
     if not locks.acquire(root, args.environment, args.task, args.ttl):
         held = locks.status(root, args.environment) or {}
         message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
-        raise FactoryError("environment_locked", message, EXIT_CONFLICT)
+        raise FactoryError("environment_locked", message, EXIT_CONFLICT,
+                           next=f"retry later with growing waits for up to 30 minutes (swfactory env status "
+                                f"{args.environment} says who holds it), then block the task")
     return {"environment": args.environment, "acquired": True, "lock": locks.status(root, args.environment)}, []
 
 

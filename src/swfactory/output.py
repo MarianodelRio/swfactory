@@ -142,7 +142,7 @@ def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
 def _wait(data: dict[str, Any]) -> dict[str, Any]:
     """`task wait` without `--full`."""
     if data["pending"]:
-        return {"pending": True}
+        return {"pending": True, **({"next_step": data["next_step"]} if "next_step" in data else {})}
     if "limited" in data:
         return {key: data[key] for key in ("pending", "limited", "next_step")}
     review = data["review"]

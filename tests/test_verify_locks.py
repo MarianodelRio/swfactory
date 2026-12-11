@@ -191,6 +191,7 @@ def test_environment_not_ready_runs_no_check_and_records_nothing(
     assert code == 3, out
     error = out["error"]
     assert error["code"] == "environment_not_ready"
+    assert "never start shared services" in error["next"]
     assert error["message"] == (f"the environment is not ready (`{FAILS}` failed): start it, then verify again")
     assert not ran.exists()
     assert store.read_task(TASK) == before

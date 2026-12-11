@@ -70,6 +70,7 @@ def test_publish_ci_failed_is_not_merged(opened, fake_gh, capsys, clock, bucket)
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"] == {"status": "failed", "failed": ["test"], "pending": []}
     assert any("test" in w and "failed" in w for w in out["warnings"])
+    assert "do not merge it by hand" in out["data"]["next_step"]
     assert not clock.slept
 
 
@@ -80,6 +81,7 @@ def test_publish_ci_pending_without_wait_is_not_merged(opened, fake_gh, capsys, 
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"] == {"status": "pending", "failed": [], "pending": ["test"]}
     assert any("--wait-ci" in w and "publish" in w for w in out["warnings"])
+    assert "--wait-ci" in out["data"]["next_step"]
     assert not clock.slept
 
 

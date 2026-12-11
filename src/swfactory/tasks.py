@@ -1444,7 +1444,8 @@ def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], lis
         outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
     message = f"the environment is not ready (`{command}` failed): start it, then verify again"
     raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
-                       details(f"command: {command}\n{outcome}\n"))
+                       details(f"command: {command}\n{outcome}\n"),
+                       next="tell the person, with this output; never start shared services from the task's worktree")
 
 
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1827,6 +1828,7 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
     mode = integration(task, _config(ctx))
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
+    blocker: str | None = None
 
     def apply(state: State) -> State:
         state["pull_request"] = pull_request or state.get("pull_request")
@@ -1864,6 +1866,8 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if blocker:
+        data["next_step"] = blocker
     return data, warnings
 
 

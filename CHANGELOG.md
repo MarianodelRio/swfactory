@@ -10,6 +10,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
 - Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
   criteria, stuck reviews, publish problems, deploy workflow) from references only when they happen.
   A lead loads about 7 KB on a normal task instead of 20 KB.
