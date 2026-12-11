@@ -366,7 +366,8 @@ def test_check_cwd_invalid_forms(tmp_path, check, expected):
 
 
 def test_verify_options_default_to_off(tmp_path):
-    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"}
+    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30,
+                                                               "ci_checks": "defer"}
 
 
 @pytest.mark.parametrize("ready, expected", [
