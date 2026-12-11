@@ -110,7 +110,7 @@ def test_string_checks_keep_their_plan_digest(tmp_path):
     task = {"acceptance": {"AC-01": {"check": "test"}, "AC-02": "pytest -k x", "AC-03": "manual"}}
     entries = verification.plan(task, load_config(path)["checks"])
     assert all("cwd" not in entry for entry in entries)
-    # Computed with the code before the table form existed: recorded proof plans stay current.
+    # Computed with the code before the table form existed: recorded digests stay current.
     assert verification.digest(entries) == "sha256:acbbad73a3b33f28273b28e264ac59dcb3dbc775fd25f2226e9118d507ae4163"
 
 

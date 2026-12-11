@@ -4,7 +4,7 @@ task or a sensitive category asks for local proof."""
 import json
 
 import pytest
-from review_support import coverage, plan
+from review_support import coverage
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK
 from test_finish import failing_gates, finish
@@ -49,9 +49,7 @@ def project(repo, fake_orca, monkeypatch, capsys, counter, tmp_path):
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
-    assert main(["task", "submit", TASK]) == 0
     ctx = tasks.Context(repo.root, store)
-    plan(ctx, TASK, tmp_path / "ci-plan.json")
     capsys.readouterr()
     return {"repo": repo, "store": store, "ctx": ctx}
 
@@ -95,7 +93,7 @@ def test_ci_check_deferred_by_verify(project, counter, capsys):
 
 def test_ci_check_deferred_stays_deferred_in_partial_runs(project, counter, capsys):
     assert statuses(verify(capsys, "--only", "lint"))["check:test-full"] == "ci"
-    verify(capsys, "--failed")
+    verify(capsys)
     assert not counter.exists()
     assert project["store"].read_task(TASK)["checks"]["status"] == "passed"
 
@@ -144,7 +142,7 @@ def test_ci_checks_local_finish_needs_a_local_pass(project, counter, capsys):
     details = failing_gates(capsys)
     assert any("AC-01 is deferred" in d for d in details)
     assert any("check:test-full" in d and "locally" in d for d in details)
-    verify(capsys, "--failed")
+    verify(capsys)
     assert counter.read_text() == "1"
     assert not any("AC-01" in d or "locally" in d for d in _details_or_none(capsys))
 
@@ -162,12 +160,12 @@ def test_ci_check_only_runs_it_and_records_the_result(project, counter, capsys):
     assert statuses(verify(capsys, "--only", "lint"))["check:test-full"] == "passed"  # kept
 
 
-def test_ci_check_only_failure_is_run_again_by_failed(project, counter, capsys):
+def test_ci_check_only_failure_is_run_again_by_verify(project, counter, capsys):
     configure(project["repo"], counter, exit_code=1)
     verify(capsys)
     verify(capsys, "--only", "test-full")
     assert project["store"].read_task(TASK)["checks"]["status"] == "failed"
-    assert statuses(verify(capsys, "--failed"))["check:test-full"] == "failed"
+    assert statuses(verify(capsys))["check:test-full"] == "failed"
     assert counter.read_text() == "2"
 
 

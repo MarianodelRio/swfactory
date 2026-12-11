@@ -1,16 +1,13 @@
-"""Proof plans and documentation policy distinguish prose, instructions and executable docs."""
+"""Requirements, coverage and documentation policy distinguish prose, instructions and executable docs."""
 
 
 import pytest
-from review_support import plan
 from test_claim_launch import TASK
-from test_review import cli
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import project as project  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import config, file_policy, git, proof, tasks
-from swfactory.cli import main
 from swfactory.output import FactoryError
 
 
@@ -18,90 +15,6 @@ def test_requirements_include_assigned_acs_and_global_constraints():
     text = "## Acceptance criteria\n- AC-01: first\n- AC-02: other task\n## Constraints\n- C-01: six actions\n"
     assert proof.requirements(text, {"acceptance": {"AC-01": "manual"}}) == {
         "AC-01": "first", "C-01": "six actions"}
-
-
-def test_plan_needs_all_obligations_and_a_real_execution():
-    required = {"AC-01": "before execution"}
-    with pytest.raises(FactoryError):
-        proof.validate_plan({}, required, {"check:test"})
-    row = {"code": "execute.py", "scenario": "manifest changes after preview", "assertion": "Core not called",
-           "verification": "check:missing", "discrimination": "preview-only guard fails this test"}
-    with pytest.raises(FactoryError, match="execution"):
-        proof.validate_plan({"AC-01": row}, required, {"check:test"})
-
-
-ROW = {"code": "execute.py", "scenario": "manifest changes after preview", "assertion": "Core not called",
-       "verification": "manual", "discrimination": "preview-only guard fails this test"}
-
-
-def test_plan_error_names_missing_and_extra_ids():
-    required = {"AC-01": "a", "AC-02": "b"}
-    with pytest.raises(FactoryError) as error:
-        proof.validate_plan({"AC-01": ROW, "AC-09": ROW}, required, set())
-    assert "missing: AC-02" in error.value.message and "not in this task: AC-09" in error.value.message
-    assert error.value.details == ["missing: AC-02", "not in this task: AC-09"]
-    with pytest.raises(FactoryError) as error:
-        proof.validate_plan({"AC-01": ROW}, required, set())
-    assert error.value.details == ["missing: AC-02"]
-
-
-def test_plan_error_ids_are_masked():
-    with pytest.raises(FactoryError) as error:
-        proof.validate_plan({"AC-01": ROW, "password=hunter2": ROW}, {"AC-01": "a"}, set())
-    assert "hunter2" not in error.value.message + "".join(error.value.details)
-
-
-def test_unknown_verification_error_lists_the_valid_ones():
-    row = {**ROW, "verification": "check:missing"}
-    with pytest.raises(FactoryError) as error:
-        proof.validate_plan({"AC-01": row}, {"AC-01": "a"}, {"check:test"})
-    assert "'check:missing'" in error.value.message
-    assert error.value.details == ["check:test", "manual", "inspection"]
-    assert "check:test, manual, inspection" in error.value.message
-
-
-def test_proof_plan_template_is_a_skeleton_and_records_nothing(ctx, capsys):
-    before = ctx.store.read_task(TASK)
-    code, out = cli(capsys, "task", "proof-plan", TASK, "--template")
-    assert code == 0, out
-    task = tasks.catalog(ctx)[TASK]
-    required = proof.requirements((ctx.main_checkout / task["design"]).read_text(), task)
-    skeleton = out["data"]["plan"]
-    assert set(skeleton) == set(required)
-    empty = dict.fromkeys(("code", "scenario", "assertion", "verification", "discrimination"), "")
-    assert all(row == empty for row in skeleton.values())
-    executions = proof.execution_ids(task, tasks._config(ctx)["checks"])
-    assert out["data"]["verifications"] == [*sorted(executions), "manual", "inspection"]
-    assert ctx.store.read_task(TASK) == before
-
-
-@pytest.mark.parametrize("extra", [["--template", "--file", "x.json"], ["--template", "--evidence", "x.txt"], []])
-def test_proof_plan_template_or_file_exactly_one(ctx, capsys, extra):
-    code, out = cli(capsys, "task", "proof-plan", TASK, *extra)
-    assert code == 2 and out["error"]["code"] == "usage_error"
-
-
-def test_proof_cli_persists_and_masks_focused_evidence(ctx, tmp_path, capsys):
-    path = tmp_path / "plan.json"
-    plan(ctx, TASK, path)
-    evidence = tmp_path / "focused.txt"
-    evidence.write_text("expected assertion failed before fix; passed after fix\npassword=private-value")
-    assert main(["task", "proof-plan", TASK, "--file", str(path), "--evidence", str(evidence), "--json"]) == 0
-    capsys.readouterr()
-    saved = ctx.store.read_task(TASK)["proof_plan"]
-    output = (ctx.store.root / saved["evidence"][0]).read_text()
-    assert "private-value" not in output and "expected assertion" in output
-    assert saved["requirements"]["AC-01"]["assertion"]
-
-
-def test_proof_refuses_secret_evidence(ctx, tmp_path):
-    path = tmp_path / "plan.json"
-    plan(ctx, TASK, path)
-    secret = tmp_path / ".env"
-    secret.write_text("TOKEN=secret")
-    with pytest.raises(FactoryError) as error:
-        tasks.proof_plan(TASK, path, [secret], ctx)
-    assert error.value.code == "secret_file_refused"
 
 
 @pytest.mark.parametrize("path,allowed,behavior", [
@@ -123,8 +36,7 @@ def test_nested_prose_keeps_checks_but_invalidates_conformance(ctx, tmp_path, wo
     from test_review_contract import conform, deliver, status
 
     cfg = ctx.main_checkout / ".factory/config.toml"
-    cfg.parent.mkdir(exist_ok=True)
-    cfg.write_text('[memory]\npaths = ["harness/docs/*.md"]\n')
+    cfg.write_text(cfg.read_text() + '[memory]\npaths = ["harness/docs/*.md"]\n')
     run = conform(ctx, tmp_path)
     from review_support import coverage
     deliver(ctx, tmp_path, run, coverage=coverage(run["run"]), deviations=[])

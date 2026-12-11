@@ -72,8 +72,7 @@ def test_verify_running_refuses_a_second_verify_of_the_task(claimed, store, caps
         assert f"pid {holder['pid']}" in out["error"]["message"]
         assert holder["started_at"] in out["error"]["message"]
         assert store.read_task(TASK) == before
-        # Planning and manual evidence do not run anything, so the lock does not stop them.
-        assert cli(capsys, "task", "verify", TASK, "--plan")[0] == 0
+        # Manual evidence runs nothing, so the lock does not stop it.
         evidence = tmp_path / "seen.txt"
         evidence.write_text("looked at it\n")
         assert cli(capsys, "task", "verify", TASK, "--manual", "AC-02", "--evidence", str(evidence))[0] == 0

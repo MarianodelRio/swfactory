@@ -64,6 +64,16 @@ and saves the output as evidence, in a new folder for each run (`evidence/<task>
 output of an earlier run is never overwritten. Commit before verifying: checks run while the
 workspace had uncommitted changes do not count for finishing.
 
+It answers with one line, and the end of a failing command's output (20 lines) goes to stderr:
+
+```
+CHG-1.1 verify: PASS — ran 1, reused 3 checks; AC 5/5 verified; 142 s
+CHG-1.1 verify: FAIL test (exit 1) — evidence: <path>; AC 3/5 verified (pending: AC-04, AC-05)
+```
+
+With `--json` it is `{status, ran, reused, failed, acceptance: {verified, total, pending}, seconds}`;
+`--full` adds every execution, the checks and the criteria.
+
 ### Following a run
 
 Before each execution `verify` prints one line to stderr,
@@ -75,18 +85,21 @@ longer than its [time limit](configuration.md#checks) is killed, with everything
 
 `swfactory check` does the same, except that the file is temporary and removed at the end.
 
-### Running part of it again
+### What runs again
 
-While fixing a failure there is no need to repeat what already passed:
+`verify` runs only what is not already proven for the code as it is. An execution is reused when it
+`passed` on committed code, the checks, acceptance commands and memory paths are unchanged, its
+evidence still exists, and only memory or docs have been committed since. After a code change, a
+failure or a run with uncommitted changes, it runs again; so does everything while code is edited
+and not committed.
 
-- `swfactory task verify <task> --failed` runs what has no `passed` result on the current commit.
-- `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named by the ids
-  of `task verify --plan` or by check name.
+- `swfactory task verify <task> --force` runs everything again.
+- `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named
+  `check:<name>`, `verification:<name>`, `ac:AC-NN` or by check name.
 
-The other results are kept with the commit they ran on. One from an older commit makes the checks
-(and its criterion) `stale`, so `task finish` still requires every execution to pass on the current
-commit. If the checks, the acceptance commands or the memory paths changed, the earlier results are
-discarded.
+With `--only`, the other results are kept with the commit they ran on. One that no longer covers
+the code makes the checks (and its criterion) `stale`, so `task finish` still requires every
+execution to pass.
 
 ### Checks left to CI
 
@@ -115,7 +128,7 @@ what was checked, the agent renews it with `swfactory task verify <task> --manua
 --reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
 check is done again.
 
-For proof plans and shared verifications, see
+For conformance coverage and shared verifications, see
 [Verification internals](../internals/verification.md).
 
 ## Keeping a task up to date
@@ -137,7 +150,9 @@ The lead agent does this before verifying and before finishing. If the task is s
 
 ## Reviews
 
-After verifying, the agent re-reads its own diff and **submits** the task (`in_review`).
+After verifying, the agent re-reads its own diff and asks for the first review, which delivers your
+pending notes (a pause stops it) and moves the task to `in_review`. No review starts unless the
+checks are proven for the current code.
 Quality runs first; conformance starts after a current quality pass when both are required:
 
 - **Quality**: a read-only subagent reviews the diff for readability, structure, duplication,

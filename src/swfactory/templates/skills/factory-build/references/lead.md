@@ -16,29 +16,19 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   the previous lead and its unfinished reviews are cancelled, so request the ones still needed.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
-- If this is a recovered attempt and the task already has reviews, verify and submit again, then run
+- If this is a recovered attempt and the task already has reviews, verify again, then run
   only the reviews whose latest verdict is not `pass` on the current commit.
 - If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
   attempt id, this attempt exists because the person reviewed the finished work and requested
   changes. The feedback is the job: read it, read what the branch already has (`git log origin/<base>..HEAD`,
   and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
-  verify, submit, run the reviews `task show` reports as not passed (they are stale after new
+  verify, run the reviews `task show` reports as not passed (they are stale after new
   commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
   design change, block with the reason instead.
 - Read the approved design from `design_path` in `swfactory task show` (the main checkout's copy;
   your workspace's may be older), `docs/conventions.md` and `docs/working-agreements.md`, and the
   decisions it cites.
-- Before implementing, save a short proof plan outside the repo and record it with
-  `swfactory task proof-plan <task> --file <plan.json> --json`. Start from
-  `swfactory task proof-plan <task> --template --json`, which records nothing and gives the exact
-  keys and the valid verification ids. Key it by every assigned AC-NN
-  and every change-wide C-NN. Each entry has `code`, `scenario`, `assertion`, `verification`
-  (an execution id from `task verify --plan`, `manual` or `inspection`) and `discrimination`
-  (which old/incorrect behavior the test detects, or why inspection/manual proof applies).
-  Update it when the approach changes. For important changed behavior, observe the expected
-  assertion fail on old behavior or a targeted fault, then pass after the fix; import/fixture
-  failures are not proof. Attach focused output with `task proof-plan ... --evidence <text-file>`.
-  Keep one plan and reuse it in reviews; shared execution does not imply shared semantic coverage.
+- Before coding, name for each AC the test that would fail on the old behaviour; write it first.
 
 When the provider session id is available, register it with
 `swfactory task session-attach <task> --provider <claude|codex> --session <id> --role lead --json`.
@@ -75,27 +65,7 @@ use a subagent anyway and say so. Skip it for trivial tasks.
   missed), block it with `--reason "missing dependency: <task>"` and tell the person: the design
   is adjusted (`depends_on`) and approved again.
 
-## Long commands and shared environments
-
-A long command (the project checks, a build, `swfactory task verify`) must not block your turn
-while you wait on it, nor be re-read in full on every check.
-- If your harness has a native background task that notifies you when it ends (Claude Code's
-  Bash tool with `run_in_background`), use it and do not poll.
-- Otherwise (e.g. Codex CLI; do not use its built-in polling of a running command, which re-sends
-  the whole conversation on every poll) launch it detached, with its output and a completion
-  sentinel in a log outside the repo, and return at once:
-  `LOG=/tmp/<task>-verify.log nohup sh -c '<cmd> > "$LOG" 2>&1; echo "SWFACTORY_DONE:$?" >> "$LOG"'
-  </dev/null >/dev/null 2>&1 & echo $! > /tmp/<task>-verify.pid` (`setsid` instead of `nohup`
-  where available). Then poll with growing waits (about 15 s, 30 s, 60 s, then every 2 min):
-  `sleep 30; grep -q '^SWFACTORY_DONE:' <log> && tail -n 40 <log> || tail -n 3 <log>`. Read only
-  the sentinel and the tail, never the whole growing log; the exit code is after `SWFACTORY_DONE:`.
-  Wait at most 60 minutes (a native background task too): with no sentinel by then, or if the process
-  is gone without writing it, stop it if it still runs and run it once more; the second time, block
-  the task (`swfactory task block <task> --reason "..." --json`) and tell the person, with the command
-  and the log's path.
-- `nohup`/`setsid` have been seen to silently fail to detach in some sandboxes. The first time in
-  a workspace, check from a separate command that the process outlived its launcher
-  (`kill -0 $(cat <pid file>)`); if it did not, run long commands in the foreground there.
+## Shared environments
 
 A repo may declare `[[environments]]` in `.factory/config.toml`. Before touching one that is
 shared between tasks rather than created per task, or that is not confirmed safe to act on freely
@@ -115,7 +85,7 @@ task worktree: every worktree has the same Compose project name, so `docker comp
 recreates the shared container with that worktree's paths, which break when it is removed. If one
 is down, tell the person instead of starting it.
 
-## Verify and submit
+## Verify
 
 1. Evaluate and write project memory using `memory.md` before final verification and reviews.
    `task show --full` exposes `memory_policy`; configured package docs are valid destinations too.
@@ -130,40 +100,22 @@ is down, tell the person instead of starting it.
    needs the design approved again.
 3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
-   Use focused tests while developing. For final acceptance run
-   `swfactory task verify <task> --json` directly: it runs the configured checks, so do not launch
-   them (or a whole test suite) yourself first.
-   It runs project checks and AC commands; explicit shared references reuse one execution in
-   that invocation. `swfactory task verify <task> --plan --json` shows the execution plan.
-   A verify without options runs everything again; do not edit the approved design to remove
-   checks. Record each `manual` AC as described in "Manual criteria" below.
-   - A check with `ci = true` is proven by the PR's CI: `verify` does not run it (execution `ci`,
-     its ACs `deferred`), and that counts for `finish`. Do not run it by hand to replace it; run it
-     with `--only <check>` only when you need its result now. `task show --full` reports `ci_checks`:
-     with `local` (and `ci_checks_reason`) everything must run and pass here. After `finish`, never
-     merge the PR while its CI is red or running.
-   - Follow a run instead of waiting blind: before each execution `verify` prints
-     `verify: running <id> (output: <path>)`; read the end of that file (`tail -n 20 <path>`) to
-     tell a slow command from a stuck one. A command that passes its time limit is killed and
-     `failed`. Do not kill the verify by hand: nothing of that run would be recorded.
-   - While fixing failures, repeat only what is needed: `swfactory task verify <task> --failed
-     --json` runs what has not passed on the current commit, and `--only <id>[,<id>...]` the
-     executions you name (ids from `--plan`, or check names).
-   - Results kept from an older commit are `stale`. Before finishing, every execution must be
-     `passed` (or left to CI) on the current commit: `--failed` or a full verify gets you there.
-   Never start a second verify of a task while one is running:
-   - `verify_running`: one already is (the message gives its pid and start time). Wait for it to
-     finish and read its result with `task show`.
-   - `verify_busy`: with `[verify] exclusive`, another task's verify held the machine for an hour.
-     Verify again later, or tell the person which task the message names.
-   - `environment_not_ready`: the `[verify] ready` command failed, so no check ran and nothing was
-     recorded. It is not your code: stop and tell the person, with the evidence path. Never start
-     shared services from the task's worktree.
+   While coding run only the tests you touch (the narrowest command). When the work is done run
+   `swfactory task verify <task> --json` once; after a fix run it again: it re-runs only what
+   changed. Never run the whole suite yourself, and never run checks again after a pass. A long
+   verify goes in your client's background mechanism: wait for its single result, do not poll its
+   output. Record each `manual` AC as described in "Manual criteria" below.
+   - A check with `ci = true` is proven by the PR's CI (execution `ci`, its ACs `deferred`, which
+     counts for `finish`). Run it with `--only <check>` only when you need its result now. With
+     `ci_checks` = `local` (`task show --full`) it must pass here. Never merge the PR while its CI
+     is red or running.
+   - `verify_running`: wait for the running one, then read its result with `task show`.
+   - `verify_busy`: another task holds the machine; verify later or tell the person which one.
+   - `environment_not_ready`: not your code; tell the person, with the evidence path, and never
+     start shared services from the task's worktree.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
 5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
-   skip `submit` and go to "Memory, finish and publish". Otherwise run
-   `swfactory task submit <task> --json`: it hands over pending notes first (stop if `paused`) and
-   lists the reviews the task needs.
+   go to "Memory, finish and publish". Otherwise go to "Reviews".
 
 ## Manual criteria
 
@@ -190,13 +142,19 @@ review is outstanding. `task show` reports `review_status`: only `passed` covers
 code and design; `stale` means repeat it after corrections.
 
 1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. Launch a read-only native subagent with the answer's `run.model` and `run.effort`
+   `prompt`. The first one also hands over the pending `notes` and moves the task to `in_review`:
+   if `paused` is true, stop. A review needs the checks proven on the current code: on
+   `verify_needed`, run `swfactory task verify <task> --json` and request it again.
+   Launch a read-only native subagent with the answer's `run.model` and `run.effort`
    (when set and your client can choose them) and exactly that prompt: pass it as returned,
    never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
    subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.
-2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted
-   result. If `pending` is true, the review is still unresolved: wait again on the same id.
+2. `swfactory task wait <task> --review <id> --json` waits up to 300 s (`--timeout`, at most 600)
+   for the persisted result: give your shell longer than that, run it as a long command, or pass a
+   shorter `--timeout`. If `pending` is true, the review is still unresolved: wait again on the
+   same id. A result gives `verdict`, the `findings` count and, in `open`, the unresolved
+   blocker and major ones.
    If it returns `limited`, the reviewer stopped at a usage limit: tell the person when it resets
    and stop; do not cancel that review.
    Terminal silence, a timeout or an idle TUI is never a verdict. Do not schedule continuation
@@ -206,7 +164,8 @@ code and design; `stale` means repeat it after corrections.
    delivered after those, `swfactory task review-cancel <task> --review <id> --reason "..." --json`
    and start the review again, once. If the replacement ends the same way, cancel it too,
    `swfactory task block <task> --reason "..." --json` and tell the person which review is stuck.
-3. Read the recorded findings. Fix blocker/major findings or the reason for a `fail`, commit,
+3. Read the findings (`task show --full` has all of them). Fix blocker/major findings or the reason
+   for a `fail`, commit,
    verify and repeat quality as needed. Assess prior findings by id; do not silently omit them.
    The configured limit counts applicable failures per type since the last authorized continuation,
    not passes or delivery retries. If blocked, explain `review_diagnosis` and outstanding findings;
@@ -228,8 +187,7 @@ code and design; `stale` means repeat it after corrections.
 
 Reviewers do not edit product files or approve designs. Their permitted write is their own
 report via `swfactory task review-complete <task> --review <id> --file <report.json> --json`
-(or `--file -` for stdin). The file lives outside the repo. Legacy `task review --record`
-is for historical/manual reports, not the managed review flow.
+(or `--file -` for stdin). The file lives outside the repo.
 
 These managed reviews are the gate. When a change would also benefit from extra independent
 angles at once (security, performance, migration safety), the `factory-swarm` skill is the
@@ -239,7 +197,7 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
 
 1. Memory was prepared before reviews. If a new lesson appears now, commit it and refresh the
    reviews indicated by `task show`; behavioral checks only need repeating when their inputs changed.
-2. Check `behind` (step 2 of "Verify and submit"; update, verify and review again if it is not 0),
+2. Check `behind` (step 2 of "Verify"; update, verify and review again if it is not 0),
    then `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
    `--memory none`): the task becomes `to_merge`, and `done` once its work is merged. It hands over pending notes first: stop if `paused`. If it answers
    `gates_not_met`, fix each item in `error.details` (`--full` when it ends in "… and N more"). Mention any "changed outside the task scope"
@@ -260,7 +218,7 @@ general-purpose fan-out for that; its findings feed your fixes but are not recor
 4. If the publish answer has `ci.status` = `failed`, read the failing checks
    (`gh pr checks <number>`) and fix the task: `swfactory task rework <task> --feedback "<the
    failing checks and why>" --json`, then continue in this session as the new attempt (make the
-   fix, verify, submit, reviews, finish, publish again: same PR). If it is `pending`, the wait ran
+   fix, verify, reviews, finish, publish again: same PR). If it is `pending`, the wait ran
    out: publish again with `--wait-ci 30`, or tell the person. Never merge a PR by hand while its
    CI is red or running.
 5. If a PR was opened, check it can still be merged: `gh pr view <number> --json mergeable,mergeStateStatus`

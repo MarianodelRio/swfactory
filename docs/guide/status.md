@@ -57,7 +57,7 @@ remote moved too, it only warns: pull it yourself.
 ## Notes and pauses
 
 - **"leave a note on CHG-1.1: …"** ("deja una nota en CHG-1.1: …"): the agent reads it at its next
-  checkpoint, or before submitting or finishing.
+  checkpoint, or before its first review or finishing.
 - **"pause CHG-1.1"** ("pausa CHG-1.1"): when the agent reads it, the task becomes `blocked`
   (`paused`) and the agent stops. To continue, ask to unblock it.
 - The most direct way is still to open the workspace and talk to the agent.
