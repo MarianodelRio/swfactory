@@ -11,13 +11,12 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import failing_gates, finish
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_shared_verification import command, define
 from test_verify import claimed as claimed  # noqa: F401
-from test_verify import cli, configure
+from test_verify import configure
 from test_verify import store as store  # noqa: F401
 
 from swfactory import runner, tasks

@@ -7,10 +7,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import load_fixture, set_home
+from conftest import TASK, cli, load_fixture, set_home
 from review_support import commit_work, prove, report_data
-from test_claim_launch import TASK, cli, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from test_claim_launch import orca_calls
 
 from swfactory import improve, limits, orca, reviews, tasks
 from swfactory.output import FactoryError

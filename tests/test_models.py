@@ -3,9 +3,8 @@
 import json
 
 import pytest
-from conftest import set_home
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import TASK, cli, set_home
+from test_claim_launch import orca_calls
 
 from swfactory import models
 from swfactory.cli import main
@@ -28,11 +27,6 @@ def home(tmp_path, monkeypatch):
     (path / ".config/orca/agent-model-catalog.json").write_text(json.dumps(CATALOG))
     set_home(monkeypatch, path)
     return path
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize(("agent", "said", "model_id"), [

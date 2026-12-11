@@ -3,19 +3,12 @@
 import json
 
 import pytest
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import tasks
-from swfactory.cli import main
 from swfactory.output import FactoryError
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def rework(capsys, feedback="Rename the recurrence rule to weekly_rule"):

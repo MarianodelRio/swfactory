@@ -4,7 +4,8 @@ import json
 import tomllib
 
 import pytest
-from test_init import apply, cli, plan, project  # noqa: F401
+from conftest import cli
+from test_init import apply, plan, project  # noqa: F401
 
 from swfactory.init import AGENT_SETTINGS, quiet_command
 

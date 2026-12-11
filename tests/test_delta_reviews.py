@@ -3,12 +3,10 @@
 import json
 
 import pytest
-from conftest import git
+from conftest import TASK, cli, git
 from review_support import prove
-from test_claim_launch import TASK
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_review import MAJOR, cli
-from test_review import project as project  # noqa: F401
+from test_review import MAJOR
 from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401

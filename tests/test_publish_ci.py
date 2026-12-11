@@ -4,9 +4,9 @@ reports the CI status of a published task."""
 import json
 
 import pytest
-from test_claim_launch import TASK
+from conftest import TASK, cli
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import cli, set_git
+from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import tasks

@@ -3,9 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import git
-from test_approve import CHANGE, FOLDER
-from test_claim_launch import TASK
+from conftest import CHANGE, FOLDER, TASK, cli, git
 from test_design_parse import VALID
 
 from swfactory.cli import main
@@ -44,11 +42,6 @@ def set_ac_command(store, claimed, command):
     data = yaml.safe_load(path.read_text())
     data["tasks"][0]["acceptance"]["AC-01"] = command
     path.write_text(yaml.safe_dump(data, sort_keys=False))
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def test_verify_passes(claimed, store, capsys):

@@ -20,10 +20,17 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from test_design_parse import VALID
 
 from swfactory import git as swgit
 from swfactory import orca as sworca
+from swfactory.cli import main
+from swfactory.state import TaskStore
 
+CHANGE = "CHG-0012"
+TASK = "CHG-0012-01"
+FOLDER = f".factory/changes/{CHANGE}"
+DESIGN = VALID.replace("depends_on: [CHG-0012-01, CHG-0007-03]", "depends_on: [CHG-0012-01]")
 FAKES = Path(__file__).parent / "fakes"
 # The fakes are Python scripts: run them with this Python, which also works on Windows.
 OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES / name)]) for name in ("orca", "gh")}
@@ -319,3 +326,26 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     state = tmp_path / "fake-gh"
     monkeypatch.setenv("FAKE_GH_DIR", str(state))
     return FakeGh(state)
+
+
+def cli(capsys, *argv):
+    """Run `swfactory <argv> --json` (`--full` too, except for `task review`): (exit code, parsed output)."""
+    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.fixture
+def project(repo, fake_orca, monkeypatch, capsys):
+    """The main checkout with CHANGE's design approved (its tasks are ready)."""
+    monkeypatch.chdir(repo.root)
+    folder = repo.root / FOLDER
+    folder.mkdir(parents=True)
+    (folder / "design.md").write_text(DESIGN)
+    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
+    capsys.readouterr()
+    return repo
+
+
+@pytest.fixture
+def store(project):
+    return TaskStore(project.root / ".factory" / "state")

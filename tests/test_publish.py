@@ -1,8 +1,8 @@
 import json
 
 import pytest
-from conftest import git, restore_snapshot, save_snapshot
-from test_claim_launch import BRANCH, TASK, orca_calls
+from conftest import TASK, git, restore_snapshot, save_snapshot
+from test_claim_launch import BRANCH, orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 
 from swfactory.cli import main

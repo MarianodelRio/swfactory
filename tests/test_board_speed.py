@@ -7,9 +7,8 @@ import time
 import urllib.request
 
 import pytest
-from test_approve import CHANGE, DESIGN, FOLDER
+from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
-from test_claim_launch import project as project  # noqa: F401
 
 from swfactory import activity, board, config, design, file_policy, sync, tasks, verification
 from swfactory import git as swgit
