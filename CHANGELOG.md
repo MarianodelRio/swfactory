@@ -38,6 +38,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Plain command strings work as before, and their verification plan digest does not change.
 - `swfactory doctor` (and so `init --plan`) warns about check commands that can never run without a
   shell; `swfactory report` counts them as `check_commands`.
+- `[[environments]]` entries accept `deploy_command` (placeholders `{sha}` and `{ref}`):
+  `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
+  runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
+  asks for it when the repository shows a deploy command (#36).
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
