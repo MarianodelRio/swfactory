@@ -96,8 +96,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - **Breaking:** the proof plan is gone (`task proof-plan`, its fields in `status`, and the gates in
   `finish` and conformance), and so is importing a report with `task review --record`. Records that
   hold a plan still load.
+- The board is faster and lighter: it answers with what it last read and reads again behind that,
+  reuses each task's row while nothing about it changes, and the page redraws only when something it
+  shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
 
 ### Fixed
+- Relative times on the board ("5m ago") stayed as they were until something else changed.
+- A design open on the board could stay on "Loading the design…" after the board refreshed.
 - A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the
   lead ran on the agent's own default model. Each provider now has its own models.
 - A task merged without a pull request to ask now records as `merged_at` the time of the merge, not

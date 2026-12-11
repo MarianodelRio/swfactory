@@ -60,9 +60,12 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 
 ## Running, closing and snapshots
 
-The board refreshes itself every 5 seconds while it is visible, in light or dark like your system.
-It is a small local server (`127.0.0.1` only) that runs in the background. It does nothing while
-nobody is looking, and it stops by itself after 30 minutes without visits. Close it with **"close
+The board refreshes itself while it is visible: every 3 seconds while an agent works or a review
+runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. It
+shows light or dark like your system.
+It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
+last read and reads again behind that answer, so a change made outside the board shows one refresh
+later. It does nothing while nobody is looking, and it stops by itself after 30 minutes without visits. Close it with **"close
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
 with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
 current board, to keep or share (without actions).

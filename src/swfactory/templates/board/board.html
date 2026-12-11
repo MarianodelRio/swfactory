@@ -309,7 +309,11 @@
 "use strict";
 const EMBEDDED = __BOARD_DATA__;
 const TOKEN = __BOARD_TOKEN__;  // this board process's action token; empty in a snapshot
-const POLL_MS = 5000;
+const BUSY_MS = 3000;     // while an agent works or a review runs
+const QUIET_MS = 15000;   // otherwise
+const SOON_MS = 2500;     // after opening, coming back or acting: the server may still be recomputing
+const POLL_TIMEOUT_MS = 60000;
+const ACTION_TIMEOUT_MS = 180000;  // starting a task creates its workspace
 const DONE_DAYS = 7;
 
 // Who builds a task: one entry per agent. A new agent is one more entry; an unknown one gets its initial.
@@ -320,13 +324,16 @@ const AGENTS = {
     path: "M4.5 5.5 7 8l-2.5 2.5M8.5 10.5h3" },
 };
 
-let data = null, lastJson = "", fetchedAt = 0, failing = false;
+let data = null, lastKey = "", etag = "", fetchedAt = 0, failing = false;
+let tasksById = new Map(), changesById = new Map();
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
              group: "", query: "", pending: {}, armed: {}, design: {} };
 
 // --- DOM helpers ----------------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
 const SVGNS = "http://www.w3.org/2000/svg";
+// A relative time that `tick` keeps current without a re-render.
+const when = (iso) => iso ? h("span", { "data-at": iso }, ago(iso)) : null;
 function h(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -390,13 +397,15 @@ function ring(kind) {
   }
   return node;
 }
+const marks = new Map();  // one SVG per agent, cloned
 function avatar(agent, opts = {}) {
   if (!agent) return null;
   const known = AGENTS[agent];
   const label = (known ? known.name : agent) + (opts.role ? ` · ${opts.role}` : "");
   if (!known) return h("span", { class: "av" + (opts.lg ? " lg" : ""), title: label, role: "img", "aria-label": label },
     agent.slice(0, 1).toUpperCase());
-  const mark = svg(known.viewBox, known.path, { stroke: known.stroke, color: known.color, width: 1.6 });
+  if (!marks.has(agent)) marks.set(agent, svg(known.viewBox, known.path, { stroke: known.stroke, color: known.color, width: 1.6 }));
+  const mark = marks.get(agent).cloneNode(true);
   return h("span", { class: "av" + (opts.lg ? " lg" : ""), style: `background:${known.bg}`, title: label,
     role: "img", "aria-label": label }, mark);
 }
@@ -412,8 +421,8 @@ function ago(iso) {
   return d === 1 ? "yesterday" : `${d}d ago`;
 }
 const shortId = (id) => String(id).replace(/^CHG-/, "");
-const changeOf = (id) => (data.changes || []).find((c) => c.id === id);
-const taskOf = (id) => data.tasks.find((t) => t.id === id);
+const changeOf = (id) => changesById.get(id);
+const taskOf = (id) => tasksById.get(id);
 const canAct = () => !EMBEDDED && Boolean(TOKEN);
 function safeUrl(url) {
   try { return url && ["https:", "http:"].includes(new URL(url).protocol) ? url : null; } catch (e) { return null; }
@@ -428,8 +437,10 @@ function toast(text, bad) {
 }
 async function act(key, route, body, done) {
   ui.pending[key] = true; render();
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ACTION_TIMEOUT_MS);
   try {
-    const reply = await fetch(route, { method: "POST", cache: "no-store",
+    const reply = await fetch(route, { method: "POST", cache: "no-store", signal: abort.signal,
       headers: { "Content-Type": "application/json", "X-Swfactory-Token": TOKEN }, body: JSON.stringify(body) });
     let answer = null;
     try { answer = await reply.json(); } catch (e) { answer = null; }
@@ -440,16 +451,21 @@ async function act(key, route, body, done) {
     if (done) done(answer.data || {});
     for (const w of answer.warnings || []) toast(w);
   } catch (error) {
-    toast(error.message || String(error), true);
+    toast(abort.signal.aborted ? "No answer from the board: the action may still be running." : error.message || String(error), true);
   } finally {
+    clearTimeout(timer);
+    await poll(true);  // the buttons stay disabled until the board shows what the action changed
     delete ui.pending[key];
-    lastJson = ""; render(); poll();
+    render();
   }
 }
+// A key is "verb:subject": while one action of a task (or change, or idea) runs, all of its buttons wait.
+const busyWith = (key) => { const subject = key.split(":")[1]; return Object.keys(ui.pending).some((k) => k.split(":")[1] === subject); };
 function button(label, opts = {}) {
   const busy = opts.key && ui.pending[opts.key];
   return h("button", { class: "btn" + (opts.cls ? " " + opts.cls : ""), type: "button", title: opts.title,
-    disabled: Boolean(busy) || opts.disabled, "aria-label": opts.aria,
+    disabled: Boolean(opts.key && busyWith(opts.key)) || opts.disabled, "aria-label": opts.aria,
+    "data-key": opts.key || opts.aria || label,  // not the label: arming a button changes it
     onclick: stop(() => opts.onclick && opts.onclick()) }, opts.icon || null, busy ? "Working…" : label);
 }
 // A destructive or weighty click asks for a second one.
@@ -686,7 +702,7 @@ function ideasBlock(ideas) {
       ring(designing ? "design" : "rejected"),
       h("div", { class: "grow ell" }, idea.text),
       designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
-        `Designing · ${ago(idea.designing && idea.designing.started_at)}`) : h("span", { class: "faint", style: "font-size:12px" }, ago(idea.created_at)),
+        "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
         ? [idea.designing && idea.designing.terminal ? button("Open terminal", { cls: "sm", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
@@ -701,7 +717,7 @@ function ideasBlock(ideas) {
     h("input", { id: "idea-input", maxlength: 300, placeholder: "Write down an idea and press Enter", value: ui.ideaDraft || "",
       oninput: (e) => { ui.ideaDraft = e.target.value; } })) : null;
   return h("section", { class: "block" },
-    h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded),
+    h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:ideas",
       onclick: () => { folded ? ui.folded.delete("ideas") : ui.folded.add("ideas"); render(); } },
       ICON.chevron(), h("span", { class: "label" }, "Ideas")), ideas.length ? h("span", { class: "count" }, ideas.length) : null,
       h("span", { class: "faint", style: "font-size:12px" }, "Not designed yet")),
@@ -714,7 +730,7 @@ function groupBlock(name, changes, titled) {
   const own = changes.flatMap((c) => c.tasks || []).map(taskOf).filter(Boolean);
   const merged = own.filter((t) => t.state === "done").length;
   return h("section", { class: "block" },
-    titled ? h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded),
+    titled ? h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:" + key,
       onclick: () => { folded ? ui.folded.delete(key) : ui.folded.add(key); render(); } },
       ICON.chevron(), h("span", { class: "label" }, name || "No group")),
       h("span", { class: "faint num", style: "font-size:12px" },
@@ -745,7 +761,7 @@ function featureRow(change) {
     actions = button(sendable.length === 1 ? "Send to To do" : `Send ${sendable.length} to To do`, { cls: "sm", key: "send:" + change.id,
       onclick: () => sendable.reduce((p, t) => p.then(() => sendToDo(t)), Promise.resolve()) });
   }
-  const header = h("div", { class: "feat-row", role: "button", tabindex: "0", "aria-expanded": String(open),
+  const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
       onclick: () => { open ? ui.open.delete(change.id) : ui.open.add(change.id); render(); },
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
     ring(phase.ring), h("span", { class: "mono id" }, change.id),
@@ -765,19 +781,19 @@ function featureBody(change, tasks) {
     if (canAct() && !task.todo && task.state === "ready") action = button("Send to To do", { cls: "sm", key: "todo:" + task.id, onclick: () => sendToDo(task) });
     else if (canAct() && task.todo && task.column === "todo") action = button("In To do", { cls: "sm ghost", title: "Move it back to Planning", key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
     else if (canAct() && !task.todo && task.state === "pending" && change.phase !== "awaiting_approval") action = button("Send to To do", { cls: "sm ghost", key: "todo:" + task.id, onclick: () => sendToDo(task) });
-    return h("div", { class: "trow", role: "button", tabindex: "0", onclick: () => openTask(task.id),
+    return h("div", { class: "trow", "data-key": "trow:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id),
         onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
       h("span", { class: `st ${phase.tone} ell` }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text),
       h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }), task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
-      h("span", { class: "act" }, action || h("span", { class: "faint", style: "font-size:12px" }, ago(task.merged_at || task.updated_at))));
+      h("span", { class: "act" }, action || h("span", { class: "faint", style: "font-size:12px" }, when(task.merged_at || task.updated_at))));
   });
   const proposed = (change.proposed || []).map((task) => h("div", { class: "trow static" },
     h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
     h("span", { class: "st grey" }, "Proposed"), h("span", {}), h("span", {})));
   const groups = data.groups || [];
   const groupPicker = canAct() ? h("label", { class: "meta" }, "Group",
-    h("select", { class: "field group-select", onclick: (e) => e.stopPropagation(), onchange: (e) => {
+    h("select", { class: "field group-select", "data-key": "group:" + change.id, disabled: busyWith("group:" + change.id), onclick: (e) => e.stopPropagation(), onchange: (e) => {
         let value = e.target.value;
         if (value === "__new") { value = (prompt("New group name") || "").trim(); if (!value) { render(); return; } }
         act("group:" + change.id, "api/changes/group", { change: change.id, group: value || null }); } },
@@ -787,7 +803,7 @@ function featureBody(change, tasks) {
   return h("div", { class: "feat-body" },
     change.summary ? h("div", { class: "summary" }, change.summary) : null,
     h("div", { class: "summary-links" },
-      h("button", { class: "link", onclick: stop(() => openChange(change.id)) }, "Read the design"),
+      h("button", { class: "link", "data-key": "design:" + change.id, onclick: stop(() => openChange(change.id)) }, "Read the design"),
       change.criteria_count ? h("span", { class: "faint" }, `${change.criteria_count} acceptance criteria`) : null,
       change.problems_count ? h("span", { class: "st amber" }, `${change.problems_count} problem${change.problems_count > 1 ? "s" : ""} in the design`) : null,
       h("span", { class: "spacer" }), groupPicker),
@@ -815,7 +831,7 @@ function developmentView() {
         recentDone ? `${recentDone} merged this week` : null].filter(Boolean).join(" · "))),
       h("div", { class: "spacer" }),
       groups.length ? h("div", { class: "seg", role: "group", "aria-label": "Filter by group" },
-        [["", "All"], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value),
+        [["", "All"], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value), "data-key": "filter:" + value,
           onclick: () => { ui.group = value; render(); } }, label))) : null),
     attention.length ? attentionBlock(attention) : null,
     h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))));
@@ -851,7 +867,7 @@ function attentionBlock(tasks) {
       stopped.length > 1 && resumable.length ? button("Resume all", { cls: "sm", onclick: () => resumeAll(resumable, false) }) : null,
       stopped.length > 1 && movable.length ? armedButton("relaunch-all", "Relaunch all", `Relaunch ${movable.length} tasks?`,
         () => resumeAll(movable, true), "sm") : null),
-    tasks.map((task) => h("div", { class: "row", role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
+    tasks.map((task) => h("div", { class: "row", "data-key": "attn:" + task.id, role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
         onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
       h("i", { class: "dot", style: `background:${["ready_to_merge", "ci_pending", "usage_limit"].includes(task.attention.kind) ? "var(--amber-dot)" : "var(--red-dot)"}` }),
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
@@ -869,7 +885,7 @@ function column(key, label, color, tasks) {
     const recent = list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
     const older = list.length - recent.length;
     body = (ui.showOldDone ? list : recent).map(card);
-    if (older && !ui.showOldDone) extra = h("button", { class: "more", onclick: () => { ui.showOldDone = true; render(); } }, `Show ${older} older`);
+    if (older && !ui.showOldDone) extra = h("button", { class: "more", "data-key": "more", onclick: () => { ui.showOldDone = true; render(); } }, `Show ${older} older`);
   } else body = list.map(card);
   const startable = key === "todo" ? list.filter((t) => t.state === "ready") : [];
   const empty = { todo: "Send tasks here from Planning.", in_progress: "Nothing being built.", in_review: "Nothing to review or merge.",
@@ -902,14 +918,14 @@ function card(task) {
   const stopped = Boolean(task.attention && task.attention.kind === "usage_limit");
   const tone = stopped ? " amber" : task.attention && !["ready_to_merge", "ci_pending", "design_changed"].includes(task.attention.kind) ? " red"
     : task.state === "to_merge" ? " amber" : "";
-  if (task.state === "done") return h("article", { class: "card quiet", tabindex: "0", onclick: () => openTask(task.id),
+  if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, tabindex: "0", onclick: () => openTask(task.id),
       onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle" }, task.title),
-    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, ago(task.merged_at))));
+    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))));
   const activity = activityOf(task);
-  const draggable = task.column === "todo" && task.state === "ready" && canAct();
-  const node = h("article", { class: "card" + tone, tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id),
+  const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
+  const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id),
       onkeydown: (e) => { if (e.key === "Enter") openTask(task.id); } },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle" }, task.title),
@@ -921,7 +937,7 @@ function card(task) {
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
           h("span", { class: "ell", style: stopped ? "color:var(--amber)" : activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
-          activity.at ? h("span", { class: "faint", style: "flex:none" }, "· " + ago(activity.at)) : null,
+          activity.at ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
         h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
@@ -941,25 +957,34 @@ function card(task) {
 }
 
 // --- Drawer -----------------------------------------------------------------------------------------
+let drawerKey = "";
+function fetchDesign(id) {
+  if (EMBEDDED) return;
+  fetch("api/design?change=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).then((answer) => {
+    ui.design[id] = answer.markdown !== undefined ? answer : { error: answer.error || "not found" }; renderDrawer();
+  }).catch((e) => { ui.design[id] = { error: e.message }; renderDrawer(); });
+}
 function openTask(id) { ui.drawer = { kind: "task", id }; setHash(); renderDrawer(); }
 function openChange(id) {
   ui.drawer = { kind: "change", id }; setHash(); renderDrawer();
-  if (!EMBEDDED && !ui.design[id]) {
-    fetch("api/design?change=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).then((answer) => {
-      ui.design[id] = answer.markdown !== undefined ? answer : { error: answer.error || "not found" }; renderDrawer();
-    }).catch((e) => { ui.design[id] = { error: e.message }; renderDrawer(); });
-  }
+  if (!ui.design[id]) fetchDesign(id);
 }
-function closeDrawer() { ui.drawer = null; document.body.classList.remove("drawer-open"); setHash(); }
+function closeDrawer() { ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open"); setHash(); }
 function renderDrawer() {
   const drawer = $("drawer");
   if (!ui.drawer || !data) return closeDrawer();
+  const item = ui.drawer.kind === "task" ? taskOf(ui.drawer.id) : changeOf(ui.drawer.id);
+  const change = item && ui.drawer.kind === "task" ? changeOf(item.change) : null;
+  const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], ui.pending, ui.armed,
+    data.approval_categories]);
+  if (key === drawerKey) return;
   const typing = document.activeElement;
   if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;
   const scroll = drawer.scrollTop;
-  const content = ui.drawer.kind === "task" ? taskDrawer(taskOf(ui.drawer.id)) : changeDrawer(changeOf(ui.drawer.id));
+  const content = ui.drawer.kind === "task" ? taskDrawer(item) : changeDrawer(item);
   if (!content) return closeDrawer();
-  drawer.replaceChildren(content);
+  keepingFocus(drawer, () => drawer.replaceChildren(content));
+  drawerKey = key;
   drawer.scrollTop = scroll;
   document.body.classList.add("drawer-open");
 }
@@ -1024,7 +1049,7 @@ function nextBox(task) {
     text = att.text;
     actions = [attentionAction(task)];
   } else if (task.state === "done") {
-    text = `Merged ${ago(task.merged_at)}.`;
+    text = ["Merged ", when(task.merged_at), "."];
   } else if (task.next_step) {
     text = activityOf(task).text;
   }
@@ -1041,13 +1066,13 @@ function categoriesSection(task) {
     const values = (ui.forms = ui.forms || {})[key] = (ui.forms || {})[key] || {};
     return h("div", { class: "callout" },
       h("div", { class: "meta" }, h("span", { class: "mono", style: "color:var(--n12)" }, category.name),
-        h("span", { class: `st ${done ? "green" : "grey"}`, style: "font-size:12px" }, done ? `Approved ${ago(done.approved_at)}` : "Not approved")),
+        h("span", { class: `st ${done ? "green" : "grey"}`, style: "font-size:12px" }, done ? ["Approved ", when(done.approved_at)] : "Not approved")),
       category.description ? h("div", { class: "dim", style: "font-size:13px" }, category.description) : null,
       done ? h("div", { class: "dim", style: "font-size:13px" }, "Note: " + done.note) : canAct() ? h("form", { class: "actions",
           onsubmit: (e) => { e.preventDefault(); if (!(values.note || "").trim()) return toast("Write why you approve it", true);
             act(key, "api/tasks/approve-category", { task: task.id, category: category.name, note: values.note.trim() }); } },
-        h("input", { class: "field", style: "flex:1", placeholder: "Why you approve it (required)", value: values.note || "",
-          oninput: (e) => { values.note = e.target.value; } }), h("button", { class: "btn", type: "submit" }, "Approve")) : null);
+        h("input", { class: "field", "data-key": key, style: "flex:1", placeholder: "Why you approve it (required)", value: values.note || "",
+          oninput: (e) => { values.note = e.target.value; } }), h("button", { class: "btn", type: "submit", disabled: busyWith(key) }, "Approve")) : null);
   }));
 }
 function timeline(task) {
@@ -1066,7 +1091,7 @@ function timeline(task) {
   return h("div", { class: "sec" }, h("h3", {}, "History"), h("div", { class: "timeline" }, events.map((e) =>
     h("div", { class: "ev" }, h("i", { class: "dot", style: `background:${e.color}` }),
       h("div", {}, h("div", { class: "what" }, e.what), e.detail ? h("div", { class: "detail", style: "white-space:pre-line" }, e.detail) : null),
-      h("time", { datetime: e.at, title: new Date(e.at).toLocaleString() }, ago(e.at))))));
+      h("time", { datetime: e.at, title: new Date(e.at).toLocaleString() }, when(e.at))))));
 }
 function changeDrawer(change) {
   if (!change) return null;
@@ -1131,11 +1156,39 @@ function setHash() {
   const hash = ui.drawer ? ui.drawer.id : ui.view;
   if (location.hash.slice(1) !== hash) history.replaceState(null, "", "#" + hash);
 }
-function render() {
+// What the page shows of a value: without the moments and counters that change on every read and are
+// never printed (relative times are live labels, so they need no re-render).
+const VOLATILE = new Set(["generated_at", "minutes_since_checkpoint", "last_activity", "active"]);
+const semantic = (value) => JSON.stringify(value, (key, v) => VOLATILE.has(key) ? undefined : v);
+// Run `replace` and give the focus (and cursor) back to the element with the same keys under `root`.
+function keepingFocus(root, replace) {
+  const keysOf = (node) => {
+    const keys = [];
+    for (; node && node !== root; node = node.parentElement) {
+      const key = node.dataset.key || node.id;
+      if (key) keys.push(key);
+    }
+    return keys.join(">");
+  };
+  const active = document.activeElement;
+  const wanted = active && root.contains(active) ? keysOf(active) : "";
+  const cursor = wanted && active.selectionStart;
+  replace();
+  if (!wanted) return;
+  const found = [...root.querySelectorAll("[data-key], [id]")].find((node) => keysOf(node) === wanted);
+  if (!found) return;
+  found.focus({ preventScroll: true });
+  try { found.setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ }
+}
+let frame = 0;
+function render() {  // however many times it is asked for, once per frame
+  if (!frame) frame = requestAnimationFrame(renderNow);
+}
+function renderNow() {
+  frame = 0;
   if (!data) return;
   $("repo").textContent = data.repo;
   $("usage").hidden = !(data.usage || []).length;
-  $("usage").replaceChildren(...usageLines());
   $("base").hidden = !data.base; $("base").textContent = data.base || "";
   for (const view of ["planning", "development"]) {
     $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
@@ -1143,38 +1196,83 @@ function render() {
     $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
     $("count-" + view).className = "count attn";
   }
-  const focused = document.activeElement && document.activeElement.id;
-  const cursor = focused && document.activeElement.selectionStart;
-  $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView());
-  if (focused && focused !== "search" && $(focused)) { $(focused).focus(); try { $(focused).setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ } }
+  keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView()));
   if (ui.drawer) renderDrawer();
   tick();
 }
+let usageText = null;
 function tick() {
+  if (!data) return;
+  for (const node of document.querySelectorAll("[data-at]")) {
+    const text = ago(node.dataset.at);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  const lines = usageLines();  // a window that resets empties without new data
+  const text = lines.map((line) => line.textContent).join("|");
+  if (text !== usageText) { usageText = text; $("usage").replaceChildren(...lines); }
   const live = $("live");
   if (EMBEDDED) { live.className = "live snapshot"; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
   live.className = "live" + (failing ? " stale" : "");
   $("updated").textContent = failing ? "Board unreachable" : `Updated ${ago(new Date(fetchedAt).toISOString())}`;
 }
-async function poll() {
+function use(next) {
+  const before = changesById;
+  data = next;
+  tasksById = new Map(data.tasks.map((t) => [t.id, t]));
+  changesById = new Map((data.changes || []).map((c) => [c.id, c]));
+  for (const id of Object.keys(ui.design)) {
+    if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
+    // The open design stays on screen until its new text arrives.
+    if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
+  }
+}
+function banner(parsed) {
+  const problems = [parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "",
+    parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
+    parsed.refresh_error ? `The board could not be refreshed and shows what it read before (${parsed.refresh_error}).` : ""].filter(Boolean);
+  $("banner").hidden = !problems.length;
+  $("banner").textContent = problems.join(" ");
+}
+async function fetchBoard() {
   if (document.hidden || EMBEDDED) return;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), POLL_TIMEOUT_MS);
   try {
-    const reply = await fetch("api/board", { cache: "no-store" });
-    const text = await reply.text();
-    const parsed = JSON.parse(text);
+    const reply = await fetch("api/board", { cache: "no-store", signal: abort.signal,
+      headers: etag ? { "If-None-Match": etag } : {} });
+    if (reply.status === 304) {  // nothing changed: nothing to parse or render
+      if (failing) banner(data);
+      failing = false; fetchedAt = Date.now(); tick(); return;
+    }
+    const parsed = JSON.parse(await reply.text());
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
-    failing = false; fetchedAt = Date.now();
-    const problems = [parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "",
-      parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : ""].filter(Boolean);
-    $("banner").hidden = !problems.length;
-    $("banner").textContent = problems.join(" ");
-    const key = text.replace(/"generated_at": "[^"]*"/, "");
-    if (key !== lastJson) { lastJson = key; data = parsed; ui.design = {}; render(); } else tick();
+    failing = false; fetchedAt = Date.now(); etag = reply.headers.get("ETag") || "";
+    banner(parsed);
+    const key = semantic(parsed);
+    use(parsed);
+    if (key !== lastKey) { lastKey = key; render(); } else tick();
   } catch (error) {
-    failing = true; tick();
+    failing = true; etag = ""; tick();
     $("banner").hidden = false;
     $("banner").textContent = `Could not refresh the board: ${error.message}. Is it still running? (swfactory board status)`;
+  } finally {
+    clearTimeout(timer);
   }
+}
+const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing") || data.tasks.some((t) =>
+  (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
+  || Object.values(t.review_status || {}).some((s) => s === "running" || s === "pending")));
+// One chain of polls: the next one is set when the last ends, and none while the page is hidden.
+let polling = null, pollTimer = 0;
+function poll(soon) {
+  clearTimeout(pollTimer);
+  const run = (polling || Promise.resolve()).then(fetchBoard);
+  polling = run;
+  return run.finally(() => {
+    if (polling !== run) return;
+    polling = null;
+    if (!document.hidden && !EMBEDDED) pollTimer = setTimeout(poll, soon === true ? SOON_MS : working() ? BUSY_MS : QUIET_MS);
+  });
 }
 function route() {
   let wanted = "";
@@ -1187,7 +1285,8 @@ function route() {
 
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
 $("scrim").addEventListener("click", closeDrawer);
-$("search").addEventListener("input", (e) => { ui.query = e.target.value; render(); });
+let searching = 0;
+$("search").addEventListener("input", (e) => { ui.query = e.target.value; clearTimeout(searching); searching = setTimeout(render, 100); });
 document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
   if (event.key === "Escape") { if ($("dialog").open) return; if (typing) document.activeElement.blur(); else closeDrawer(); return; }
@@ -1198,15 +1297,14 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
   if (!data) return;
-  ui.drawer = null; document.body.classList.remove("drawer-open");
+  ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open");
   route(); render();
 });
-if (EMBEDDED) { data = EMBEDDED; route(); render(); }
+if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
 else {
-  poll().then(() => { route(); render(); });
-  setInterval(poll, POLL_MS);
+  poll(true).then(() => { route(); render(); });
   setInterval(tick, 1000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(pollTimer); else poll(true); });
 }
 </script>
 </body>

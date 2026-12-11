@@ -37,7 +37,13 @@ published to PyPI via GitHub Actions trusted publishing.
   category, add/drop/design an idea, focus an agent's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
-  Host/Origin checks.
+  Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
+  the last board and recomputes it in one thread behind a request (the first request, and the one
+  after an action, wait), the periodic jobs (fetch, merges, deploys, accounts) run in that thread,
+  an unchanged board is a 304 (`ETag` of the body without `generated_at`), a task's row is reused
+  until its state, definition, design, config, base or workspace commit change (60 s at most), and
+  parsed YAML and the agents' folder listings are cached. The page re-renders only when what it
+  shows changes; relative times are updated in place.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.

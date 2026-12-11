@@ -22,6 +22,8 @@ TEXT_LIMIT = 160
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 TERMINAL_LIMIT = "1000"
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
+LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
+CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
 HOOK_DIRS = (".config/orca/agent-hooks", "Library/Application Support/orca/agent-hooks",
              "AppData/Roaming/orca/agent-hooks")
 SUBAGENT_EVENTS = ("SubagentStart", "SubagentStop")
@@ -45,6 +47,59 @@ def _text(value: Any) -> str | None:
         return None
     text = " ".join(mask_secrets(value).split())
     return text if len(text) <= TEXT_LIMIT else text[: TEXT_LIMIT - 1] + "…"
+
+
+# --- The agents' folders, listed once while they do not change ------------------------------------
+
+_listings: dict[Path, tuple[int, float, list[Path], list[Path]]] = {}
+_metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
+
+
+def listing(folder: Path) -> tuple[list[Path], list[Path]]:
+    """(folders, files) in `folder`; empty when it cannot be read."""
+    try:
+        changed = folder.stat().st_mtime_ns
+        cached = _listings.get(folder)
+        if cached and cached[0] == changed and time.monotonic() - cached[1] < LIST_SECONDS:
+            return cached[2], cached[3]
+        folders: list[Path] = []
+        files: list[Path] = []
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                (folders if entry.is_dir() else files).append(folder / entry.name)
+    except OSError:
+        _listings.pop(folder, None)
+        return [], []
+    if len(_listings) > CACHED_PATHS:
+        _listings.clear()
+    _listings[folder] = (changed, time.monotonic(), folders, files)
+    return folders, files
+
+
+def codex_rollouts(root: Path) -> list[Path]:
+    """Every `<year>/<month>/<day>/rollout-*.jsonl` under a Codex sessions folder."""
+    days = [root]
+    for _ in range(3):
+        days = [child for folder in days for child in listing(folder)[0]]
+    return [p for day in days for p in listing(day)[1]
+            if p.name.startswith("rollout-") and p.name.endswith(".jsonl")]
+
+
+def codex_meta(path: Path) -> dict[str, Any] | None:
+    """The `payload` of a Codex rollout's first line, read again only when the file changes."""
+    try:
+        stat = path.stat()
+        cached = _metas.get(path)
+        if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+            return cached[2]
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            meta = json.loads(handle.readline()).get("payload", {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    if len(_metas) > CACHED_PATHS:
+        _metas.clear()
+    _metas[path] = (stat.st_mtime_ns, stat.st_size, meta if isinstance(meta, dict) else None)
+    return _metas[path][2]
 
 
 # --- Orca: workspaces and terminals (documented CLI) ---------------------------------------------
@@ -186,7 +241,8 @@ def claude_subagents(home: Path, workspace: Path, roots: list[Path] | None = Non
     """Subagents Claude Code recorded for sessions run in `workspace`."""
     projects = claude_project_dirs(claude_roots(home) if roots is None else roots, workspace)
     found = []
-    for meta_path in sorted(p for project in projects for p in project.glob("*/subagents/*.meta.json")):
+    for meta_path in sorted(p for project in projects for session in listing(project)[0]
+                            for p in listing(session / "subagents")[1] if p.name.endswith(".meta.json")):
         sub = _claude_subagent(meta_path)
         if sub:
             found.append(sub)
@@ -249,16 +305,15 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
         return {}
     since = time.time() - CODEX_DAYS * 86400
     by_cwd: dict[str, list[dict[str, Any]]] = {}
-    for path in sorted(root.glob("*/*/*/rollout-*.jsonl")):
+    for path in sorted(codex_rollouts(root)):
         try:
             modified = path.stat().st_mtime
-            if modified < since:
-                continue
-            with path.open(encoding="utf-8") as handle:
-                meta = json.loads(handle.readline()).get("payload", {})
-        except (OSError, ValueError, AttributeError):
+        except OSError:
             continue
-        if not isinstance(meta, dict) or not isinstance(meta.get("cwd"), str):
+        if modified < since:
+            continue
+        meta = codex_meta(path)
+        if meta is None or not isinstance(meta.get("cwd"), str):
             continue
         by_cwd.setdefault(system.path_key(meta["cwd"]), []).append({
             "id": meta.get("id") or path.stem, "provider": "codex",

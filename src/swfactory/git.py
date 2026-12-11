@@ -141,6 +141,16 @@ def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
     return datetime.fromtimestamp(int(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if seconds else None
 
 
+def head(cwd: Path) -> str | None:
+    """The commit checked out in `cwd`; None when git cannot tell."""
+    return _try(["rev-parse", "HEAD"], cwd)
+
+
+def ref_tips(refs: list[str], cwd: Path) -> str:
+    """Each of the full ref names `refs` that exists, with its commit, in one call."""
+    return _try(["for-each-ref", "--format=%(refname) %(objectname)", *refs], cwd) or ""
+
+
 def ref_exists(ref: str, cwd: Path | None = None) -> bool:
     return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd) is not None
 
