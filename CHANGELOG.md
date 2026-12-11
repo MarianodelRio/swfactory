@@ -106,6 +106,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 
 ### Changed
 - The board is lighter: its ETag ignores what the page never prints (checkpoint minutes, terminal activity), so an idle poll gets a 304 while an agent works; `/api/board` and `board snapshot` drop task fields the page never reads (about a third smaller); and a reviewer's transcript head is read once, not on every snapshot.
+- Every command runs fewer `git` processes: the main checkout is looked up once, a commit compared with itself needs no call, `status` skips the remote probe while the fetch is throttled, and pushing approvals repeats no checks. Task, lock and planning files share one atomic write. Same output.
 - **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
   `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
   reviewer model of its provider (the lead's provider when `agents.reviewer` is empty; the native

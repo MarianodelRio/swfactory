@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -104,6 +105,30 @@ def replace(source: Path, target: Path) -> None:
             if not WINDOWS or attempt == RETRIES - 1:
                 raise
             time.sleep(RETRY_SECONDS)
+
+
+def temp_file(directory: Path, text: str) -> Path:
+    """A new hidden file in `directory` holding `text`, flushed to disk."""
+    fd, name = tempfile.mkstemp(dir=directory, prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write `text` to `path` so a reader sees the old file or the new one, never half of it."""
+    tmp = temp_file(path.parent, text)
+    try:
+        replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def tool_command(name: str, override_variable: str) -> list[str]:
