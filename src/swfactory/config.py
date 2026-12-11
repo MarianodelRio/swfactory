@@ -32,7 +32,8 @@ DEFAULTS: dict[str, Any] = {
     # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
     # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
     # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
-    # `stop_command`/`reset_command` (free-form commands this repo provides).
+    # `stop_command`/`reset_command` (free-form commands this repo provides) and
+    # `deploy_command` (how the person deploys; handed to them, never run).
     "environments": [],
     # Repo-declared change categories that always need an explicit extra approval at
     # `task finish`, independent of and in addition to the task's design approval.
@@ -53,6 +54,8 @@ PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
+DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
+_PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
 
 
 class Check(TypedDict):
@@ -126,6 +129,9 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
+    language = config["language"].get("artifacts")
+    if not isinstance(language, str) or not language.strip() or not language.isprintable():
+        raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")
 
 
 def _check(name: str, value: Any) -> Check:
@@ -171,9 +177,13 @@ def _validate_environments(environments: Any) -> None:
         for flag in ("isolated_from_production", "agent_may_act_freely"):
             if flag in env and not isinstance(env[flag], bool):
                 raise _invalid(f"environments[{name}].{flag} must be true or false, got {env[flag]!r}")
-        for command in ("deploy_check", "start_command", "stop_command", "reset_command"):
+        for command in ("deploy_check", "deploy_command", "start_command", "stop_command", "reset_command"):
             if command in env and not isinstance(env[command], str):
                 raise _invalid(f"environments[{name}].{command} must be a string command, got {env[command]!r}")
+        for placeholder in _PLACEHOLDER.findall(env.get("deploy_command", "")):
+            if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
+                raise _invalid(f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
+                               f"allowed: {', '.join(DEPLOY_COMMAND_PLACEHOLDERS)}")
 
 
 def _validate_approval_categories(categories: Any) -> None:
@@ -232,6 +242,14 @@ def _positive(key: str, value: Any) -> int:
     if type(value) is not int or value < 1:
         raise _invalid(f"{key} must be a positive integer, got {value!r}")
     return value
+
+
+def fill_deploy_command(command: str, sha: str | None, ref: str | None) -> str:
+    """The environment's `deploy_command` with the placeholders whose value is known filled in."""
+    for placeholder, value in zip(DEPLOY_COMMAND_PLACEHOLDERS, (sha, ref), strict=True):
+        if value:
+            command = command.replace(placeholder, value)
+    return command
 
 
 def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:

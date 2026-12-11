@@ -1,10 +1,9 @@
-<!-- factory-template: docs/architecture.md@2 -->
+<!-- factory-template: docs/architecture.md@3 -->
 # Architecture
 
 <!-- Modules, flows, stack and integrations. Read when designing and when implementing in an area.
      Prefer real paths and principles over exhaustive lists that go stale. If a section stops
-     matching reality, fix this file or the code in the same change — don't just mark it stale.
-     English only. -->
+     matching reality, fix this file or the code in the same change — don't just mark it stale. -->
 
 ## Stack
 

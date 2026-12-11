@@ -163,6 +163,35 @@ def test_no_compose_file_is_not_warned(project, capsys):
     assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
 
 
+def _datastore_repo(root):
+    (root / "compose.yaml").write_text("services:\n  postgres:\n    image: postgres:18\n")
+
+
+@pytest.mark.parametrize("name", ["orca.yaml", "orca.yml"])
+def test_shared_test_environment_not_warned_with_a_setup_hook(project, capsys, name):
+    _datastore_repo(project.root)
+    (project.root / name).write_text("scripts:\n  setup: |\n    make test-db\n")
+    assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
+
+
+@pytest.mark.parametrize("content", [
+    None,  # no orca.yaml at all
+    "",
+    "scripts:\n  archive: make drop-db\n",
+    'scripts:\n  setup: ""\n',
+    "scripts:\n  setup:\n",
+    "scripts: setup\n",
+    "- setup\n",
+    "scripts:\n  setup: [unclosed\n",
+    "scripts:\n  setup: make\nwhen: 2026-13-45\n",  # a ValueError, not a YAMLError
+])
+def test_shared_test_environment_warned_without_a_setup_hook(project, capsys, content):
+    _datastore_repo(project.root)
+    if content is not None:
+        (project.root / "orca.yaml").write_text(content)
+    assert any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
+
+
 def test_shell_only_checks_are_warned_under_check_commands(project, capsys):
     (project.root / ".factory").mkdir()
     (project.root / ".factory/config.toml").write_text(

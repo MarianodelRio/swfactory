@@ -2,7 +2,8 @@
 
 <!-- A close variant of templates/design/design.md, without the Tasks YAML block (no CHG-N exists
      yet for this) and with an Evidence and confidence section this kind of finding specifically
-     needs. Delete this comment. Everything here is in English. -->
+     needs. Delete this comment. Headings stay in English; the content is in the
+     configured language (`[language] artifacts`). -->
 
 ## Context
 What happens, in swfactory terms, with file references to the affected skill or module.

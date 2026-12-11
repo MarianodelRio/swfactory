@@ -46,6 +46,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Plain command strings work as before, and their verification plan digest does not change.
 - `swfactory doctor` (and so `init --plan`) warns about check commands that can never run without a
   shell; `swfactory report` counts them as `check_commands`.
+- `[[environments]]` entries accept `deploy_command` (placeholders `{sha}` and `{ref}`):
+  `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
+  runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
+  asks for it when the repository shows a deploy command (#36).
 
 ### Fixed
 - An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
@@ -64,6 +68,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `task cleanup`, including the automatic one after a merge, now runs the repository's `orca.yaml`
   archive hooks, so per-task resources are no longer left behind. A failing hook keeps the workspace
   (`archive_hook_failed`).
+- The board no longer logs a traceback when the browser closes a connection while it is answering.
+- A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
+  to-do list in `planning.json`, as one started from the board does.
 
 ### Changed
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
@@ -78,6 +85,19 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
 - A check or acceptance command that starts with `cd` or has an unquoted shell operator as a word of
   its own is no longer run (it failed in confusing ways): it is `not_run`, and says what to do.
+- `doctor` and `init --plan` no longer warn about a shared Compose datastore when the repository's
+  `orca.yaml` has a `scripts.setup` hook, and `/factory-build` leads start shared services only from
+  the main checkout, never from a task worktree.
+- `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
+  in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
+  to update installed skills).
+- Agents write decision records where the repository keeps them: `task show --json` has `adr`
+  (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
+  with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects
+  that folder from deletion instead (#32).
+- `[language] artifacts` now sets the language of what agents write (it was always English):
+  `task show --json` has `language`, and the skills and the `AGENTS.md` section follow it. An empty
+  or non-text value is now refused. Run `/factory-init` in each repository to update (#34).
 
 ## [3.4.0] - 2026-12-08
 
