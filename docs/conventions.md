@@ -11,7 +11,7 @@
 
 - One test file per module/feature under `tests/`; fixtures (sample Claude/Codex transcripts) in
   `tests/fixtures/`.
-- `tests/test_release.py` checks `pyproject.toml` and `uv.lock` agree on version.
+- `tests/test_release.py` checks that `CHANGELOG.md` has a section for the version in `pyproject.toml`.
 
 ## Commits and branches
 

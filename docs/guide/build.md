@@ -71,7 +71,7 @@ CHG-1.1 verify: FAIL test (exit 1) — evidence: <path>; AC 3/5 verified (pendin
 ```
 
 With `--json` it is `{status, ran, reused, failed, acceptance: {verified, total, pending}, seconds}`;
-`--full` adds every execution, the checks and the criteria.
+`--full` returns the previous data too: every execution, the checks and the criteria.
 
 ### Following a run
 
@@ -167,7 +167,15 @@ It reads the evidence of this commit instead of running the checks again, and ne
 files. It delivers its verdict, findings (`blocker`, `major`, `minor`) and a line per criterion
 directly to swfactory under its reserved review id. The review passes only when the reviewer says
 `pass`, there are no `blocker` or `major` findings and every criterion is satisfied. Otherwise the
-agent fixes them, verifies again and reviews again.
+agent fixes them, verifies again and reviews again. Each finding has a `kind`: `quality`,
+`conformance` or `rule` (a repository rule was broken).
+
+The lead never reads the reviewer's terminal: it waits with `swfactory task wait <task> [--review ID]
+[--timeout SECONDS]` (up to 600, default 300), which answers `pending` (run it again) or the verdict
+with the finding counts and the blocker and major ones still open. The first `task review` can come
+straight from `in_progress`. Whether a task is reviewed at all follows `[review] mode =
+"auto" | "always" | "never"`, and `[review] instructions` lists repository files (a checklist,
+security rules) that every review reads and applies; see [Configuration](configuration.md).
 
 The repeated review is a **delta** (same design and base): it looks at the change since the last
 one, at its open findings and at what the change could break, instead of the whole task again.

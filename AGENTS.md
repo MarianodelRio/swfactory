@@ -18,12 +18,12 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
   (index in `docs/index.md`).
 - `.github/` — CI, release and pull-request-title workflows, the checks they run
-  (`scripts/pr_checks.py`), issue forms and the pull request template.
+  (`.github/scripts/pr_checks.py`), issue forms and the pull request template.
 
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest` (about 1000 tests, a few minutes)
+- Test: `uv run pytest` (about 1600 tests, a few minutes)
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`

@@ -40,8 +40,8 @@ deploys, usage limits, CI), and `task show --full` does. The one exception is a 
 unfinished task, for which `task show` asks git (and Orca for the base branch), read-only, whether
 its reviews and checks still cover the code. `status` looks for merges, deploys and usage limits at
 most once a minute (`status --full`: every time); `swfactory sync` fetches and records merges and
-deploys now. `task review --full` also reviews the whole task diff instead of only the change since
-the last review.
+deploys now. `task review --full` only prints everything; `task review --whole` reviews the whole task
+diff instead of only the change since the last review.
 
 ## Staying in sync with the remote
 
@@ -132,11 +132,23 @@ exact phrase to use.
 
 ## Improving swfactory itself: `/factory-improve`
 
-For a person-named set of past tasks ("/factory-improve", "how to improve the factory", or in Spanish
-"cómo mejorar la factory"), reads their task state and their full Claude Code / Codex session
-transcripts, separates what plain code can count from what needs a judgment call, and proposes
-evidence-cited ways to reduce rework and quota spend — never editing this project's code, skills,
-docs or task state. Each proposal becomes a `design_<slug>.md` only after you confirm it.
+For a period or a set of tasks you name ("/factory-improve", "how to improve the factory", or in
+Spanish "cómo mejorar la factory"), it investigates the whole adoption: a swarm of subagents on the
+`worker` model (see `/factory-swarm`), one per area (main-checkout sessions, task sessions by role,
+errors and verifies, installed skills against the repository's rules, git history and CI, `.factory`
+state), with no cap on transcripts, ending in one merged list of swfactory issues and repository
+fixes, each with its evidence. It never edits this project's code, skills, docs or task state; a
+proposal becomes a `design_<slug>.md` only after you confirm it.
+
+It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
+the window) or `--tasks CHG-N.M,…`. Besides each task's lifecycle, extract gives the `repo` block
+(the Claude and Codex sessions of the main checkout: first prompt, skills used, Factory files
+edited), each task session's `role` and `attribution` (`registered`, `time_window` or `unknown`),
+`continues` for a resumed session, `swfactory_errors` (error codes seen, per command), `verifies`
+and durations. The answer is compact (no file paths); `--full` adds them.
+`swfactory improve audit --installed` checks the skills installed in the repository: `drifted`,
+`customized`, `missing` and `unknown` files, size and duplicate checks, and the `rules` lines
+(must/never/always) of the skills, `AGENTS.md` and `docs/conventions.md`.
 
 `swfactory improve extract`'s evidence is deliberately conservative about what it claims to know:
 a Claude session/subagent file without a `cost-state` entry never gets silently folded into another

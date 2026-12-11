@@ -29,6 +29,9 @@ evidence → independent review → pull request.** It is one system with three 
   workspace and launches the agent there.
 - **"Needs you" on top.** Questions from blocked agents, work ready to merge and anything that
   changed under you. **Request changes** sends your feedback back to the same task and PR.
+- **On a phone too.** Up to 600 px wide it is one column, a task opens as a bottom sheet, and
+  desktop-only actions are hidden. `swfactory board snapshot board.html` writes the current board as
+  a single file to keep or share.
 - **Local only.** It opens in Orca or in any browser on your machine, and listens on `127.0.0.1`
   only. See [the board](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/board.md).
 

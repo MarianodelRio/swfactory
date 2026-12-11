@@ -75,7 +75,7 @@ runs, every 15 seconds otherwise, and at once after your actions or when you com
 shows light or dark like your system.
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
-later. It does nothing while nobody is looking, and it stops by itself after 30 minutes without visits. Close it with **"close
+later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
 with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
 current board, to keep or share (without actions).

@@ -101,7 +101,7 @@ overwrites your files without showing you first and keeping a backup.
 | `pending` | Approved, but a dependency is not `done` yet | Finish and merge the dependency |
 | `ready` | Can start | `/factory-build <task>` |
 | `in_progress` | The lead agent is working | Watch, leave notes, or wait |
-| `in_review` | Implemented; reviews running | Wait for the reviews and `finish` |
+| `in_review` | Implemented; the review is running | Wait for its result (`task wait`), fix and re-review if needed, then `finish` |
 | `blocked` | Paused, design changed, review not converging, or a decision is needed | Resolve the reason, then unblock |
 | `interrupted` | The lead stopped before finishing | `recover <task>` (Spanish: `recupera <task>`) |
 | `to_merge` | All closing criteria met; its work is not in the base branch yet | Publish, then review and merge the PR |

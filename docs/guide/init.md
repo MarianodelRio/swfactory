@@ -100,7 +100,9 @@ are shown as a diff and never overwritten without asking.
 file lacks are added with their default value and a comment `# added by swfactory <version>:
 default`; the plan lists them under `config`. Values already there are never changed. If a table is
 written in a way a key can't be inserted into (an inline table), a warning asks you to add it by
-hand. The plan also lists, under `obsolete`, workarounds in your repository that a current release
+hand. It also moves the 3.x `review.quality` / `review.conformance` to `[review] mode` and the
+`agents.*_model` / `*_effort` keys to `[models.<provider>]` (`doctor` warns about what it could not
+move). The plan also lists, under `obsolete`, workarounds in your repository that a current release
 no longer needs (today: checks wrapped in `bash -c` or `sh -c`), each with the evidence and what to
 do instead; they are suggestions and nothing is rewritten. Applying records the version in
 `[init] swfactory_version`.

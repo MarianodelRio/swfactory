@@ -1,6 +1,7 @@
 # When something goes wrong
 
-Common errors and situations, what they mean and what to do.
+Common errors and situations, what they mean and what to do. An error prints a `next` line (the
+command or action that fixes it) and at most five details; `--full` prints all of them.
 
 | You see | What it means | What to do |
 |---|---|---|
@@ -14,6 +15,9 @@ Common errors and situations, what they mean and what to do.
 | `environment_not_ready` | The [`[verify] ready`](configuration.md#verify) command failed: no check ran and nothing was recorded | Start the environment (shared services from the main checkout), then verify again; the evidence file shows why it failed |
 | A published task stays `to_merge` and `publish` warns that CI failed or is still running | With `integrate = "merge"`, swfactory never merges on red or pending CI | Failed: the agent fixes the task (`rework`) and publishes again. Still running: publish again, or wait with `swfactory task publish <task> --wait-ci <minutes>` |
 | `review_empty_diff` at review | The task's branch changes nothing against the base: the work is already there (for example merged outside swfactory) or nothing was committed | Commit the work; if it is already on the base and you still want it reviewed, `task review <task> --allow-empty-diff` |
+| `environment_locked` | Another task holds that environment's lock (`swfactory env lock`) | Retry later with growing waits (up to 30 minutes); `swfactory env status <environment>` says who holds it; then block the task |
+| `task wait` answers `pending` | The review has not delivered yet | Run `swfactory task wait <task>` again (`--timeout` 0 to 600 s, default 300); never read the reviewer's terminal |
+| `review_in_flight` | A review of an older commit or design is still running, or a delta is reserved and you asked for `--whole` | `swfactory task review-cancel <task> --review <id> --reason "…"`, then review again |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
 | A review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |

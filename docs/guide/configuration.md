@@ -12,7 +12,7 @@ external tools.
 | `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
 | `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
 | `review.instructions` | none | Repository file paths (for example `["docs/review-checklist.md"]`) that every review reads and applies; a violation is a `rule` finding |
-| `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
+| `review.max_failed_rounds` | `2` | Applicable failures of the review since the last authorized continuation; `max_rounds` is the older name and is read when this one is absent |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
 | `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
@@ -68,6 +68,11 @@ Every key is optional: empty means the agent's own default, and an effort only c
 model. `task show` reports the lead's `advisor` and `worker` in `models`. The `agents.lead_model`,
 `lead_effort`, `reviewer_model` and `reviewer_effort` keys of 3.x are still read, as the models of
 the agent set next to them; `/factory-init` moves them here and `doctor` warns until then.
+
+`task launch` and `task review` no longer take `--model`, `--effort`, `--reviewer-model` or
+`--reviewer-effort`, and `idea design` no longer takes `--model` or `--effort`: set the models here.
+`task verify` reuses the executions already proven for the code as it is; `--force` runs them all
+again.
 
 ## Your own deploy command
 

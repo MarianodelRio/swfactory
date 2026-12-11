@@ -17,8 +17,9 @@ Binding obligations should be explicit ACs. Optional `## Constraints` bullets su
 Task-specific obligations belong in its ACs. The design critic checks for binding requirements
 hidden only in explanatory prose. All design changes still require explicit reapproval.
 
-Review requests persist the approved design text, its digest, requirement list,
-verification-definition digest and evidence references. Execution ids are `check:<name>`, `verification:<name>` or `ac:AC-NN`.
+Review runs record the approved design's digest and a `design_snapshot` path (the design is stored
+once per digest, see [Reviews](reviews.md)), the requirement list, the verification-definition digest
+and evidence references. Execution ids are `check:<name>`, `verification:<name>` or `ac:AC-NN`.
 Reviewers use these reserved sources, and their report carries:
 
 ```json
@@ -61,7 +62,8 @@ criteria. Failures and missing programs propagate to all of them. Separate liter
 remain independent, even with identical text; design validation warns about duplicates.
 Finish rejects evidence if the resolved commands/bindings
 changed, or code changed during verification. Shared evidence must still prove each criterion.
-During development use focused tests; for final acceptance run swfactory verify directly.
+During development use focused tests; for final acceptance run `swfactory task verify`, which reuses what is already proven
+for the code as it is (`--force` runs everything again).
 Reviewers inspect recorded evidence and repeat tests when investigating a concrete gap.
 
 ## Reusing proven executions
