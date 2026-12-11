@@ -8,25 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from swfactory import (
-    __version__,
-    board,
-    config,
-    design,
-    improve,
-    init,
-    limits,
-    locks,
-    memory,
-    models,
-    paths,
-    planning,
-    report,
-    reviews,
-    sessions,
-    tasks,
-    trial,
-)
+from swfactory import config, design, limits, locks, paths, planning, reviews, sessions, tasks
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -81,9 +63,41 @@ def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
     if args.until is not None and args.since is None:
         raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
                            next="swfactory improve extract --help")
+    from swfactory import improve
+
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
     return improve.extract(args.tasks or [], TaskStore(paths.state_dir()), Path.home(), since, until, main)
+
+
+def improve_audit(args: argparse.Namespace) -> Result:
+    from swfactory import improve
+
+    return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
+
+
+def doctor_command(args: argparse.Namespace) -> Result:
+    from swfactory import init
+
+    return init.doctor(paths.repo_root(), paths.main_checkout()), []
+
+
+def report_command(args: argparse.Namespace) -> Result:
+    from swfactory import report
+
+    return report.build(Path.cwd()), []
+
+
+def models_command(args: argparse.Namespace) -> Result:
+    from swfactory import models
+
+    return models.list_models(Path.home(), args.agent), []
+
+
+def install_skill_command(args: argparse.Namespace) -> Result:
+    from swfactory import init
+
+    return init.install_skill(Path.home()), []
 
 
 def design_register(args: argparse.Namespace) -> Result:
@@ -142,6 +156,8 @@ def session_attach(args: argparse.Namespace) -> Result:
 
 
 def init_command(args: argparse.Namespace) -> Result:
+    from swfactory import init, trial
+
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
     if args.trial:
@@ -154,6 +170,8 @@ def init_command(args: argparse.Namespace) -> Result:
 
 
 def board_command(args: argparse.Namespace) -> Result:
+    from swfactory import board
+
     main_checkout, state_dir = paths.main_checkout(), paths.state_dir()
     action = args.command.removeprefix("board ")
     if action == "start":
@@ -173,6 +191,8 @@ def board_command(args: argparse.Namespace) -> Result:
 
 
 def memory_check(args: argparse.Namespace) -> Result:
+    from swfactory import memory
+
     root = paths.repo_root()
     return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
 
@@ -254,23 +274,39 @@ HANDLERS: dict[str, Handler] = {
     "check": lambda _: tasks.run_checks(paths.repo_root(), task_context()),
     "memory check": memory_check,
     "improve extract": lambda a: (improve_extract(a), []),
-    "improve audit": lambda a: (improve.audit_installed(paths.repo_root()) if a.installed else improve.audit(), []),
+    "improve audit": improve_audit,
     "env lock": env_lock,
     "env unlock": env_unlock,
     "env heartbeat": env_heartbeat,
     "env status": lambda a: ({"environment": a.environment,
                               "lock": locks.status(paths.state_dir(), a.environment)}, []),
-    "doctor": lambda _: (init.doctor(paths.repo_root(), paths.main_checkout()), []),
-    "report": lambda _: (report.build(Path.cwd()), []),
-    "models": lambda a: (models.list_models(Path.home(), a.agent), []),
+    "doctor": doctor_command,
+    "report": report_command,
+    "models": models_command,
     "init": init_command,
-    "install-skill": lambda _: (init.install_skill(Path.home()), []),
+    "install-skill": install_skill_command,
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
 
 
 # Commands whose human output is not the generic key/value one.
-MARKDOWN: dict[str, Callable[[dict[str, Any]], str]] = {"report": report.markdown, "task wait": wait_line}
+class _Version(argparse.Action):
+    """`--version` reading the installed version only when asked: looking it up costs about 50 ms."""
+
+    def __call__(self, parser: argparse.ArgumentParser, *args: Any, **kwargs: Any) -> None:
+        from swfactory import __version__
+
+        print(f"swfactory {__version__}")
+        parser.exit()
+
+
+def report_markdown(data: dict[str, Any]) -> str:
+    from swfactory import report
+
+    return report.markdown(data)
+
+
+MARKDOWN: dict[str, Callable[[dict[str, Any]], str]] = {"report": report_markdown, "task wait": wait_line}
 
 
 def build_parser() -> Parser:
@@ -284,7 +320,7 @@ def build_parser() -> Parser:
 
     description = "swfactory: build software with coding agents on Orca."
     parser = Parser(prog="swfactory", description=description, parents=[json_flag])
-    parser.add_argument("--version", action="version", version=f"swfactory {__version__}")
+    parser.add_argument("--version", action=_Version, nargs=0, help="show the version and exit")
     groups = parser.add_subparsers(dest="group", required=True, metavar="<command>")
 
     def command(subparsers: Any, name: str, full_name: str, help_text: str) -> Parser:

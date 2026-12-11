@@ -679,6 +679,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     }
     if record and unfinished:
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
+        data["behind"] = _behind(record, ctx)
     if unfinished and (rework_round := _open_rework(stored)):
         data["rework"] = rework_round
     if limits.limited(record):

@@ -88,9 +88,19 @@ def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():
 
 
 def test_payload_lists_and_strings_are_kept_whole():
-    data = {"prompt": LONG, "findings": [{"id": 1, "problem": LONG}, {"id": 2}]}
+    data = {"findings": [{"id": 1, "problem": LONG}, {"id": 2}]}
     assert compact("task review", data) == data
     assert compact("models", GENERIC) == GENERIC
+
+
+def test_review_drops_what_the_lead_never_reads_unless_full():
+    started = {"review_id": "r", "prompt": LONG, "run": {"id": "r"}, "notes": [], "next_step": "wait"}
+    assert compact("task review", started) == {"review_id": "r", "notes": [], "next_step": "wait"}
+    done = {"task": "T", "state": "in_review", "review": {
+        "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "submitted_report": {"verdict": "fail"},
+        "diagnosis": {"cause": "x"}, "design_digest": "sha256:a", "run_id": "r"}}
+    assert compact("task review-complete", done) == {"task": "T", "state": "in_review", "review": {
+        "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "run_id": "r"}}
 
 
 def test_a_plan_has_no_diffs_and_keeps_its_id():
@@ -180,7 +190,7 @@ def test_show_of_a_claimed_task_only_reads(project, store, monkeypatch):  # noqa
         **s, "state": "in_progress", "workspace": {"orca_id": f"r::{path}", "branch": f"user/{TASK}"},
         "attempts": [{"id": 1}], "rework": [{"attempt": 1, "feedback": "again"}],
         "checks": {"status": "passed", "commit": commit}}, "claim")
-    for module, names in ((git, ("pr_state", "pr_checks", "behind")), (orca, ("update_card", "accounts")),
+    for module, names in ((git, ("pr_state", "pr_checks")), (orca, ("update_card", "accounts")),
                           (limits, ("scan",))):
         for name in names:
             monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("a read looked at the world"))
@@ -188,7 +198,7 @@ def test_show_of_a_claimed_task_only_reads(project, store, monkeypatch):  # noqa
     events = (store.root / f"{TASK}.events.jsonl").read_text()
     shown = tasks.brief_task(TASK, ctx)
     assert shown["checks"] == "pass" and shown["rework"]["feedback"] == "again"
-    assert shown["workspace_path"] == str(path)
+    assert shown["workspace_path"] == str(path) and shown["behind"] == 0
     project.commit("code.py", "x = 1\n", "more code", cwd=path)
     assert tasks.brief_task(TASK, ctx)["checks"] == "stale"
     assert (store.root / f"{TASK}.events.jsonl").read_text() == events
