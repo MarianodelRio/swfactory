@@ -10,7 +10,9 @@ Controlled through the directory in $FAKE_ORCA_DIR:
 `worktree create` really creates a Git worktree of the repo in $FAKE_ORCA_REPO under
 $FAKE_ORCA_DIR/workspaces/<name>, so the code under test sees a real workspace.
 `agent launch --retry-launch <operationId>` answers with that same operationId. `worktree rm`
-really removes the worktree.
+really removes the worktree. A file $FAKE_ORCA_DIR/archive-hook-fails (the hook's output) makes
+the repo's archive hook fail: with --run-hooks the removal is refused, unless
+--allow-failed-archive-hook waives it, which is reported in `result.archiveHookOverride`.
 """
 
 import json
@@ -188,11 +190,20 @@ def main():
     if command == "worktree rm":
         selector = (flag(argv, "--worktree") or "").removeprefix("id:")
         path = selector.split("::", 1)[-1]
+        result = {"removed": True}
+        hook = STATE / "archive-hook-fails"
+        if "--run-hooks" in argv and hook.exists():
+            output = hook.read_text()
+            if "--allow-failed-archive-hook" not in argv:
+                answer(1, error("worktree_archive_hook_failed",
+                                f"Archive hook failed for worktree: {path} — exited 1. {output}"))
+            result["archiveHookOverride"] = {"worktreePath": path, "outcome": "exited", "exitCode": 1,
+                                             "output": output}
         try:
             git("worktree", "remove", path, cwd=REPO)
         except subprocess.CalledProcessError as exc:
             answer(1, error("worktree_remove_failed", exc.stderr.strip()))
-        answer(0, {"id": "fake", "ok": True, "result": {"removed": True}, "_meta": {}})
+        answer(0, {"id": "fake", "ok": True, "result": result, "_meta": {}})
     if command == "worktree ps":
         answer(0, listed_worktrees())
     if command == "terminal list":

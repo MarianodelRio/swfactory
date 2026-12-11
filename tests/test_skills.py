@@ -85,3 +85,11 @@ def test_design_skill_outlines_before_writing():
     outline, reserve = text.index("**Outline and wait**"), text.index("**Reserve the id**")
     assert outline < reserve
     assert "never an approval" in text
+
+
+def test_help_overview_names_every_shipped_skill():
+    overview = skill_dir("factory-help").joinpath("references/overview.md").read_text()
+    shipped = [d.name for d in resources.files("swfactory").joinpath("templates/skills").iterdir() if d.is_dir()]
+    missing = [name for name in sorted(shipped) if not re.search(rf"`/{name}[` ]", overview)]
+    assert not missing, f"factory-help's overview does not list: {missing}"
+    assert "max_rounds" not in overview

@@ -14,6 +14,9 @@ repository — designs, commits, PRs, docs, memory — follows `[language] artif
 | `/factory-quick <what>` | A small change without design or workspace: change, checks, commit, PR or merge. |
 | `/factory-status` | How everything goes, what needs the person, notes and pauses, recovering or re-launching a task, merges, cleanup, memory. |
 | `/factory-board` | The live board in an Orca tab or the browser: Planning (ideas, features, designs; send tasks to To do) and Development (To do, In progress, In review, Done; start tasks, request changes). |
+| `/factory-swarm` | Fan a research or review question with independent parts out to parallel read-only subagents and merge their answers, keeping disagreements visible. |
+| `/factory-deploy` | Check that merged work is ready for a declared environment and queue a deploy that a human must approve on GitHub, or give you the command. It never deploys or approves. |
+| `/factory-improve` | Study past tasks you name and propose, with evidence, how to improve swfactory itself. |
 | `/factory-help` | This help. |
 
 ## The flow
@@ -57,10 +60,10 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 ## Configuration (`.factory/config.toml`)
 
 `[checks]` test, lint, typecheck, build commands · `[review]` quality and conformance
-(`auto`/`always`/`never`), `max_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`),
+(`auto`/`always`/`never`), `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`),
 `integrate` (`pr`/`merge`), `cleanup` (`ask`/`always`/`never`) · `[agents]` default lead, reviewer,
 their models and efforts · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]`
-`dir`, `filename_regex`, `superseded_marker`.
+`dir`, `filename_regex`, `superseded_marker` · `[[environments]]` the environments the repo has.
 
 ## Updating the Factory
 

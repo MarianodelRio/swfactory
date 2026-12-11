@@ -115,7 +115,7 @@ def section(text: str, title: str) -> str | None:
 
 
 def parse_design(design_md: str, change_id: str, known_tasks: set[str],
-                 checks: dict[str, str] | None = None) -> dict[str, Any]:
+                 checks: dict[str, config.Check] | None = None) -> dict[str, Any]:
     """Validate the acceptance criteria and the task block of a change and return both.
 
     `known_tasks` are task ids of other changes that `depends_on` may refer to.
@@ -173,7 +173,7 @@ def _validate_tasks(
     known_tasks: set[str],
     criteria: list[str],
     errors: list[str],
-    checks: dict[str, str],
+    checks: dict[str, config.Check],
 ) -> None:
     id_pattern = re.compile(rf"^{re.escape(change_id)}(?:\.[1-9]\d*|-\d{{2,}})$")
     ids = [str(t.get("id")) for t in tasks]
@@ -302,25 +302,27 @@ def command_warnings(tasks: list[dict[str, Any]], root: Path) -> list[str]:
     warnings = []
     checks = config.load_config(root / ".factory/config.toml")["checks"]
     for task in tasks:
-        commands: dict[str, list[str]] = {}
-        for name, cmd in checks.items():
-            commands.setdefault(cmd, []).append(f"check:{name}")
+        commands: dict[tuple[str, str], list[str]] = {}  # (command, cwd) -> what runs it
+        for name, check in checks.items():
+            commands.setdefault((check["command"], check["cwd"]), []).append(f"check:{name}")
         named = task.get("verification") or {}
         for ac, how in (task.get("acceptance") or {}).items():
             if how == "manual":
                 continue
+            cwd = ""
             if isinstance(how, dict):
                 ref = verification.reference(how)
-                if ref is None:
+                if ref is None or ref[1] not in (checks if ref[0] == "check" else named):
                     continue
-                command = (checks if ref[0] == "check" else named).get(ref[1])
-                if command is None:
-                    continue
+                if ref[0] == "check":
+                    command, cwd = checks[ref[1]]["command"], checks[ref[1]]["cwd"]
+                else:
+                    command = named[ref[1]]
             else:
                 command = how
-                commands.setdefault(command, []).append(ac)
+                commands.setdefault((command, ""), []).append(ac)
             program = system.program(command)
-            if not (shutil.which(program) or (root / program).is_file()):
+            if not (shutil.which(program) or (root / cwd / program).is_file()):
                 warnings.append(f"{task['id']}: {ac} runs '{program}', which is not found here: "
                                 "check it is a command, or make the AC manual")
         for obligations in commands.values():
