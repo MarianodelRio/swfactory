@@ -18,6 +18,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from swfactory import config, git, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
@@ -310,12 +312,13 @@ ISOLATION_HINT = re.compile(r"(?i)testcontainers|pgtestdb|pg[-_]?template")
 def _shared_test_environment_warning(root: Path) -> list[str]:
     """A loose, best-effort signal only: a Compose file with what looks like a long-lived
     datastore service, and no sign (in the usual dependency manifests) that tests provision
-    their own isolated instance. This never claims the tests actually depend on that shared
-    service, only that it is worth a person looking — `/factory-design` is where the actual
-    evidence, risk and a decoupling approach (if warranted) would be worked out; this only flags
-    the raw fact, the same way other `doctor()` warnings do."""
+    their own isolated instance, nor an Orca setup hook that prepares each worktree. This never
+    claims the tests actually depend on that shared service, only that it is worth a person
+    looking — `/factory-design` is where the actual evidence, risk and a decoupling approach (if
+    warranted) would be worked out; this only flags the raw fact, the same way other `doctor()`
+    warnings do."""
     compose = [p for d in COMPOSE_DIRS for p in sorted((root / d).glob("*compose*.y*ml")) if p.is_file()]
-    if not any(_looks_like_datastore(p) for p in compose):
+    if not any(_looks_like_datastore(p) for p in compose) or _has_setup_hook(root):
         return []
     manifests = [root / name for name in ("pyproject.toml", "package.json", "requirements.txt", "go.mod")]
     if any(ISOLATION_HINT.search(p.read_text(encoding="utf-8", errors="replace")) for p in manifests if p.is_file()):
@@ -325,6 +328,21 @@ def _shared_test_environment_warning(root: Path) -> list[str]:
             "depend on that shared service, consider a /factory-design to look at decoupling them "
             "(e.g. an ephemeral per-task database cloned from a migrated template) before running "
             "several tasks on it concurrently"]
+
+
+def _has_setup_hook(root: Path) -> bool:
+    """Whether the repo's `orca.yaml` runs a setup script in each new worktree (hooks set in
+    Orca's UI are not read). A file that cannot be read or parsed counts as no hook."""
+    for name in ("orca.yaml", "orca.yml"):
+        try:
+            data = yaml.safe_load((root / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            continue
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        setup = scripts.get("setup") if isinstance(scripts, dict) else None
+        if isinstance(setup, str) and setup.strip():
+            return True
+    return False
 
 
 def _looks_like_datastore(path: Path) -> bool:

@@ -73,6 +73,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
 - A check or acceptance command that starts with `cd` or has an unquoted shell operator as a word of
   its own is no longer run (it failed in confusing ways): it is `not_run`, and says what to do.
+- `doctor` and `init --plan` no longer warn about a shared Compose datastore when the repository's
+  `orca.yaml` has a `scripts.setup` hook, and `/factory-build` leads start shared services only from
+  the main checkout, never from a task worktree.
 
 ## [3.4.0] - 2026-12-08
 

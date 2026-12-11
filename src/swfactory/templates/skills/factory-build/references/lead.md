@@ -89,6 +89,11 @@ with growing waits, or tell the person who holds it (`swfactory env status <envi
 never use the environment without the lock. The lock adds no permission: what the person and the
 environment's flags allow still applies.
 
+Shared services (Compose databases, queues) are started only from the main checkout, never from a
+task worktree: every worktree has the same Compose project name, so `docker compose up` there
+recreates the shared container with that worktree's paths, which break when it is removed. If one
+is down, tell the person instead of starting it.
+
 ## Verify and submit
 
 1. Evaluate and write project memory using `memory.md` before final verification and reviews.
