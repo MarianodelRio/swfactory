@@ -214,15 +214,11 @@ def _codex_roots(home: Path, accounts: dict[str, Any]) -> list[Path]:
 
 
 def _codex_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
-    every = [p for root in _codex_roots(home, accounts) for p in root.glob("*/*/*/rollout-*.jsonl")]
+    every = [p for root in _codex_roots(home, accounts) for p in activity.codex_rollouts(root)]
     found: list[Path] = []
     for path in _recent(every, since):
-        try:
-            with path.open(encoding="utf-8", errors="replace") as handle:
-                meta = json.loads(handle.readline()).get("payload", {})
-        except (OSError, ValueError, AttributeError):
-            continue
-        if (isinstance(meta, dict) and system.same_path(meta.get("cwd"), workspace)
+        meta = activity.codex_meta(path)
+        if (meta is not None and system.same_path(meta.get("cwd"), workspace)
                 and "subagent" not in json.dumps(meta.get("source", "")).lower()):
             found.append(path)
             if len(found) == NEWEST:
@@ -241,7 +237,7 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()
     claude = [p for folder in activity.claude_project_dirs(activity.claude_roots(home, accounts), workspace)
-              for p in folder.glob("*.jsonl")]
+              for p in activity.listing(folder)[1] if p.name.endswith(".jsonl")]
     files = [("claude", p) for p in _recent(claude, since)[:NEWEST]]
     files += [("codex", p) for p in _codex_files(home, workspace, accounts, since)]
     runs = [r["id"] for r in record.get("review_runs", [])]

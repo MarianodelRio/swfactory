@@ -51,8 +51,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-import yaml
-
 from swfactory import (
     config,
     design,
@@ -205,6 +203,9 @@ class Context:
     def use_accounts(self, accounts: dict[str, Any]) -> None:
         self._accounts = accounts
 
+    def use_base(self, base: str) -> None:
+        self._base = base
+
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
             try:
@@ -235,7 +236,7 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         approval = design.approval_of(folder)
         current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
         approved = approval is not None and approval.get("design_digest") == current
-        data = yaml.safe_load(tasks_file.read_text(encoding="utf-8")) or {}
+        data = design.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
         for task in data.get("tasks", []):
             tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
                                       "design": f".factory/changes/{folder.name}/design.md",

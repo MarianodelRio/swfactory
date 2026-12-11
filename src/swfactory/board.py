@@ -9,6 +9,7 @@ runs in the background and stops by itself when nobody looks at it."""
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -24,12 +25,14 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, design, limits, orca, planning, sync, system, tasks, verification
+from swfactory import activity, config, design, git, limits, orca, planning, sync, system, tasks, verification
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -43,10 +46,12 @@ from swfactory.output import (
 )
 from swfactory.state import TaskStore, now
 
-CACHE_SECONDS = 2.0
+CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
-DONE_STEP_SECONDS = 60.0  # a finished task's next step (pushed? PR?) costs git calls: reuse it this long
+ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+BASE_SECONDS = 60.0  # how long the base branch's name is reused
+CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused
@@ -86,6 +91,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
+    base = _base(ctx)
     try:
         plan = planning.read(ctx.store.root)
     except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
@@ -96,19 +102,24 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     accounts = ctx.accounts()
     transcripts = activity.claude_roots(home, accounts)
     rows = []
-    for task in tasks.catalog(ctx, sync=False).values():
-        record = limits.refresh(task["id"], ctx, home)
+    catalog = tasks.catalog(ctx, sync=False)
+    stamps, records = {}, {}
+    for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
+        stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
+        records[task_id] = limits.refresh(task_id, ctx, home)
+    _prune(ctx, catalog)
+    _fetch_ci(ctx, records)
+    shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
+              git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
+              if base and any(records.values()) else "")
+    for task in catalog.values():
+        record = records[task["id"]]
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, view) if working and record else None
         missing = activity.workspace_missing(record, view) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
-        done_step = _cached_done_step(ctx, task["id"]) if finished else None
-        merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
-        row = tasks.task_row(task, record, live, missing, cfg, ctx, next_step=done_step, review_status=not merged)
-        if finished and done_step is None:
-            _remember_done_step(ctx, task["id"], row["next_step"])
-        row.update(_details(task, record))
+        row = _row(task, record, live, missing, cfg, ctx, (stamps[task["id"]], *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
@@ -163,8 +174,69 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     }
 
 
-_done_steps: dict[str, tuple[float, float, str]] = {}
+# What the board reuses between collects: all of it bounded by the repository's tasks.
+_bases: dict[Path, tuple[float, str]] = {}
+_rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def _base(ctx: tasks.Context) -> str | None:
+    """The base branch, asked to Orca once per `BASE_SECONDS`; a failure is asked again at once."""
+    cached = _bases.get(ctx.main_checkout)
+    if cached and time.monotonic() - cached[0] < BASE_SECONDS:
+        ctx.use_base(cached[1])
+        return cached[1]
+    base = ctx.base()
+    if base:
+        _bases[ctx.main_checkout] = (time.monotonic(), base)
+    return base
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
+         cfg: dict[str, Any], ctx: tasks.Context, stamps: tuple[Any, ...]) -> dict[str, Any]:
+    """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
+    (for an active task) workspace commit stay the same: the review gates cost several git calls.
+    What Orca says and what depends on the clock is set every time."""
+    merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
+
+    def compute() -> dict[str, Any]:
+        row = tasks.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
+        row.update(_details(task, record))
+        return row
+
+    if record is None:  # no git calls, and it depends on other tasks
+        return compute()
+    workspace = tasks.workspace_path(record) if record.get("workspace") else None
+    exists = workspace is not None and workspace.is_dir()
+    head = git.head(workspace) if workspace and exists and record["state"] in tasks.ACTIVE else None
+    key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
+    cache_key = (str(ctx.store.root), task["id"])
+    cached = _rows.get(cache_key)
+    if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
+        row = compute()
+        _rows[cache_key] = (key, time.monotonic(), row)
+        return dict(row)
+    attempt = record["attempts"][-1] if record["attempts"] else {}
+    checkpoint = record.get("last_checkpoint") or {}
+    return {**cached[2], "liveness": live, "broken_link": missing,
+            "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
+
+
+def _prune(ctx: tasks.Context, task_ids: Any) -> None:
+    """Forget the tasks this repository no longer has."""
+    root = str(ctx.store.root)
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache] if k[0] == root and k[1] not in task_ids}
+    for key in stale:
+        _rows.pop(key, None)
+        _ci_cache.pop(key, None)
 
 
 def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -181,21 +253,19 @@ def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, A
     return ci
 
 
+def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
+    """Ask the CI answers that are due a few at a time, so `_ci` then finds them."""
+    due = [(task_id, record) for task_id, record in records.items() if record and record["state"] == "to_merge"]
+    if len(due) > 1:
+        with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
+            list(pool.map(lambda item: _ci(ctx, *item), due))
+
+
 def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
     try:
         return (ctx.store.root / f"{task_id}.json").stat().st_mtime
     except OSError:
         return 0.0
-
-
-def _cached_done_step(ctx: tasks.Context, task_id: str) -> str | None:
-    cached = _done_steps.get(task_id)
-    fresh = cached and cached[0] == _state_mtime(ctx, task_id) and time.monotonic() - cached[1] < DONE_STEP_SECONDS
-    return cached[2] if cached and fresh else None
-
-
-def _remember_done_step(ctx: tasks.Context, task_id: str, step: str) -> None:
-    _done_steps[task_id] = (_state_mtime(ctx, task_id), time.monotonic(), step)
 
 
 def _iso(timestamp: float) -> str:
@@ -542,6 +612,81 @@ def _http_status(error: FactoryError) -> int:
 # --- The server -----------------------------------------------------------------------------------
 
 
+class Snapshot:
+    """The last board computed, served at once and recomputed behind a request when it is old: one
+    computation at a time, and none without a request. Only the first request, and the one after an
+    action (`invalidate`), wait for one."""
+
+    def __init__(self, compute: Callable[[bool], dict[str, Any]], interval: float = CACHE_SECONDS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._compute = compute  # its argument: whether the periodic jobs may run too
+        self._interval, self._clock = interval, clock
+        self._done = threading.Condition()
+        self._data: dict[str, Any] | None = None
+        self._body, self._etag, self._at = b"", "", 0.0
+        self._wanted, self._built = 0, 0  # actions so far, and how many the body has seen
+        self._running = False
+        self._thread: threading.Thread | None = None
+
+    def get(self) -> tuple[bytes, str]:
+        """(JSON body, its ETag). Raises only while there is no board at all."""
+        with self._done:
+            while self._data is None or self._built < self._wanted:
+                if self._running:
+                    self._done.wait()
+                elif self._data is None:
+                    self._first()
+                else:
+                    self._start()
+            if not self._running and self._clock() - self._at > self._interval:
+                self._start()
+            return self._body, self._etag
+
+    def invalidate(self) -> None:
+        with self._done:
+            self._wanted += 1
+
+    def close(self) -> None:
+        if self._thread:
+            self._thread.join(timeout=10)
+
+    def _first(self) -> None:
+        self._running, seen = True, self._wanted
+        self._done.release()
+        try:
+            data = self._compute(False)
+        except BaseException:
+            self._done.acquire()
+            self._running = False
+            self._done.notify_all()
+            raise
+        self._done.acquire()
+        self._store(data, data, seen)
+
+    def _start(self) -> None:
+        self._running = True
+        self._thread = threading.Thread(target=self._refresh, args=(self._wanted,), daemon=True)
+        self._thread.start()
+
+    def _refresh(self, seen: int) -> None:
+        try:
+            data = self._compute(True)
+            shown = data
+        except Exception as exc:  # keep the last good board and say why it is old
+            data = self._data or {}
+            shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
+        with self._done:
+            self._store(data, shown, seen)
+
+    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
+        """Called holding the condition."""
+        stable = json.dumps({k: v for k, v in shown.items() if k != "generated_at"})
+        self._data, self._body = data, json.dumps(shown).encode("utf-8")
+        self._etag = f'"{hashlib.sha256(stable.encode("utf-8")).hexdigest()[:32]}"'
+        self._at, self._built, self._running = self._clock(), seen, False
+        self._done.notify_all()
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -558,8 +703,6 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     other = running(main_checkout, state_dir)
     if other:
         raise FactoryError("board_running", f"a board is already running at {other['url']}", EXIT_CONFLICT)
-    lock = threading.Lock()
-    cache: dict[str, Any] = {"at": 0.0, "body": b"", "merges_at": 0.0}
     last_seen = [time.monotonic()]
     token = secrets.token_urlsafe(24)
     # The page's own token for its actions: only in the page this process serves (read same-origin
@@ -568,24 +711,23 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     acting = threading.Lock()
     stopping = threading.Event()
     usage: dict[str, Any] = {"at": 0.0, "accounts": None}
+    merges_at = [float("-inf")]
 
-    def board_body() -> bytes:
-        with lock:
-            if time.monotonic() - cache["at"] > CACHE_SECONDS:
-                ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
-                if time.monotonic() - cache["merges_at"] > MERGES_SECONDS:
-                    # Recording a merge is a fact, not a decision: the one change the board makes
-                    # on its own (the person's clicks go through `act`).
-                    sync.fetch(main_checkout, state_dir, force=False)
-                    tasks.record_merges(ctx)
-                    tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
-                    cache["merges_at"] = time.monotonic()
-                if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
-                    usage.update(at=time.monotonic(), accounts=ctx.accounts())
-                ctx.use_accounts(usage["accounts"])
-                cache["body"] = json.dumps(collect(ctx, home)).encode("utf-8")
-                cache["at"] = time.monotonic()
-            return bytes(cache["body"])
+    def compute(jobs: bool) -> dict[str, Any]:
+        ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
+        if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
+            # Recording a merge is a fact, not a decision: the one change the board makes on its
+            # own (the person's clicks go through `act`).
+            sync.fetch(main_checkout, state_dir, force=False)
+            tasks.record_merges(ctx)
+            tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
+            merges_at[0] = time.monotonic()
+        if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
+            usage.update(at=time.monotonic(), accounts=ctx.accounts())
+        ctx.use_accounts(usage["accounts"])
+        return collect(ctx, home)
+
+    snapshot_cache = Snapshot(compute)
 
     class Handler(BaseHTTPRequestHandler):
         def _allowed(self) -> bool:
@@ -608,9 +750,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "text/html; charset=utf-8", page(token=action_token).encode("utf-8"))
             if path == "/api/board":
                 try:
-                    return self._send(200, "application/json", board_body())
+                    body, etag = snapshot_cache.get()
+                    headers = {"Cache-Control": "no-cache", "ETag": etag}
+                    if self.headers.get("If-None-Match") == etag:
+                        return self._send(304, "application/json", b"", headers)
+                    return self._send(200, "application/json", body, headers)
                 except Exception as exc:  # the page shows it and keeps polling
-                    error = {"error": f"{type(exc).__name__}: {exc}"}
+                    error = {"error": mask_secrets(f"{type(exc).__name__}: {exc}")}
                     return self._send(500, "application/json", json.dumps(error).encode("utf-8"))
             if path == "/api/design":
                 change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
@@ -666,8 +812,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             except Exception as exc:  # noqa: BLE001 - still answer with the contract
                 error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
                 status, envelope = 500, error_envelope(error)
-            with lock:
-                cache["at"] = 0.0  # the next poll shows what the action changed
+            snapshot_cache.invalidate()  # the next poll shows what the action changed
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
 
         def _json_body(self) -> dict[str, Any]:
@@ -687,11 +832,12 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 raise FactoryError("usage_error", "the action body must be a JSON object", EXIT_USAGE)
             return body
 
-        def _send(self, status: int, kind: str, body: bytes) -> None:
+        def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
-                self.send_header("Cache-Control", "no-store")
+                for name, value in (headers or {"Cache-Control": "no-store"}).items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -729,6 +875,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     finally:
         stopping.set()
         server.server_close()
+        snapshot_cache.close()
         if _read_info(state_dir).get("token") == token:
             info_path.unlink(missing_ok=True)
 
