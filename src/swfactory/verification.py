@@ -28,10 +28,11 @@ def describe(value: Any) -> str:
 
 
 def plan(task: dict[str, Any], checks: dict[str, Check]) -> list[dict[str, Any]]:
-    # `cwd` is in an entry only when set, so the digest of string checks never changed.
+    # `cwd` and `ci` are in an entry only when set, so the digest of string checks never changed.
     entries: dict[str, dict[str, Any]] = {
         f"check:{name}": {"id": f"check:{name}", "command": check["command"], "checks": [name], "acceptance": [],
-                          **({"cwd": check["cwd"]} if check["cwd"] else {})}
+                          **({"cwd": check["cwd"]} if check["cwd"] else {}),
+                          **({"ci": True} if check.get("ci") else {})}
         for name, check in checks.items()}
     named = task.get("verification", {})
     if not isinstance(named, dict):

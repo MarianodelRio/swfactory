@@ -16,7 +16,7 @@ DEFAULTS = {
     "environments": [],
     "approvals": {"categories": {}},
     "docs": {"adr": {}},
-    "verify": {"exclusive": False, "timeout_minutes": 30},
+    "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
 }
 
 
@@ -86,7 +86,7 @@ artifacts = "es"
         "environments": [],
         "approvals": {"categories": {}},
         "docs": {"adr": {}},
-        "verify": {"exclusive": False, "timeout_minutes": 30},
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
     }
 
 
@@ -134,6 +134,20 @@ def test_invalid_review_round_limit(tmp_path, value, key):
 def test_invalid_check_command(tmp_path):
     message = invalid(write(tmp_path, "[checks]\ntest = 1\n"))
     assert "checks.test" in message
+
+
+def test_ci_checks_settings_are_read(tmp_path):
+    config = load_config(write(tmp_path, '[checks]\ntest = { command = "make test", ci = true }\n'
+                                         'lint = { command = "make lint", ci = false }\n'
+                                         '[verify]\nci_checks = "local"\n'))
+    assert config["checks"]["test"]["ci"] is True and "ci" not in config["checks"]["lint"]
+    assert config["verify"]["ci_checks"] == "local"
+
+
+@pytest.mark.parametrize("text, key", [('[checks]\ntest = { command = "t", ci = "yes" }\n', "checks.test.ci"),
+                                       ('[verify]\nci_checks = "skip"\n', "verify.ci_checks")])
+def test_ci_checks_settings_are_validated(tmp_path, text, key):
+    assert key in invalid(write(tmp_path, text))
 
 
 def test_invalid_min_version(tmp_path):
@@ -352,7 +366,8 @@ def test_check_cwd_invalid_forms(tmp_path, check, expected):
 
 
 def test_verify_options_default_to_off(tmp_path):
-    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30}
+    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30,
+                                                               "ci_checks": "defer"}
 
 
 @pytest.mark.parametrize("ready, expected", [
@@ -361,7 +376,7 @@ def test_verify_options_default_to_off(tmp_path):
 ])
 def test_verify_ready_is_written_like_a_check(tmp_path, ready, expected):
     cfg = load_config(write(tmp_path, f"[verify]\nexclusive = true\nready = {ready}\n"))
-    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ready": expected}
+    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ci_checks": "defer", "ready": expected}
 
 
 @pytest.mark.parametrize("line, key", [
@@ -381,7 +396,7 @@ def test_invalid_verify_options(tmp_path, line, key):
 def test_timeout_minutes_is_read_from_verify_and_from_a_check(tmp_path):
     cfg = load_config(write(tmp_path, '[verify]\ntimeout_minutes = 5\n[checks]\nlint = "ruff"\n'
                                       'test = { command = "pytest", timeout_minutes = 60 }\n'))
-    assert cfg["verify"] == {"exclusive": False, "timeout_minutes": 5}
+    assert cfg["verify"]["timeout_minutes"] == 5
     assert cfg["checks"] == {"lint": {"command": "ruff", "cwd": ""},
                              "test": {"command": "pytest", "cwd": "", "timeout_minutes": 60}}
 

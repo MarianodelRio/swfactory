@@ -47,6 +47,7 @@ START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
 DONE_STEP_SECONDS = 60.0  # a finished task's next step (pushed? PR?) costs git calls: reuse it this long
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
+CI_SECONDS = 60.0  # how long a PR's CI answer is reused
 INFO_FILE = "board.json"
 LOCK_FILE = "board.lock"
 TOKEN_HEADER = "X-Swfactory-Token"
@@ -103,6 +104,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         if finished and done_step is None:
             _remember_done_step(ctx, task["id"], row["next_step"])
         row.update(_details(task, record))
+        row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home)
                        if record and record.get("workspace") else [])
@@ -152,6 +154,21 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 
 
 _done_steps: dict[str, tuple[float, float, str]] = {}
+_ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
+    unless the task changed."""
+    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+        return None
+    key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
+    cached = _ci_cache.get(key)
+    if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
+        return cached[2]
+    ci = tasks.ci_status(record, ctx)
+    _ci_cache[key] = (changed, time.monotonic(), ci)
+    return ci
 
 
 def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
@@ -234,6 +251,11 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
+        status = (row.get("ci") or {}).get("status")
+        if status == "failed":
+            return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
+        if status == "pending":
+            return {"kind": "ci_pending", "text": f"PR #{pull_request.get('number')}: CI is still running"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}

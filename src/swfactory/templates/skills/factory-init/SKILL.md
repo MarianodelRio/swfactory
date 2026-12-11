@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Analyzes the repo, proposes one plan (files to create, modify, delete with reason, respect and migrate from another workflow, plus Orca actions) and applies it after a single confirmation, with backups. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@9 -->
+<!-- factory-template: skills/factory-init@10 -->
 
 # /factory-init
 
@@ -26,6 +26,11 @@ get orca-cli`.
    subfolder (a monorepo package) use the table form,
    `lint = { command = "ruff check .", cwd = "apps/backend" }`; for several steps, a Makefile
    target or a script.
+   **What the PR's CI proves**: when the repo's CI runs on pull requests, read its workflows and ask
+   which checks it proves, for example a slow suite or one that needs a service. Record each as
+   `test = { command = "make test", ci = true }` in `[checks]`: `task verify` leaves it to CI. Then
+   ask the mode, `[verify] ci_checks`: `defer` (default, left to CI) or `local` (run here too).
+   Without CI on pull requests, do not ask and never set `ci`.
    If tasks would share a datastore or another service (`doctor` warns about a long-lived Compose
    one), also propose these `[verify]` options and add the ones the person accepts after applying:
    - `ready = "make db-ready"`: a command, written like a check, that fails when the service is
