@@ -132,7 +132,7 @@ def claimed(project, home, capsys):  # noqa: F811
 
 
 def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, capsys, tmp_path):
-    from review_support import commit_work, plan
+    from review_support import commit_work, manual_evidence, plan
     from test_review import review_file
 
     from swfactory import tasks
@@ -149,6 +149,8 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
     commit_work(claimed)
     assert cli(capsys, "task", "review", TASK, "--record", review_file(tmp_path))[0] == 0
     plan(tasks.Context(claimed.root, TaskStore(claimed.root / ".factory/state")), TASK, tmp_path / "plan.json")
+    manual_evidence(TASK, tmp_path)
+    capsys.readouterr()
     code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
     assert code == 0, out
     review = orca_calls(fake_orca, "agent launch")[-1]

@@ -15,6 +15,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `swfactory report` counts it as `skills_outdated`.
 - `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
   checkout; lead agents read the approved design from there.
+- `swfactory task verify <task> --manual AC-NN --refresh --reason "…"` renews manual evidence for
+  the current commit without a new file, recording the reason and the previous commit.
+- `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
+  evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
 - `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
   Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
 - `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
@@ -25,8 +29,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   id such as `CHG-1.1` no longer counts as naming `CHG-1`.
 - `design approve` run in a task worktree now says that the person approves from the main checkout,
   and names its path, instead of suggesting `git switch`.
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
 
 ### Changed
+- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
+  and against persisted data, stored configuration and deployed contracts; the designer and the
+  design critic ask about them too.
+- A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
+  evidence is missing or stale, instead of failing during the review. `task finish` says which
+  manual evidence is stale.
 - Proof-plan errors name the missing and unexpected ids, and an unknown verification names the value
   and lists the valid ones.
 
