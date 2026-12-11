@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from review_support import deliver_review
+from review_support import deliver_review, report_data
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK, orca_calls
 from test_verify import DESIGN, configure
@@ -14,7 +14,7 @@ from swfactory.state import TaskStore
 @pytest.fixture
 def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
     """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), with
-     a passing quality review on its last commit."""
+     a passing review on its last commit."""
     monkeypatch.chdir(repo.root)
     folder = repo.root / FOLDER
     folder.mkdir(parents=True)
@@ -22,6 +22,7 @@ def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
     configure(repo, {"test": 'python -c "print(1)"'})
     assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
     assert main(["task", "claim", TASK]) == 0
+    assert main(["task", "launch", TASK, "--agent", "claude"]) == 0
     store = TaskStore(repo.root / ".factory" / "state")
     workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
@@ -29,7 +30,6 @@ def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path):
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
     deliver_review(tmp_path)
-
 
     capsys.readouterr()
     return {"repo": repo, "store": store, "workspace": workspace}
@@ -69,23 +69,22 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]
     ctx = tasks.Context(repo.root, store)
-    run = reviews.start(TASK, "quality", None, ctx)[0]
+    run = reviews.start(TASK, None, ctx)[0]
     report = tmp_path / "managed-review.json"
-    report.write_text(json.dumps({"type": "quality", "commit": run["run"]["commit"],
-                                  "verdict": "pass", "findings": []}))
+    report.write_text(json.dumps(report_data(run["run"])))
     reviews.complete(TASK, run["review_id"], report, ctx)
     task = tasks.catalog(ctx)[TASK]
-    assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"quality": "passed"}
+    assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "passed"}
 
     if policy_changed:
         config_path = repo.root / ".factory/config.toml"
         config_path.write_text(config_path.read_text() + f'\n[memory]\n{key} = ["harness/docs/*.md"]\n')
-        assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"quality": "stale"}
+        assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "stale"}
         with pytest.raises(FactoryError) as error:
             tasks.finish(TASK, "none", ctx)
         assert error.value.code == "gates_not_met"
         assert "memory/freshness policy changed: verify again" in error.value.details
-        assert "the quality review does not cover the last commit with code or current design" in error.value.details
+        assert "the review does not cover the last commit with code or current design" in error.value.details
         assert store.read_task(TASK)["state"] == "in_review"
     else:
         assert tasks.finish(TASK, "none", ctx)[0]["state"] == "to_merge"
@@ -143,19 +142,22 @@ def test_gate_checks_not_run(ready_to_finish, capsys):
 def test_gate_review_missing(ready_to_finish, capsys):
     store = ready_to_finish["store"]
     store.update_task(TASK, lambda s: {**s, "reviews": []}, "x")
-    assert any("quality" in d for d in failing_gates(capsys))
+    assert any("review" in d for d in failing_gates(capsys))
 
 
 def test_gate_review_on_an_older_code_commit(ready_to_finish, capsys):
     repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
     repo.commit("src/bookings/model.py", "RULE = 'monthly'\n", "Change after review", cwd=workspace)
-    assert any("quality" in d and "last commit" in d for d in failing_gates(capsys))
+    assert any("review" in d and "last commit" in d for d in failing_gates(capsys))
 
 
-def test_docs_only_changes_after_review_still_hold(ready_to_finish, capsys):
+def test_docs_only_changes_keep_the_checks_but_need_a_new_review(ready_to_finish, capsys):
     repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
     repo.commit("docs/decisions/0003-recurrence.md", "# 0003\n", "ADR", cwd=workspace)
     repo.commit(".factory/notes.md", "x\n", "factory file", cwd=workspace)
+    assert failing_gates(capsys) == ["the review does not cover the last commit with code or current design"]
+    deliver_review(workspace.parent)
+    capsys.readouterr()
     code, out = finish(capsys)
     assert code == 0, out
 
@@ -165,6 +167,8 @@ def test_finish_passes_after_a_verify_that_only_reused(ready_to_finish, capsys):
     repo.commit("docs/decisions/0003-recurrence.md", "# 0003\n", "ADR", cwd=workspace)
     assert main(["task", "verify", TASK, "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["data"]["ran"] == []
+    deliver_review(workspace.parent)
+    capsys.readouterr()
     code, out = finish(capsys)
     assert code == 0, out
 
@@ -172,7 +176,7 @@ def test_finish_passes_after_a_verify_that_only_reused(ready_to_finish, capsys):
 def test_gate_review_not_passing(ready_to_finish, capsys):
     store = ready_to_finish["store"]
     store.update_task(TASK, lambda s: {**s, "reviews": [{**s["reviews"][0], "verdict": "fail"}]}, "x")
-    assert any("quality" in d for d in failing_gates(capsys))
+    assert any("review" in d for d in failing_gates(capsys))
 
 
 def test_gate_approval_not_valid(ready_to_finish, capsys):

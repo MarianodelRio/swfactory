@@ -80,9 +80,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 ## 8. Review modes
 
 - Evidence: how risky the code is and how the team reviews today.
-- Recommend: `auto` for both (each task's design decides).
-- Alternatives: `always` or `never`, per review; more or fewer failed rounds.
-- Changes: `[review] quality`, `conformance`, `max_failed_rounds`.
+- Recommend: `auto` (each task's design decides).
+- Alternatives: `always` or `never`; more or fewer failed rounds.
+- Changes: `[review] mode`, `max_failed_rounds`.
 
 ## 9. Deploy environments
 

@@ -10,7 +10,7 @@ external tools.
 | `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
 | `verify.ready` | unset, or a command or `{ command, cwd }` | Run first by `verify` and `check`; if it fails, the environment is not ready ([verify](#verify)) |
 | `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
-| `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
+| `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
 | `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
 | `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
@@ -58,7 +58,7 @@ reviewer = "sol 6.1"
 ```
 
 - `lead`: the agent that implements a task (and the one that designs an idea from the board).
-- `reviewer`: every review of that provider, the quality subagent included. Never the lead's model.
+- `reviewer`: the review, when that provider runs it. Never the lead's model.
 - `advisor`: a stronger model the lead consults after planning, when a problem has failed twice and
   before asking for the review.
 - `worker`: subagents for wide reading (`/factory-swarm`).

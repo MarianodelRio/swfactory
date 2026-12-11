@@ -20,7 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"quality": "auto", "conformance": "auto", "max_rounds": 2},
+    "review": {"mode": "auto", "max_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -58,6 +58,8 @@ MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
 OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effort")
 
 REVIEW_MODES = ("auto", "always", "never")
+# The two review types of 3.x, one `[review] mode` since 4.0; still read, and moved by `init`.
+OLD_REVIEW_KEYS = ("quality", "conformance")
 PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
@@ -105,7 +107,17 @@ def load_config(path: Path) -> dict[str, Any]:
 
     _validate(config)
     _read_old_models(config)
+    if "mode" not in raw.get("review", {}):
+        config["review"]["mode"] = review_mode(config["review"])
     return config
+
+
+def review_mode(old: dict[str, Any]) -> str:
+    """The `mode` the old `quality` / `conformance` keys mean."""
+    values = [old.get(key) for key in OLD_REVIEW_KEYS]
+    if "always" in values:
+        return "always"
+    return "never" if values == ["never", "never"] else "auto"
 
 
 def old_model_keys(config: dict[str, Any]) -> list[str]:
@@ -140,8 +152,9 @@ def _validate(config: dict[str, Any]) -> None:
         if not ready["command"].strip():
             raise _invalid("verify.ready must be a non-empty command")
         config["verify"]["ready"] = ready
-    for key in ("quality", "conformance"):
-        _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
+    for key in ("mode", *OLD_REVIEW_KEYS):
+        if key in config["review"]:
+            _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
     # Validate the explicit limit and its legacy alias through the same rule.
     for key in ("max_rounds", "max_failed_rounds"):
         if key in config["review"]:

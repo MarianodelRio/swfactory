@@ -45,7 +45,8 @@ REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
 OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
 INTEGRATE_MODES = ("pr", "merge")
 COMPLEXITIES = ("trivial", "normal", "complex")
-REVIEW_TYPES = ("quality", "conformance")
+# `review` is true or false; designs written before 4.0 list these types instead.
+OLD_REVIEW_TYPES = ("quality", "conformance")
 
 
 # The C loader parses several times faster; PyYAML built without libyaml has only the Python one.
@@ -213,11 +214,9 @@ def _validate_tasks(
             errors.append(f"{name}: complexity '{task['complexity']}' must be one of {allowed}")
 
         review = task.get("review")
-        if "review" in task:
-            if not isinstance(review, list) or any(r not in REVIEW_TYPES for r in review):
-                errors.append(f"{name}: review {review!r} must be a list of {', '.join(REVIEW_TYPES)}")
-            elif len(set(review)) != len(review):
-                errors.append(f"{name}: review {review!r} has a duplicated type")
+        if "review" in task and not isinstance(review, bool) and not (
+                isinstance(review, list) and all(r in OLD_REVIEW_TYPES for r in review)):
+            errors.append(f"{name}: review {review!r} must be true or false")
 
         if "scope" in task and (
             not isinstance(task["scope"], list) or not all(isinstance(g, str) and g for g in task["scope"])

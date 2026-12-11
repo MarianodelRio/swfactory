@@ -5,16 +5,14 @@
 | Complexity | Flow |
 |---|---|
 | `trivial` | Implement → checks |
-| `normal` | Short plan → tests first → implement → checks → reviews |
-| `complex` | Plan with a Planner subagent → small steps with checkpoints → checks → reviews |
+| `normal` | Short plan → tests first → implement → checks → review |
+| `complex` | Plan with a Planner subagent → small steps with checkpoints → checks → review |
 
-`review` lists the reviews the task needs:
+`review` says whether the task needs the review (one, of conformance and quality together):
 
 | Task | `review` |
 |---|---|
-| Trivial | `[]` |
-| Normal without new visible behavior | `[quality]` |
-| Changes visible behavior or has several AC | `[quality, conformance]` |
-| Complex or risky (security, data, public interfaces) | `[quality, conformance]` |
+| Trivial | `false` |
+| Anything else | `true` |
 
-The config can force (`always`) or disable (`never`) a review type for every task.
+The config can force (`always`) or disable (`never`) the review for every task.

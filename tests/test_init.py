@@ -618,7 +618,7 @@ artifacts = "es"
 """
 
 MISSING_KEYS = {
-    "orca.min_version", "review.quality", "review.conformance", "git.pr_on_done", "git.cleanup",
+    "orca.min_version", "review.mode", "git.pr_on_done", "git.cleanup",
     "board.port", "board.idle_minutes", "agents.lead", "agents.reviewer", "verify.exclusive",
     "verify.timeout_minutes", "verify.ci_checks",
 }
@@ -739,3 +739,19 @@ def test_an_inline_init_table_does_not_break_the_config(project, capsys):
     cfg = write_config(project, 'init = { swfactory_version = "1.0.0" }\n')
     apply(capsys, plan(capsys)["plan_id"])
     assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": "1.0.0"}
+
+
+@pytest.mark.parametrize(("old", "mode"), [
+    ('quality = "always"\nconformance = "never"\n', "always"),
+    ('quality = "never"\nconformance = "never"  # both\n', "never"),
+    ('conformance = "auto"\n', "auto"),
+    ('quality = "never"\nmode = "always"\n', "always"),
+])
+def test_old_review_keys_are_moved_to_the_mode(project, capsys, old, mode):
+    cfg = write_config(project, f"[review]\n{old}max_failed_rounds = 3\n")
+    data = plan(capsys)
+    moves = [item for item in data["config"] if item["action"] == "move"]
+    assert moves and {item["to"] for item in moves} == {"review.mode"}
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["review"] == {"mode": mode, "max_failed_rounds": 3}
+    assert plan(capsys)["config"] == []

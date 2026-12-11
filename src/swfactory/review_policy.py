@@ -9,6 +9,8 @@ from swfactory.state import State
 
 CAUSES = ("omitted_requirement", "incomplete_fix", "regression", "insufficient_evidence",
           "unclear_contract", "review_workflow", "undetermined")
+# The one review, as runs and reports record it (3.x recorded `quality` and `conformance`).
+REVIEW = "review"
 
 
 def limit(cfg: dict[str, Any]) -> int:
@@ -29,10 +31,10 @@ def findings(record: State, kind: str | None = None) -> dict[str, dict[str, Any]
     return result
 
 
-def prepare(report: dict[str, Any], run_id: str, state: State, strict: bool,
+def prepare(report: dict[str, Any], run_id: str, state: State,
             known_findings: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Assign finding ids without guessing that similar prose describes the same defect."""
-    known = findings(state, report["type"]) if known_findings is None else known_findings
+    known = findings(state, REVIEW) if known_findings is None else known_findings
     assessments = report.get("finding_status", {})
     if not isinstance(assessments, dict):
         raise invalid("finding_status must map existing finding ids to assessments")
@@ -43,7 +45,7 @@ def prepare(report: dict[str, Any], run_id: str, state: State, strict: bool,
             raise invalid(f"{key}: invalid finding assessment; include status and reason")
     outstanding = {key for key, f in known.items() if f["severity"] in ("blocker", "major")
                    and f["status"] != "resolved"}
-    if strict and not outstanding <= assessments.keys():
+    if not outstanding <= assessments.keys():
         raise invalid("assess every previous unresolved major/blocker finding")
     if report["verdict"] == "pass" and any(
             assessments.get(key, {}).get("status") != "resolved" for key in outstanding):
@@ -56,35 +58,30 @@ def prepare(report: dict[str, Any], run_id: str, state: State, strict: bool,
         finding["id"] = key
         ids.add(key)
     report["finding_status"] = assessments
-    diagnosis = report.get("diagnosis", {"cause": "undetermined", "explanation": "No diagnosis supplied",
-                                         "evidence": []})
-    if (not isinstance(diagnosis, dict) or diagnosis.get("cause") not in CAUSES
-            or not nonempty(diagnosis.get("explanation")) or not isinstance(diagnosis.get("evidence"), list)
-            or not all(nonempty(p) for p in diagnosis["evidence"])):
-        raise invalid("diagnosis needs a recognized cause, explanation and evidence references")
-    if diagnosis["cause"] != "undetermined" and not diagnosis["evidence"]:
-        raise invalid("a causal diagnosis requires evidence; use undetermined when unknown")
-    report["diagnosis"] = diagnosis
+    report["diagnosis"] = _diagnosis(report.get("diagnosis"))
     return report
 
 
-def failure_count(state: State, kind: str) -> int:
-    period = state.get("review_period", 0)
-    return sum(r["type"] == kind and r["verdict"] == "fail" and not r.get("historical")
-               and r.get("period", 0) == period for r in state.get("reviews", []))
+def _diagnosis(value: Any) -> dict[str, Any]:
+    """Free text; a table may add the `cause`."""
+    value = value or "No diagnosis supplied"
+    result = {"cause": "undetermined", **(value if isinstance(value, dict) else {"explanation": value})}
+    if result["cause"] not in CAUSES or not nonempty(result.get("explanation")):
+        raise invalid("diagnosis must be a text; cause, when given, must be a recognized one")
+    return result
 
 
 def append(state: State, saved: dict[str, Any], cfg: dict[str, Any]) -> State:
     from swfactory import tasks
 
     state["reviews"].append(saved)
-    if (not saved.get("historical") and saved["verdict"] == "pass"
-            and (state.get("review_diagnosis") or {}).get("type") == saved["type"]):
+    if not saved.get("historical") and saved["verdict"] == "pass":
         state["review_diagnosis"] = None
     if not saved.get("historical") and saved["verdict"] == "fail":
-        count = failure_count(state, saved["type"])
-        state["review_diagnosis"] = {"type": saved["type"], "failed_rounds": count,
-                                     "limit": limit(cfg), "period": state.get("review_period", 0),
+        period = state.get("review_period", 0)
+        count = sum(r["type"] == REVIEW and r["verdict"] == "fail" and not r.get("historical")
+                    and r.get("period", 0) == period for r in state["reviews"])
+        state["review_diagnosis"] = {"failed_rounds": count, "limit": limit(cfg), "period": period,
                                      **saved["diagnosis"]}
         if count >= limit(cfg):
             if state["state"] == "blocked":  # paused by a usage limit while the report arrived

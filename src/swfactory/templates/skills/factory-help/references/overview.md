@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-help/references/overview.md@6 -->
+<!-- factory-template: skills/factory-help/references/overview.md@7 -->
 # swfactory in short
 
 Talk to the agents in English or Spanish (the examples below show both). What they write to the
@@ -22,7 +22,7 @@ repository — designs, commits, PRs, docs, memory — follows `[language] artif
 ## The flow
 
 design → "approve CHG-12" → `/factory-build 12.1` (workspace, branch pushed, lead agent) → tests,
-code, checkpoints → verify (checks and every criterion, with evidence) → reviews → memory →
+code, checkpoints → verify (checks and every criterion, with evidence) → review → memory →
 finish (`to_merge`) → publish: a PR the person merges, or a merge right away (the task's
 `integrate`) → `done` once merged → tasks that depended on it become `ready` → remove the workspace.
 
@@ -38,8 +38,8 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 | `pending` | A dependency is not `done` yet, or the design awaits approval | Finish and merge the dependency |
 | `ready` | Can start | `/factory-build <task>` |
 | `in_progress` | The lead agent works | Watch, leave a note, wait |
-| `in_review` | Reviews running | Wait |
-| `blocked` | Paused, design changed, reviews not converging, a decision or a missing dependency | Resolve it, then unblock; or hand it to another agent |
+| `in_review` | Review running | Wait |
+| `blocked` | Paused, design changed, review not converging, a decision or a missing dependency | Resolve it, then unblock; or hand it to another agent |
 | `interrupted` | The lead's terminal closed early | "recover <task>" ("recupera <task>") |
 | `to_merge` | Finished; not merged yet | Publish; merge the PR |
 | `done` | Merged into the base branch | Nothing (remove its workspace if offered) |
@@ -59,7 +59,7 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 
 ## Configuration (`.factory/config.toml`)
 
-`[checks]` test, lint, typecheck, build commands · `[review]` quality and conformance
+`[checks]` test, lint, typecheck, build commands · `[review]` mode (`auto`, `always`, `never`)
 (`auto`/`always`/`never`), `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`),
 `integrate` (`pr`/`merge`), `cleanup` (`ask`/`always`/`never`) · `[agents]` default lead and reviewer providers ·
 `[models.<provider>]` model and effort of the lead, reviewer, advisor and workers · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]`

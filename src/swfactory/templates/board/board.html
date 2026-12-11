@@ -611,16 +611,10 @@ function waitWords(task) {
   return task.reason || "Pending";
 }
 function reviewWords(task) {
-  const statuses = task.review_status || {};
-  const running = Object.entries(statuses).find(([, s]) => s === "running" || s === "pending");
-  const rounds = (task.review_details || []);
-  if (running) {
-    const n = rounds.filter((r) => r.type === running[0]).length + 1;
-    return `${cap(running[0])} review · round ${n}`;
-  }
-  const failed = Object.entries(statuses).find(([, s]) => s === "failed");
-  if (failed) return `Fixing ${failed[0]} review findings`;
-  return null;
+  const status = (task.review_status || {}).review;
+  if (status === "running" || status === "pending")
+    return `Review · round ${(task.review_details || []).filter((r) => r.type === "review").length + 1}`;
+  return status === "failed" ? "Fixing review findings" : null;
 }
 // The current attempt exists because the person requested changes and the agent has not checkpointed since.
 function reworkPending(task) {
@@ -635,10 +629,10 @@ function activityOf(task) {
   if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: task.attention.text, at: null, tone: "red" };
   if (task.state === "to_merge") {
     const checks = task.checks === "passed" ? "Checks passed" : null;
-    const reviews = Object.values(task.review_status || {});
-    return { text: [checks, reviews.length ? "reviews passed" : null].filter(Boolean).join(" · ") || "Finished", at: task.updated_at };
+    const reviewed = (task.review_status || {}).review;
+    return { text: [checks, reviewed ? "review passed" : null].filter(Boolean).join(" · ") || "Finished", at: task.updated_at };
   }
-  if (task.state === "in_review") return { text: reviewWords(task) || "Waiting for reviews", at: task.updated_at };
+  if (task.state === "in_review") return { text: reviewWords(task) || "Waiting for review", at: task.updated_at };
   if (reworkPending(task)) return { text: task.rework[task.rework.length - 1].feedback, at: task.rework[task.rework.length - 1].at };
   if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
   return { text: task.agent ? `${agentName(task.agent)} is starting` : "Starting", at: task.started_at };
@@ -1022,7 +1016,7 @@ function taskDrawer(task) {
     nextBox(task),
     task.criteria && task.criteria.length ? h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits) : null,
     task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
-      h("div", { class: "callout" }, h("div", {}, `${cap(task.review_diagnosis.type)}: ${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed rounds`),
+      h("div", { class: "callout" }, h("div", {}, `${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed review rounds`),
         h("div", { class: "dim" }, task.review_diagnosis.explanation))) : null,
     categoriesSection(task),
     timeline(task),
@@ -1031,7 +1025,7 @@ function taskDrawer(task) {
         h("span", {}, "Branch"), h("span", { class: "mono" }, task.branch || "—"),
         h("span", {}, "Attempts"), h("span", { class: "num" }, task.attempts || "—"),
         h("span", {}, "Complexity"), h("span", {}, task.complexity || "—"),
-        h("span", {}, "Reviews"), h("span", {}, Object.entries(task.review_status || {}).map(([k, v]) => `${k} ${v.replaceAll("_", " ")}`).join(", ") || (task.required_reviews || []).join(", ") || "none"),
+        h("span", {}, "Review"), h("span", {}, ((task.review_status || {}).review || "").replaceAll("_", " ") || ((task.required_reviews || []).length ? "required" : "none")),
         h("span", {}, "Next step"), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
         h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role === "lead" ? "lead" : r.label || "terminal"} (${r.state})`).join(", ") || "—"),
         h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))));
@@ -1088,7 +1082,7 @@ function timeline(task) {
   for (const r of task.rework || []) push(r.at, `Changes requested · round ${r.round}`, r.feedback, "var(--amber-dot)");
   if (task.last_checkpoint) push(task.last_checkpoint.at, "Checkpoint: " + ((task.last_checkpoint.done || []).join("; ") || "progress"),
     task.last_checkpoint.next ? "Next: " + task.last_checkpoint.next : null, "var(--n8)");
-  for (const r of task.review_details || []) push(r.at, `${cap(r.type)} review, round ${r.round}: ${r.verdict === "pass" ? "passed" : `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}`}`,
+  for (const r of task.review_details || []) push(r.at, `${r.type === "review" ? "Review" : `${cap(r.type)} review`}, round ${r.round}: ${r.verdict === "pass" ? "passed" : `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}`}`,
     r.findings.map((f) => `${f.severity}${f.file ? " · " + f.file : ""}: ${f.problem}`).join("\n") || null, r.verdict === "pass" ? "var(--green-dot)" : "var(--red-dot)");
   for (const n of task.notes || []) push(n.at, n.pause ? "You paused it" : "Your note", n.text, "var(--n8)");
   if (task.merged_at) push(task.merged_at, "Merged", null, "var(--green-dot)");

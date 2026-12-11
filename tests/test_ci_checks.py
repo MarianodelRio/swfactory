@@ -4,7 +4,7 @@ task or a sensitive category asks for local proof."""
 import json
 
 import pytest
-from review_support import coverage
+from review_support import coverage, report_data
 from test_approve import CHANGE, FOLDER
 from test_claim_launch import TASK
 from test_finish import failing_gates, finish
@@ -44,6 +44,7 @@ def project(repo, fake_orca, monkeypatch, capsys, counter, tmp_path):
     configure(repo, counter)
     assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
     assert main(["task", "claim", TASK]) == 0
+    assert main(["task", "launch", TASK, "--agent", "claude"]) == 0
     store = TaskStore(repo.root / ".factory" / "state")
     workspace = tasks.workspace_path(store.read_task(TASK))
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
@@ -71,10 +72,9 @@ def show(capsys):
 
 
 def quality(project, tmp_path, capsys):
-    run = reviews.start(TASK, "quality", None, project["ctx"])[0]
+    run = reviews.start(TASK, None, project["ctx"])[0]
     report = tmp_path / "quality.json"
-    report.write_text(json.dumps({"type": "quality", "commit": run["run"]["commit"], "verdict": "pass",
-                                  "findings": []}))
+    report.write_text(json.dumps(report_data(run["run"])))
     reviews.complete(TASK, run["review_id"], report, project["ctx"])
     capsys.readouterr()
 
@@ -107,13 +107,13 @@ def test_ci_check_deferred_passes_finish_with_a_warning(project, tmp_path, capsy
     assert "test-full" in warning and "AC-01" in warning and "do not merge on red" in warning
 
 
-def test_ci_check_deferred_does_not_fail_conformance(project, tmp_path, capsys):
+def test_ci_check_deferred_does_not_fail_the_review(project, tmp_path, capsys):
     verify(capsys)
-    quality(project, tmp_path, capsys)
-    started = reviews.start(TASK, "conformance", "codex", project["ctx"])[0]
-    assert "AC-01" in started["prompt"].split("left to the PR's CI")[0][-200:]
+    started = reviews.start(TASK, "codex", project["ctx"])[0]
+    assert "AC-01: " in started["prompt"] and "[deferred, evidence " in started["prompt"]
+    assert "being deferred is not a reason to fail" in started["prompt"]
     run = started["run"]
-    proof.validate_coverage({"verdict": "pass", "deviations": [], "coverage": coverage(run)}, run)
+    proof.validate_coverage({"verdict": "pass", "coverage": coverage(run)}, run)
 
 
 @pytest.mark.parametrize("why", ["config", "task", "category"])

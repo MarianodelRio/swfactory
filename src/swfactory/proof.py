@@ -1,4 +1,4 @@
-"""Requirement sources and structured conformance coverage."""
+"""Requirement sources and structured review coverage."""
 
 from __future__ import annotations
 
@@ -35,31 +35,31 @@ def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+STATUSES = ("satisfied", "violated", "unverified")
+
+
 def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
     coverage = report.get("coverage")
     if not isinstance(coverage, dict) or set(coverage) != set(run["requirements"]):
-        raise invalid("conformance coverage must include exactly every reserved requirement")
-    if not isinstance(report.get("deviations"), list) or not all(
-            nonempty(d) for d in report["deviations"]):
-        raise invalid("conformance needs deviations (an empty list when none)")
+        raise invalid("coverage must include exactly every reserved requirement")
     for key, row in coverage.items():
-        if not isinstance(row, dict) or row.get("status") not in ("satisfied", "violated", "unverified"):
+        if not isinstance(row, dict) or row.get("status") not in STATUSES:
             raise invalid(f"{key}: coverage status must be satisfied, violated or unverified")
-        if any(not nonempty(row.get(k)) for k in ("implementation", "assertion", "reason")):
-            raise invalid(f"{key}: coverage needs implementation, assertion and reason")
+        if not nonempty(row.get("note")):
+            raise invalid(f"{key}: coverage needs a note")
         evidence = row.get("evidence")
         if not isinstance(evidence, list) or not all(nonempty(p) for p in evidence):
             raise invalid(f"{key}: evidence must be a list of reserved evidence references")
         if any(p not in run["evidence"] for p in evidence):
             raise invalid(f"{key}: evidence was not reserved for this review")
-        if row["status"] == "satisfied" and not evidence:
+        if row["status"] != "satisfied":
+            continue
+        if not evidence:
             raise invalid(f"{key}: satisfied coverage requires evidence")
-        bound = run.get("acceptance_evidence", {}).get(key)
-        if row["status"] == "satisfied" and key.startswith("AC-") and bound not in evidence:
-            raise invalid(f"{key}: include the acceptance evidence bound to this criterion")
-        if (row["status"] == "satisfied" and key.startswith("AC-")
-                and run.get("acceptance_status", {}).get(key) not in ("verified", "deferred")):
-            raise invalid(f"{key}: acceptance verification did not pass")
-    if report["verdict"] == "pass" and (report["deviations"] or any(
-            row["status"] != "satisfied" for row in coverage.values())):
-        raise invalid("a conformance pass cannot contain deviations or unverified/violated requirements")
+        if key.startswith("AC-"):
+            if run.get("acceptance_evidence", {}).get(key) not in evidence:
+                raise invalid(f"{key}: include the acceptance evidence bound to this criterion")
+            if run.get("acceptance_status", {}).get(key) not in ("verified", "deferred"):
+                raise invalid(f"{key}: acceptance verification did not pass")
+    if report["verdict"] == "pass" and any(row["status"] != "satisfied" for row in coverage.values()):
+        raise invalid("a pass cannot leave requirements unverified")

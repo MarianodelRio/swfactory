@@ -2,7 +2,7 @@ from importlib import resources
 
 import pytest
 
-ROLES = ["designer", "design_critic", "lead", "planner", "quality_reviewer", "conformance_reviewer"]
+ROLES = ["designer", "design_critic", "lead", "planner", "reviewer"]
 
 
 @pytest.mark.parametrize("name", ROLES)
@@ -11,26 +11,20 @@ def test_roles_exist_with_mark(name):
     assert text.startswith(f"<!-- factory-template: roles/{name}@")
 
 
-@pytest.mark.parametrize("name", ["quality_reviewer", "conformance_reviewer"])
-def test_reviewers_carry_the_json_contract(name):
-    text = resources.files("swfactory").joinpath(f"templates/roles/{name}.md").read_text()
-    kind = name.removesuffix("_reviewer")
-    assert f'{{"type": "{kind}", "commit": "<sha>", "verdict": "pass", "findings": [{{"severity": "major"' in text
-
-
 def role(name):
     return " ".join(template(f"roles/{name}.md").split())
 
 
-@pytest.mark.parametrize("name, term", [("quality_reviewer", "finding"), ("conformance_reviewer", "deviation")])
-def test_reviewer_roles_check_repository_rules(name, term):
-    text = role(name)
+def test_the_reviewer_role_judges_conformance_quality_and_rules():
+    text = role("reviewer")
+    for needle in ("Conformance:", "Quality:", "Do not re-run checks", "Do not edit files"):
+        assert needle in text
     for needle in ("`AGENTS.md`", "`docs/conventions.md`", "rule files they point to",
-                   f"a violated repository rule is a {term}"):
+                   "violated repository rule is a finding"):
         assert needle in text
 
 
-@pytest.mark.parametrize("name", ["quality_reviewer", "conformance_reviewer", "designer"])
+@pytest.mark.parametrize("name", ["reviewer", "designer"])
 def test_roles_ask_about_compatibility_with_what_exists(name):
     text = role(name)
     for needle in ("persisted", "stored configuration", "earlier versions", "deployed clients"):

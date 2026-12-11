@@ -166,7 +166,7 @@ def wait_line(data: dict[str, Any]) -> str:
     if "status" in summary:
         return f"review {summary['status']}"
     counts = ", ".join(f"{count} {severity}" for severity, count in summary["findings"].items())
-    line = f"{data['run']['type']} {summary['verdict']}, round {summary['round']}: {counts}"
+    line = f"review {summary['verdict']}, round {summary['round']}: {counts}"
     if summary.get("historical"):
         line += " (historical: it does not cover the current work)"
     for finding in summary["open"]:

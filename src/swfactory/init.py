@@ -490,10 +490,10 @@ DOCTOR_FILE_CHECKS["skills_outdated"] = _skill_drift_warnings
 # --- init: plan, apply, restore -------------------------------------------------
 
 SKILL_BASES = (".claude/skills", ".agents/skills")
-# Roles each skill reads; the conformance reviewer's role goes in its launch prompt instead.
+# Roles each skill reads; a managed review carries the reviewer's role in its launch prompt.
 SKILL_ROLES = {"factory-design": ("designer", "design_critic"),
-               "factory-build": ("lead", "planner", "quality_reviewer"),
-               "factory-quick": ("quality_reviewer",)}
+               "factory-build": ("lead", "planner"),
+               "factory-quick": ("reviewer",)}
 ASK_RULES = ["Bash(swfactory design approve:*)", "Bash(swfactory design reject:*)"]
 CODEX_RULES = ".codex/rules/factory.rules"  # Codex's equivalent of ASK_RULES
 GITIGNORE_LINE = ".factory/state/"
@@ -1137,10 +1137,29 @@ def _table_header(table: str) -> re.Pattern[str]:
     return re.compile(rf"^[ \t]*\[[ \t]*{table}[ \t]*\][ \t]*(?:#[^\n]*)?$", re.MULTILINE)
 
 
+def _move_review_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
+    """`body` with `review.quality` / `review.conformance` replaced by the `review.mode` they mean
+    (one already set wins). Written in a way this cannot edit safely, they stay."""
+    data = tomllib.loads(body)
+    review = data.get("review", {})
+    old = {key: review[key] for key in config.OLD_REVIEW_KEYS if key in review}
+    if not old:
+        return body, []
+    mode = review.get("mode") or config.review_mode(old)
+    candidate = re.sub(rf"^[ \t]*(?:{'|'.join(old)})[ \t]*=.*\n?", "", body, flags=re.MULTILINE).rstrip("\n")
+    if "mode" not in review:
+        candidate = _table_header("review").sub(lambda found: f'{found[0]}\nmode = "{mode}"', candidate, count=1)
+    wanted = {**{key: value for key, value in review.items() if key not in old}, "mode": mode}
+    if tomllib.loads(candidate) != {**data, "review": wanted}:
+        return body, []
+    return candidate, [{"key": f"review.{key}", "action": "move", "to": "review.mode", "value": value}
+                       for key, value in old.items()]
+
+
 def _move_model_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
-    """`body` with each old `agents.*_model` / `*_effort` key moved to `[models.<its agent>]`, and
-    what moved. A key with a value and no agent, or one written in a way this cannot edit without
-    changing anything else, stays where it is (`doctor` keeps warning)."""
+    """`body` with each old `agents.*_model` / `*_effort` key moved to `[models.<its agent>]` and the old
+    review keys to `review.mode`, and what moved. A key with a value and no agent, or one written in a
+    way this cannot edit without changing anything else, stays where it is (`doctor` keeps warning)."""
     moved: list[dict[str, Any]] = []
     for key in config.OLD_MODEL_KEYS:
         data = tomllib.loads(body)
@@ -1176,7 +1195,8 @@ def _move_model_keys(body: str) -> tuple[str, list[dict[str, Any]]]:
         body = candidate
         moved.append({"key": f"agents.{key}", "action": "move",
                       "to": f"models.{agent}.{target}" if value else None, "value": value})
-    return body, moved
+    body, review_moved = _move_review_keys(body)
+    return body, moved + review_moved
 
 
 def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:

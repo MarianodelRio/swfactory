@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -361,7 +362,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                                           "problem": mask_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
                            for r in record.get("reviews", [])],
-        "required_reviews": task.get("review", []),
+        "required_reviews": ["review"] if task.get("review") else [],
         "complexity": task.get("complexity"),
         "model": attempt.get("model"),
         "reviewer_model": attempt.get("reviewer_model"),
@@ -897,7 +898,7 @@ def _health(info: dict[str, Any]) -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{int(info['port'])}/health", timeout=2) as reply:
             health = json.loads(reply.read())
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):  # also one dying mid-answer
         return None
     return health if isinstance(health, dict) and health.get("factory_board") else None
 
