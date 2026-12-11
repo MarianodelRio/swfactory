@@ -245,6 +245,18 @@ def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "tasks": tasks} if "tasks" in data else data
 
 
+def _review_started(data: dict[str, Any]) -> dict[str, Any]:
+    """`task review` without the reviewer's prompt and the reserved run: the lead never relays them."""
+    return {k: v for k, v in data.items() if k not in ("prompt", "run")}
+
+
+def _review_completed(data: dict[str, Any]) -> dict[str, Any]:
+    """`task review-complete` without what the report repeats (`submitted_report`), the diagnosis and the digest."""
+    drop = ("submitted_report", "diagnosis", "design_digest")
+    review = {k: v for k, v in data.get("review", {}).items() if k not in drop}
+    return {**data, "review": review} if "review" in data else data
+
+
 class Compact(NamedTuple):
     keep: tuple[str, ...] | Callable[[dict[str, Any]], dict[str, Any]] | None = None
     payload: tuple[str, ...] = ()  # keys whose lists and strings are what the command is for; ALL: everything
@@ -268,8 +280,8 @@ COMPACT: dict[str, Compact] = {
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes",)),
     "task verify": Compact(_verify, ("failed",)),
-    "task review": Compact(payload=("prompt", "findings", "notes")),
-    "task review-complete": Compact(payload=("findings",)),
+    "task review": Compact(_review_started, ("findings", "notes")),
+    "task review-complete": Compact(_review_completed, ("findings",)),
     "task wait": Compact(_wait, ("findings", "open", "limited", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
@@ -308,17 +320,17 @@ def _shrink(value: Any, payload: tuple[str, ...]) -> Any:
 
 # Common secret shapes. Values stop at quotes, commas and backslashes so that
 # masking JSON text keeps it valid.
-SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL),
-    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\bAIza[A-Za-z0-9_-]{35}"),
-    re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),
-    re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"),  # JWT
+SECRET_PATTERNS = [  # (literals of which the text holds one, pattern): the guard skips most regexes
+    (("PRIVATE KEY",), re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)),
+    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
+    (("github_pat_",), re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}")),
+    (("sk-",), re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
+    (("AKIA", "ASIA"), re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    (("xox",), re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
+    (("glpat-",), re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}")),
+    (("AIza",), re.compile(r"\bAIza[A-Za-z0-9_-]{35}")),
+    (("sk_", "rk_"), re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}")),
+    (("eyJ",), re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+")),  # JWT
 ]
 # The password of `scheme://user:password@host`, and the credential of `Bearer x` / `Authorization: Basic x`.
 URL_CREDENTIALS = re.compile(r"(://[^/\s:@\"'\\]+:)[^@\s/\"'\\]+(?=@)")
@@ -331,18 +343,27 @@ SECRET_NAME = (r"(?:password|passwd|passphrase|secret[_-]?access[_-]?key|secret|
 # Also a prefixed name such as `DB_PASSWORD=` or `API_TOKEN:` (`_` is a word character, so `\b` alone misses it).
 # The value is quoted (possibly with spaces, possibly inside escaped JSON) or runs to a space, quote or comma.
 SECRET_ASSIGNMENT = re.compile(
-    r"(?i)\b([\w-]*?" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|[^\s\"',\\]+)")
+    r"(?i)(" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|[^\s\"',\\]+)")
 SECRET_FILES = (".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519", ".env.*")
 MASK = "[redacted]"
+# A name in SECRET_NAME holds one of these, so text without them skips SECRET_ASSIGNMENT.
+_ASSIGNMENT_WORDS = ("pass", "secret", "token", "api", "access", "credentials", "private")
 
 
 def mask_secrets(text: str) -> str:
-    for pattern in SECRET_PATTERNS:
-        text = pattern.sub(MASK, text)
-    text = URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    text = AUTHORIZATION.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    text = SECRET_FLAG.sub(lambda m: f"{m.group(1)}{MASK}", text)
-    return SECRET_ASSIGNMENT.sub(_mask_assignment, text)
+    for literals, pattern in SECRET_PATTERNS:
+        if any(literal in text for literal in literals):
+            text = pattern.sub(MASK, text)
+    lower = text.lower()  # no mask creates a trigger word, so one lowering serves the guards below
+    if "://" in text:
+        text = URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    if "bearer" in lower or "authorization" in lower:
+        text = AUTHORIZATION.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    if "-" in text:
+        text = SECRET_FLAG.sub(lambda m: f"{m.group(1)}{MASK}", text)
+    if any(word in lower for word in _ASSIGNMENT_WORDS):
+        text = SECRET_ASSIGNMENT.sub(_mask_assignment, text)
+    return text
 
 
 def _mask_assignment(match: re.Match[str]) -> str:

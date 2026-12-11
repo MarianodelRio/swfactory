@@ -7,6 +7,7 @@ import time
 import urllib.request
 
 import pytest
+import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
@@ -76,7 +77,7 @@ def twenty(repo, fake_orca, home, monkeypatch, capsys):  # noqa: F811
 def counted(monkeypatch):
     """Counts of git calls and YAML parses."""
     counts = {"git": 0, "yaml": 0}
-    run, load = swgit.run, design.yaml.load
+    run, load = swgit.run, yaml.load
 
     def git_run(*args, **kwargs):
         counts["git"] += 1
@@ -87,7 +88,7 @@ def counted(monkeypatch):
         return load(*args, **kwargs)
 
     monkeypatch.setattr(swgit, "run", git_run)
-    monkeypatch.setattr(design.yaml, "load", yaml_load)
+    monkeypatch.setattr(yaml, "load", yaml_load)
     board._rows.clear()
     design.load_yaml.cache_clear()
     return counts

@@ -6,7 +6,7 @@
    the repository's (`[models.<provider>]`): if the person names one, offer to change the config.
 2. **Tasks**: one id, several, a change (`CHG-12`: its ready tasks) or "all the ready ones" (every
    `ready` task in `swfactory task list --json`). Check each with
-   `swfactory task show <task> --json --full`. A single task that is not `ready`: explain `reason`
+   `swfactory task show <task> --json --full` (for one task, the read of "Which mode"). A single task that is not `ready`: explain `reason`
    and stop. Several: show which launch and which not, warn on overlapping `scope`, ask once.
 3. For each (mention warnings): `swfactory task claim <task> --json`, then
    `swfactory task launch <task> [--agent <lead>] [--reviewer <reviewer>] --json`. On a model or effort

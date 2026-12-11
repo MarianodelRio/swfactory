@@ -210,7 +210,7 @@ def test_empty_diff_is_refused_without_reserving(no_diff, capsys):
 
 
 def test_allow_empty_diff_reserves_and_tells_the_reviewer(no_diff, capsys):
-    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff")
+    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff", "--full")
     assert code == 0, out
     assert out["data"]["run"]["empty_diff"] is True
     prompt = out["data"]["prompt"]
@@ -219,7 +219,7 @@ def test_allow_empty_diff_reserves_and_tells_the_reviewer(no_diff, capsys):
 
 
 def test_allow_empty_diff_flag_does_not_mark_a_real_diff(ctx, capsys):
-    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff")
+    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff", "--full")
     assert code == 0, out
     assert "empty_diff" not in out["data"]["run"]
     assert "git diff " + out["data"]["run"]["base_commit"] + ".." in out["data"]["prompt"]
@@ -235,7 +235,7 @@ def test_manual_evidence_stale_refuses_the_review_until_manual_refresh(ctx, work
     prove(manual=False)
     capsys.readouterr()
 
-    code, out = cli(capsys, "task", "review", TASK)
+    code, out = cli(capsys, "task", "review", TASK, "--full")
     assert (code, out["error"]["code"]) == (3, "manual_evidence_stale")
     assert out["error"]["details"] == ["AC-02"] and "AC-02" in out["error"]["message"]
     assert not ctx.store.read_task(TASK).get("review_runs")
@@ -262,7 +262,7 @@ def amend_design(ctx, extra):
 
 def test_design_snapshot_replaces_the_design_in_the_run(ctx, capsys):
     text = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).read_text(encoding="utf-8")
-    code, out = cli(capsys, "task", "review", TASK)
+    code, out = cli(capsys, "task", "review", TASK, "--full")
     assert code == 0, out
     run = out["data"]["run"]
     assert "design_text" not in run
@@ -289,7 +289,7 @@ def test_design_snapshot_masks_secrets(ctx):
 
 def test_compact_prompt_names_the_snapshot_instead_of_the_design(ctx, capsys):
     amend_design(ctx, "A long explanation of the weekly calendar. " * 700)  # about 30 KB
-    assert main(["task", "review", TASK, "--json"]) == 0
+    assert main(["task", "review", TASK, "--json", "--full"]) == 0
     printed = capsys.readouterr().out
     data = json.loads(printed)["data"]
     snapshot = ctx.store.root.resolve() / data["run"]["design_snapshot"]
