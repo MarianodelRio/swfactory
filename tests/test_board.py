@@ -738,3 +738,24 @@ def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
     assert board.RESUME_TASK in board.ACTIONS and "api/tasks/resume" in board.page()
     with pytest.raises(FactoryError):
         board.act(board.RESUME_TASK, {"task": TASK, "relaunch": "yes"}, ctx)
+
+
+def test_a_board_that_dies_while_answering_its_health_check_is_not_running():
+    """`board stop` waits for the board to stop answering: one that closes mid-answer has stopped."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def half_answer():
+        conn, _ = listener.accept()
+        conn.recv(1024)
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 129\r\n\r\n")
+        conn.close()
+
+    thread = threading.Thread(target=half_answer)
+    thread.start()
+    try:
+        assert board._health({"port": listener.getsockname()[1]}) is None
+    finally:
+        thread.join(timeout=5)
+        listener.close()
