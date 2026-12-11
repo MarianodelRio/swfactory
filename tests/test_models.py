@@ -137,8 +137,9 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
 
     from swfactory import tasks
 
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--model", "opus 5.5", "--effort", "high",
-                    "--reviewer", "codex", "--reviewer-model", "sol 6.1")
+    (claimed.root / ".factory/config.toml").write_text(
+        '[models.claude]\nlead = "opus 5.5"\nlead_effort = "high"\n[models.codex]\nreviewer = "sol 6.1"\n')
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
     assert code == 0, out
     launch = orca_calls(fake_orca, "agent launch")[-1]
     assert launch[launch.index("--model") + 1] == "opus"

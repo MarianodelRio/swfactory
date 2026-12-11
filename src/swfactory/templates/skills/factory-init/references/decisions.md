@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-init/references/decisions.md@1 -->
+<!-- factory-template: skills/factory-init/references/decisions.md@2 -->
 # Decisions to ask
 
 These twelve are the floor, not the ceiling: ask all of them, every time, in this order, a few
@@ -60,13 +60,20 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Alternatives: another convention; none.
 - Changes: `docs/conventions.md`, `## Commits and branches`.
 
-## 7. Lead and reviewer agents
+## 7. Providers and models
 
-- Evidence: the agents Orca finds (`agents`) and their models (`swfactory models --json`).
-- Recommend: a strong model to lead, and a reviewer from the other agent when both are installed.
-- Alternatives: the same agent for both; leave empty to be asked at each launch.
-- Changes: `[agents] lead`, `lead_model`, `lead_effort`, `reviewer`, `reviewer_model`,
-  `reviewer_effort` (a model or effort only counts next to its agent).
+- Evidence: the providers installed (`doctor`'s `agents`) and the catalog
+  (`swfactory models --json`). Show the catalog.
+- Ask which providers the team uses, which implements and which reviews by default (the same one
+  is fine), and for each provider the model and effort of each role.
+- Recommend: per provider, `advisor` its strongest model, high effort; `lead` a mid model
+  (Sonnet-class), medium effort, the strongest only where most tasks are hard; `reviewer` a mid
+  model, medium effort; `worker` the lightest model, low effort.
+- Alternatives: another model or effort per role; leave a role empty for the agent's own default;
+  leave `[agents] lead` empty to be asked at each launch.
+- Changes: `[agents] lead`, `reviewer`; `[models.<provider>]` `lead`, `lead_effort`, `reviewer`,
+  `reviewer_effort`, `advisor`, `advisor_effort`, `worker`, `worker_effort` (an effort only counts
+  next to its model). `init` moves the old `agents.*_model` / `*_effort` keys there.
 
 ## 8. Review modes
 

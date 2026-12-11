@@ -9,22 +9,19 @@ From your main session (the repository's main checkout):
 /factory-build CHG-1.1 with claude, review claude
 ```
 
-"with" names the **lead agent** and "review" names the **conformance reviewer** (`claude` or
-`codex`); the Spanish "con" and "revisa" work too. Each can have its model and effort, said the way
-you know them:
+"with" names the provider of the **lead agent** and "review" the provider that **reviews**
+(`claude` or `codex`); the Spanish "con" and "revisa" work too. What you leave out comes from
+`[agents]` in `.factory/config.toml` (the reviewer is the lead's provider when unset); if no lead is
+set there either, it asks once and suggests your last choice.
 
-```
-/factory-build CHG-1.1 with claude opus 5.5, review codex sol 6.1
-```
-
-swfactory turns "opus 5.5" into the model's id with Orca's model catalog (`swfactory models`
-lists them) and refuses a model or effort it doesn't know, showing the ones it does. Without the
-catalog, what you say is completed to the provider's id scheme when it follows it: Claude's
-("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such as `Opus` become `opus`) and
-OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is passed as written. What you
-leave out comes from `[agents]` in `.factory/config.toml`; if no lead is set there either, it asks
-once and suggests your last choice. The quality review runs as a subagent of the lead, with its
-model.
+Models and efforts are not chosen at launch: they are the repository's, in
+[`[models.<provider>]`](configuration.md#models-per-provider). swfactory turns "opus 5.5" into the
+model's id with Orca's model catalog (`swfactory models` lists them) and refuses a model or effort it
+doesn't know, showing the ones it does. Without the catalog, a name is completed to the provider's id
+scheme when it follows it: Claude's ("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such
+as `Opus` become `opus`) and OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is
+passed as written. The quality review runs as a subagent of the lead, with the `reviewer` model of
+the lead's provider.
 
 **Several at once.** `/factory-build 1.1 1.2`, `/factory-build CHG-1` (its ready tasks) or "launch
 all the ready ones" (Spanish: "lanza todas las ready"): it lists which tasks will start and which

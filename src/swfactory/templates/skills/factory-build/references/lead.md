@@ -47,6 +47,14 @@ folders), capture their provider ids and attach each with `--role validation`, p
 when known. Proven descendants are discovered automatically. Unregistered history remains
 explicitly partial in `/factory-improve`.
 
+## Advisor
+
+`task show` gives `models.advisor` (`model`, `effort`). Consult the advisor, a read-only subagent
+started with them, at three moments: after drafting the plan (before coding), when the same problem
+has failed twice, and before requesting the review. Give it the question, the relevant files and
+what you tried. It advises; you decide and write. If your client cannot choose a subagent's model,
+use a subagent anyway and say so. Skip it for trivial tasks.
+
 ## Work by complexity
 
 | Complexity | Flow |
@@ -182,7 +190,8 @@ review is outstanding. `task show` reports `review_status`: only `passed` covers
 code and design; `stale` means repeat it after corrections.
 
 1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. Launch a read-only native subagent with exactly that prompt: pass it as returned,
+   `prompt`. Launch a read-only native subagent with the answer's `run.model` and `run.effort`
+   (when set and your client can choose them) and exactly that prompt: pass it as returned,
    never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
    subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.

@@ -266,8 +266,7 @@ def _checked_agent(kind: str, agent: str | None) -> str | None:
     raise FactoryError("review_agent_unknown", message, EXIT_USAGE)
 
 
-def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-          effort: str | None = None, allow_empty_diff: bool = False,
+def start(task_id: str, kind: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
           full: bool = False) -> tuple[dict[str, Any], list[str]]:
     from swfactory import tasks
 
@@ -286,16 +285,12 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
                                EXIT_PRECONDITION)
     native = kind == "quality" and agent is None
     attempt = record["attempts"][-1]
-    if native:
-        if model is None:  # the subagent runs as the lead does
-            model, effort = attempt.get("model"), effort or attempt.get("effort")
-    else:
-        if agent is None or agent == attempt.get("reviewer"):
-            model, effort = model or attempt.get("reviewer_model"), effort or attempt.get("reviewer_effort")
+    if not native:
         agent = agent or attempt.get("reviewer")
         if not agent:
             raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
-    model, warnings = models.resolve(agent or str(attempt.get("agent")), model, effort, Path.home())
+    # Always the reviewer's model, never the lead's: a native review is a subagent of the lead's provider.
+    model, effort, warnings = models.for_role(cfg, str(agent or attempt.get("agent")), "reviewer", Path.home())
     if not native and not any(r["type"] == kind and r["status"] in limits.UNFINISHED_RUNS
                               for r in record.get("review_runs", [])):  # reusing one launches nothing
         limits.check_reviewer(str(agent), ctx)

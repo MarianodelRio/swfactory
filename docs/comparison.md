@@ -36,7 +36,7 @@ swfactory focuses on what happens between your approval and the merge:
 | Isolated work | One workspace, branch and lead agent per task, several tasks in parallel |
 | Proof | The project's checks and every acceptance criterion run and recorded as evidence on the final commit |
 | Review | Independent quality and conformance reviews, optionally by a different agent than the builder |
-| Control room | A live board: turn ideas into designs, approve, start tasks with the agent and model you choose, answer what needs you, request changes; plus notes, pauses and recovery of interrupted tasks |
+| Control room | A live board: turn ideas into designs, approve, start tasks with the agents you choose, answer what needs you, request changes; plus notes, pauses and recovery of interrupted tasks |
 | Memory | Decisions, agreements and pitfalls kept in `AGENTS.md` and `docs/`, checked mechanically |
 | Self-improvement | `/factory-improve` reads past task sessions to propose evidence-backed changes to the method |
 
