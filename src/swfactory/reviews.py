@@ -10,6 +10,7 @@ import os
 import time
 import uuid
 from importlib import resources
+from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
 PROMPT_LIMIT = 24 * 1024
+# A re-review looks only at the new change up to this size, and this many times before a full one.
+DELTA_MAX_LINES = 200
+DELTA_MAX_CHAIN = 2
 
 
 LIMIT_SECONDS = 5.0  # how often a waiting review-wait looks for a usage limit
@@ -114,6 +118,38 @@ def _find(state: State, run_id: str) -> dict[str, Any]:
     raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION)
 
 
+def _completed(state: State, kind: str) -> list[dict[str, Any]]:
+    return [r for r in state.get("review_runs", []) if r["type"] == kind and r["status"] == "completed"]
+
+
+def _report(state: State, run_id: str) -> dict[str, Any] | None:
+    return next((r for r in state.get("reviews", []) if r.get("run_id") == run_id), None)
+
+
+def _delta(task: dict[str, Any], run: dict[str, Any], record: State, cfg: dict[str, Any],
+           ctx: Context, cwd: Path) -> dict[str, Any] | None:
+    """What `run` can limit itself to: the change since the last completed review of its type, when
+    that review still holds for everything else. None means a full review."""
+    completed = _completed(record, run["type"])
+    if not completed or run.get("empty_diff"):
+        return None
+    previous = completed[-1]
+    report = _report(record, previous["id"])
+    chain = len(list(takewhile(lambda r: "delta" in r, reversed(completed))))
+    if (report is None or report.get("historical") or previous.get("report_version", 1) < 2
+            or previous.get("empty_diff") or chain >= DELTA_MAX_CHAIN
+            or previous["design_digest"] != run["design_digest"]
+            or previous["base_commit"] != run["base_commit"]
+            or previous["commit"] == run["commit"]
+            or not git.is_ancestor(previous["commit"], run["commit"], cwd)
+            or not context_matches(previous, task, record, cfg, ctx)):
+        return None
+    lines = git.diff_lines(previous["commit"], run["commit"], cwd)
+    if lines is None or lines > DELTA_MAX_LINES:
+        return None
+    return {"from_run": previous["id"], "from_commit": previous["commit"], "lines": lines}
+
+
 def _evidence_path(task_id: str, name: str, ctx: Context) -> Path:
     return ctx.store.root / "evidence" / task_id / name
 
@@ -140,9 +176,10 @@ def _compact(run: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in run.items() if key != "design_text"}
 
 
-def _launch_prompt(task: dict[str, Any], run: dict[str, Any], ctx: Context) -> str:
+def _launch_prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None,
+                   ctx: Context) -> str:
     """The prompt to launch; one over PROMPT_LIMIT goes to a file and a pointer is launched."""
-    prompt = _prompt(task, run, ctx)
+    prompt = _prompt(task, run, previous, ctx)
     if len(prompt.encode("utf-8")) <= PROMPT_LIMIT:
         return prompt
     path = _evidence_path(task["id"], f"review-{run['id']}.md", ctx)
@@ -154,7 +191,24 @@ def _launch_prompt(task: dict[str, Any], run: dict[str, Any], ctx: Context) -> s
             "your report.")
 
 
-def _prompt(task: dict[str, Any], run: dict[str, Any], ctx: Context) -> str:
+def _delta_target(run: dict[str, Any], previous: dict[str, Any]) -> str:
+    delta = run["delta"]
+    target = (f"This is a delta review. Review {delta['from_run']} (verdict {previous['verdict']}) covered commit "
+              f"{delta['from_commit']}. Review the change since then: `git diff {delta['from_commit']} "
+              f"{run['commit']}` ({delta['lines']} lines). The whole task diff, for context only: "
+              f"`git diff {run['base_commit']} {run['commit']}`.\n"
+              "Confirm each previous finding with finding_status. Check that the change does not break what the "
+              "previous review accepted.\n")
+    if run["type"] == "conformance":
+        coverage = {key: {"status": row["status"], "reason": row["reason"]}
+                    for key, row in previous["coverage"].items()}
+        target += (f"Previous coverage: {json.dumps(coverage)}\n"
+                   "Coverage must still list every requirement. For a requirement the change does not touch, carry "
+                   "the previous assessment with the current evidence; re-assess those it touches.\n")
+    return target
+
+
+def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None, ctx: Context) -> str:
     role = resources.files("swfactory").joinpath(
         f"templates/roles/{run['type']}_reviewer.md").read_text(encoding="utf-8")
     target = f"Review exactly commit {run['commit']}: git diff {run['base_commit']} {run['commit']}\n"
@@ -162,6 +216,8 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], ctx: Context) -> str:
         target = (f"Review exactly commit {run['commit']}. The diff against its base {run['base_commit']} is empty "
                   "(the work is already on the base branch, or nothing was committed): there are no changes to "
                   "read, so review the tree at this commit against the requirements.\n")
+    elif previous:
+        target = _delta_target(run, previous)
     deferred = [key for key, status in run.get("acceptance_status", {}).items()
                 if status == "deferred" and key in run["requirements"]]
     if run["type"] == "conformance" and deferred:
@@ -211,7 +267,8 @@ def _checked_agent(kind: str, agent: str | None) -> str | None:
 
 
 def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-          effort: str | None = None, allow_empty_diff: bool = False) -> tuple[dict[str, Any], list[str]]:
+          effort: str | None = None, allow_empty_diff: bool = False,
+          full: bool = False) -> tuple[dict[str, Any], list[str]]:
     from swfactory import tasks
 
     task, record = tasks._started(task_id, ctx)
@@ -295,6 +352,9 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
+    delta = None if full else _delta(task, run, record, cfg, ctx, cwd)
+    if delta:
+        run["delta"] = delta
     selected: dict[str, Any] = {}
 
     def reserve(state: State) -> State:
@@ -316,18 +376,26 @@ def start(task_id: str, kind: str, agent: str | None, ctx: Context, model: str |
                     or not context_matches(previous, task, state, cfg, ctx)):
                 raise FactoryError("review_in_flight", "cancel the obsolete review before starting another",
                                    EXIT_CONFLICT)
+            if full and "delta" in previous:
+                raise FactoryError("review_in_flight", f"review {previous['id']} is a delta already reserved; "
+                                   "cancel it before starting a full one", EXIT_CONFLICT)
             previous.setdefault("design_snapshot", snapshot)  # reserved by an earlier version
             selected.update(previous)
         else:
+            if delta and _completed(state, kind)[-1]["id"] != delta["from_run"]:
+                raise proof.invalid("review context changed while reserving; request it again")
             state["review_runs"].append(run)
             selected.update(run)
         return state
 
-    ctx.store.update_task(task_id, reserve, "review_requested")
+    reserved = ctx.store.update_task(task_id, reserve, "review_requested")
     selected = _compact(selected)
-    prompt = _launch_prompt(task, selected, ctx)
+    since = selected.get("delta")
+    prompt = _launch_prompt(task, selected, _report(reserved, since["from_run"]) if since else None, ctx)
     data = {"task": task_id, "type": kind, "agent": selected["agent"], "model": selected["model"],
             "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected}
+    if since:
+        data["delta"] = since
     if selected["id"] != run["id"]:
         return {**data, "reused": True}, warnings
     if native:

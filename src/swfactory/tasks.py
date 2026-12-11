@@ -1547,8 +1547,9 @@ def submit(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def review(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-           effort: str | None = None, allow_empty_diff: bool = False) -> tuple[dict[str, Any], list[str]]:
-    return reviews.start(task_id, kind, agent, ctx, model, effort, allow_empty_diff)
+           effort: str | None = None, allow_empty_diff: bool = False,
+           full: bool = False) -> tuple[dict[str, Any], list[str]]:
+    return reviews.start(task_id, kind, agent, ctx, model, effort, allow_empty_diff, full)
 
 
 def record_review(task_id: str, path: Path, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:

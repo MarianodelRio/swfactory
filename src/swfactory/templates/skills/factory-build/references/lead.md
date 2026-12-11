@@ -207,7 +207,11 @@ code and design; `stale` means repeat it after corrections.
    launches the chosen conformance reviewer. Wait on its returned review id the same way.
    If its corrections change code, verify and obtain a current quality pass before repeating
    conformance. Use `task show` to identify obsolete passes before attempting finish.
-5. A failed launch or abandoned reviewer remains visible. Inspect it; only when it is known to
+5. A re-review after a small fix is a **delta** on its own (`delta` in the answer): the new
+   reviewer looks at the change since the last review of that type, its findings and what the
+   change could break. It counts like any review. Pass `--full` only when the fix reached beyond
+   its lines (a refactor, a moved responsibility).
+6. A failed launch or abandoned reviewer remains visible. Inspect it; only when it is known to
    be abandoned, or step 2's limit is reached, use
    `swfactory task review-cancel <task> --review <id> --reason "..." --json` before starting a
    replacement. Cancellation does not stop its agent. Late reports remain
