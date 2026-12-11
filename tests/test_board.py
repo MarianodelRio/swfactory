@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -196,6 +197,28 @@ def test_page_has_a_phone_layout_with_the_desktop_names_and_routes(working, home
     assert "Now" not in page.split("<nav")[1].split("</nav>")[0] and "api/phone" not in page
     # what does not fit a phone is marked to hide
     assert "body.phone .desk" in page and 'class: "pin"' in page
+
+
+def phone_rule(css, selector):
+    """The declarations of the `body.phone` rule that lists `selector` (as written in the page)."""
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        if selector in [part.strip() for part in match.group(1).split(",")]:
+            return match.group(2)
+    raise AssertionError(f"no rule for {selector}")
+
+
+def test_phone_layout_rules(working, home):
+    page = board.page()
+    css = page.split("<style>")[1].split("</style>")[0]
+    assert 'matchMedia("(max-width: 600px)")' in page  # the 600 px breakpoint that sets body.phone
+    sheet = phone_rule(css, "body.phone .drawer")  # the drawer becomes a bottom sheet
+    assert "top: auto" in sheet and "bottom: 0" in sheet and "width: 100%" in sheet
+    assert "translateY(100%)" in sheet and "transform: none" in phone_rule(css, "body.phone.drawer-open .drawer")
+    for selector in ("body.phone .tab", "body.phone .btn", "body.phone .link"):  # 44 px touch targets
+        assert "min-height: 44px" in phone_rule(css, selector), selector
+    inputs = phone_rule(css, "body.phone input")  # 16 px keeps iOS from zooming on focus
+    assert "font-size: 16px" in inputs and "min-height: 44px" in inputs
+    assert "grid-template-columns: minmax(0, 1fr)" in phone_rule(css, "body.phone .columns")  # one column
 
 
 def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_path, capsys):

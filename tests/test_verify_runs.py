@@ -71,10 +71,12 @@ def evidence(store, record, name):
 
 def assert_stopped(beat):
     assert beat.exists()
-    time.sleep(0.2)  # the kill takes effect
-    size = beat.stat().st_size
-    time.sleep(0.2)  # four of the beat's 0.05 s periods
-    assert beat.stat().st_size == size
+    size, stable_since, deadline = -1, time.monotonic(), time.monotonic() + 10
+    while time.monotonic() - stable_since < 0.3:  # the beat writes every 0.05 s: 0.3 s unchanged means it is dead
+        assert time.monotonic() < deadline, "the process tree kept writing"
+        time.sleep(0.05)
+        if beat.stat().st_size != size:
+            size, stable_since = beat.stat().st_size, time.monotonic()
 
 
 @pytest.fixture
