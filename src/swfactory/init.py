@@ -15,12 +15,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from importlib import resources
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
-from swfactory import config, git, orca, system
+from swfactory import config, git, memory, orca, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
 
@@ -419,8 +419,9 @@ DELETABLE_SUFFIXES = (".md", ".mdc", ".rst")
 # never the Factory's own skills.
 MIGRATION_ROOTS = tuple(f"{base}/" for base in (*TOOL_DIRS, *TRACKER_DIRS)) + tuple(
     f"{base}/" for base in SKILL_BASES)
-# Never deleted or modified by init: approved designs, decisions, working agreements.
-PROTECTED = (".factory/", "docs/decisions/", "docs/working-agreements.md")
+# Never deleted or modified by init: approved designs, working agreements and the decisions (see
+# `_is_decision`, since a repo says where it keeps them).
+PROTECTED = (".factory/", "docs/working-agreements.md")
 # The [templates] header (maybe with a comment) and its `"path" = "hash"` lines.
 TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*\n(?:[ \t]*(?:"[^"\n]*"[ \t]*=[^\n]*)?\n?)*', re.MULTILINE)
 MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
@@ -530,6 +531,10 @@ class Plan:
         # 0 or 1 `[docs.adr]` candidate (id "docs.adr"): decision records found outside
         # docs/decisions/, written to .factory/config.toml on apply unless excluded.
         self.detected_adr_location: list[dict[str, Any]] = []
+        # The `[docs.adr]` and `[language]` this plan is made for (see `build_plan`).
+        self.adr: dict[str, str] = {}
+        self.adr_dir = memory.DEFAULT_ADR_DIR
+        self.language = config.DEFAULTS["language"]["artifacts"]
         self.customized: list[dict[str, str]] = []
         self.orca: list[dict[str, Any]] = []
         # Task workspaces whose branch has older Factory skills (id "workspace:<task>"): the lead
@@ -563,8 +568,9 @@ class Plan:
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
 
 
-def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) -> Plan:
-    """What `/factory-init` would do in this repo, without changing anything."""
+def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], use_candidate: bool = True) -> Plan:
+    """What `/factory-init` would do in this repo, without changing anything. A detected `[docs.adr]`
+    candidate counts as the repo's setting unless `use_candidate` is False (the person excluded it)."""
     report = doctor(root, main_checkout)
     configured = config.load_config(root / ".factory" / "config.toml") if (root / ".factory").is_dir() else None
     recorded: dict[str, str] = dict((configured or {}).get("templates", {}))
@@ -572,6 +578,10 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]]) 
     plan.report, plan.recorded = report, recorded
     plan.migrate = report["instructions"]["migrate"]
     plan.detected_adr_location = [report["detected_adr_location"]] if report["detected_adr_location"] else []
+    candidate = report["detected_adr_location"] if use_candidate else None
+    plan.adr = candidate or (configured or config.DEFAULTS)["docs"]["adr"]
+    plan.adr_dir = memory.adr_dir(plan.adr)
+    plan.language = (configured or config.DEFAULTS)["language"]["artifacts"]
     plan.warnings = report["warnings"] + [
         f"Codex asks before approve/reject through {CODEX_RULES} (a prompt rule): "
         "it loads only if this project is trusted in Codex"
@@ -669,6 +679,8 @@ def _update_workspaces(plan: Plan, excluded: Any) -> tuple[list[dict[str, Any]],
 
 def _docs(root: Path, plan: Plan) -> None:
     _agents_section(root, plan)
+    # A repo that keeps its decisions elsewhere gets no default index, and nothing protected there.
+    default_adr = plan.adr_dir == memory.DEFAULT_ADR_DIR
     claude = _read(root, "CLAUDE.md")
     if claude is None:
         plan.write(root, "CLAUDE.md", _template("docs/CLAUDE.md"), "")
@@ -676,15 +688,15 @@ def _docs(root: Path, plan: Plan) -> None:
         plan.write(root, "CLAUDE.md", claude.rstrip("\n") + "\n\n@AGENTS.md\n", "import AGENTS.md")
     # The repo's own size: files the Factory installs (skills, config, docs) do not count.
     installed = {"AGENTS.md", "CLAUDE.md", "README.md", CODEX_RULES, *(f"docs/{doc}" for doc in DOCS_NORMAL)}
-    factory_dirs = (".factory/", "docs/decisions/", *(f"{base}/factory-" for base in SKILL_BASES))
+    factory_dirs = (".factory/", f"{memory.DEFAULT_ADR_DIR}/", *(f"{base}/factory-" for base in SKILL_BASES))
     own = [f for f in git.run(["ls-files"], root).splitlines()
            if f not in installed and not f.startswith(factory_dirs)]
     for doc in DOCS_SMALL if len(own) < SMALL_REPO_FILES else DOCS_NORMAL:
         path = f"docs/{doc}"
-        if _read(root, path) is None:
+        if (default_adr or doc != "decisions/index.md") and _read(root, path) is None:
             plan.write(root, path, _template(path), "")
     old_index = _read(root, OLD_DECISIONS_INDEX)
-    renaming = old_index is not None and _read(root, "docs/decisions/index.md") is None
+    renaming = default_adr and old_index is not None and _read(root, "docs/decisions/index.md") is None
     for path in _existing_docs(root):
         if path not in plan.writes and not (renaming and path == OLD_DECISIONS_INDEX):
             plan.respect.append({"path": path, "reason": "existing documentation is kept and linked"})
@@ -710,6 +722,10 @@ def _existing_docs(root: Path) -> list[str]:
 
 
 AGENTS_SECTION = "## Software Factory"
+# `[language] artifacts` codes written out in AGENTS.md; any other value is used as written.
+LANGUAGE_NAMES = {"ca": "Catalan", "de": "German", "en": "English", "es": "Spanish", "fr": "French",
+                  "it": "Italian", "ja": "Japanese", "ko": "Korean", "nl": "Dutch", "pl": "Polish",
+                  "pt": "Portuguese", "ru": "Russian", "zh": "Chinese"}
 AGENTS_KEY = "AGENTS.md#software-factory"  # its hash in [templates]
 # The Factory section of AGENTS.md as older versions installed it: replaced like an untouched file.
 PAST_AGENTS_SECTIONS = frozenset({
@@ -736,10 +752,21 @@ def _section(text: str) -> str | None:
     return text[span[0]:span[1]].rstrip() if span else None
 
 
+def _agents_template(plan: Plan) -> str:
+    """The AGENTS.md template with the repo's language and decisions folder filled in."""
+    language = plan.language.strip()
+    name = LANGUAGE_NAMES.get(language.split("-")[0].lower(), language)
+    template = _template("docs/AGENTS.md").replace("{language}", name)
+    if plan.adr_dir == memory.DEFAULT_ADR_DIR:
+        return template
+    return template.replace("`docs/decisions/`", f"`{plan.adr_dir}/`").replace(
+        " (ADRs; index in `docs/decisions/index.md`)", " (ADRs)")
+
+
 def _agents_section(root: Path, plan: Plan) -> None:
     """Create AGENTS.md, add the Factory section to it, or bring that section up to date when the
     person has not edited it (its recorded hash, or a version an older Factory installed)."""
-    template = _template("docs/AGENTS.md")
+    template = _agents_template(plan)
     wanted = _section(template)
     assert wanted is not None
     agents = _read(root, "AGENTS.md")
@@ -784,7 +811,7 @@ def _deletions(root: Path, plan: Plan, deletes: list[tuple[str, str]]) -> None:
                                                    or (root / "docs/decisions/index.md").is_file()):
         proposed[OLD_DECISIONS_INDEX] = "renamed to docs/decisions/index.md"
     for path, reason in deletes:
-        for name in _deletable_files(root, path):
+        for name in _deletable_files(root, path, plan.adr):
             proposed[name] = reason
     plan.delete = [{"path": p, "reason": r} for p, r in sorted(proposed.items())]
     plan.deleted_content = {p: _sha((root / p).read_text(encoding="utf-8", errors="replace")) for p in proposed}
@@ -804,19 +831,29 @@ def safe_path(root: Path, path: str) -> str:
     return relative.as_posix()
 
 
-def _deletable_files(root: Path, path: str) -> list[str]:
+def _deletable_files(root: Path, path: str, adr: dict[str, str]) -> list[str]:
     """`path`, or every file of a folder of another workflow (a skill, agents, commands, trackers)."""
     try:
         clean = safe_path(root, path)
     except FactoryError as exc:
         raise FactoryError("delete_not_allowed", exc.message, EXIT_PRECONDITION) from exc
     if (root / clean).is_dir() and clean.startswith(MIGRATION_ROOTS):
-        return [_check_deletable(root, p.relative_to(root).as_posix())
+        return [_check_deletable(root, p.relative_to(root).as_posix(), adr)
                 for p in sorted((root / clean).rglob("*")) if p.is_file()]
-    return [_check_deletable(root, clean)]
+    return [_check_deletable(root, clean, adr)]
 
 
-def _check_deletable(root: Path, path: str) -> str:
+def _is_decision(path: str, adr: dict[str, str]) -> bool:
+    """Whether `path` belongs to the repo's decision records: anything in their folder, or only the
+    records themselves when that folder is `docs/` or the root, which hold much more."""
+    folder = memory.adr_dir(adr)
+    if folder in (".", "docs"):
+        name = memory.adr_settings(adr)["filename_regex"]
+        return PurePosixPath(path).parent.as_posix() == folder and re.match(name, PurePosixPath(path).name) is not None
+    return path.startswith(f"{folder}/")
+
+
+def _check_deletable(root: Path, path: str, adr: dict[str, str]) -> str:
     """Only documentation and instruction files may be deleted; never code, tests, CI, secrets,
     approved designs, decisions or working agreements."""
     try:
@@ -831,6 +868,7 @@ def _check_deletable(root: Path, path: str) -> str:
         and not ({"tests", "test"} & set(parts))
         and not path.startswith((".github/workflows/", ".gitlab-ci", ".circleci/", *PROTECTED,
                                  *(f"{base}/factory-" for base in SKILL_BASES)))
+        and not _is_decision(path, adr)
         and (file.suffix in DELETABLE_SUFFIXES or path in OTHER_INSTRUCTIONS or path in TRACKERS
              or path.startswith(MIGRATION_ROOTS))
     )
@@ -926,6 +964,9 @@ def apply_init(
 
     def excluded(path: str) -> bool:
         return any(path == ex.rstrip("/") or path.startswith(ex.rstrip("/") + "/") for ex in excludes)
+
+    if plan.detected_adr_location and excluded(ADR_ID):  # decisions stay in the default folder
+        plan = build_plan(root, main_checkout, deletes, use_candidate=False)
 
     # The [templates] table keeps the old hash of an excluded skill file, so it is not seen as customized later.
     def file_of(key: str) -> str:

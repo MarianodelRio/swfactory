@@ -4,7 +4,8 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
 
 ## Before writing code
 
-- `swfactory task show <task> --json`: acceptance criteria, `complexity`, `review`, `scope`, state,
+- `swfactory task show <task> --json`: `language` (what you write is in it), `adr` (where decisions
+  live), acceptance criteria, `complexity`, `review`, `scope`, state,
   last checkpoint and unread notes. If there is a previous checkpoint, continue from it.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).

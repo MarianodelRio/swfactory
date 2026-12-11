@@ -83,6 +83,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
   in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
   to update installed skills).
+- Agents write decision records where the repository keeps them: `task show --json` has `adr`
+  (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
+  with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects
+  that folder from deletion instead (#32).
+- `[language] artifacts` now sets the language of what agents write (it was always English):
+  `task show --json` has `language`, and the skills and the `AGENTS.md` section follow it. An empty
+  or non-text value is now refused. Run `/factory-init` in each repository to update (#34).
 
 ## [3.4.0] - 2026-12-08
 

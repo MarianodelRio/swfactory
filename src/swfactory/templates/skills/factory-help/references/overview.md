@@ -1,8 +1,8 @@
 <!-- factory-template: skills/factory-help/references/overview.md@4 -->
 # swfactory in short
 
-Talk to the agents in English or Spanish (the examples below show both); everything written to
-the repository — designs, code, commits, memory — is in English.
+Talk to the agents in English or Spanish (the examples below show both). What they write to the
+repository — designs, commits, PRs, docs, memory — follows `[language] artifacts` (default `en`).
 
 ## Skills
 
@@ -62,8 +62,8 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 `[checks]` test, lint, typecheck, build commands · `[review]` quality and conformance
 (`auto`/`always`/`never`), `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`),
 `integrate` (`pr`/`merge`), `cleanup` (`ask`/`always`/`never`) · `[agents]` default lead, reviewer,
-their models and efforts · `[board]` port, idle minutes ·
-`[[environments]]` the environments the repo has.
+their models and efforts · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]`
+`dir`, `filename_regex`, `superseded_marker` · `[[environments]]` the environments the repo has.
 
 ## Updating the Factory
 

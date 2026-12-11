@@ -125,6 +125,9 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
+    language = config["language"].get("artifacts")
+    if not isinstance(language, str) or not language.strip() or not language.isprintable():
+        raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")
 
 
 def _check(name: str, value: Any) -> Check:

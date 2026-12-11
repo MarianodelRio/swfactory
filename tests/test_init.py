@@ -514,3 +514,80 @@ def test_no_adr_candidate_without_records_outside_the_default(project, capsys, f
     (project.root / "docs/notes/2024-meeting.md").write_text("# Meeting\n\nWe talked.\n")  # numbered, no markers
     (project.root / "docs/notes/2025-meeting.md").write_text("# Meeting\n\nAgain.\n")
     assert plan(capsys)["detected_adr_location"] == []
+
+
+def big_repo(project):
+    for n in range(30):
+        project.commit(f"src/m{n}.py", "x = 1\n", f"m{n}")
+
+
+def configure_adr(project, folder):
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(f'[docs.adr]\ndir = "{folder}"\n')
+
+
+def test_configured_adr_dir_gets_no_default_decisions_index(project, capsys):
+    big_repo(project)
+    configure_adr(project, "docs/arquitectura/adr")
+    data = plan(capsys)
+    assert "docs/decisions/index.md" not in paths(data["create"])
+    assert "docs/conventions.md" in paths(data["create"])
+    agents = project.root / "AGENTS.md"
+    apply(capsys, data["plan_id"])
+    assert not (project.root / "docs/decisions").exists()
+    assert "`docs/arquitectura/adr/`" in agents.read_text() and "docs/decisions" not in agents.read_text()
+
+
+def test_adr_dir_set_to_the_default_keeps_the_index(project, capsys):
+    big_repo(project)
+    configure_adr(project, "docs/decisions")
+    assert "docs/decisions/index.md" in paths(plan(capsys)["create"])
+
+
+def test_the_configured_adr_dir_is_protected_instead_of_docs_decisions(project, capsys):
+    configure_adr(project, "docs/adr")
+    write_adrs(project.root, "docs/adr", ["0001-foo.md"])
+    write_adrs(project.root, "docs/decisions", ["0001-old.md"])
+    code, out = cli(capsys, "init", "--plan", "--delete", "docs/adr/0001-foo.md", "--reason", "x")
+    assert (code, out["error"]["code"]) == (3, "delete_not_allowed")
+    assert "docs/decisions/0001-old.md" in paths(
+        plan(capsys, "--delete", "docs/decisions/0001-old.md", "--reason", "x")["delete"])
+
+
+def test_adr_records_directly_in_docs_protect_only_the_records(project, capsys):
+    configure_adr(project, "docs")
+    write_adrs(project.root, "docs", ["0001-foo.md"])
+    (project.root / "docs/old.md").write_text("old\n")
+    code, out = cli(capsys, "init", "--plan", "--delete", "docs/0001-foo.md", "--reason", "x")
+    assert (code, out["error"]["code"]) == (3, "delete_not_allowed")
+    assert "docs/old.md" in paths(plan(capsys, "--delete", "docs/old.md", "--reason", "x")["delete"])
+
+
+def test_accepted_adr_candidate_gets_no_default_decisions_index(project, capsys):
+    big_repo(project)
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"])
+    data = plan(capsys)
+    assert "docs/decisions/index.md" not in paths(data["create"])
+    apply(capsys, data["plan_id"])
+    assert not (project.root / "docs/decisions").exists()
+
+
+def test_excluded_adr_candidate_gets_the_default_decisions_index(project, capsys):
+    big_repo(project)
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"])
+    result = apply(capsys, plan(capsys)["plan_id"], "--exclude", "docs.adr")
+    assert "docs/decisions/index.md" in result["created"]
+    assert "`docs/decisions/`" in (project.root / "AGENTS.md").read_text()
+
+
+def test_the_agents_section_names_the_configured_language(project, capsys):
+    apply(capsys, plan(capsys)["plan_id"])
+    agents, cfg = project.root / "AGENTS.md", project.root / ".factory/config.toml"
+    assert "configured language (English)" in agents.read_text()
+    cfg.write_text(cfg.read_text().replace('artifacts = "en"', 'artifacts = "es"'))
+    data = plan(capsys)
+    assert "AGENTS.md" in paths(data["modify"])  # an untouched section follows the language
+    apply(capsys, data["plan_id"])
+    assert "configured language (Spanish)" in agents.read_text()
+    assert "is in English" not in agents.read_text()
+    assert plan(capsys)["customized"] == []

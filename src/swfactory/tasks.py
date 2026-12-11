@@ -64,6 +64,7 @@ from swfactory import (
     system,
     verification,
 )
+from swfactory import memory as project_memory
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_PRECONDITION,
@@ -565,8 +566,10 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
+    cfg = _config(ctx)
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
-            "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {},
+            "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
+            "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             **({"ci": _ci_status(record, ctx)} if record and record.get("published_at") else {})}
 
 
