@@ -31,7 +31,7 @@ def test_shell_only_reason_names_the_operator_and_the_fix(command, operator):
 
 @pytest.mark.parametrize("command", [
     "pytest -k 'a or b'", 'grep "a|b" file', "make test", 'grep "&&" file', "grep ';' file",
-    'find . -name x -exec rm {} \;', 'bash -c "cd x && make"', 'tool --filter="a && b"', "echo 'unclosed",
+    r'find . -name x -exec rm {} \;', 'bash -c "cd x && make"', 'tool --filter="a && b"', "echo 'unclosed",
     "",
 ])
 def test_shell_only_accepts_quoted_and_ordinary_commands(command):

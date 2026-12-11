@@ -216,8 +216,9 @@ def _launch(root, results):
 def test_concurrent_launches_start_one_agent(project, store, fake_orca, capsys):
     import multiprocessing
     cli(capsys, "task", "claim", TASK)
-    results = multiprocessing.Queue()
-    procs = [multiprocessing.Process(target=_launch, args=(str(project.root), results)) for _ in range(4)]
+    spawn = multiprocessing.get_context("spawn")  # as on macOS and Windows; fork with threads may hang
+    results = spawn.Queue()
+    procs = [spawn.Process(target=_launch, args=(str(project.root), results)) for _ in range(4)]
     for p in procs:
         p.start()
     for p in procs:
