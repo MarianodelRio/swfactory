@@ -116,3 +116,23 @@ def test_replace_does_not_hide_errors_elsewhere(tmp_path, monkeypatch):
 def test_detached_process_options():
     options = system.detached()
     assert ("creationflags" in options) if system.WINDOWS else options == {"start_new_session": True}
+
+
+def test_write_atomic_replaces_the_file_and_leaves_no_temp_file(tmp_path):
+    target = tmp_path / "dir" / "state.json"
+    target.parent.mkdir()
+    system.write_atomic(target, "one")
+    system.write_atomic(target, "two")
+    assert target.read_text(encoding="utf-8") == "two"
+    assert [path.name for path in target.parent.iterdir()] == ["state.json"]
+
+
+def test_write_atomic_cleans_up_when_the_replace_fails(tmp_path, monkeypatch):
+    def refuse(source, target):
+        raise PermissionError("busy")
+
+    (tmp_path / "dir").mkdir()
+    monkeypatch.setattr(system, "replace", refuse)
+    with pytest.raises(PermissionError):
+        system.write_atomic(tmp_path / "dir" / "state.json", "x")
+    assert list((tmp_path / "dir").iterdir()) == []
