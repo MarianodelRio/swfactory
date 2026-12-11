@@ -1,6 +1,6 @@
 """What differs between Linux, macOS and Windows: file locks, atomic replace, finding and running
-external programs, comparing paths and starting a detached process. Everything else is
-platform-neutral."""
+external programs, comparing paths, starting a detached process and stopping a process tree.
+Everything else is platform-neutral."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -191,3 +193,41 @@ def detached() -> dict[str, Any]:
     if sys.platform == "win32":
         return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}
+
+
+def own_group() -> dict[str, Any]:
+    """`subprocess.Popen` options for a child whose whole tree `kill_tree` can stop."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def kill_tree(process: subprocess.Popen[Any]) -> None:
+    """Kill a child started with `own_group` and every process it started."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        process.kill()
+    else:
+        # macOS answers EPERM, not "no such process", for a group left with only dead members.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def exit_on_termination() -> Iterator[None]:
+    """Turn SIGTERM and SIGHUP into SystemExit, so cleanup runs: a child in its own group does
+    not get the signals sent to ours. An ignored signal (`nohup`) stays ignored."""
+    def stop(number: int, frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+                previous[number] = signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)

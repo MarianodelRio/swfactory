@@ -10,7 +10,7 @@ import copy
 import re
 import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
@@ -41,6 +41,8 @@ DEFAULTS: dict[str, Any] = {
     # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
     # swfactory should read instead of assuming `docs/decisions/`.
     "docs": {"adr": {}},
+    # How long one check or acceptance command may run before it is killed.
+    "verify": {"timeout_minutes": 30},
 }
 
 # The coding agents swfactory can drive. Adding one starts here.
@@ -61,6 +63,7 @@ class Check(TypedDict):
 
     command: str
     cwd: str  # relative to the checkout the check runs in; "" is its root
+    timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -122,6 +125,7 @@ def _validate(config: dict[str, Any]) -> None:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
     if type(idle) is not int or idle < 1:
         raise _invalid(f"board.idle_minutes must be a positive integer, got {idle!r}")
+    _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
@@ -131,23 +135,29 @@ def _validate(config: dict[str, Any]) -> None:
 
 
 def _check(name: str, value: Any) -> Check:
-    """A check written as a command string or as `{ command = "...", cwd = "..." }`."""
+    """A check written as a command string or as a table with `command` and, optionally, `cwd`
+    and `timeout_minutes`."""
     if isinstance(value, str):
         return {"command": value, "cwd": ""}
     if not isinstance(value, dict):
         raise _invalid(f"checks.{name} must be a string command or a table with command and cwd, got {value!r}")
     if unknown := sorted(set(value) - set(Check.__annotations__)):
-        raise _invalid(f"checks.{name} has unknown keys {', '.join(map(repr, unknown))}; use command and cwd")
+        raise _invalid(f"checks.{name} has unknown keys {', '.join(map(repr, unknown))}; "
+                       "use command, cwd and timeout_minutes")
     command = value.get("command")
     if not isinstance(command, str) or not command.strip():
         raise _invalid(f"checks.{name}.command must be a non-empty string, got {command!r}")
-    if "cwd" not in value:
-        return {"command": command, "cwd": ""}
-    cwd = value["cwd"]
-    if (not isinstance(cwd, str) or not cwd.strip() or PurePosixPath(cwd).is_absolute()
-            or PureWindowsPath(cwd).anchor or ".." in PureWindowsPath(cwd).parts):
-        raise _invalid(f"checks.{name}.cwd must be a relative path inside the repository, without '..', got {cwd!r}")
-    return {"command": command, "cwd": cwd}
+    check: Check = {"command": command, "cwd": ""}
+    if "cwd" in value:
+        cwd = value["cwd"]
+        if (not isinstance(cwd, str) or not cwd.strip() or PurePosixPath(cwd).is_absolute()
+                or PureWindowsPath(cwd).anchor or ".." in PureWindowsPath(cwd).parts):
+            raise _invalid(f"checks.{name}.cwd must be a relative path inside the repository, without '..', "
+                           f"got {cwd!r}")
+        check["cwd"] = cwd
+    if "timeout_minutes" in value:
+        check["timeout_minutes"] = _positive(f"checks.{name}.timeout_minutes", value["timeout_minutes"])
+    return check
 
 
 def _validate_environments(environments: Any) -> None:
@@ -226,6 +236,12 @@ def environment_agent_may_act_freely(environment: dict[str, Any]) -> bool:
     if environment.get("tier") == "production":
         return False
     return environment.get("isolated_from_production") is True
+
+
+def _positive(key: str, value: Any) -> int:
+    if type(value) is not int or value < 1:
+        raise _invalid(f"{key} must be a positive integer, got {value!r}")
+    return value
 
 
 def fill_deploy_command(command: str, sha: str | None, ref: str | None) -> str:

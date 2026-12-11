@@ -12,7 +12,7 @@ from test_verify import DESIGN, cli, configure
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
-from swfactory import design, tasks, verification
+from swfactory import design, runner, tasks, verification
 from swfactory.cli import main
 from swfactory.output import FactoryError
 
@@ -73,7 +73,7 @@ def test_shared_nonpass_propagates_to_every_obligation(claimed, store, capsys, c
 def test_missing_reference_fails_before_any_execution(claimed, capsys):
     configure(claimed, {"test": 'python -c "print(1)"'})
     define(claimed, {"AC-01": {"check": "missing"}})
-    with patch("swfactory.tasks._run_evidence") as execute:
+    with patch("swfactory.runner.run") as execute:
         code, out = cli(capsys, "task", "verify", TASK)
     assert code == 3 and out["error"]["code"] == "verification_invalid"
     execute.assert_not_called()
@@ -145,7 +145,7 @@ def test_design_accepts_named_verification_and_check_references():
 
 def test_commit_changed_during_run_cannot_be_recorded_as_fresh(claimed, store, capsys, monkeypatch):
     configure(claimed, {"test": 'python -c "print(1)"'})
-    original = tasks._run_evidence
+    original = runner.run
     changed = False
 
     def execute(*args):
@@ -156,7 +156,7 @@ def test_commit_changed_during_run_cannot_be_recorded_as_fresh(claimed, store, c
             claimed.commit("src/concurrent.py", "x = 1\n", "concurrent change", cwd=args[1])
         return result
 
-    monkeypatch.setattr(tasks, "_run_evidence", execute)
+    monkeypatch.setattr(runner, "run", execute)
     cli(capsys, "task", "verify", TASK)
     checks = store.read_task(TASK)["checks"]
     assert checks["dirty"] and checks["changed_during_run"]
