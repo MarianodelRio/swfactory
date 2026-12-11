@@ -1,4 +1,4 @@
-"""One accounting and diagnosis policy for managed and imported review results."""
+"""One accounting and diagnosis policy for review results."""
 
 from __future__ import annotations
 

@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+**Upgrading from 3.x:** this release has breaking changes (marked **Breaking:**). Follow
+[From 3.x to 4.0](docs/guide/getting-started.md#upgrading) and run `/factory-init` in each
+repository. Tasks in flight need one new `task review`; nothing in `.factory/` is migrated.
+
 ### Added
 - The board adapts to a phone (screens up to 600 px, such as Orca mobile): one column, details as a bottom sheet with the main action pinned, tap-sized controls, and desktop-only actions hidden. Same names and actions.
 - `swfactory improve audit --installed` checks the skills installed in the repository: `drifted` (older mark), `customized` (edited), `missing` and `unknown` files, the size and duplicate checks, and the `rules` lines (must/never/always/do not) of the skills, `AGENTS.md` and `docs/conventions.md`.
@@ -20,138 +24,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   codes seen in Claude transcripts, per command), `verifies` and attempt and review durations. The
   default (compact) answer is a summary without paths. `task verify` now records each execution's
   `seconds`, `exit_code` and `timed_out`.
-
-### Changed
-- `/factory-improve` investigates the whole adoption: a swarm of subagents (`models.worker`), one per area (main-checkout sessions, task sessions by role, errors and verifies, installed skills against repo rules, git history and CI, `.factory` state), scoped by period or tasks, with no cap on transcripts. It ends in one merged list of swfactory issues and repo fixes.
-- More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
-- Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
-  criteria, stuck reviews, publish problems, deploy workflow) from references only when they happen.
-  A lead loads about 7 KB on a normal task instead of 20 KB.
-- **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
-  `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
-  reviewer model (the native subagent path and the `<agent>-subagent` labels are gone), and needs
-  current manual evidence. **A task in flight at the upgrade needs one new review:** runs and
-  reports of the old types stay as history and do not count, and an unfinished one cannot deliver.
-- **Breaking:** `[review] mode = "auto" | "always" | "never"` replaces `review.quality` and
-  `review.conformance` (still read; `/factory-init` moves them). A design task's `review` is `true`
-  or `false` (the old lists still mean `true` when not empty).
-- **Breaking:** the review report has no `type` nor `deviations`; each finding has a `kind`
-  (`quality`, `conformance`, `rule`), coverage is required with `status`, `evidence` and one `note`,
-  a violated requirement fails the verdict, and `diagnosis` is optional free text.
-- **Breaking:** `task review --full` only controls the output; `--whole` reviews the whole task diff.
-- The reviewer's prompt is a few kilobytes: the diff stat, the commits, the requirements with their
-  evidence and the report schema, no run JSON. A re-review looks only at the new change by default,
-  with no line limit, three times in a row.
-- **Breaking:** `task verify` runs only what is not already proven for the code as it is and reuses
-  the rest; `--force` runs everything again. `--failed` (now the default) and `--plan` are removed.
-- **Breaking:** `task verify` answers in one line, and with `--json` returns `status`, `ran`,
-  `reused`, `failed`, `acceptance` and `seconds` (`--full` keeps the previous data too). The end of a
-  failing command's output goes to stderr.
-- The lead verifies once when the work is done and again after a fix, and no longer runs the whole
-  suite itself or follows the `nohup` and polling recipe.
-- **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
-  `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
-  `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or
-  `--effort`, and the board asks only which provider implements and which reviews. The old
-  `agents.*_model` / `*_effort` keys are still read; `/factory-init` moves them and `doctor` warns.
-- Every review runs with the reviewer model of its provider, the quality subagent included (it
-  inherited the lead's model). Without `agents.reviewer`, the reviewer is the lead's provider.
-- `/factory-init` asks the providers and the model of each role.
-- **Breaking:** every command prints compact output by default, in `--json` and in plain text; the
-  new global `--full` returns everything. `task show`, `status`, `task list`, `doctor`, `init --plan`,
-  `design show/register` and `check` have their own compact shape; elsewhere several records are
-  shown as `{count, latest}` and long texts are cut. Errors have a `next` line and at most five
-  details. Run `/factory-init` in each repository to update the skills that need `--full`.
-- `task show` and `task list` no longer look for merges, deploys, usage limits or CI (only
-  `task show --full`, `status` and `sync` do), and `status` looks for them at most once a minute.
-- `task review --full` now also returns the full output.
-- `swfactory check` reports each check's `seconds` and keeps the `log` of one that did not pass.
-- `/factory-init` investigates the repository with subagents (`factory-swarm`), always asks every
-  decision with the evidence, a recommendation, alternatives and what it changes (language, checks,
-  CI, isolation, integration, conventions, agents, reviews, environments, approvals, sensitive data,
-  decision records), and tries the setup and the checks with `swfactory init --trial` after applying
-  (#46).
-- `factory-swarm` runs its subagents on a lighter model than the lead, can ask them for facts with
-  evidence, and lets a calling skill have them run commands only in a throwaway workspace (#46).
-- `swfactory install-skill` also installs `factory-swarm`, so `/factory-init` can investigate a repo
-  that has no Factory yet (#46).
-- Review runs no longer store the design (`design_text`): the approved design is kept once per
-  version in a file, named by the run's new `design_snapshot`. Review prompts and `task review --json`
-  are now a few KB, a prompt over 24 KB is handed to the reviewer as a file, and `/factory-build`
-  passes the prompt unchanged.
-- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
-  and against persisted data, stored configuration and deployed contracts; the designer and the
-  design critic ask about them too.
-- A conformance review is refused up front with `manual_evidence_stale` when a manual criterion's
-  evidence is missing or stale, instead of failing during the review. `task finish` says which
-  manual evidence is stale.
-- Proof-plan errors name the missing and unexpected ids, and an unknown verification names the value
-  and lists the valid ones.
-- `swfactory task publish` never merges a PR whose CI failed, is still running or cannot be read:
-  the task stays `to_merge` and a warning says why. `factory-build` publishes with `--wait-ci 30`.
-- A check or acceptance command that starts with `cd` or has an unquoted shell operator as a word of
-  its own is no longer run (it failed in confusing ways): it is `not_run`, and says what to do.
-- `doctor` and `init --plan` no longer warn about a shared Compose datastore when the repository's
-  `orca.yaml` has a `scripts.setup` hook, and `/factory-build` leads start shared services only from
-  the main checkout, never from a task worktree.
-- `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
-  in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
-  to update installed skills).
-- Agents write decision records where the repository keeps them: `task show --json` has `adr`
-  (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
-  with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects
-  that folder from deletion instead (#32).
-- `[language] artifacts` now sets the language of what agents write (it was always English):
-  `task show --json` has `language`, and the skills and the `AGENTS.md` section follow it. An empty
-  or non-text value is now refused. Run `/factory-init` in each repository to update (#34).
-- **Breaking:** `task review` on a task in progress hands over the person's notes (a pause note blocks
-  it) and moves it to `in_review` by itself, and refuses with `verify_needed` unless the checks are
-  proven for the current code. `task submit` is gone.
-- **Breaking:** `task review-wait` is now `task wait <task>`: `--review` is optional (the newest
-  unfinished review), `--timeout` goes up to 600 s (default 300), and the answer is `pending` or the
-  verdict with the finding counts and the unresolved blocker and major ones (`--full`: everything).
-- **Breaking:** the proof plan is gone (`task proof-plan`, its fields in `status`, and the gates in
-  `finish` and conformance), and so is importing a report with `task review --record`. Records that
-  hold a plan still load.
-- The board is faster and lighter: it answers with what it last read and reads again behind that,
-  reuses each task's row while nothing about it changes, and the page redraws only when something it
-  shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
-
-### Fixed
-- `board stop` no longer fails with `IncompleteRead` when the board closes while answering its health check.
-- Relative times on the board ("5m ago") stayed as they were until something else changed.
-- A design open on the board could stay on "Loading the design…" after the board refreshed.
-- A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the
-  lead ran on the agent's own default model. Each provider now has its own models.
-- A task merged without a pull request to ask now records as `merged_at` the time of the merge, not
-  the time swfactory noticed it, and `task merged` takes it from the pull request or git. Running
-  `task merged` on a `done` task succeeds with `already: true` (#75).
-- Two `task verify` runs of the same task can no longer overlap: the second one is refused with
-  `verify_running`.
-- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
-  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
-- `design approve` run in a task worktree now says that the person approves from the main checkout,
-  and names its path, instead of suggesting `git switch`.
-- Security: reading a Codex session no longer hangs on a command string with many backslashes and
-  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
-- After `swfactory task rework`, reviews keep the agents, models and efforts chosen before: the new
-  attempt copies them until a new `task launch` chooses again.
-- A quality subagent review is recorded with the lead's model and effort when none is given.
-- `swfactory task review --agent` refuses an unknown agent before reserving anything
-  (`review_agent_unknown`). `<agent>-subagent` means the native quality review.
-- A task that merged a newer `origin/<base>` while the local base branch was behind no longer
-  counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
-- `task cleanup`, including the automatic one after a merge, now runs the repository's `orca.yaml`
-  archive hooks, so per-task resources are no longer left behind. A failing hook keeps the workspace
-  (`archive_hook_failed`).
-- The board no longer logs a traceback when the browser closes a connection while it is answering.
-- A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
-  to-do list in `planning.json`, as one started from the board does.
-- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
-  subagents and `/factory-improve` no longer miss them.
-
-### Added
-- `[review] instructions`: repository files (a review checklist, security rules) that every review reads and applies; `/factory-init` asks about them (#35).
+- `[review] instructions`: repository files (a review checklist, security rules) that every review reads and applies; a violation is a `rule` finding. `/factory-init` asks about them (#35).
+- `swfactory task wait <task>`: waits for a review (`--review` is optional, the newest unfinished
+  one), `--timeout` up to 600 s (default 300); it answers `pending` or the verdict with the finding
+  counts and the unresolved blocker and major ones (`--full`: everything).
+- `task review --whole` reviews the whole task diff instead of only the change since the last review.
+- `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
+  **Breaking:** without it, that review is refused with `review_empty_diff` instead of passing on an
+  empty diff.
 - `/factory-init` proposes quieter, cheaper agent sessions for the providers you use (Claude `env` in
   `.claude/settings.json`, `.codex/config.toml`), merged and never overwriting your values; a "no" is
   remembered in `[init] agent_settings`. `doctor --full` reports which values are present and suggests
@@ -174,9 +54,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   is `failed`.
 - Their output can be followed while they run: it is written to the evidence file as it arrives
   (stdout and stderr together, under `--- output ---`), and `task verify` and `check` print its path.
-- `swfactory task verify --failed` and `--only <id>[,<id>...]` run part of the verification. Results
-  kept from an older commit are `stale`, and `task finish` still requires all of them on the current
-  one (#40).
+- `swfactory task verify --only <id>[,<id>...]` runs part of the verification (an unknown id lists the
+  valid ones). Results kept from an older commit are `stale`, and `task finish` still requires all of
+  them on the current one (#40).
 - `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
   older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
   `swfactory report` counts it as `skills_outdated`.
@@ -186,14 +66,6 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   the current commit without a new file, recording the reason and the previous commit.
 - `swfactory task verify --manual` takes `--by person|agent` (default `agent`), stored with the
   evidence. The `/factory-build` lead now asks you when a manual criterion needs your eyes.
-- Delta re-reviews: after a small fix (up to 200 changed lines, same design and base), `task review`
-  asks the reviewer to look at the change since the last review of that type and at its findings,
-  not at the whole task diff again. The run and the `--json` answer carry `delta`; `--full` forces a
-  full review (#45).
-- `task review --allow-empty-diff`: review a task whose branch changes nothing against the base.
-  Without it, that review is now refused with `review_empty_diff` instead of passing on an empty diff.
-- `task proof-plan <task> --template`: an empty proof plan with the exact keys and the valid
-  verification ids; it records nothing.
 - `swfactory task update <task>`: fetches and merges the base branch into the task branch (never a
   rebase). Conflicts are left in progress and listed; approvals and task state are not touched.
 - `swfactory task show` reports `behind`, the base commits the task's branch lacks, and
@@ -219,8 +91,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
   shared Compose datastore.
 - Usage limits: a task whose lead or reviewer stopped at one shows as `blocked` (`usage_limit`) with
-  the reset time, in `status`, `task show`, `review-wait` and the board. `task review` refuses a
-  reviewer of a provider at 100 % (`agent_limited`).
+  the reset time, in `status`, `task show`, `task wait` and the board. **Breaking:** `task review`
+  refuses a reviewer of a provider at 100 % (`agent_limited`).
 - `swfactory task resume <task>` continues the stopped sessions after the reset; `--relaunch` closes
   them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
 - The board shows each provider's usage, warns before starting a task near the limit and offers
@@ -231,6 +103,126 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   and a comment, without changing existing values; `init --plan` lists them in `config`, and
   workarounds no longer needed (checks wrapped in `bash -c`/`sh -c`) in `obsolete`. Applying records
   `[init] swfactory_version` (#46).
+
+### Changed
+- **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
+  `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
+  reviewer model of its provider (the lead's provider when `agents.reviewer` is empty; the native
+  subagent path and the `<agent>-subagent` labels are gone), and needs current manual evidence
+  (refused with `manual_evidence_stale` up front; `task finish` says which evidence is stale).
+  **A task in flight at the upgrade needs one new review:** runs and reports of the old types stay
+  as history and do not count, and an unfinished one cannot deliver.
+- **Breaking:** `[review] mode = "auto" | "always" | "never"` replaces `review.quality` and
+  `review.conformance` (still read; `/factory-init` moves them). A design task's `review` is `true`
+  or `false` (the old lists still mean `true` when not empty).
+- **Breaking:** the review report has no `type` nor `deviations`; each finding has a `kind`
+  (`quality`, `conformance`, `rule`), coverage is required with `status`, `evidence` and one `note`,
+  a violated requirement fails the verdict, and `diagnosis` is optional free text.
+- **Breaking:** `task review --full` only controls the output; `--whole` reviews the whole task diff.
+- **Breaking:** `task review` on a task in progress hands over the person's notes (a pause note blocks
+  it) and moves it to `in_review` by itself, and refuses with `verify_needed` unless the checks are
+  proven for the current code. `task submit` is gone.
+- **Breaking:** `task review-wait` is now `task wait` (see Added).
+- **Breaking:** review runs no longer store the design (`design_text`): the approved design is kept
+  once per version in a file, named by the run's new `design_snapshot`.
+- The reviewer's prompt is a few kilobytes: the diff stat, the commits, the requirements with their
+  evidence and the report schema, no run JSON (over 24 KB it is handed to the reviewer as a file, and
+  `/factory-build` passes it unchanged). A re-review after a small fix looks only at the new
+  change (same design and base) by default, with no line limit, three times in a row (#45).
+- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
+  and against persisted data, stored configuration and deployed contracts; the designer and the
+  design critic ask about them too.
+- **Breaking:** `task verify` runs only what is not already proven for the code as it is and reuses
+  the rest; `--force` runs everything again. `--failed` (now the default) and `--plan` are removed.
+- **Breaking:** `task verify` answers in one line, and with `--json` returns `status`, `ran`,
+  `reused`, `failed`, `acceptance` and `seconds` (`--full` keeps the previous data too). The end of a
+  failing command's output goes to stderr.
+- The lead verifies once when the work is done and again after a fix, and no longer runs the whole
+  suite itself or follows the `nohup` and polling recipe.
+- **Breaking:** models are set per provider and role in `[models.<provider>]` (`lead`, `reviewer`,
+  `advisor`, `worker`, each with `_effort`). `task launch` and `task review` no longer take `--model`,
+  `--effort`, `--reviewer-model` or `--reviewer-effort`, `idea design` no longer takes `--model` or
+  `--effort`, and the board asks only which provider implements and which reviews. The old
+  `agents.*_model` / `*_effort` keys are still read; `/factory-init` moves them and `doctor` warns.
+  `/factory-init` asks the providers and the model of each role.
+- **Breaking:** every command prints compact output by default, in `--json` and in plain text; the
+  new global `--full` returns everything. `task show`, `status`, `task list`, `doctor`, `init --plan`,
+  `design show/register` and `check` have their own compact shape; elsewhere several records are
+  shown as `{count, latest}` and long texts are cut. Errors have a `next` line and at most five
+  details. Run `/factory-init` in each repository to update the skills that need `--full`.
+- **Breaking:** `task show` and `task list` no longer look for merges, deploys, usage limits or CI
+  (only `task show --full`, `status` and `sync` do), and `status` looks for them at most once a
+  minute.
+- **Breaking:** the proof plan is gone (`task proof-plan`, its fields in `status`, and the gates in
+  `finish` and conformance), and so is importing a report with `task review --record`. Records that
+  hold a plan still load.
+- **Breaking:** `[language] artifacts` now sets the language of what agents write (it was always
+  English): `task show --json` has `language`, and the skills and the `AGENTS.md` section follow it.
+  An empty or non-text value is now refused. Run `/factory-init` in each repository to update (#34).
+- **Breaking:** a check or acceptance command that starts with `cd` or has an unquoted shell operator
+  as a word of its own is no longer run (it failed in confusing ways): it is `not_run`, and says what
+  to do.
+- **Breaking:** `swfactory task publish` never merges a PR whose CI failed, is still running or
+  cannot be read: the task stays `to_merge` and a warning says why. `factory-build` publishes with
+  `--wait-ci 30`.
+- `/factory-improve` investigates the whole adoption: a swarm of subagents (`models.worker`), one per area (main-checkout sessions, task sessions by role, errors and verifies, installed skills against repo rules, git history and CI, `.factory` state), scoped by period or tasks, with no cap on transcripts. It ends in one merged list of swfactory issues and repo fixes.
+- More answers say what to do next: `task review` and a pending `task wait` give the `task wait` command, `publish` gives why a PR was not merged and how to continue, and `environment_locked` / `environment_not_ready` errors carry a `next`.
+- Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
+  criteria, stuck reviews, publish problems, deploy workflow) from references only when they happen.
+  A lead loads about 7 KB on a normal task instead of 20 KB.
+- `swfactory check` reports each check's `seconds` and keeps the `log` of one that did not pass.
+- `/factory-init` investigates the repository with subagents (`factory-swarm`, on the lighter
+  `worker` model; its workers can be asked for facts with evidence and may run commands only in a
+  throwaway workspace), always asks every decision with the evidence, a recommendation, alternatives
+  and what it changes (language, checks, CI, isolation, integration, conventions, agents, reviews,
+  environments, approvals, sensitive data, decision records), and tries the setup and the checks with
+  `swfactory init --trial` after applying. `swfactory install-skill` also installs `factory-swarm`, so
+  it can investigate a repo that has no Factory yet (#46).
+- `doctor` and `init --plan` no longer warn about a shared Compose datastore when the repository's
+  `orca.yaml` has a `scripts.setup` hook, and `/factory-build` leads start shared services only from
+  the main checkout, never from a task worktree.
+- `/factory-help` lists every shipped skill and the current `max_failed_rounds` name, and every wait
+  in the `/factory-build` lead's instructions now has a limit and a next step (re-run `/factory-init`
+  to update installed skills).
+- Agents write decision records where the repository keeps them: `task show --json` has `adr`
+  (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
+  with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects
+  that folder from deletion instead (#32).
+- The board is faster and lighter: it answers with what it last read and reads again behind that,
+  reuses each task's row while nothing about it changes, and the page redraws only when something it
+  shows does. It refreshes every 3 s while an agent works or a review runs and every 15 s otherwise.
+
+### Fixed
+- `board stop` no longer fails with `IncompleteRead` when the board closes while answering its health check.
+- Relative times on the board ("5m ago") stayed as they were until something else changed.
+- A design open on the board could stay on "Loading the design…" after the board refreshed.
+- A configured lead model was ignored when `agents.lead` was empty or another agent was chosen, so the
+  lead ran on the agent's own default model. Each provider now has its own models.
+- A task merged without a pull request to ask now records as `merged_at` the time of the merge, not
+  the time swfactory noticed it, and `task merged` takes it from the pull request or git. Running
+  `task merged` on a `done` task succeeds with `already: true` (#75).
+- Two `task verify` runs of the same task can no longer overlap: the second one is refused with
+  `verify_running`.
+- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
+  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
+- `design approve` run in a task worktree now says that the person approves from the main checkout,
+  and names its path, instead of suggesting `git switch`.
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
+- After `swfactory task rework`, reviews keep the agents chosen before: the new attempt copies them
+  until a new `task launch` chooses again.
+- `swfactory task review --agent` refuses an unknown agent before reserving anything
+  (`review_agent_unknown`).
+- A task that merged a newer `origin/<base>` while the local base branch was behind no longer
+  counts other tasks' work as its own in commits, scope and category checks, or reviews (#41).
+- `task cleanup`, including the automatic one after a merge, now runs the repository's `orca.yaml`
+  archive hooks, so per-task resources are no longer left behind. A failing hook keeps the workspace
+  (`archive_hook_failed`).
+- The board no longer logs a traceback when the browser closes a connection while it is answering.
+- A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
+  to-do list in `planning.json`, as one started from the board does.
+- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
+  subagents and `/factory-improve` no longer miss them.
 
 ## [3.4.0] - 2026-12-08
 

@@ -85,9 +85,9 @@ review. A run of theirs still unfinished cannot deliver anymore; cancel it.
 
 Reports retain lifetime round numbers separately from the failure allowance. Applicable failures
 count within a continuation period; passes, delivery retries, historical reports,
-cancelled requests and launch errors do not spend it. `max_failed_rounds` wins over the old
-`max_rounds` alias; the alias now has these same failure-counting semantics. New init configs use
-the explicit name. An authorized `task unblock` after a review-limit block starts a new period,
+cancelled requests and launch errors do not spend it. `max_failed_rounds` is the key; `max_rounds`
+is the older name, read only when it is absent, and counts failures the same way. New init configs
+use `max_failed_rounds`. An authorized `task unblock` after a review-limit block starts a new period,
 preserving reports and findings. Older-period results remain historical.
 
 New findings receive stable ids. The next reviewer sees `previous_findings` in the request and
