@@ -26,7 +26,7 @@ execution and the incorrect behavior it distinguishes. For example:
 `task proof-plan <task> --template --json` prints an empty plan keyed by exactly the required ids,
 with the valid verification ids, and records nothing.
 
-Execution ids come from `task verify --plan`: `check:<name>`, `verification:<name>` or `ac:AC-NN`.
+Execution ids are `check:<name>`, `verification:<name>` or `ac:AC-NN`.
 Use `manual` or `inspection` when appropriate. Re-record the plan when its approach or definitions
 change. Add `--evidence /tmp/focused-test.txt` to attach UTF-8 output showing an important test's
 expected failure on old behavior or a targeted fault, and success after correction. swfactory masks
@@ -86,14 +86,21 @@ acceptance:
   AC-03: {check: test}
 ```
 
-`task verify --plan` shows each command and the obligations it satisfies without executing it.
 Each explicit shared verification runs once and its evidence is linked to all referencing
 criteria. Failures and missing programs propagate to all of them. Separate literal commands
 remain independent, even with identical text; design validation warns about duplicates.
-A second verify always runs again. Finish rejects evidence if the resolved commands/bindings
+Finish rejects evidence if the resolved commands/bindings
 changed, or code changed during verification. Shared evidence must still prove each criterion.
 During development use focused tests; for final acceptance run swfactory verify directly.
 Reviewers inspect recorded evidence and repeat tests when investigating a concrete gap.
+
+## Reusing proven executions
+
+A plain `task verify` reuses an execution when its stored result is `passed` and not `dirty`, the
+stored plan and policy digests still match, its evidence file exists, and its commit is on the
+branch and contains the last behavioral commit (`git.last_code_commit`), the same rule `finish`
+applies. Nothing is reused while behavioral files are edited and not committed. A `ci` deferral is
+reused while the task is still in `defer` mode. `[verify] ready` runs only when something has to.
 
 ## Memory paths and final review order
 
@@ -115,7 +122,7 @@ The approved design and resolved verification commands have separate freshness c
 the memory policy itself invalidates verification and new managed reviews.
 
 If a lesson arises after reviews, commit it and inspect `task show` for which reviews became
-stale. Keep existing evidence when its inputs remain valid; a new `verify` still executes afresh.
+stale. Evidence stays valid while its inputs do, so a new `verify` runs only what lost it.
 
 ---
 

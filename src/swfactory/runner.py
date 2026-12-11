@@ -20,6 +20,7 @@ class Run(NamedTuple):
     status: str  # "passed" | "failed" | "not_run"
     output: str  # stdout and stderr as one, masked; why, when `not_run`
     timed_out: bool = False  # `failed` because it ran past its limit
+    exit_code: int | None = None  # of a command that ended by itself
 
 
 def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) -> Run:
@@ -53,7 +54,7 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) 
         result = f"exit code: {process.returncode}\n"
     output = mask_secrets(output)
     log.write_text(mask_secrets(f"{header}{result}\n--- output ---\n") + output, encoding="utf-8")
-    return Run(status, output, timed_out)
+    return Run(status, output, timed_out, None if timed_out else process.returncode)
 
 
 def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: float) -> tuple[str, bool]:

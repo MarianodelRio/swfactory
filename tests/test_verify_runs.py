@@ -1,5 +1,5 @@
-"""Verify runs that can be bounded, followed and partly repeated: timeout, live output, `--only`
-and `--failed`."""
+"""Verify runs that are bounded, followed and not repeated: timeout, live output, reuse of what is
+proven, `--only`, `--force` and the one-line answer."""
 
 import json
 import os
@@ -184,13 +184,13 @@ def two_checks(claimed, tmp_path):
     return lint, test, flag
 
 
-def test_verify_failed_runs_only_what_did_not_pass(claimed, store, capsys, tmp_path):
+def test_verify_by_default_runs_only_what_did_not_pass(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     cli(capsys, "task", "verify", TASK)
     first = store.read_task(TASK)
     assert first["checks"]["status"] == "failed"
     flag.touch()
-    code, out = cli(capsys, "task", "verify", TASK, "--failed")
+    code, out = cli(capsys, "task", "verify", TASK)
     assert code == 0, out
     assert lint.read_text() == "1" and test.read_text() == "2"
     record = store.read_task(TASK)
@@ -201,29 +201,29 @@ def test_verify_failed_runs_only_what_did_not_pass(claimed, store, capsys, tmp_p
     assert [e["id"] for e in out["data"]["executions"]] == ["check:lint", "check:test", "ac:AC-01"]
 
 
-def test_verify_failed_without_an_earlier_run_runs_everything(claimed, store, capsys, tmp_path):
+def test_verify_by_default_without_an_earlier_run_runs_everything(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
-    cli(capsys, "task", "verify", TASK, "--failed")
+    cli(capsys, "task", "verify", TASK)
     assert lint.read_text() == "1" and test.read_text() == "1"
     assert store.read_task(TASK)["checks"]["status"] == "passed"
-    code, out = cli(capsys, "task", "verify", TASK, "--failed")
+    code, out = cli(capsys, "task", "verify", TASK)
     assert code == 0 and lint.read_text() == "1" and test.read_text() == "1"
-    assert any("nothing to run" in w for w in out["warnings"])
+    assert out["data"]["ran"] == [] and out["data"]["reused"] == ["check:lint", "check:test", "ac:AC-01"]
 
 
-def test_verify_failed_runs_again_what_ran_on_an_older_commit(claimed, store, capsys, tmp_path):
+def test_verify_by_default_runs_again_what_ran_on_an_older_commit(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
     cli(capsys, "task", "verify", TASK)
     workspace = tasks.workspace_path(store.read_task(TASK))
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
-    cli(capsys, "task", "verify", TASK, "--failed")
+    cli(capsys, "task", "verify", TASK)
     assert lint.read_text() == "2" and test.read_text() == "2"
     assert store.read_task(TASK)["checks"]["status"] == "passed"
 
 
-def test_verify_failed_replaces_results_taken_with_uncommitted_changes(claimed, store, capsys, tmp_path):
+def test_verify_by_default_replaces_results_taken_with_uncommitted_changes(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
     workspace = tasks.workspace_path(store.read_task(TASK))
@@ -233,7 +233,7 @@ def test_verify_failed_replaces_results_taken_with_uncommitted_changes(claimed, 
     git("checkout", "--", "src/a.py", cwd=workspace)
     cli(capsys, "task", "verify", TASK, "--only", "test")
     assert store.read_task(TASK)["checks"]["dirty"] is True  # lint still ran on the edited tree
-    cli(capsys, "task", "verify", TASK, "--failed")
+    cli(capsys, "task", "verify", TASK)
     assert lint.read_text() == "2" and test.read_text() == "2"
     assert store.read_task(TASK)["checks"]["dirty"] is False
 
@@ -253,7 +253,7 @@ def test_verify_only_leaves_older_results_stale(claimed, store, capsys, tmp_path
     assert commits["check:lint"] == commits["ac:AC-01"] == old != commits["check:test"]
     assert record["checks"]["status"] == "stale"
     assert record["acceptance"]["AC-01"]["status"] == "stale"
-    warning = next(w for w in out["warnings"] if "--failed" in w)
+    warning = next(w for w in out["warnings"] if "older code" in w)
     assert "check:lint" in warning and "ac:AC-01" in warning and "check:test" not in warning
 
 
@@ -287,7 +287,7 @@ def test_verify_only_discards_results_of_a_changed_plan(claimed, store, capsys, 
     assert [run["id"] for run in record["verification_runs"]] == ["check:test"]
     assert record["checks"]["status"] == "not_run"
     assert record["acceptance"]["AC-01"] == {"status": "pending", "evidence": None}
-    assert any("full verify" in w for w in out["warnings"])
+    assert any("run task verify" in w for w in out["warnings"])
 
 
 def test_verify_only_accepts_ids_and_check_names(claimed, store, capsys, tmp_path):
@@ -309,11 +309,105 @@ def test_verify_only_refuses_an_unknown_id(claimed, capsys, tmp_path):
 
 
 @pytest.mark.parametrize("argv", [
-    ["--only", "test", "--plan"], ["--only", "test", "--manual", "AC-02", "--evidence", "x"],
-    ["--failed", "--plan"], ["--failed", "--manual", "AC-02", "--evidence", "x"],
-    ["--only", "test", "--failed"], ["--only", " , "],
+    ["--plan"], ["--failed"], ["--only", "test", "--manual", "AC-02", "--evidence", "x"],
+    ["--force", "--manual", "AC-02", "--evidence", "x"], ["--only", "test", "--force"], ["--only", " , "],
 ])
 def test_verify_only_usage_errors(claimed, capsys, argv):
     code, out = cli(capsys, "task", "verify", TASK, *argv)
     assert code == 2, out
     assert out["error"]["code"] == "usage_error"
+
+
+def passing(claimed, store, capsys, tmp_path):
+    """Two checks that passed once, and the task's workspace."""
+    lint, test, flag = two_checks(claimed, tmp_path)
+    flag.touch()
+    cli(capsys, "task", "verify", TASK)
+    return lint, test, flag, tasks.workspace_path(store.read_task(TASK))
+
+
+def test_verify_reuses_everything_after_a_docs_only_commit(claimed, store, capsys, tmp_path):
+    lint, test, _, workspace = passing(claimed, store, capsys, tmp_path)
+    claimed.commit("docs/notes.md", "a note\n", "Add a note", cwd=workspace)
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert lint.read_text() == "1" and test.read_text() == "1"
+    assert out["data"]["status"] == "pass" and out["data"]["ran"] == [] and len(out["data"]["reused"]) == 3
+    record = store.read_task(TASK)
+    assert record["checks"]["status"] == "passed"
+    assert record["checks"]["commit"] == git("rev-parse", "HEAD", cwd=workspace)
+    assert record["acceptance"]["AC-01"]["status"] == "verified"
+    assert not out["warnings"]
+
+
+def test_verify_runs_only_what_no_longer_covers_the_code(claimed, store, capsys, tmp_path):
+    lint, test, _, workspace = passing(claimed, store, capsys, tmp_path)
+    claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
+    cli(capsys, "task", "verify", TASK, "--only", "test")
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert out["data"]["ran"] == ["check:lint", "ac:AC-01"] and out["data"]["reused"] == ["check:test"]
+    assert lint.read_text() == "2" and test.read_text() == "2"
+
+
+def test_verify_does_not_reuse_over_uncommitted_code(claimed, store, capsys, tmp_path):
+    lint, test, _, workspace = passing(claimed, store, capsys, tmp_path)
+    claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
+    cli(capsys, "task", "verify", TASK)
+    (workspace / "src/a.py").write_text("A = 2\n")
+    cli(capsys, "task", "verify", TASK)
+    assert lint.read_text() == "3" and test.read_text() == "3"
+
+
+def test_verify_does_not_reuse_a_commit_that_left_the_branch(claimed, store, capsys, tmp_path):
+    lint, test, _, workspace = passing(claimed, store, capsys, tmp_path)
+    claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
+    cli(capsys, "task", "verify", TASK)
+    git("reset", "-q", "--hard", "HEAD~1", cwd=workspace)
+    cli(capsys, "task", "verify", TASK)
+    assert lint.read_text() == "3" and test.read_text() == "3"
+
+
+def test_verify_force_runs_everything_again(claimed, store, capsys, tmp_path):
+    lint, test, _, _ = passing(claimed, store, capsys, tmp_path)
+    code, out = cli(capsys, "task", "verify", TASK, "--force")
+    assert code == 0, out
+    assert out["data"]["ran"] == ["check:lint", "check:test", "ac:AC-01"] and out["data"]["reused"] == []
+    assert lint.read_text() == "2" and test.read_text() == "2"
+
+
+def test_verify_that_runs_nothing_does_not_ask_whether_the_environment_is_ready(claimed, store, capsys, tmp_path):
+    lint, _, _, _ = passing(claimed, store, capsys, tmp_path)
+    path = claimed.root / ".factory/config.toml"
+    path.write_text(path.read_text() + '[verify]\nready = "python -c \'raise SystemExit(1)\'"\n')
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0 and out["data"]["ran"] == [], out
+
+
+def test_verify_prints_one_line_and_the_compact_shape(claimed, store, capsys, tmp_path):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    assert main(["task", "verify", TASK]) == 0
+    line = capsys.readouterr().out
+    assert line.startswith(f"{TASK} verify: PASS — ran 2, reused 0 checks; AC 1/2 verified (pending: AC-02); ")
+    assert line.endswith(" s\n") and line.count("\n") == 1
+    assert main(["task", "verify", TASK, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data == {"status": "pass", "ran": [], "reused": ["check:test", "ac:AC-01"], "failed": [],
+                    "acceptance": {"verified": 1, "total": 2, "pending": ["AC-02"]}, "seconds": data["seconds"]}
+
+
+def test_verify_failure_is_one_line_with_the_end_of_the_output_on_stderr(claimed, store, capsys, tmp_path):
+    noisy = script(tmp_path, "noisy.py", "for n in range(30):\n    print(f'line {n}')\n"
+                                         "print('token=hunter2')\nraise SystemExit(3)\n")
+    configure(claimed, {"test": noisy})
+    assert main(["task", "verify", TASK]) == 0
+    streams = capsys.readouterr()
+    path = store.root / store.read_task(TASK)["checks"]["evidence"]["test"]
+    assert streams.out == (f"{TASK} verify: FAIL test (exit 3) — evidence: {path}; "
+                           "AC 1/2 verified (pending: AC-02)\n")
+    assert "line 11\n" in streams.err and "line 10\n" not in streams.err and "hunter2" not in streams.err
+    assert main(["task", "verify", TASK, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["status"] == "fail" and data["ran"] == ["check:test"]
+    assert data["failed"] == [{"id": "check:test", "evidence": data["failed"][0]["evidence"]}]
+    assert Path(data["failed"][0]["evidence"]).is_file()
