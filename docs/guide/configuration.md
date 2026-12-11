@@ -28,6 +28,7 @@ external tools.
 | `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions |
 | `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them; defaults to `docs/decisions/` when unset. Read by `memory check`, reported by `task show --full` as `adr` (agents write new records there, following the existing ones), and followed by `/factory-init`, which then plans no `docs/decisions/index.md` and never deletes the records |
 | `init.swfactory_version` | a version | Written by `/factory-init`: the swfactory that last applied; don't edit |
+| `init.agent_settings` | `propose` (default), `applied`, `declined` | The answer to [quieter agent sessions](init.md): `declined` stops `/factory-init` proposing them |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
 
 For how `memory.paths` and `memory.behavior_paths` affect freshness, see [Memory paths and final

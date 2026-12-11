@@ -229,8 +229,8 @@ class Compact(NamedTuple):
     payload: tuple[str, ...] = ()  # keys whose lists and strings are what the command is for; ALL: everything
 
 
-_PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr_location", "customized",
-               "config", "obsolete", "orca", "workspaces", "warnings")
+_PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr_location", "agent_settings",
+               "customized", "config", "obsolete", "orca", "workspaces", "warnings")
 
 COMPACT: dict[str, Compact] = {
     "status": Compact(_status, ("tasks",)),

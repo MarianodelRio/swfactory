@@ -97,7 +97,8 @@ def test_help_overview_names_every_shipped_skill():
 
 DECISIONS = ("Language", "Checks", "What CI proves", "Environment and worktree isolation", "Integration",
              "PR title and commit conventions", "Providers and models", "Review modes", "Deploy environments",
-             "Approval categories", "Sensitive data", "Decision records")
+             "Approval categories", "Sensitive data", "Decision records",
+             "Quieter, cheaper agent sessions")
 AREAS = ("Stack and commands", "Tests, services and isolation", "CI", "GitHub and integration",
          "Docs, conventions and rules", "Existing setup")
 
