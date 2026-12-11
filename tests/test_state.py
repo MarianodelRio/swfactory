@@ -7,6 +7,8 @@ import pytest
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore, empty_state
 
+SPAWN = multiprocessing.get_context("spawn")  # as on macOS and Windows; fork with threads may hang
+
 TASK = "CHG-0001-01"
 
 
@@ -73,7 +75,7 @@ def test_failing_update_changes_nothing(tmp_path):
 
 
 def test_concurrent_updates_lose_no_write(tmp_path):
-    processes = [multiprocessing.Process(target=_increment, args=(str(tmp_path), 25)) for _ in range(4)]
+    processes = [SPAWN.Process(target=_increment, args=(str(tmp_path), 25)) for _ in range(4)]
     for p in processes:
         p.start()
     for p in processes:
@@ -83,8 +85,8 @@ def test_concurrent_updates_lose_no_write(tmp_path):
 
 
 def test_concurrent_claims_exactly_one_wins(tmp_path):
-    results = multiprocessing.Queue()
-    processes = [multiprocessing.Process(target=_claim, args=(str(tmp_path), n, results)) for n in range(8)]
+    results = SPAWN.Queue()
+    processes = [SPAWN.Process(target=_claim, args=(str(tmp_path), n, results)) for n in range(8)]
     for p in processes:
         p.start()
     for p in processes:
