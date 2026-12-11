@@ -111,6 +111,18 @@ def test_verify_timeout_default_applies_to_checks_and_ac_commands(claimed, store
         assert "timed out after 1 minute" in (store.root / run["evidence"]).read_text(encoding="utf-8")
 
 
+def test_verify_records_seconds_exit_code_and_timeout_of_each_run(claimed, store, capsys, fast_minutes):
+    sleep = 'python -c "import time; time.sleep(60)"'
+    toml_checks(claimed, "[verify]\ntimeout_minutes = 1\n[checks]\ntest = 'python -c \"raise SystemExit(3)\"'")
+    define(claimed, {"AC-01": sleep, "AC-02": "manual"})
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    runs = {run["id"]: run for run in store.read_task(TASK)["verification_runs"]}
+    assert runs["check:test"]["exit_code"] == 3 and runs["check:test"]["timed_out"] is False
+    assert isinstance(runs["check:test"]["seconds"], float)
+    assert runs["ac:AC-01"]["timed_out"] is True and runs["ac:AC-01"]["exit_code"] is None
+
+
 def test_verify_timeout_of_swfactory_check(claimed, capsys, tmp_path, fast_minutes):
     beat = tmp_path / "beat"
     hang = script(tmp_path, "hang.py", HANG, beat)

@@ -18,6 +18,17 @@ rows no longer discard other session usage. Child usage/cost is listed separatel
 scope may overlap the parent. These reported totals are not a complete billing measurement.
 Lifecycle counts distinguish attempts, recovery events, unblocks and recorded review results.
 
+### Windows, roles and continued sessions
+
+`improve extract --since` selects tasks whose first event or first attempt is in the window, and
+lists the main checkout's own sessions under `repo`. A task session's `role` is the registered one
+(`attribution: registered`); otherwise `review` when it started during a review run, `lead` when
+during an attempt (`time_window`), else `unknown`; a subagent takes its parent's attribution. Claude
+sessions that start with the same first message ids are one conversation resumed: the later one is
+marked `continues`, its copied calls and usage are not counted again, and only the last one's
+cost state is added (it already holds what came before). `swfactory_errors` is read from Claude
+transcripts only; Codex has none yet. A value a transcript does not give is `null`, never `0`.
+
 ---
 
 ← [Previous: Verification internals](verification.md) · [Back to internals](index.md)
