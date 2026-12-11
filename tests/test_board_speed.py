@@ -11,7 +11,7 @@ from test_approve import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 from test_claim_launch import project as project  # noqa: F401
 
-from swfactory import activity, board, design, sync
+from swfactory import activity, board, config, design, file_policy, sync, tasks, verification
 from swfactory import git as swgit
 from swfactory.cli import main
 from swfactory.state import TaskStore, empty_state
@@ -28,6 +28,23 @@ def twenty_tasks_design():
                      f"  review: [quality]\n  acceptance:\n    AC-{n:02}: manual\n" for n in ids)
     return (f"{head}## Acceptance criteria\n{criteria}\n## Approach\nStore a rule.\n\n## Implementation notes\n"
             f"`src/`.\n\n## Tasks\n```yaml\n{blocks}```\n\n## Risks{tail}")
+
+
+def completed_review(repo, store, task_id, commit):
+    """A completed, passing run of the review for `commit`, and its report, as `task review` and
+    `review-complete` record them."""
+    ctx = tasks.Context(repo.root, store)
+    task = tasks.catalog(ctx)[task_id]
+    cfg = config.load_config(repo.root / ".factory" / "config.toml")
+    digest = design.digest((repo.root / task["design"]).read_text(encoding="utf-8"))
+    run = {"id": f"run-{task_id}", "type": "review", "status": "completed", "agent": "claude", "commit": commit,
+           "design_digest": digest, "policy_digest": file_policy.digest(cfg),
+           "verification_digest": verification.digest(verification.plan(task, cfg["checks"])),
+           "task_definition": {key: task[key] for key in design.REQUIRED + design.OPTIONAL if key in task},
+           "evidence": [f"git:{commit}"]}
+    report = {"type": "review", "run_id": run["id"], "round": 1, "verdict": "pass", "commit": commit,
+              "findings": []}
+    return run, report
 
 
 @pytest.fixture
@@ -47,10 +64,11 @@ def twenty(repo, fake_orca, home, monkeypatch, capsys):  # noqa: F811
         path = repo.add_worktree(name)
         commit = repo.commit(f"src/{name}.py", "x = 1\n", "work", cwd=path)
         workspaces[task] = path
-        report = {"type": "quality", "round": 1, "verdict": "pass", "commit": commit, "findings": []}
+        run, report = completed_review(repo, store, task, commit)
+        reviewed = state in ("in_review", "to_merge")
         record = {**empty_state(task), "state": state, "workspace": {"orca_id": f"repo::{path}", "branch": name},
                   "attempts": [{"id": 1, "agent": "claude", "started_at": "2026-10-01T10:00:00Z"}],
-                  "reviews": [report] if state in ("in_review", "to_merge") else []}
+                  "review_runs": [run] if reviewed else [], "reviews": [report] if reviewed else []}
         store.update_task(task, lambda _, record=record: record, "x")
     return repo, store, workspaces
 
@@ -103,23 +121,24 @@ def review_status(repo, home, task):  # noqa: F811
 
 def test_a_row_is_computed_again_when_its_inputs_change(twenty, home, counted, monkeypatch):  # noqa: F811
     repo, store, workspaces = twenty
-    reviewed, finished = f"{CHANGE}-07", f"{CHANGE}-11"
-    assert review_status(repo, home, reviewed) == {"quality": "passed"}
+    reviewed, finished, unreviewed = f"{CHANGE}-07", f"{CHANGE}-11", f"{CHANGE}-01"
+    assert review_status(repo, home, reviewed) == {"review": "passed"}
     repo.commit("src/more.py", "y = 2\n", "more", cwd=workspaces[reviewed])  # the workspace's commit
-    assert review_status(repo, home, reviewed) == {"quality": "stale"}
+    assert review_status(repo, home, reviewed) == {"review": "stale"}
 
     store.update_task(reviewed, lambda s: {**s, "state": "blocked", "blocked_reason": "a question"}, "x")  # its state
     row = next(t for t in collect(repo, home)["tasks"] if t["id"] == reviewed)
     assert (row["state"], row["reason"]) == ("blocked", "a question")
 
-    assert review_status(repo, home, finished) == {"quality": "passed"}
-    config = repo.root / ".factory" / "config.toml"
-    config.write_text('[review]\nquality = "never"\n')  # the config
-    assert review_status(repo, home, finished) == {}
+    assert review_status(repo, home, finished) == {"review": "passed"}
+    assert review_status(repo, home, unreviewed) == {"review": "missing"}
+    settings = repo.root / ".factory" / "config.toml"
+    settings.write_text('[review]\nmode = "never"\n')  # the config
+    assert review_status(repo, home, unreviewed) == {}
     counted["git"] = 0
     collect(repo, home)
     assert counted["git"] == ACTIVE + 1
-    config.write_text('[review]\nquality = "always"\n')
+    settings.write_text('[review]\nmode = "always"\n')
     collect(repo, home)
     monkeypatch.setattr(board, "ROW_SECONDS", 0.0)  # the cap
     counted["git"] = 0
