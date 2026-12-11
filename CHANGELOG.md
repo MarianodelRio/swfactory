@@ -76,6 +76,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
 - The board shows each provider's usage, warns before starting a task near the limit and offers
   Resume and Relaunch.
+- `swfactory init --trial` tries the setup hook and every check in a throwaway Orca workspace that
+  holds the uncommitted changes, reports each one's status and duration, and removes it (#46).
 
 ### Fixed
 - A task merged without a pull request to ask now records as `merged_at` the time of the merge, not

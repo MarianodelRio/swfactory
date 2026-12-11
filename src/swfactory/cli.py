@@ -25,6 +25,7 @@ from swfactory import (
     reviews,
     sessions,
     tasks,
+    trial,
 )
 from swfactory.output import (
     EXIT_CONFLICT,
@@ -236,6 +237,8 @@ def task_rework(args: argparse.Namespace) -> Result:
 def init_command(args: argparse.Namespace) -> Result:
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
+    if args.trial:
+        return trial.run_trial(paths.main_checkout(), args.timeout_minutes)
     deletes = list(zip(args.delete, args.reason, strict=True))
     if args.plan:
         return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
@@ -439,6 +442,10 @@ def build_parser() -> Parser:
     mode.add_argument("--plan", action="store_true", help="show the plan without applying it")
     mode.add_argument("--apply", metavar="PLAN_ID", help="apply exactly the confirmed plan")
     mode.add_argument("--restore", metavar="BACKUP", help="restore a backup")
+    mode.add_argument("--trial", action="store_true",
+                      help="try the setup and the checks in a throwaway workspace")
+    init_cmd.add_argument("--timeout-minutes", type=int, metavar="N",
+                          help="with --trial: the limit of each check, instead of the configured one")
     init_cmd.add_argument("--delete", action="append", default=[], metavar="PATH", help="also delete this file")
     init_cmd.add_argument("--reason", action="append", default=[], help="reason for each --delete")
     init_cmd.add_argument("--exclude", action="append", default=[], metavar="PATH", help="leave this item out")
@@ -659,6 +666,11 @@ def build_parser() -> Parser:
 def _validate(args: argparse.Namespace) -> None:
     if args.command == "init" and len(args.delete) != len(args.reason):
         raise UsageError("swfactory init: each --delete needs its --reason")
+    if args.command == "init" and args.timeout_minutes is not None:
+        if not args.trial:
+            raise UsageError("swfactory init: --timeout-minutes only goes with --trial")
+        if args.timeout_minutes < 1:
+            raise UsageError("swfactory init: --timeout-minutes must be a positive integer")
     if args.command == "task review-wait" and not 0 <= args.timeout <= 60:
         raise UsageError("review-wait --timeout must be between 0 and 60 seconds")
     if args.command == "env lock" and args.ttl <= 0:

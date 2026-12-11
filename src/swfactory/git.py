@@ -173,26 +173,50 @@ def is_clean(cwd: Path) -> bool:
 LOCAL_FILES = (".claude/settings.local.json",)
 
 
+def _status(cwd: Path) -> list[tuple[str, list[str]]]:
+    """`git status` as (kind, paths): kind is porcelain v2's (`?`, `1`, `2`, `u`) and a rename (`2`)
+    has two paths, the new one first."""
+    entries = iter(run(["status", "--porcelain=v2", "-z", "--untracked-files=all"], cwd).split("\0"))
+    found: list[tuple[str, list[str]]] = []
+    for entry in entries:
+        kind = entry[:1]
+        if kind == "?":
+            found.append((kind, [entry[2:]]))
+        elif kind in ("1", "2", "u"):
+            fields = {"1": 8, "2": 9, "u": 10}[kind]
+            paths = [entry.split(" ", fields)[fields]]
+            if kind == "2":
+                paths.append(next(entries, ""))
+            found.append((kind, paths))
+    return found
+
+
 def uncommitted(cwd: Path) -> tuple[list[str], list[str]]:
     """(changed tracked files, untracked files that are not ignored), leaving out the Factory's own
     (`.factory/`) and the agent clients' local settings."""
-    entries = iter(run(["status", "--porcelain=v2", "-z", "--untracked-files=all"], cwd).split("\0"))
-    changed: list[str] = []
-    untracked: list[str] = []
-    for entry in entries:
-        kind = entry[:2]
-        if kind == "? ":
-            untracked.append(entry[2:])
-        elif kind in ("1 ", "2 ", "u "):
-            fields = {"1 ": 8, "2 ": 9, "u ": 10}[kind]
-            changed.append(entry.split(" ", fields)[fields])
-            if kind == "2 ":
-                next(entries, None)  # a rename's original path
+    status = _status(cwd)
 
     def work(path: str) -> bool:
         return not path.startswith(".factory/") and path not in LOCAL_FILES
 
-    return [p for p in changed if work(p)], [p for p in untracked if work(p)]
+    return ([paths[0] for kind, paths in status if kind != "?" and work(paths[0])],
+            [paths[0] for kind, paths in status if kind == "?" and work(paths[0])])
+
+
+def pending_paths(cwd: Path) -> list[str]:
+    """Every path with a change not committed yet: modified, deleted, both sides of a rename and
+    untracked files that are not ignored."""
+    return sorted({path for _, paths in _status(cwd) for path in paths if path})
+
+
+def git_path(name: str, cwd: Path) -> Path:
+    """Where `name` is in the Git folder of the checkout at `cwd` (`git rev-parse --git-path`)."""
+    return cwd / run(["rev-parse", "--git-path", name], cwd)
+
+
+def delete_branch(branch: str, cwd: Path) -> None:
+    """Delete the local `branch`, merged or not."""
+    run(["branch", "-q", "-D", branch], cwd)
 
 
 def base_ref(base: str, cwd: Path) -> str:
