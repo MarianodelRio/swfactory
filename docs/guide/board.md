@@ -26,6 +26,17 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing.
 
+## Usage
+
+The header shows each signed-in provider's usage of the account active in Orca, for example
+`Claude 41 % · resets 13:50 · week 32 %` (amber from 80 %, red at 100 %), read at most once a
+minute. Starting a task whose lead's provider is at 90 % or more warns you; it does not block.
+
+A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
+**Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
+account** appears when a fresh lead can take over. With several such tasks, *Needs you* offers
+**Resume all** and **Relaunch all**.
+
 ## Development
 
 **Development** is a kanban of the tasks you sent:
@@ -57,7 +68,8 @@ with `swfactory board status`. `swfactory board snapshot board.html` writes a si
 current board, to keep or share (without actions).
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
-minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`). Each
+minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
+marks the tasks whose agents stopped at a usage limit. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 Merging stays on GitHub, deploying with `/factory-deploy`, and cancelling an agent, notes, pauses
 and recovering an interrupted task with `/factory-status`. Ideas, groups and the To do list live in

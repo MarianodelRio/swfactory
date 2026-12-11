@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@6 -->
+<!-- factory-template: skills/factory-status@7 -->
 
 # /factory-status
 
@@ -71,6 +71,16 @@ own text). Help the person resolve it; then `swfactory task unblock <task> --jso
 where it was. Unblocking needs the change's approval to be valid: a `design_changed` task returns
 by itself when the design is approved again. After a review that did not converge, the findings
 are in `swfactory task show <task> --json`.
+
+`usage_limit` means its lead or a reviewer stopped at the provider's usage limit; `limit` has the
+provider and `resets_at`. Nothing resumes by itself. Say when it resets and offer, only on the
+person's request:
+- `swfactory task resume <task> --json`: after the reset, the same sessions are told to continue.
+- `swfactory task resume <task> --relaunch --json`: once the person has made another account active
+  in Orca (or after the reset), its agents are closed, unfinished reviews cancelled and a new lead
+  launched on that account, which continues from the task's state.
+`agent_limited` means it is still too early; `terminal_still_open` means an old terminal could not
+be closed (they close it in Orca and retry).
 
 To hand a blocked task to another agent or provider (the lead ran out of quota, for example),
 follow `references/recover.md`: it works for blocked tasks too.

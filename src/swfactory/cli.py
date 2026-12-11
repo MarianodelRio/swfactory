@@ -15,6 +15,7 @@ from swfactory import (
     design,
     improve,
     init,
+    limits,
     locks,
     memory,
     models,
@@ -163,6 +164,10 @@ def task_block(args: argparse.Namespace) -> Result:
 
 def task_unblock(args: argparse.Namespace) -> Result:
     return tasks.unblock(args.task, task_context())
+
+
+def task_resume(args: argparse.Namespace) -> Result:
+    return limits.resume(args.task, task_context(), args.relaunch)
 
 
 def task_submit(args: argparse.Namespace) -> Result:
@@ -383,6 +388,7 @@ HANDLERS: dict[str, Handler] = {
     "task cleanup": task_cleanup,
     "task recover": task_recover,
     "task rework": task_rework,
+    "task resume": task_resume,
     "status": status,
     "sync": sync_command,
     "check": check_command,
@@ -592,6 +598,11 @@ def build_parser() -> Parser:
     recover.add_argument("--confirm", action="store_true", help="start a new attempt")
     recover.add_argument("--replace", action="store_true",
                          help="the previous session is abandoned even if its terminal is open")
+
+    resume = command(task_cmds, "resume", "task resume", "resume a task stopped by a usage limit")
+    resume.add_argument("task", type=task_id)
+    resume.add_argument("--relaunch", action="store_true",
+                        help="close its agents and launch a new lead on the account active in Orca")
 
     rework = command(task_cmds, "rework", "task rework", "request changes on a finished task (new attempt)")
     rework.add_argument("task", type=task_id)

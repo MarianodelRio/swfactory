@@ -58,6 +58,7 @@ from swfactory import (
     design,
     file_policy,
     git,
+    limits,
     locks,
     models,
     orca,
@@ -118,6 +119,10 @@ def transition(task: State, action: str, current: str | None = None, reason: str
     `ready`) of a task that has no stored state yet; a stored state always wins."""
     state: str = task["state"] or current or ""
     result = copy.deepcopy(task)
+
+    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == limits.REASON:
+        # The limit it comes back from is not applied again; only a later one is.
+        result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
 
     if action in RETURNS and state == "blocked":
         if action == "reapprove" and task["blocked_reason"] != DESIGN_CHANGED:
@@ -186,6 +191,16 @@ class Context:
         self.store = store
         self._base: str | None = None
         self._base_error: str | None = None
+        self._accounts: dict[str, Any] | None = None
+
+    def accounts(self) -> dict[str, Any]:
+        """Orca's accounts and their usage, read once; {} when Orca cannot say."""
+        if self._accounts is None:
+            self._accounts = orca.accounts()
+        return self._accounts
+
+    def use_accounts(self, accounts: dict[str, Any]) -> None:
+        self._accounts = accounts
 
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
@@ -569,14 +584,55 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
     task = _task(task_id, ctx)
+    limits.refresh(task_id, ctx)
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
     cfg = _config(ctx)
+    attempts = (record or {}).get("attempts") or []
+    if attempts and attempts[-1].get("relaunched_after"):
+        shown["previous_limit"] = attempts[-2].get("limit")
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
-            **({"ci": _ci_status(record, ctx)} if record and record.get("published_at") else {})}
+            **_shown_ci_mode(task, record, cfg, ctx),
+            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
+
+
+def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
+    """Whether the task's `ci = true` checks are left to the PR's CI (`defer`) or must pass here too
+    (`local`, with why): the repo's choice, the task's, or a sensitive category the branch touches."""
+    if cfg["verify"]["ci_checks"] == "local":
+        return "local", '[verify] ci_checks = "local" in the config'
+    if task.get("ci_checks") == "local":
+        return "local", "the task sets ci_checks: local"
+    if cfg["approvals"]["categories"] and record and record.get("workspace"):
+        cwd = workspace_path(record)
+        if cwd.is_dir():
+            base = ctx.base()
+            if base is None:
+                return "local", f"sensitive categories cannot be checked: {ctx.base_error()}"
+            if touched := _touched_categories(git.changed_files(base, cwd), base, cwd, cfg):
+                return "local", f"the branch touches the sensitive category {', '.join(map(repr, touched))}"
+    return "defer", None
+
+
+def _shown_ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> dict[str, str]:
+    try:
+        mode, reason = ci_mode(task, record, cfg, ctx)
+    except FactoryError as exc:  # showing a task never fails for this
+        mode, reason = "local", f"sensitive categories cannot be checked: {exc.message}"
+    return {"ci_checks": mode, **({"ci_checks_reason": reason} if reason else {})}
+
+
+def deferred_to_ci(record: State) -> tuple[list[str], list[str]]:
+    """The checks and ACs the last verification left to the PR's CI."""
+    runs = [run for run in record.get("verification_runs", []) if run["status"] == "ci"]
+    return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
+
+
+def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
+    return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
 
 
 CI_TIMEOUT_SHOW = 10.0
@@ -587,7 +643,7 @@ CI_POLL_SECONDS = 30
 CI_GRACE_SECONDS = 90
 
 
-def _ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
+def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
     pull_request = record.get("pull_request")
     if not pull_request:
@@ -617,8 +673,9 @@ def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tupl
         time.sleep(min(CI_POLL_SECONDS, remaining))
 
 
-def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str) -> str | None:
-    """Why the PR must not be merged given its CI, or None when it may."""
+def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str, deferred: str = "") -> str | None:
+    """Why the PR must not be merged given its CI, or None when it may. `deferred` names what the
+    task left to CI: then a PR without checks is not merged, since nothing proved it."""
     again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
     if ci is None:
         return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
@@ -627,6 +684,9 @@ def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str) -> str | Non
                 "do not merge it by hand")
     if ci["status"] == "pending":
         return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
+    if ci["status"] == "none" and deferred:
+        return (f"PR #{number} was not merged: it has no CI checks, but this task left {deferred} to CI; "
+                "check the repository's CI, then publish again")
     return None
 
 
@@ -772,7 +832,7 @@ def launch_choices(
 
 def launch(
     task_id: str, agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None,
+    reviewer_model: str | None = None, reviewer_effort: str | None = None, note: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Agents,
     models and efforts not given come from `[agents]` in the config; a model may be named as the
@@ -805,6 +865,8 @@ def launch(
 
     record = ctx.store.update_task(task_id, mark, "launch")
     prompt = f"/{_build_skill(ctx)} {task_id}" + (f" --reviewer {reviewer}" if reviewer else "")
+    if note:
+        prompt += f"\n{note}"
     workspace_id = record["workspace"]["orca_id"]
     try:
         launched = orca.launch_agent(workspace_id, agent, prompt, model, effort)
@@ -916,6 +978,8 @@ def card_detail(record: State, pending: list[str] | None = None) -> str | None:
     if state == "in_review":
         return ("pending reviews: " + ", ".join(pending)) if pending else "reviews passed: finish"
     if state == "blocked":
+        if record["blocked_reason"] == limits.REASON:
+            return limits.describe(record.get("limit"))
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
         acceptance = record.get("acceptance") or {}
@@ -1047,6 +1111,8 @@ def verify(task_id: str, ctx: Context, plan_only: bool = False, only: list[str] 
            failed: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run the project checks and each AC command in the task's workspace. An AC is
     `verified` only on exit code 0; a command that cannot run is `not_run`, never passed.
+    In `ci_mode` `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`,
+    unless `only` names it.
 
     `only` (execution ids or check names) and `failed` run part of the plan and keep the other
     results with the commit they ran on, so those of an older commit are `stale`."""
@@ -1091,14 +1157,31 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)
+    deferrable = {entry["id"] for entry in entries if entry.get("ci")}
+    if deferrable and ci_mode(task, record, cfg, ctx)[0] == "local":
+        deferrable = set()
+    kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
     if failed:
-        kept = _kept_runs(record, plan_digest, policy_digest, ctx)
+        # A deferred check runs again only when it was run here and did not pass.
         selected = {entry["id"] for entry in entries
-                    if _needs_run(kept.get(entry["id"]), commit, dirty)}
-    to_run = [(number, entry) for number, entry in enumerate(entries, start=1)
-              if selected is None or entry["id"] in selected]
+                    if (kept_before.get(entry["id"], {}).get("status") in ("failed", "not_run")
+                        if entry["id"] in deferrable else _needs_run(kept_before.get(entry["id"]), commit, dirty))}
+    numbered = list(enumerate(entries, start=1))
+    to_run = [(number, entry) for number, entry in numbered
+              if (entry["id"] not in deferrable if selected is None else entry["id"] in selected)]
+    running = {entry["id"] for _, entry in to_run}
+    to_defer = [(number, entry) for number, entry in numbered
+                if entry["id"] in deferrable - running and kept_before.get(entry["id"], {}).get("commit") != commit]
     ran: dict[str, dict[str, Any]] = {}
-    evidence_dir = _evidence_dir(task_id, ctx) if to_run else None
+    deferred: dict[str, dict[str, Any]] = {}
+    evidence_dir = _evidence_dir(task_id, ctx) if to_run or to_defer else None
+    for number, entry in to_defer:
+        assert evidence_dir is not None
+        output = evidence_dir / f"execution-{number}.txt"
+        output.write_text(mask_secrets(f"command: {entry['command']}\nnot run: left to the PR's CI (ci = true)\n"),
+                          encoding="utf-8")
+        deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
+                                 "evidence": output.relative_to(ctx.store.root).as_posix()}
     for number, entry in to_run:
         assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
@@ -1109,7 +1192,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     after_changed, after_untracked = git.uncommitted(cwd)
     changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
     dirty = dirty or bool(after_changed) or changed_during_run
-    for execution in ran.values():
+    for execution in [*ran.values(), *deferred.values()]:
         execution["dirty"] = dirty
     untracked = sorted(set(untracked) | set(after_untracked))
     executions: list[dict[str, Any]] = []
@@ -1121,7 +1204,9 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
             _reject(state, "verify", f"it became {state['state']} while verifying")
         kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
         discarded = partial and not kept and bool(state.get("verification_runs"))
-        merged = {**kept, **ran}
+        # A result left to CI does not count once the task needs it here.
+        kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in deferrable}
+        merged = {**kept, **deferred, **ran}
         executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
         results: dict[str, str] = {}
         check_evidence: dict[str, str] = {}
@@ -1135,7 +1220,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
             outcome = execution["status"] if execution["commit"] == commit else "stale"
             for ac in execution["acceptance"]:
                 state["acceptance"][ac] = {
-                    "status": "verified" if outcome == "passed" else outcome, "evidence": execution["evidence"],
+                    "status": {"passed": "verified", "ci": "deferred"}.get(outcome, outcome),
+                    "evidence": execution["evidence"],
                     "execution": execution["id"], "commit": execution["commit"]}
         state["checks"] = {"status": _checks_status(entries, merged, commit), "at": now(), "commit": commit,
                            "dirty": dirty or any(e.get("dirty") for e in executions),
@@ -1188,7 +1274,8 @@ def _needs_run(previous: dict[str, Any] | None, commit: str, dirty: bool) -> boo
 
 
 def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], commit: str) -> str:
-    """`not_run`, `failed`, `stale` (a result of an older commit) or `passed`."""
+    """`not_run`, `failed`, `stale` (a result of an older commit) or `passed` (counting those left
+    to CI, `ci`)."""
     project = [entry["id"] for entry in entries if entry["checks"]]
     current = {key: run["status"] for key, run in runs.items() if run["commit"] == commit}
     if not project or any(key not in runs or current.get(key) == "not_run" for key in project):
@@ -1200,7 +1287,8 @@ def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]
 
 def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], commit: str,
                       discarded: bool, ran_any: bool) -> list[str]:
-    warnings = [] if ran_any else ["nothing to run: every execution already passed on this commit"]
+    left = " or is left to CI" if any(e["status"] == "ci" for e in executions) else ""
+    warnings = [] if ran_any else [f"nothing to run: every execution already passed on this commit{left}"]
     recorded = {e["id"] for e in executions}
     missing = [entry["id"] for entry in entries if entry["id"] not in recorded]
     if discarded and missing:
@@ -1290,8 +1378,9 @@ def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], lis
 
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
-    Nothing is recorded (the output can be followed in a file that is removed at the end); a
-    failed check's output (its end) is returned."""
+    `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded (the
+    output can be followed in a file that is removed at the end); a failed check's output (its
+    end) is returned."""
     cfg = _config(ctx)
     checks = cfg["checks"]
     if not checks:
@@ -1299,15 +1388,21 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     # Nothing is recorded here, so the end of the output goes in the error itself.
     _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     results: dict[str, dict[str, str]] = {}
+    defer = cfg["verify"]["ci_checks"] == "defer"
+    skipped = [name for name, check in checks.items() if defer and check.get("ci")]
     with tempfile.TemporaryDirectory(prefix="swfactory-check-", ignore_cleanup_errors=True) as folder:
         for number, (name, check) in enumerate(checks.items(), start=1):
+            if name in skipped:
+                continue
             log = Path(folder) / f"check-{number}.txt"
             _announce(f"check: running {name} (output: {log})")
             done = runner.run(check["command"], cwd, check["cwd"], log,
                               _timeout_minutes({"checks": [name]}, cfg))
             kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
             results[name] = {"command": check["command"], "status": done.status, "output": kept}
-    return {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results}, []
+    warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
+    data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
+    return data, warnings
 
 
 def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
@@ -1548,10 +1643,15 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
                 or plan.get("plan_digest") != verification.digest(verification.plan(task, _config(ctx)["checks"]))):
             problems.append("record a current task proof-plan before finishing this nontrivial task")
 
+    mode, why = ci_mode(task, record, _config(ctx), ctx)
+    left_checks, left_acceptance = deferred_to_ci(record)
+    if mode == "local" and left_checks:
+        problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
+                        f"({why}): run swfactory task verify {task_id} again")
     for ac in task["acceptance"]:
         entry = record["acceptance"].get(ac) or {}
         status = entry.get("status", "pending")
-        if status != "verified":
+        if status != "verified" and not (status == "deferred" and mode == "defer"):
             problems.append(f"{ac} is {status}, not verified")
         elif not _evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
@@ -1614,6 +1714,9 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     updated = ctx.store.update_task(task_id, apply, "finish")
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
+    if left_checks:
+        warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
+                        "do not merge on red")
     warnings += _untracked_warning(untracked)
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
@@ -1631,24 +1734,34 @@ def _evidence_exists(relative: str | None, ctx: Context) -> bool:
 
 def _unapproved_categories(task_id: str, record: State, files: list[str], base: str, cwd: Path,
                            cfg: dict[str, Any]) -> list[str]:
-    """A `finish` problem for each sensitive category (`approvals.categories`) the branch touches
-    without its explicit approval: a changed file matches its `paths` and, when it has
-    `content_patterns`, an added or removed line of those files matches one of them."""
+    """A `finish` problem for each sensitive category the branch touches without its explicit
+    approval."""
     approved = {entry.get("category") for entry in record.get("category_approvals") or []}
     problems = []
-    for name, category in cfg["approvals"]["categories"].items():
+    for name in _touched_categories(files, base, cwd, cfg):
         if name in approved:
             continue
+        category = cfg["approvals"]["categories"][name]
+        about = f" ({category['description']})" if category.get("description") else ""
+        problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
+                        f"with swfactory task approve-category {task_id} {name} --note '<why>'")
+    return problems
+
+
+def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any]) -> list[str]:
+    """The sensitive categories (`approvals.categories`) the branch touches: a changed file matches
+    its `paths` and, when it has `content_patterns`, an added or removed line of those files matches
+    one of them."""
+    touched = []
+    for name, category in cfg["approvals"]["categories"].items():
         matched = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in category["paths"])]
         patterns = category.get("content_patterns") or []
         if matched and patterns:
             lines = git.changed_lines(base, matched, cwd)
             matched = matched if any(re.search(p, line) for p in patterns for line in lines) else []
         if matched:
-            about = f" ({category['description']})" if category.get("description") else ""
-            problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
-                            f"with swfactory task approve-category {task_id} {name} --note '<why>'")
-    return problems
+            touched.append(name)
+    return touched
 
 
 def approve_category(task_id: str, category: str, note_text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1726,7 +1839,9 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any
         warnings += orca.link_pull_request(record["workspace"]["orca_id"], pull_request["number"])
         if mode == "merge":
             ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
-            blocker = _ci_blocker(pull_request["number"], ci, error)
+            left_checks, left_acceptance = deferred_to_ci(record)
+            deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
+            blocker = _ci_blocker(pull_request["number"], ci, error, deferred)
             if blocker:
                 warnings.append(blocker)
             else:
@@ -1767,7 +1882,12 @@ def pr_body(task: dict[str, Any], record: State) -> str:
         evidence = Path(entry["evidence"]).name if entry.get("evidence") else "no evidence"
         lines.append(f"- {ac} ({verification.describe(how)}): {entry.get('status', 'pending')} — evidence `{evidence}`")
     checks = record.get("checks") or {}
-    lines += ["", f"Project checks: {checks.get('status', 'not run')}.", "", "## Reviews", ""]
+    lines += ["", f"Project checks: {checks.get('status', 'not run')}."]
+    left_checks, left_acceptance = deferred_to_ci(record)
+    if left_checks:
+        lines += ["", f"**Proven by this PR's CI** ({_named_deferred(left_checks, left_acceptance)}), not run "
+                      "locally: do not merge it on red."]
+    lines += ["", "## Reviews", ""]
     if not record["reviews"]:
         lines.append("- none required")
     for review in record["reviews"]:
@@ -1853,6 +1973,7 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     for task in all_tasks.values():
         liveness, record = _liveness_and_interrupt(task, ctx)
+        record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
         rows.append(row)
         attention += _attention(row)
@@ -1895,6 +2016,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         pull_request=(record or {}).get("pull_request"),
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
+        limit=(record or {}).get("limit"),
         next_step=next_step or _next_step(row, record, task, cfg, ctx),
     )
     return row
@@ -1917,7 +2039,9 @@ def _attention(row: dict[str, Any]) -> list[str]:
     notes = []
     if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
         notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
-    if state == "blocked":
+    if state == "blocked" and reason == limits.REASON:
+        notes.append(f"{task}: {limits.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+    elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted":
         notes.append(f"{task} is interrupted: recover it with /factory-status")
@@ -1945,6 +2069,9 @@ def _next_step(
     if state == "in_review":
         statuses = reviews.gates(task, record, cfg, ctx) if record else {}
         return "reviews: " + (", ".join(f"{k} {v}" for k, v in statuses.items()) or "none required") + ", then finish"
+    if state == "blocked" and row["reason"] == limits.REASON:
+        return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
+                "--relaunch)")
     if state == "blocked":
         return f"resolve '{row['reason']}', then swfactory task unblock {task['id']}"
     if state == "interrupted":

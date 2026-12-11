@@ -40,7 +40,7 @@ AC_LINE = re.compile(r"^\s*-\s*(AC-\d{2,})\s*:")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
-OPTIONAL = ("scope", "integrate", "verification")
+OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
 INTEGRATE_MODES = ("pr", "merge")
 COMPLEXITIES = ("trivial", "normal", "complex")
 REVIEW_TYPES = ("quality", "conformance")
@@ -212,6 +212,9 @@ def _validate_tasks(
             errors.append(f"{name}: scope must be a list of path globs")
         if "integrate" in task and task["integrate"] not in INTEGRATE_MODES:
             errors.append(f"{name}: integrate {task['integrate']!r} must be one of {', '.join(INTEGRATE_MODES)}")
+
+        if "ci_checks" in task and task["ci_checks"] != "local":
+            errors.append(f"{name}: ci_checks {task['ci_checks']!r} must be 'local' (leave it out otherwise)")
 
         depends = task.get("depends_on")
         if "depends_on" in task:

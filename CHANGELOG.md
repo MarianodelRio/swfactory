@@ -10,6 +10,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- A `[checks]` entry can be proven by the PR's CI (`ci = true`): `task verify` and `swfactory check`
+  do not run it (execution `ci`, its criteria `deferred`), `task finish` warns about it and the PR
+  body names what its CI proves. `[verify] ci_checks = "local"`, a task's `ci_checks: local` or a
+  sensitive category the branch touches run it locally too; `task show` reports `ci_checks` and why.
+  The board shows the CI of published tasks (#39).
 - Check and acceptance commands have a time limit (`[verify] timeout_minutes`, default 30, or a
   check's own `timeout_minutes`): past it, the command and everything it started are killed and it
   is `failed`.
@@ -59,6 +64,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `[verify] ready`: a command that `task verify` and `swfactory check` run first. If it fails they
   answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
   shared Compose datastore.
+- Usage limits: a task whose lead or reviewer stopped at one shows as `blocked` (`usage_limit`) with
+  the reset time, in `status`, `task show`, `review-wait` and the board. `task review` refuses a
+  reviewer of a provider at 100 % (`agent_limited`).
+- `swfactory task resume <task>` continues the stopped sessions after the reset; `--relaunch` closes
+  them and launches a fresh lead on the account active in Orca. Nothing resumes on its own.
+- The board shows each provider's usage, warns before starting a task near the limit and offers
+  Resume and Relaunch.
 
 ### Fixed
 - Two `task verify` runs of the same task can no longer overlap: the second one is refused with
@@ -82,6 +94,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The board no longer logs a traceback when the browser closes a connection while it is answering.
 - A task claimed outside the board (`swfactory task claim`, `/factory-build`) now comes off the
   to-do list in `planning.json`, as one started from the board does.
+- Claude sessions of Orca-managed accounts (and of `$CLAUDE_CONFIG_DIR`) are found: the board's
+  subagents and `/factory-improve` no longer miss them.
 
 ### Changed
 - Review runs no longer store the design (`design_text`): the approved design is kept once per

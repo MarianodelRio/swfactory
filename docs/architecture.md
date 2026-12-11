@@ -15,6 +15,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and a shared one with `[verify] exclusive`).
+- `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
+  and `task resume` (same session, or a fresh lead).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
 - `proof.py` — requirement sources, proof plans, structured conformance coverage.

@@ -9,7 +9,8 @@ Controlled through the directory in $FAKE_ORCA_DIR:
   order, one per call; after the last one the default answer comes back.
 `worktree create` really creates a Git worktree of the repo in $FAKE_ORCA_REPO under
 $FAKE_ORCA_DIR/workspaces/<name>, so the code under test sees a real workspace.
-`agent launch --retry-launch <operationId>` answers with that same operationId. `worktree rm`
+`terminal close` closes a terminal (a later `terminal show` says it is gone) and `terminal send`
+accepts any text. `agent launch --retry-launch <operationId>` answers with that same operationId. `worktree rm`
 really removes the worktree. A file $FAKE_ORCA_DIR/archive-hook-fails (the hook's output) makes
 the repo's archive hook fail: with --run-hooks the removal is refused, unless
 --allow-failed-archive-hook waives it, which is reported in `result.archiveHookOverride`.
@@ -204,6 +205,18 @@ def main():
         except subprocess.CalledProcessError as exc:
             answer(1, error("worktree_remove_failed", exc.stderr.strip()))
         answer(0, {"id": "fake", "ok": True, "result": result, "_meta": {}})
+    closed = STATE / "closed"  # one handle per line: terminals closed with `terminal close`
+    gone = closed.read_text().split() if closed.exists() else []
+    if command == "terminal close":
+        closed.write_text("\n".join([*gone, flag(argv, "--terminal") or ""]))
+        answer(0, {"id": "fake", "ok": True, "result": {"closed": True}, "_meta": {}})
+    if command == "terminal send":
+        answer(0, {"id": "fake", "ok": True, "result": {"accepted": True}, "_meta": {}})
+    if command == "terminal show" and flag(argv, "--terminal") in gone:
+        answer(1, error("terminal_handle_stale", "the terminal is gone"))
+    if command == "agent launch" and gone:  # a new agent's terminal is open, whatever its handle was before
+        handle = load("agent-launch")["result"]["outcome"]["handle"]
+        closed.write_text("\n".join(h for h in gone if h != handle))
     if command == "worktree ps":
         answer(0, listed_worktrees())
     if command == "terminal list":

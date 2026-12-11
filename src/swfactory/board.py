@@ -28,7 +28,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, design, orca, planning, sync, system, tasks, verification
+from swfactory import activity, config, design, limits, orca, planning, sync, system, tasks, verification
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -47,6 +47,8 @@ START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
 DONE_STEP_SECONDS = 60.0  # a finished task's next step (pushed? PR?) costs git calls: reuse it this long
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
+USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
+CI_SECONDS = 60.0  # how long a PR's CI answer is reused
 INFO_FILE = "board.json"
 LOCK_FILE = "board.lock"
 TOKEN_HEADER = "X-Swfactory-Token"
@@ -62,13 +64,14 @@ SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
 REWORK_TASK = "/api/tasks/rework"
+RESUME_TASK = "/api/tasks/resume"
 APPROVE_CATEGORY = "/api/tasks/approve-category"
 FOCUS_TERMINAL = "/api/terminal"
 ADD_IDEA = "/api/ideas/add"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
-ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, APPROVE_CATEGORY, FOCUS_TERMINAL,
-           ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+           FOCUS_TERMINAL, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -78,8 +81,8 @@ TITLE_CHARS = 120
 
 
 def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
-    """The whole board as JSON. Reads only: it never changes a task's state, not even to mark it
-    interrupted (`/factory-status` does that). The server records merges separately."""
+    """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
+    one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
     try:
@@ -89,9 +92,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     view = activity.orca_view()
     hooks = activity.orca_hooks(home)
+    accounts = ctx.accounts()
+    transcripts = activity.claude_roots(home, accounts)
     rows = []
     for task in tasks.catalog(ctx, sync=False).values():
-        record = ctx.store.read_task(task["id"])
+        record = limits.refresh(task["id"], ctx, home)
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, view) if working and record else None
@@ -103,11 +108,15 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         if finished and done_step is None:
             _remember_done_step(ctx, task["id"], row["next_step"])
         row.update(_details(task, record))
+        row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home)
+        row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
+                                     roots=transcripts)
                        if record and record.get("workspace") else [])
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
+        row["can_resume"] = record is not None and limits.can_resume(record, accounts)
+        row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["attention"] = _attention(row)
         row["lead_terminal"] = (record["attempts"][-1].get("terminal")
                                 if record and record["attempts"] and record["state"] in tasks.ACTIVE else None)
@@ -133,9 +142,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "generated_at": now(),
         "sources": {"orca": "ok" if view["ok"] else "unavailable",
                     "hooks": "ok" if hooks["ok"] else "unavailable",
-                    "claude": "ok" if (home / ".claude" / "projects").is_dir() else "unavailable",
+                    "claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
                     "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
         "orca_error": view["error"],
+        "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
+                  for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
@@ -152,6 +163,21 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 
 
 _done_steps: dict[str, tuple[float, float, str]] = {}
+_ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
+    unless the task changed."""
+    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+        return None
+    key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
+    cached = _ci_cache.get(key)
+    if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
+        return cached[2]
+    ci = tasks.ci_status(record, ctx)
+    _ci_cache[key] = (changed, time.monotonic(), ci)
+    return ci
 
 
 def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
@@ -217,6 +243,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if row["broken_link"]:
         return {"kind": "workspace_missing", "text": "Its Orca workspace was deleted: recover it with /factory-status"}
     if state == "blocked":
+        if reason == limits.REASON:
+            return {"kind": reason, "text": limits.describe(row.get("limit"))}
         if reason == tasks.DESIGN_CHANGED:
             return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
         if reason == tasks.PAUSED:
@@ -234,6 +262,11 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
+        status = (row.get("ci") or {}).get("status")
+        if status == "failed":
+            return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
+        if status == "pending":
+            return {"kind": "ci_pending", "text": f"PR #{pull_request.get('number')}: CI is still running"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
@@ -443,6 +476,11 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
                                f"Launch it with /factory-build {task_id}")
             raise
         return {**data, "launch": launched}, warnings + more
+    if route == RESUME_TASK:
+        relaunch = body.get("relaunch", False)
+        if not isinstance(relaunch, bool):
+            raise FactoryError("usage_error", "'relaunch' must be true or false", EXIT_USAGE)
+        return limits.resume(design.full_id(_text(body, "task")), ctx, relaunch)
     if route == APPROVE_CATEGORY:
         task_id = design.full_id(_text(body, "task"))
         return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
@@ -536,6 +574,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     action_token = secrets.token_urlsafe(24)
     acting = threading.Lock()
     stopping = threading.Event()
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None}
 
     def board_body() -> bytes:
         with lock:
@@ -548,6 +587,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                     tasks.record_merges(ctx)
                     tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
                     cache["merges_at"] = time.monotonic()
+                if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
+                    usage.update(at=time.monotonic(), accounts=ctx.accounts())
+                ctx.use_accounts(usage["accounts"])
                 cache["body"] = json.dumps(collect(ctx, home)).encode("utf-8")
                 cache["at"] = time.monotonic()
             return bytes(cache["body"])

@@ -22,7 +22,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import sessions, telemetry
+from swfactory import activity, sessions, telemetry
 from swfactory.output import mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
@@ -45,7 +45,8 @@ def extract(task_ids: list[str], store: TaskStore, home: Path) -> dict[str, Any]
     """One evidence record per task id, plus a coverage summary. A task id is never dropped, even
     with no resolvable state or session."""
     index = sessions.codex_index(home)
-    tasks = [_extract_one(task_id, store, home, index) for task_id in task_ids]
+    folders = activity.claude_roots(home)
+    tasks = [_extract_one(task_id, store, home, index, folders) for task_id in task_ids]
     missing = [t["task"] for t in tasks if t["coverage"] == "missing"]
     summary = {"requested": len(task_ids), "resolvable": len(task_ids) - len(missing), "missing": missing}
     safe: dict[str, Any] = json.loads(mask_secrets(json.dumps({"tasks": tasks, "coverage_summary": summary})))
@@ -53,7 +54,7 @@ def extract(task_ids: list[str], store: TaskStore, home: Path) -> dict[str, Any]
 
 
 def _extract_one(task_id: str, store: TaskStore, home: Path,
-                 index: list[dict[str, Any]]) -> dict[str, Any]:
+                 index: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
     record = store.read_task(task_id)
     if record is None:
         return {"task": task_id, "coverage": "missing", "coverage_gaps": ["no task state recorded for this task"]}
@@ -66,7 +67,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         codex: dict[str, Any] = dict(EmptyEvidence)
     else:
         registered = record.get("sessions", [])
-        claude = _claude_evidence(home, workspace, gaps, registered)
+        claude = _claude_evidence(home, workspace, gaps, registered, folders)
         selected = sessions.select_codex(index, workspace, registered, gaps)
         codex = telemetry.codex(selected, home, gaps)
         if not (claude["sessions"] or claude["subagents"] or codex["sessions"]):
@@ -160,8 +161,8 @@ def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict
 
 
 def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
-                     registered: list[dict[str, Any]]) -> dict[str, Any]:
-    roots, subagent_files = sessions.claude_files(home, workspace, registered, gaps)
+                     registered: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
+    roots, subagent_files = sessions.claude_files(home, workspace, registered, gaps, folders)
 
     tool_calls: Counter[str] = Counter()
     command_counts: Counter[str] = Counter()
