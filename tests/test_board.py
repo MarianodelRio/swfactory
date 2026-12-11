@@ -220,7 +220,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
 
     def serve():
         try:
-            board.serve(working.root, state, 0, 0.1, home)
+            board.serve(working.root, state, 0, 0.05, home)
         except Exception as exc:  # shown in the assertion below
             errors.append(repr(exc))
 
@@ -247,7 +247,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(other_site, timeout=5)
     assert refused.value.code == 403
-    server.join(timeout=20)  # about 6 s without requests
+    server.join(timeout=20)  # about 3 s without requests
     assert not server.is_alive()
     assert not (state / "board.json").exists()
 

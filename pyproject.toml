@@ -47,6 +47,10 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-n auto"
+markers = [
+    "platform: depends on the operating system; pull requests run these on macOS and Windows",
+    "real_fakes: runs the fake `orca` and `gh` as real processes",
+]
 
 [tool.ruff]
 line-length = 120

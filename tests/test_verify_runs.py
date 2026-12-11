@@ -71,9 +71,9 @@ def evidence(store, record, name):
 
 def assert_stopped(beat):
     assert beat.exists()
-    time.sleep(0.5)
+    time.sleep(0.2)  # the kill takes effect
     size = beat.stat().st_size
-    time.sleep(0.5)
+    time.sleep(0.2)  # four of the beat's 0.05 s periods
     assert beat.stat().st_size == size
 
 
