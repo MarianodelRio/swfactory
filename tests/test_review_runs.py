@@ -324,7 +324,8 @@ def test_wait_takes_the_newest_unfinished_review_and_answers_compact(ctx, tmp_pa
     cancelled = reserve(ctx)
     reviews.cancel(TASK, cancelled["review_id"], "gone", ctx)
     run = reserve(ctx)
-    assert json.loads(waited(capsys, "--json"))["data"] == {"pending": True}
+    again = f"swfactory task wait {TASK} --review {run['review_id']} --json"
+    assert json.loads(waited(capsys, "--json"))["data"] == {"pending": True, "next_step": again}
     assert waited(capsys) == "review pending\n"
     full = json.loads(waited(capsys, "--json", "--full"))["data"]
     assert full["run"]["id"] == run["review_id"] and full["review"] is None
@@ -363,3 +364,8 @@ def test_wait_waits_up_to_600_seconds_and_300_by_default():
     parser = build_parser()
     assert parser.parse_args(["task", "wait", TASK]).timeout == 300
     assert parser.parse_args(["task", "wait", TASK, "--timeout", "600"]).timeout == 600
+
+
+def test_a_started_review_says_how_to_wait_for_it(ctx):
+    run = reserve(ctx)
+    assert run["next_step"] == f"swfactory task wait {TASK} --review {run['review_id']} --json"

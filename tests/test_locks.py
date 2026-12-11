@@ -137,6 +137,7 @@ def test_cli_lock_unlock_status(repo, monkeypatch, capsys):
     code, out = run(capsys, ["env", "lock", "dev-stack", "--task", "CHG-2.1"])
     assert code == 4
     assert out["error"]["code"] == "environment_locked"
+    assert "swfactory env status" in out["error"]["next"]
     assert "CHG-1.1" in out["error"]["message"]
 
     code, out = run(capsys, ["env", "heartbeat", "dev-stack", "--task", "CHG-1.1"])

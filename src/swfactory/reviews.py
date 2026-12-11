@@ -361,7 +361,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     prompt = _launch_prompt(task, selected, _report(reserved, since["from_run"]) if since else None, cwd, ctx)
     data = {"task": task_id, "agent": selected["agent"], "model": selected["model"],
             "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected,
-            "notes": delivered, "paused": False}
+            "notes": delivered, "paused": False,
+            "next_step": f"swfactory task wait {task_id} --review {selected['id']} --json"}
     if since:
         data["delta"] = since
     if selected["id"] != run["id"]:
@@ -475,8 +476,11 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
                 return {"task": task_id, "run": run, "review": None, "pending": False, "limited": stopped,
                         "next_step": limits.WAIT_NEXT.format(task=task_id)}
         if report or run["status"] in ("cancelled", "launch_failed") or time.monotonic() >= deadline:
-            return {"task": task_id, "run": run, "review": report, "open": _open(record),
-                    "pending": not report and run["status"] not in ("cancelled", "launch_failed")}
+            pending = not report and run["status"] not in ("cancelled", "launch_failed")
+            data = {"task": task_id, "run": run, "review": report, "open": _open(record), "pending": pending}
+            if pending:
+                data["next_step"] = f"swfactory task wait {task_id} --review {run_id} --json"
+            return data
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
