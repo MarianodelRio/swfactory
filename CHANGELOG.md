@@ -10,6 +10,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Changed
+- Skills are shorter: each keeps the normal path and reads rare cases (resume, environments, manual
+  criteria, stuck reviews, publish problems, deploy workflow) from references only when they happen.
+  A lead loads about 7 KB on a normal task instead of 20 KB.
 - **Breaking:** there is one review, of conformance and quality together, instead of `quality` and
   `conformance`. `task review` no longer takes `--type`, always launches an Orca agent with the
   reviewer model (the native subagent path and the `<agent>-subagent` labels are gone), and needs

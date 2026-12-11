@@ -471,9 +471,10 @@ def test_task_resume_needs_a_usage_limit_block(working, capsys):
 def test_skills_describe_the_usage_limit():
     root = Path(limits.__file__).parent / "templates" / "skills"
     lead = (root / "factory-build" / "references" / "lead.md").read_text()
-    status = (root / "factory-status" / "SKILL.md").read_text()
+    status = (root / "factory-status" / "references" / "limits.md").read_text()
     assert "usage limit" in lead and "git status" in lead
-    assert "usage_limit" in status and "task resume" in status and "--relaunch" in status
+    assert "usage_limit" in (root / "factory-status" / "SKILL.md").read_text()
+    assert "task resume" in status and "--relaunch" in status
 
 
 def test_usage_limit_detected_account_home_sessions_reach_improve(working, home, fake_orca, tmp_path, capsys):
