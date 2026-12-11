@@ -6,6 +6,9 @@ Run it once per repository, and again whenever you upgrade swfactory. (Once per 
 also run `swfactory install-skill`, so `/factory-init` exists before the repo has swfactory; see
 [Getting started](getting-started.md#installing).)
 
+Upgrading the CLI doesn't change a repository's skills: after it, run `/factory-init` there with no
+task in progress (running tasks keep their own copy). `swfactory doctor` warns when they don't match.
+
 **What happens:**
 
 1. **Analysis, without changing anything.** It looks at Git (branch, pending changes, worktrees),

@@ -9,7 +9,25 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
+  older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
+  `swfactory report` counts it as `skills_outdated`.
+- `swfactory task show --json` includes `design_path`, the absolute path of the design in the main
+  checkout; lead agents read the approved design from there.
+
+### Fixed
+- An approval message may write the change id loosely (`CHG 1`, `CHG1`, `CHG_1`, `CHG-01`); a task
+  id such as `CHG-1.1` no longer counts as naming `CHG-1`.
+- `design approve` run in a task worktree now says that the person approves from the main checkout,
+  and names its path, instead of suggesting `git switch`.
+- Security: reading a Codex session no longer hangs on a command string with many backslashes and
+  no closing quote (regular expression denial of service in telemetry, CodeQL alert #2).
+
 ### Changed
+- Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
+  and against persisted data, stored configuration and deployed contracts; the designer and the
+  design critic ask about them too.
 - Agents write decision records where the repository keeps them: `task show --json` has `adr`
   (`dir`, `filename_regex`, `superseded_marker`), `/factory-build` follows the existing records, and
   with `[docs.adr].dir` elsewhere `/factory-init` plans no `docs/decisions/index.md` and protects

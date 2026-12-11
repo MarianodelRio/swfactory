@@ -1,9 +1,11 @@
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
 
+from swfactory import init
 from swfactory.cli import main
 
 
@@ -159,3 +161,113 @@ def test_compose_without_a_datastore_is_not_warned(project, capsys):
 
 def test_no_compose_file_is_not_warned(project, capsys):
     assert not any("long-lived datastore" in w for w in doctor(capsys)["warnings"])
+
+
+def installed(project, capsys):
+    """A repository with the Factory skills installed by `init`, as this CLI ships them."""
+    assert main(["init", "--plan", "--json"]) == 0
+    plan_id = json.loads(capsys.readouterr().out)["data"]["plan_id"]
+    assert main(["init", "--apply", plan_id, "--json"]) == 0
+    capsys.readouterr()
+    return project.root
+
+
+def skill_warnings(capsys):
+    report = doctor(capsys)
+    assert report["problems"] == []
+    return [w for w in report["warnings"] if "Factory skill" in w]
+
+
+def set_mark(root, path, mark, recorded=True):
+    """Rewrite an installed file with another template mark, as another swfactory version would
+    have installed it (`recorded`: its hash goes to [templates], so it is not customized)."""
+    file = root / path
+    old = file.read_text(encoding="utf-8")
+    new = re.sub(r"(<!-- factory-template: [\w./-]+@)\d+", rf"\g<1>{mark}", old, count=1)
+    assert new != old
+    file.write_text(new, encoding="utf-8")
+    if recorded:
+        config = root / ".factory/config.toml"
+        old_sha, new_sha = (hashlib.sha256(t.encode("utf-8")).hexdigest() for t in (old, new))
+        text = config.read_text(encoding="utf-8")
+        line = f'"{path}" = "sha256:{old_sha}"'
+        assert line in text
+        config.write_text(text.replace(line, f'"{path}" = "sha256:{new_sha}"'), encoding="utf-8")
+
+
+BUILD = ".claude/skills/factory-build/SKILL.md"
+
+
+def build_mark():
+    return init.shipped_template_marks()["factory-build/SKILL.md"]
+
+
+def test_skill_drift_older_files_are_warned(project, capsys):
+    root = installed(project, capsys)
+    before = doctor(capsys)["warnings"]
+    set_mark(root, BUILD, 0)
+    report = doctor(capsys)
+    assert report["problems"] == []
+    added = [w for w in report["warnings"] if w not in before]
+    assert len(added) == 1
+    assert f"{BUILD} @0, shipped @{build_mark()}" in added[0]
+    assert "/factory-init" in added[0] and "base branch" in added[0] and "no task in progress" in added[0]
+
+
+def test_skill_drift_a_missing_file_counts_as_older(project, capsys):
+    root = installed(project, capsys)
+    (root / BUILD).unlink()
+    [warning] = skill_warnings(capsys)
+    assert f"{BUILD} missing, shipped @{build_mark()}" in warning and "/factory-init" in warning
+
+
+def test_skill_drift_newer_files_ask_to_upgrade(project, capsys):
+    root = installed(project, capsys)
+    set_mark(root, BUILD, 999)
+    [warning] = skill_warnings(capsys)
+    assert f"{BUILD} @999, shipped @{build_mark()}" in warning
+    assert "older than" in warning and "uv tool upgrade swfactory" in warning
+
+
+@pytest.mark.parametrize("mark", [0, 999, None])
+def test_skill_drift_a_customized_file_is_only_customized(project, capsys, mark):
+    root = installed(project, capsys)
+    if mark is None:  # same mark, edited text
+        (root / BUILD).write_text((root / BUILD).read_text(encoding="utf-8") + "my own rule\n", encoding="utf-8")
+    else:
+        set_mark(root, BUILD, mark, recorded=False)
+    [warning] = skill_warnings(capsys)
+    assert "customized" in warning and BUILD in warning and "by hand" in warning
+
+
+def test_skill_drift_none_after_init(project, capsys):
+    installed(project, capsys)
+    assert skill_warnings(capsys) == []
+
+
+def test_skill_drift_none_without_a_skills_folder(project, capsys):
+    assert skill_warnings(capsys) == []
+
+
+def test_skill_drift_none_when_only_other_skills_exist(project, capsys):
+    other = project.root / ".claude/skills/dev-thing/SKILL.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("mine\n")
+    assert skill_warnings(capsys) == []
+
+
+def test_skill_drift_each_warning_counts_all_and_lists_five(project, capsys):
+    root = installed(project, capsys)
+    marked = [f"{base}/{rel}" for base in init.SKILL_BASES for rel in init.shipped_template_marks()]
+    older, newer, edited = marked[:7], marked[7:14], marked[14:21]
+    for path in older:
+        set_mark(root, path, 0)
+    for path in newer:
+        set_mark(root, path, 999)
+    for path in edited:
+        (root / path).write_text((root / path).read_text(encoding="utf-8") + "my own rule\n", encoding="utf-8")
+    warnings = skill_warnings(capsys)
+    assert len(warnings) == 3
+    for warning in warnings:
+        assert warning.startswith("7 Factory skill")
+        assert warning.count(", shipped @") == 5
