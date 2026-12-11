@@ -9,6 +9,9 @@ Common errors and situations, what they mean and what to do.
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
 | A check is `not_run`: "checks run without a shell" | It starts with `cd` or uses a shell operator (`&&`, `;`, …), and checks run without a shell | Move it to a Makefile target or a script, or set its folder with [`cwd`](configuration.md#checks) |
+| `verify_running` | That task's `verify` is already running (the message gives its pid and start time) | Wait for it to finish; if it is stuck, stop that process |
+| `verify_busy` | With [`[verify] exclusive`](configuration.md#verify), another task's `verify` was still running after 60 minutes | Verify again when it has finished; if it is stuck, stop it |
+| `environment_not_ready` | The [`[verify] ready`](configuration.md#verify) command failed: no check ran and nothing was recorded | Start the environment (shared services from the main checkout), then verify again; the evidence file shows why it failed |
 | A published task stays `to_merge` and `publish` warns that CI failed or is still running | With `integrate = "merge"`, swfactory never merges on red or pending CI | Failed: the agent fixes the task (`rework`) and publishes again. Still running: publish again, or wait with `swfactory task publish <task> --wait-ci <minutes>` |
 | `review_empty_diff` at review | The task's branch changes nothing against the base: the work is already there (for example merged outside swfactory) or nothing was committed | Commit the work; if it is already on the base and you still want it reviewed, `task review <task> --type <type> --allow-empty-diff` |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |

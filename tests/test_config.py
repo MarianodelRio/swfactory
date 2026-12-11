@@ -16,7 +16,7 @@ DEFAULTS = {
     "environments": [],
     "approvals": {"categories": {}},
     "docs": {"adr": {}},
-    "verify": {"timeout_minutes": 30},
+    "verify": {"exclusive": False, "timeout_minutes": 30},
 }
 
 
@@ -86,7 +86,7 @@ artifacts = "es"
         "environments": [],
         "approvals": {"categories": {}},
         "docs": {"adr": {}},
-        "verify": {"timeout_minutes": 30},
+        "verify": {"exclusive": False, "timeout_minutes": 30},
     }
 
 
@@ -348,10 +348,40 @@ def test_check_cwd_invalid_forms(tmp_path, check, expected):
     assert expected in invalid(write(tmp_path, f"[checks]\nlint = {check}\n"))
 
 
+# --- [verify] --------------------------------------------------------------------------------------
+
+
+def test_verify_options_default_to_off(tmp_path):
+    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30}
+
+
+@pytest.mark.parametrize("ready, expected", [
+    ('"make db-ready"', {"command": "make db-ready", "cwd": ""}),
+    ('{ command = "make db-ready", cwd = "infra" }', {"command": "make db-ready", "cwd": "infra"}),
+])
+def test_verify_ready_is_written_like_a_check(tmp_path, ready, expected):
+    cfg = load_config(write(tmp_path, f"[verify]\nexclusive = true\nready = {ready}\n"))
+    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ready": expected}
+
+
+@pytest.mark.parametrize("line, key", [
+    ('exclusive = "yes"', "verify.exclusive"),
+    ("exclusive = 1", "verify.exclusive"),
+    ("ready = 3", "verify.ready"),
+    ('ready = ""', "verify.ready"),
+    ('ready = "  "', "verify.ready"),
+    ('ready = { cwd = "x" }', "verify.ready.command"),
+    ('ready = { command = "make", cwd = "../x" }', "verify.ready.cwd"),
+    ('ready = { command = "make", timeout = 3 }', "verify.ready"),
+])
+def test_invalid_verify_options(tmp_path, line, key):
+    assert key in invalid(write(tmp_path, f"[verify]\n{line}\n"))
+
+
 def test_timeout_minutes_is_read_from_verify_and_from_a_check(tmp_path):
     cfg = load_config(write(tmp_path, '[verify]\ntimeout_minutes = 5\n[checks]\nlint = "ruff"\n'
                                       'test = { command = "pytest", timeout_minutes = 60 }\n'))
-    assert cfg["verify"] == {"timeout_minutes": 5}
+    assert cfg["verify"] == {"exclusive": False, "timeout_minutes": 5}
     assert cfg["checks"] == {"lint": {"command": "ruff", "cwd": ""},
                              "test": {"command": "pytest", "cwd": "", "timeout_minutes": 60}}
 

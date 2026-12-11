@@ -36,6 +36,7 @@ Plus the codes of factory.orca (Orca unavailable, not local, ...) and factory.mo
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime
 import fnmatch
@@ -57,6 +58,7 @@ from swfactory import (
     design,
     file_policy,
     git,
+    locks,
     models,
     orca,
     planning,
@@ -1048,15 +1050,41 @@ def verify(task_id: str, ctx: Context, plan_only: bool = False, only: list[str] 
 
     `only` (execution ids or check names) and `failed` run part of the plan and keep the other
     results with the commit they ran on, so those of an older commit are `stale`."""
+    task, record = _verifiable(task_id, ctx)
+    cfg = _config(ctx)
+    entries = verification.plan(task, cfg["checks"])
+    if plan_only:
+        return {"task": task_id, "plan": entries, "plan_digest": verification.digest(entries)}, []
+    if only is not None:
+        _selected(only, entries)  # an unknown id is refused before waiting for any lock
+    shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
+              else contextlib.nullcontext())
+    with locks.task_verify(ctx.store.root, task_id), shared:
+        return _run_verify(task_id, ctx, only, failed)
+
+
+def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = _started(task_id, ctx)
     if record["state"] not in ("in_progress", "in_review"):
         _reject(record, "verify", f"it is {record['state']}")
+    return task, record
+
+
+def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
+                failed: bool) -> tuple[dict[str, Any], list[str]]:
+    """`verify` once its locks are held: everything is read again, as the wait may have been long."""
+    task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     cwd = workspace_path(record)
     entries = verification.plan(task, cfg["checks"])
     plan_digest = verification.digest(entries)
-    if plan_only:
-        return {"task": task_id, "plan": entries, "plan_digest": plan_digest}, []
+
+    def evidence_of_ready(report: str) -> list[str]:
+        output = _evidence_dir(task_id, ctx) / "ready.txt"
+        output.write_text(mask_secrets(report), encoding="utf-8")
+        return [f"evidence: {output}"]
+
+    _require_ready(cfg, cwd, evidence_of_ready)
     selected = None if only is None else _selected(only, entries)
     partial = failed or selected is not None
     policy_digest = file_policy.digest(cfg)
@@ -1124,6 +1152,9 @@ def verify(task_id: str, ctx: Context, plan_only: bool = False, only: list[str] 
         warnings += _partial_warnings(entries, executions, commit, discarded, bool(to_run))
     return {"task": task_id, "checks": updated["checks"], "acceptance": updated["acceptance"],
             "executions": executions}, warnings
+
+
+READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
 
 
 def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
@@ -1221,6 +1252,42 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
+def _run_ready_command(command: str, root: Path, subdir: str,
+                 timeout: float | None = None) -> subprocess.CompletedProcess[str] | str:
+    """Run one check or AC command (an argument list, never a shell) in `root/subdir`; the reason,
+    as text, when it cannot run or takes longer than `timeout` seconds."""
+    if reason := system.shell_only(command):
+        return reason
+    if subdir and not (root / subdir).is_dir():
+        return f"cwd `{subdir}` is not a folder in {root}"
+    try:
+        return subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"timed out after {timeout:g} s"
+    except (ValueError, OSError) as exc:
+        return str(exc)
+
+
+def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
+    """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
+    what `details` makes of its output."""
+    ready = cfg["verify"].get("ready")
+    if not ready:
+        return
+    command = ready["command"]
+    done = _run_ready_command(command, root, ready["cwd"], timeout=READY_TIMEOUT_SECONDS)
+    if isinstance(done, str):
+        outcome = f"not run: {done}"
+    elif done.returncode == 0:
+        return
+    else:
+        outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
+    message = f"the environment is not ready (`{command}` failed): start it, then verify again"
+    raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
+                       details(f"command: {command}\n{outcome}\n"))
+
+
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
     Nothing is recorded (the output can be followed in a file that is removed at the end); a
@@ -1229,6 +1296,8 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     checks = cfg["checks"]
     if not checks:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
+    # Nothing is recorded here, so the end of the output goes in the error itself.
+    _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     results: dict[str, dict[str, str]] = {}
     with tempfile.TemporaryDirectory(prefix="swfactory-check-", ignore_cleanup_errors=True) as folder:
         for number, (name, check) in enumerate(checks.items(), start=1):
