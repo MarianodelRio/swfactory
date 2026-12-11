@@ -82,6 +82,7 @@ from swfactory.output import (
 from swfactory.state import State, TaskStore, now, parse
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
+TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 PAUSED = "paused"
 DESIGN_CHANGED = "design_changed"
 REVIEW_NOT_CONVERGING = "review_not_converging"
@@ -1534,13 +1535,18 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     record = _manual_ac(task_id, ac, ctx)
     if not evidence.is_file():
         raise FactoryError("evidence_not_found", f"{evidence} does not exist", EXIT_PRECONDITION)
+    suffix = evidence.suffix
+    evidence = evidence.resolve()  # a link named notes.txt can point at a key
     if is_secret_file(str(evidence)):
         message = f"{evidence.name} looks like a secret (key or .env file) and cannot be evidence"
         raise FactoryError("secret_file_refused", message, EXIT_PRECONDITION)
-    target = _evidence_dir(task_id, ctx) / f"{ac}{evidence.suffix}"
+    target = _evidence_dir(task_id, ctx) / f"{ac}{suffix}"
     cwd = workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    shutil.copyfile(evidence, target)
+    if suffix.lower() in TEXT_EVIDENCE:
+        target.write_text(mask_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    else:
+        shutil.copyfile(evidence, target)
     relative = target.relative_to(ctx.store.root).as_posix()
     changed, _ = git.uncommitted(cwd)
 

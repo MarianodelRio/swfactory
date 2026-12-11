@@ -200,6 +200,8 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   `idea drop`, `board --port` and the flag position are documented.
 
 ### Fixed
+- Masking caught too little: passwords in URLs (`https://user:pass@host`), `Bearer`/`Basic` credentials, JWTs, quoted and JSON values (`"password": "two words"`), `--password x`, `aws_secret_access_key`, `private_key`, `credentials`, and GitLab, Google, Stripe and `ASIA` keys now go out as `[redacted]`, and masked JSON stays valid. Error messages are masked when printed, text evidence of `task verify --manual` is stored masked (a link is resolved before the secret-file check), and the log of a check is masked as a whole even when the run is interrupted; only the tail of a check's output is kept in memory.
+- The board answers a non-ASCII token with `403` instead of dropping the connection, closes idle connections after 30 s, sends `X-Frame-Options: DENY`, `frame-ancestors 'none'` and `nosniff`, and a refresh that dies no longer blocks the board.
 - File names with accents or other non-ASCII characters now come back from git as they are (they were
   C-quoted, so committing the workspace or checking the scope failed on them).
 - Network git and `gh` commands never wait for a credential prompt or for input, and give up after
