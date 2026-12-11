@@ -11,6 +11,9 @@ shipped `templates/skills/*`.
 Every field from an agent's session file is read defensively: a key that is missing or
 differently shaped is a coverage gap, never assumed to be zero (Codex's schema drifts across
 `codex-cli` versions; its reasoning content is usually encrypted).
+
+Raises FactoryError with this code: window_invalid (EXIT_USAGE): `--since`/`--until` is neither a
+date nor a commit of this repository.
 """
 
 from __future__ import annotations
@@ -18,12 +21,13 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, sessions, telemetry
-from swfactory.output import mask_secrets
+from swfactory import activity, git, sessions, system, telemetry
+from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
 
@@ -33,6 +37,17 @@ SKILL_MD_MAX_LINES = 120
 REFERENCES_MAX_LINES = 300
 DUPLICATE_MIN_WORDS = 8
 
+PROMPT_CHARS = 200
+LEADING_IDS = 3  # messages that identify a transcript's start; a resumed session copies them
+FACTORY_PREFIXES = (".claude/skills/", ".agents/skills/", ".factory/")
+FACTORY_FILES = ("AGENTS.md", "docs/conventions.md")
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+SWFACTORY_COMMAND = re.compile(r"\bswfactory\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*)?)")
+ERROR_CODE = re.compile(r'"code":\s*"([a-z][a-z_]*)"|\berror \(([a-z][a-z_]*)\)')
+SLASH_COMMAND = re.compile(r"<command-name>/?([\w:.-]+)</command-name>")
+PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", re.MULTILINE)
+SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
+
 EmptyEvidence: dict[str, Any] = {
     "sessions": 0, "tool_calls": {}, "repeated_failing_commands": [], "tokens": {}, "subagents": 0,
 }
@@ -41,15 +56,81 @@ EmptyEvidence: dict[str, Any] = {
 # --- extract --------------------------------------------------------------------------------------
 
 
-def extract(task_ids: list[str], store: TaskStore, home: Path) -> dict[str, Any]:
+def window(since: str | None, until: str | None, cwd: Path) -> tuple[datetime | None, datetime | None]:
+    """`--since` / `--until` as moments: an ISO date or time, or a commit (its committer date). A date
+    given as `--until` includes that whole day."""
+    return (_moment(since, cwd, False) if since else None, _moment(until, cwd, True) if until else None)
+
+
+def _moment(text: str, cwd: Path, end: bool) -> datetime:
+    try:
+        moment = datetime.fromisoformat(text)
+        if end and len(text) == len("2026-01-01"):
+            moment += timedelta(days=1)
+    except ValueError:
+        try:
+            if text.startswith("-"):
+                raise FactoryError("window_invalid", text, EXIT_USAGE)
+            moment = datetime.fromisoformat(git.commit_date(text, cwd))
+        except (FactoryError, ValueError) as error:
+            raise FactoryError("window_invalid", f"{text!r} is neither a date nor a commit of this repository",
+                               EXIT_USAGE) from error
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _when(value: Any) -> datetime | None:
+    """A time as transcripts and state write it; None when missing or not a time."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _inside(moment: datetime | None, since: datetime | None, until: datetime | None) -> bool:
+    return moment is not None and (since is None or moment >= since) and (until is None or moment < until)
+
+
+def _seconds(start: Any, end: Any) -> int | None:
+    first, last = _when(start), _when(end)
+    return round((last - first).total_seconds()) if first and last else None
+
+
+def _tasks_in_window(store: TaskStore, since: datetime, until: datetime | None) -> list[str]:
+    """Tasks whose first event or first attempt falls in the window."""
+    found = []
+    for path in sorted(store.root.glob("*.json")):
+        record = store.read_task(path.stem)
+        if record is None:
+            continue
+        stamps = [(record.get("attempts") or [{}])[0].get("started_at")]
+        try:
+            with (store.root / f"{path.stem}.events.jsonl").open(encoding="utf-8") as handle:
+                stamps.append(json.loads(handle.readline()).get("at"))
+        except (OSError, ValueError, AttributeError):
+            pass
+        first = min((m for m in map(_when, stamps) if m), default=None)
+        if _inside(first, since, until):
+            found.append(path.stem)
+    return found
+
+
+def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime | None = None,
+            until: datetime | None = None, main: Path | None = None) -> dict[str, Any]:
     """One evidence record per task id, plus a coverage summary. A task id is never dropped, even
-    with no resolvable state or session."""
+    with no resolvable state or session. With `since`, also the tasks that started in the window and
+    a `repo` block with the sessions of the main checkout `main` in it."""
     index = sessions.codex_index(home)
     folders = activity.claude_roots(home)
+    if since is not None:
+        task_ids = list(dict.fromkeys([*task_ids, *_tasks_in_window(store, since, until)]))
     tasks = [_extract_one(task_id, store, home, index, folders) for task_id in task_ids]
     missing = [t["task"] for t in tasks if t["coverage"] == "missing"]
     summary = {"requested": len(task_ids), "resolvable": len(task_ids) - len(missing), "missing": missing}
-    safe: dict[str, Any] = json.loads(mask_secrets(json.dumps({"tasks": tasks, "coverage_summary": summary})))
+    result: dict[str, Any] = {"tasks": tasks, "coverage_summary": summary}
+    if since is not None and main is not None:
+        result["repo"] = _repo_sessions(main, home, index, folders, since, until)
+    safe: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
     return safe
 
 
@@ -72,6 +153,8 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         codex = telemetry.codex(selected, home, gaps)
         if not (claude["sessions"] or claude["subagents"] or codex["sessions"]):
             gaps.append("no resolvable Claude or Codex session for this task's workspace")
+        for provider, data in (("claude", claude), ("codex", codex)):
+            _label_sources(data.get("sources", []), provider, record)
         registered_ids = {(s["provider"], s["id"]) for s in registered}
         inferred_roots = any((provider, source["id"]) not in registered_ids and not source.get("parent")
                              for provider, data in (("claude", claude), ("codex", codex))
@@ -80,6 +163,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
             gaps.append("session membership is inferred from workspace paths; external validation may be missing")
 
     lifecycle = _lifecycle(record, store)
+    verifies = lifecycle.pop("verifies")
     if lifecycle["event_coverage"]["malformed_lines"]:
         gaps.append("task event history contains malformed lines; lifecycle counts are partial")
     if not lifecycle["event_coverage"]["available"]:
@@ -96,6 +180,8 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         "coverage_gaps": gaps,
         "lifecycle": lifecycle,
         "session_membership": "registered_and_discovered" if record.get("sessions") else "inferred",
+        "verifies": verifies,
+        "swfactory_errors": claude.get("swfactory_errors"),
         "evidence": {"claude": claude, "codex": codex},
     }
 
@@ -116,6 +202,8 @@ def _lifecycle(record: State, store: TaskStore) -> dict[str, Any]:
         entry["rounds"] += 1
         entry["verdicts"].append(review.get("verdict"))
     events: Counter[str] = Counter()
+    verifies: list[dict[str, Any]] = []
+    seen_runs: dict[Any, Any] = {}
     malformed = 0
     try:
         lines = (store.root / f"{record['task']}.events.jsonl").read_text(encoding="utf-8").splitlines()
@@ -129,10 +217,16 @@ def _lifecycle(record: State, store: TaskStore) -> dict[str, Any]:
             continue
         if isinstance(event, dict) and isinstance(event.get("event"), str):
             events[event["event"]] += 1
+            if event["event"] == "verify":
+                verifies.append(_verify_entry(event, seen_runs))
     return {
         "unblocks": events["unblock"] if lines else None,
         "recovery_events": events["recover"] if lines else None,
         "event_coverage": {"available": bool(lines), "malformed_lines": malformed},
+        "verifies": verifies if lines else None,
+        "durations": {"attempts": [_seconds(a.get("started_at"), a.get("ended_at")) for a in attempts],
+                      "review_runs": [_seconds(r.get("requested_at"), r.get("completed_at") or r.get("cancelled_at"))
+                                      for r in record.get("review_runs") or []]},
         "review_requests": len(record.get("review_runs", [])),
         "review_results_recorded": len(reviews),
         "review_failures_applicable": sum(r.get("verdict") == "fail" and not r.get("historical") for r in reviews),
@@ -149,6 +243,56 @@ def _lifecycle(record: State, store: TaskStore) -> dict[str, Any]:
         "reviews": by_type,
         "review_rounds_total": len(reviews),
     }
+
+
+def _verify_entry(event: dict[str, Any], seen: dict[Any, Any]) -> dict[str, Any]:
+    """One `verify` event: when, on which commit, and the executions it ran (a result carried over
+    from an earlier verify is not repeated). Fields an older event lacks are None, not zero."""
+    state: dict[str, Any] = event["state"] if isinstance(event.get("state"), dict) else {}
+    checks: dict[str, Any] = state["checks"] if isinstance(state.get("checks"), dict) else {}
+    runs = state.get("verification_runs")
+    ran = []
+    for run in runs if isinstance(runs, list) else []:
+        if not isinstance(run, dict):
+            continue
+        mark = (run.get("commit"), run.get("evidence"), run.get("status"), run.get("seconds"))
+        if seen.get(run.get("id")) == mark:
+            continue
+        seen[run.get("id")] = mark
+        ran.append({"id": run.get("id"), "status": run.get("status"), "commit": run.get("commit"),
+                    "seconds": run.get("seconds"), "exit_code": run.get("exit_code"),
+                    "timed_out": run.get("timed_out")})
+    return {"at": event.get("at"), "commit": checks.get("commit"), "executions": ran}
+
+
+def _windows(record: State) -> list[tuple[str, datetime | None, datetime | None]]:
+    """When the task's lead and its reviewers worked: each attempt and each review run."""
+    attempts = [("lead", _when(a.get("started_at")), _when(a.get("ended_at"))) for a in record.get("attempts") or []]
+    reviews = [("review", _when(r.get("requested_at")), _when(r.get("completed_at") or r.get("cancelled_at")))
+               for r in record.get("review_runs") or []]
+    return [*reviews, *attempts]  # a reviewer starts while the attempt is still open: reviews win
+
+
+def _label_sources(sources: list[dict[str, Any]], provider: str, record: State) -> None:
+    """Give each session a `role` and an `attribution`: `registered` (session-attach), `time_window`
+    (it started during a review run or an attempt) or `unknown`. A subagent follows its parent."""
+    registered = {s["id"]: s.get("role") for s in record.get("sessions") or [] if s.get("provider") == provider}
+    windows = _windows(record)
+    by_id = {source["id"]: source for source in sources}
+    for source in sources:
+        known = registered.get(source["id"]) or registered.get(source["id"].removeprefix("agent-"))
+        if known:
+            source["role"], source["attribution"] = known, "registered"
+        elif source.get("parent"):
+            source["role"], source["attribution"] = "subagent", "unknown"
+        else:
+            start = _when(source.get("start") or source.get("timestamp"))
+            role = next((name for name, begin, end in windows
+                         if start and begin and start >= begin and (end is None or start <= end)), None)
+            source["role"], source["attribution"] = (role, "time_window") if role else ("unknown", "unknown")
+    for source in sources:
+        if source["role"] == "subagent" and source["attribution"] == "unknown":
+            source["attribution"] = by_id.get(source.get("parent"), {}).get("attribution", "unknown")
 
 
 def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict[str, Any]]:
@@ -178,23 +322,28 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
     seen_usage: dict[tuple[str, str], dict[str, float]] = {}
     pending: dict[str, str] = {}
     damaged: list[str] = []
+    errors: dict[str, Counter[str]] = {}
+    facts = {path: _claude_facts(path) for path in roots}
+    continues, origin = _chains(facts)
+    superseded = set(continues.values())  # a continuation's cost state already holds what it continued
     for path in [*roots, *subagent_files]:
-        family = path.parent.parent.name if path in subagent_files else path.stem
+        family = path.parent.parent.name if path in subagent_files else origin.get(path, path).stem
         file_cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
         has_cost_state, file_usage = _parse_claude_transcript(
             path, tool_calls, command_counts, command_failures, file_cost,
-            family, raw_calls, seen_tools, seen_usage, pending, damaged,
+            family, raw_calls, seen_tools, seen_usage, pending, damaged, errors,
         )
         if has_cost_state:
             if path in subagent_files:
                 child_costs.append({"file": str(path), **file_cost})
             else:
                 root_cost_files += 1
-                cost["cost_usd"] += file_cost["cost_usd"]
-                for model, values in file_cost["models"].items():
-                    target = cost["models"].setdefault(model, {})
-                    for key, value in values.items():
-                        target[key] = target.get(key, 0) + value
+                if path not in superseded:
+                    cost["cost_usd"] += file_cost["cost_usd"]
+                    for model, values in file_cost["models"].items():
+                        target = cost["models"].setdefault(model, {})
+                        for key, value in values.items():
+                            target[key] = target.get(key, 0) + value
         if has_cost_state:
             files_with_cost_state += 1
         else:
@@ -237,8 +386,12 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
         "duplicate_tool_records": sum(raw_calls.values()) - sum(tool_calls.values()),
         "command_outcomes": {"success": sum(command_counts.values()) - len(pending) - sum(command_failures.values()),
                              "failure": sum(command_failures.values()), "unknown": 0, "pending": len(pending)},
-        "sources": [{"path": str(p), "id": p.stem, "parent": p.parent.parent.name if p in subagent_files else None}
+        "sources": [{"path": str(p), "id": p.stem, "parent": p.parent.parent.name if p in subagent_files else None,
+                     **({} if p in subagent_files else
+                        {"start": facts[p]["start"], "end": facts[p]["end"],
+                         **({"continues": continues[p].stem} if p in continues else {})})}
                     for p in [*roots, *subagent_files]],
+        "swfactory_errors": {command: dict(codes) for command, codes in errors.items()} if roots else None,
         "coverage": {"calls": {"raw": sum(raw_calls.values()), "unique": sum(tool_calls.values()),
                                "status": "partial" if damaged else "observed"},
                      "command_results": {"known": sum(command_counts.values()) - len(pending),
@@ -257,6 +410,7 @@ def _parse_claude_transcript(
     path: Path, tool_calls: Counter[str], command_counts: Counter[str], command_failures: Counter[str],
     cost: dict[str, Any], family: str, raw_calls: Counter[str], seen_tools: set[tuple[str, str]],
     seen_usage: dict[tuple[str, str], dict[str, float]], pending: dict[str, str], damaged: list[str],
+    errors: dict[str, Counter[str]],
 ) -> tuple[bool, dict[str, float]]:
     """Parse one Claude Code transcript (a session or a subagent's). Returns whether a `cost-state`
     entry was found, and this file's own per-message usage (meaningful only when it wasn't — a file
@@ -289,7 +443,7 @@ def _parse_claude_transcript(
                 damaged.append(f"Claude file {path.name} has calls without ids; deduplication is partial")
             _accumulate_assistant(event, tool_calls, file_usage, pending, family, raw_calls, seen_tools, seen_usage)
         elif etype == "user":
-            _accumulate_user_result(event, pending, command_counts, command_failures, family)
+            _accumulate_user_result(event, pending, command_counts, command_failures, family, errors)
     if last_cost_state is not None:
         if (type(last_cost_state.get("totalCostUSD")) not in (int, float)
                 or last_cost_state.get("hasUnknownModelCost")):
@@ -360,7 +514,7 @@ def _accumulate_assistant(
 
 def _accumulate_user_result(
     event: dict[str, Any], pending: dict[str, str], command_counts: Counter[str], command_failures: Counter[str],
-    family: str,
+    family: str, errors: dict[str, Counter[str]],
 ) -> None:
     message = event.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -378,6 +532,164 @@ def _accumulate_user_result(
         command_counts[command] += 1
         if block.get("is_error"):
             command_failures[command] += 1
+        if named := SWFACTORY_COMMAND.search(command):
+            text = block.get("content")
+            if isinstance(text, list):
+                text = " ".join(str(b.get("text", "")) for b in text if isinstance(b, dict))
+            for code in {m[1] or m[2] for m in ERROR_CODE.finditer(text if isinstance(text, str) else "")}:
+                errors.setdefault(" ".join(named[1].split()), Counter())[code] += 1
+
+
+def _claude_facts(path: Path, root: Path | None = None) -> dict[str, Any]:
+    """What one Claude transcript says about itself: when it ran, its first prompt, the skills it
+    used, the leading message ids (to tell a resumed session) and, given the checkout `root`, the
+    Factory files it edited there."""
+    start = end = prompt = None
+    skills: list[str] = []
+    files: set[str] = set()
+    ids: list[str] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if isinstance(event.get("timestamp"), str):
+            start, end = start or event["timestamp"], event["timestamp"]
+        kind = event.get("type")
+        if kind in ("user", "assistant") and len(ids) < LEADING_IDS and isinstance(event.get("uuid"), str):
+            ids.append(event["uuid"])
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if kind == "user" and not event.get("isMeta"):
+            text = content if isinstance(content, str) else " ".join(
+                b["text"] for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
+            if text.strip():
+                prompt = prompt or " ".join(mask_secrets(text).split())[:PROMPT_CHARS]
+                skills += [name for name in SLASH_COMMAND.findall(text) if name not in skills]
+        elif kind == "assistant" and isinstance(content, list):
+            for block in content:
+                args = block.get("input") if isinstance(block, dict) else None
+                if not isinstance(args, dict):
+                    continue
+                if block.get("name") == "Skill" and isinstance(args.get("skill"), str):
+                    skills += [args["skill"]] if args["skill"] not in skills else []
+                elif root and block.get("name") in EDIT_TOOLS and (rel := _factory_file(args.get("file_path"), root)):
+                    files.add(rel)
+    return {"start": start, "end": end, "prompt": prompt, "skills": skills, "files": sorted(files), "ids": ids}
+
+
+def _factory_file(value: Any, root: Path) -> str | None:
+    """`value` as a path in `root` when it is one of the files the Factory installs or reads."""
+    if not isinstance(value, str):
+        return None
+    path = Path(value)
+    try:
+        rel = (path.relative_to(root) if path.is_absolute() else path).as_posix()
+    except ValueError:
+        return None
+    return rel if rel.startswith(FACTORY_PREFIXES) or rel in FACTORY_FILES else None
+
+
+def _chains(facts: dict[Path, dict[str, Any]]) -> tuple[dict[Path, Path], dict[Path, Path]]:
+    """Sessions that start with the same messages are one conversation resumed: `continues` maps each
+    to the one it continues, `origin` each to the first of its conversation."""
+    groups: dict[tuple[str, ...], list[Path]] = {}
+    for path, fact in facts.items():
+        if fact["ids"]:
+            groups.setdefault(tuple(fact["ids"]), []).append(path)
+    continues: dict[Path, Path] = {}
+    origin: dict[Path, Path] = {}
+    for group in groups.values():
+        group.sort(key=lambda p: (facts[p]["end"] or "", p.name))
+        continues.update(zip(group[1:], group, strict=False))
+        origin.update({p: group[0] for p in group})
+    return continues, origin
+
+
+def _codex_facts(row: dict[str, Any], root: Path) -> dict[str, Any]:
+    start, end, prompt = row.get("timestamp"), None, None
+    skills: list[str] = []
+    files: set[str] = set()
+    try:
+        lines = row["path"].read_text(encoding="utf-8").splitlines()[1:]
+    except (OSError, UnicodeError):
+        lines = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        payload = event.get("payload") if isinstance(event, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        end = event.get("timestamp") or end
+        if payload.get("type") == "user_message" and prompt is None and isinstance(payload.get("message"), str):
+            prompt = " ".join(mask_secrets(payload["message"]).split())[:PROMPT_CHARS]
+        elif payload.get("type") in ("function_call", "custom_tool_call"):
+            texts = [t for t in (payload.get("input"), payload.get("arguments")) if isinstance(t, str)]
+            for text in texts:
+                skills += [m for m in SKILL_FILE.findall(text) if m not in skills]
+                files |= {rel for m in PATCH_FILE.findall(text) if (rel := _factory_file(m.strip(), root))}
+    return {"start": start, "end": end, "prompt": prompt, "skills": skills, "files": sorted(files)}
+
+
+def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders: list[Path],
+                   since: datetime, until: datetime | None) -> dict[str, Any]:
+    """The Claude and Codex sessions of the main checkout that started in the window: what a person
+    did there outside any task (initializing, designing, launching, repairing)."""
+    gaps: list[str] = []
+    found = sorted(p for project in activity.claude_project_dirs(folders, main) for p in project.glob("*.jsonl"))
+    facts = {path: _claude_facts(path, main) for path in found}
+    continues, _ = _chains(facts)
+    superseded = set(continues.values())
+    items: list[dict[str, Any]] = []
+    for path, fact in facts.items():
+        if not _inside(_when(fact["start"]), since, until):
+            if not fact["start"]:
+                gaps.append(f"Claude session {path.stem} has no timestamps; left out")
+            continue
+        tools: Counter[str] = Counter()
+        commands: Counter[str] = Counter()
+        failed: Counter[str] = Counter()
+        cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
+        errors: dict[str, Counter[str]] = {}
+        has_cost, usage = _parse_claude_transcript(path, tools, commands, failed, cost, path.stem, Counter(),
+                                                   set(), {}, {}, gaps, errors)
+        items.append(_repo_item("claude", path.stem, fact, dict(tools), sum(failed.values()),
+                                cost["cost_usd"] if has_cost else None, None if has_cost else usage or None,
+                                {c: dict(v) for c, v in errors.items()},
+                                continues[path].stem if path in continues else None, path in superseded))
+    for row in index:
+        if row["parent"] or not system.same_path(row["cwd"], main):
+            continue
+        fact = _codex_facts(row, main)
+        if not _inside(_when(fact["start"]), since, until):
+            continue
+        data = telemetry.codex([row], home, gaps)
+        items.append(_repo_item("codex", row["id"], fact, data["tool_calls"], data["command_outcomes"]["failure"],
+                                None, data["tokens"] or None, None, None, False))
+    items.sort(key=lambda item: item["start"] or "")
+    costs = [i["cost_usd"] for i in items if i["cost_usd"] is not None and not i["superseded"]]
+    for item in items:
+        del item["superseded"]
+    return {"path": str(main), "sessions": items, "cost_usd": sum(costs) if costs else None,
+            "coverage_gaps": list(dict.fromkeys(gaps))}
+
+
+def _repo_item(provider: str, session_id: str, fact: dict[str, Any], tools: dict[str, Any], failures: int,
+               cost: float | None, tokens: dict[str, float] | None, errors: dict[str, Any] | None,
+               continues: str | None, superseded: bool) -> dict[str, Any]:
+    return {"provider": provider, "id": session_id, "start": fact["start"], "end": fact["end"],
+            "seconds": _seconds(fact["start"], fact["end"]), "first_prompt": fact["prompt"],
+            "skills": fact["skills"], "factory_files_edited": fact["files"], "tool_calls": tools,
+            "failures": failures, "cost_usd": cost, "tokens": tokens, "swfactory_errors": errors,
+            **({"continues": continues} if continues else {}), "superseded": superseded}
 
 
 # --- audit ------------------------------------------------------------------------------------------
