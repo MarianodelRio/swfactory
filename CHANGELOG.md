@@ -78,6 +78,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   Resume and Relaunch.
 - `swfactory init --trial` tries the setup hook and every check in a throwaway Orca workspace that
   holds the uncommitted changes, reports each one's status and duration, and removes it (#46).
+- Re-running `/factory-init` adds to `.factory/config.toml` the keys it lacks, with their defaults
+  and a comment, without changing existing values; `init --plan` lists them in `config`, and
+  workarounds no longer needed (checks wrapped in `bash -c`/`sh -c`) in `obsolete`. Applying records
+  `[init] swfactory_version` (#46).
 
 ### Fixed
 - A task merged without a pull request to ask now records as `merged_at` the time of the merge, not

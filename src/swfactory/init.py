@@ -9,6 +9,7 @@ import difflib
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Mapping
@@ -18,8 +19,8 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, git, memory, orca, system
-from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
+from swfactory import __version__, config, facts, git, memory, orca, system
+from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
@@ -438,6 +439,57 @@ PROTECTED = (".factory/", "docs/working-agreements.md")
 # The [templates] header (maybe with a comment) and its `"path" = "hash"` lines.
 TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*\n(?:[ \t]*(?:"[^"\n]*"[ \t]*=[^\n]*)?\n?)*', re.MULTILINE)
 MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
+CONFIG_PATH = ".factory/config.toml"
+# Tables of `config.DEFAULTS` whose scalar keys an existing config gets when it lacks them.
+RECONCILED_TABLES = ("orca", "review", "git", "language", "board", "agents", "verify")
+
+
+@dataclass(frozen=True)
+class Workaround:
+    """Something a repository did to get around a swfactory limit that `since` removed."""
+
+    id: str
+    since: str
+    detect: Callable[[Path, dict[str, Any]], str | None]  # (root, loaded config) -> evidence
+    advice: str
+
+
+def _shell_wrapped_checks(root: Path, loaded: dict[str, Any]) -> str | None:
+    """Checks (and `[verify] ready`) written as `bash -c '…'` or `sh -c '…'`."""
+    commands = {f"checks.{name}": check["command"] for name, check in loaded["checks"].items()}
+    if "ready" in loaded["verify"]:
+        commands["verify.ready"] = loaded["verify"]["ready"]["command"]
+    found = []
+    for key, command in commands.items():
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            continue
+        if not words or PurePosixPath(words[0]).name not in ("bash", "sh"):
+            continue
+        # Only the shell's own options, before its first operand, make it a wrapper.
+        for word in words[1:]:
+            if not word.startswith("-"):
+                break
+            if re.fullmatch(r"-[A-Za-z]*c", word):
+                found.append(f"{key} = {json.dumps(command)}")
+                break
+    return "; ".join(found) or None
+
+
+# Suggestions only: `init` never rewrites what these point at.
+WORKAROUNDS = (
+    Workaround(
+        id="shell-wrapped-check", since="3.5.0", detect=_shell_wrapped_checks,
+        advice='a check can name its folder, `{ command = "…", cwd = "…" }`: use that, or a Makefile '
+               "target for several steps, instead of wrapping the command in a shell",
+    ),
+)
+
+
+def _obsolete(root: Path, loaded: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"id": w.id, "since": w.since, "evidence": mask_secrets(evidence), "advice": w.advice}
+            for w in WORKAROUNDS if (evidence := w.detect(root, loaded))]
 
 
 def _template(path: str) -> str:
@@ -533,7 +585,7 @@ def _read(root: Path, path: str) -> str | None:
 
 
 class Plan:
-    """The four lists, the Orca actions and the exact content each write will have."""
+    """The four lists, the config changes, the Orca actions and the exact content each write will have."""
 
     def __init__(self) -> None:
         self.create: list[dict[str, str]] = []
@@ -549,6 +601,9 @@ class Plan:
         self.adr_dir = memory.DEFAULT_ADR_DIR
         self.language = config.DEFAULTS["language"]["artifacts"]
         self.customized: list[dict[str, str]] = []
+        # Keys of `DEFAULTS` an existing config lacks, and workarounds no longer needed.
+        self.config: list[dict[str, Any]] = []
+        self.obsolete: list[dict[str, str]] = []
         self.orca: list[dict[str, Any]] = []
         # Task workspaces whose branch has older Factory skills (id "workspace:<task>"): the lead
         # relaunched there (rework, recover) reads the skills of its own branch.
@@ -574,7 +629,8 @@ class Plan:
     def data(self) -> dict[str, Any]:
         body = {"create": self.create, "modify": self.modify, "delete": self.delete, "respect": self.respect,
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
-                "customized": self.customized, "orca": self.orca, "workspaces": self.workspaces,
+                "customized": self.customized, "config": self.config,
+                "obsolete": self.obsolete, "orca": self.orca, "workspaces": self.workspaces,
                 "warnings": self.warnings}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
                                  sort_keys=True)
@@ -618,7 +674,15 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
         text = (gitignore or "") + ("" if not gitignore or gitignore.endswith("\n") else "\n") + GITIGNORE_LINE + "\n"
         plan.write(root, ".gitignore", text, "ignore the Factory's local state")
     adr = plan.detected_adr_location[0] if plan.detected_adr_location else None
-    plan.write(root, ".factory/config.toml", _config_text(root, report, plan.tracked, adr), "record template hashes")
+    current = _read(root, CONFIG_PATH)
+    if current is not None:
+        _, plan.config, by_hand = _add_missing_keys(_without_templates(current))
+        if by_hand:
+            plan.warnings.append(f"{CONFIG_PATH} lacks {', '.join(by_hand)}, which could not be inserted "
+                                 "safely: add them by hand")
+    plan.obsolete = _obsolete(root, config.load_config(root / CONFIG_PATH))
+    text = _config_text(root, report, plan.tracked, adr)
+    plan.write(root, CONFIG_PATH, text, "add missing keys, record the version and template hashes")
     plan.orca = _orca_actions(root, main_checkout, report, plan)
     customized = {c["path"] for c in plan.customized}
     _task_workspaces(main_checkout, {p: c for p, c in installed.items() if p not in customized}, plan)
@@ -909,25 +973,21 @@ def _settings(root: Path, plan: Plan) -> None:
 
 def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], adr: dict[str, Any] | None) -> str:
     """`.factory/config.toml`: created from the defaults and detected checks; an existing one keeps
-    everything and only its `[templates]` section is replaced. A confirmed `adr` candidate adds its
-    keys to `[docs.adr]` (which, being a candidate, the config does not set yet)."""
-    current = _read(root, ".factory/config.toml")
+    every value, gets the keys it lacks and has its `[templates]` section replaced. Both record the
+    version in `[init]`. A confirmed `adr` candidate adds its keys to `[docs.adr]` (which, being a
+    candidate, the config does not set yet)."""
+    current = _read(root, CONFIG_PATH)
     if current is None:
         checks = {k: v for k, v in report["checks"].items() if v != "ask"}
         d = config.DEFAULTS
-        lines = [
-            f"schema_version = {d['schema_version']}", "",
-            "[orca]", f"min_version = {json.dumps(d['orca']['min_version'])}", "",
-            "[checks]", *[f"{k} = {json.dumps(v)}" for k, v in checks.items()], "",
-            "[review]", *[f"{'max_failed_rounds' if k == 'max_rounds' else k} = {json.dumps(v)}"
-                           for k, v in d["review"].items()], "",
-            "[git]", *[f"{k} = {json.dumps(v)}" for k, v in d["git"].items()], "",
-            "[language]", f"artifacts = {json.dumps(d['language']['artifacts'])}", "",
-            "[board]", *[f"{k} = {json.dumps(v)}" for k, v in d["board"].items()], "",
-            "[agents]", *[f"{k} = {json.dumps(v)}" for k, v in d["agents"].items()], "",
-        ]
-        current = "\n".join(lines)
-    body = TEMPLATES_SECTION.sub("", current.replace("\r\n", "\n")).rstrip("\n")
+        lines = [f"schema_version = {d['schema_version']}", "",
+                 "[checks]", *[f"{k} = {json.dumps(v)}" for k, v in checks.items()], ""]
+        for table in RECONCILED_TABLES:
+            lines += [f"[{table}]", *[f"{_written_key(table, k)} = {json.dumps(v)}" for k, v in d[table].items()], ""]
+        body = "\n".join(lines).rstrip("\n")
+    else:
+        body = _add_missing_keys(_without_templates(current))[0]
+    body = _record_version(body)
     if adr:
         keys = "\n".join(f"{k} = {json.dumps(adr[k])}" for k in ("dir", "filename_regex", "superseded_marker")
                          if k in adr)
@@ -938,6 +998,72 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
             body = f"{body}\n\n[docs.adr]\n{keys}"
     table = "\n".join(f"{json.dumps(path)} = {json.dumps(sha)}" for path, sha in sorted(tracked.items()))
     return f"{body}\n\n[templates]\n{table}\n"
+
+
+def _without_templates(text: str) -> str:
+    return TEMPLATES_SECTION.sub("", text.replace("\r\n", "\n")).rstrip("\n")
+
+
+def _written_key(table: str, key: str) -> str:
+    """The name a default is written with: `review.max_rounds` is the alias of `max_failed_rounds`."""
+    return "max_failed_rounds" if (table, key) == ("review", "max_rounds") else key
+
+
+def _table_header(table: str) -> re.Pattern[str]:
+    return re.compile(rf"^[ \t]*\[[ \t]*{table}[ \t]*\][ \t]*(?:#[^\n]*)?$", re.MULTILINE)
+
+
+def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """`body` (a config's TOML) with the default keys it lacks, what was added, and the keys that
+    could not be added without breaking or changing the file (an inline table, for example)."""
+    added: list[dict[str, Any]] = []
+    by_hand: list[str] = []
+    for table in RECONCILED_TABLES:
+        data = tomllib.loads(body)
+        present = data.get(table, {})
+        missing = {_written_key(table, key): value for key, value in config.DEFAULTS[table].items()
+                   if key not in present and _written_key(table, key) not in present}
+        if not missing:
+            continue
+        lines = [f"{key} = {json.dumps(value)}  # added by swfactory {__version__}: default"
+                 for key, value in missing.items()]
+        wanted = {**data, table: {**present, **missing}}
+        header = _table_header(table).search(body)
+        if header:
+            candidates = ["\n".join([body[:header.end()], *lines]) + body[header.end():]]
+        else:  # a new table, or dotted keys at the top for one already written that way
+            candidates = ["\n".join([body, "", f"[{table}]", *lines]).lstrip("\n"),
+                          "\n".join([*(f"{table}.{line}" for line in lines), body])]
+        for candidate in candidates:
+            try:
+                parsed = tomllib.loads(candidate)
+            except tomllib.TOMLDecodeError:
+                continue
+            if parsed == wanted:
+                body = candidate
+                added += [{"key": f"{table}.{key}", "action": "add", "value": value} for key, value in missing.items()]
+                break
+        else:
+            by_hand += [f"{table}.{key}" for key in missing]
+    return body, added, by_hand
+
+
+def _record_version(body: str) -> str:
+    """`[init] swfactory_version`: the version that applied (`apply_init` writes the config last)."""
+    line = f"swfactory_version = {json.dumps(__version__)}"
+    header = _table_header("init").search(body)
+    if header is None:
+        candidate = f"{body}\n\n[init]\n{line}"
+        try:
+            tomllib.loads(candidate)
+        except tomllib.TOMLDecodeError:  # `init` written inline or as dotted keys: left as it is
+            return body
+        return candidate
+    following = re.search(r"^[ \t]*\[", body[header.end():], re.MULTILINE)
+    end = header.end() + following.start() if following else len(body)
+    section, count = re.subn(r"^[ \t]*swfactory_version[ \t]*=[^\n]*$", lambda _: line, body[header.end():end],
+                             flags=re.MULTILINE)
+    return body[:header.end()] + (section if count else f"\n{line}{section}") + body[end:]
 
 
 def _orca_actions(root: Path, main_checkout: Path, report: dict[str, Any], plan: Plan) -> list[dict[str, Any]]:
@@ -987,13 +1113,12 @@ def apply_init(
 
     tracked = {p: h for p, h in plan.tracked.items() if not excluded(file_of(p))}
     tracked |= {p: plan.recorded[p] for p in plan.tracked if excluded(file_of(p)) and p in plan.recorded}
-    config_path = ".factory/config.toml"
     adr = plan.detected_adr_location[0] if plan.detected_adr_location and not excluded(ADR_ID) else None
     config_text = _config_text(root, plan.report, tracked, adr)
-    if not excluded(config_path):
-        plan.create = [i for i in plan.create if i["path"] != config_path]
-        plan.modify = [i for i in plan.modify if i["path"] != config_path]
-        plan.write(root, config_path, config_text, "record template hashes")
+    if not excluded(CONFIG_PATH):
+        plan.create = [i for i in plan.create if i["path"] != CONFIG_PATH]
+        plan.modify = [i for i in plan.modify if i["path"] != CONFIG_PATH]
+        plan.write(root, CONFIG_PATH, config_text, "add missing keys, record the version and template hashes")
 
     created = [safe_path(root, i["path"]) for i in plan.create if not excluded(i["path"])]
     modified = [safe_path(root, i["path"]) for i in plan.modify if not excluded(i["path"])]
@@ -1006,12 +1131,18 @@ def apply_init(
     manifest = {"created": created, "modified": modified, "deleted": deleted}
     (backup / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    for path in created + modified:
+    def write(path: str) -> None:
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(plan.writes[path], encoding="utf-8", newline="\n")  # LF on every OS
+
+    for path in created + modified:
+        if path != CONFIG_PATH:
+            write(path)
     for path in deleted:
         (root / path).unlink()
         _remove_empty_parents(root, Path(path).parent)
+    if CONFIG_PATH in created + modified:  # last: it records the version once everything else is written
+        write(CONFIG_PATH)
 
     results = []
     warnings = list(plan.warnings)

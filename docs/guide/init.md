@@ -16,7 +16,8 @@ task in progress (running tasks keep their own copy). `swfactory doctor` warns w
    stack, and the commands for test, lint, typecheck and build. It also looks at existing
    instructions and documentation, and at a previous swfactory installation. If it can't find a
    check command, it asks you: a task cannot be finished until at least one check is configured.
-2. **One plan with four lists:**
+2. **One plan with four lists** (plus, for a repository already prepared, the config changes
+   below):
    - **Create**: skills, `AGENTS.md`, a minimal `CLAUDE.md`, `docs/` adapted to the repo size,
      `.factory/config.toml`, the approval permission rules, a `.gitignore` entry.
    - **Modify**: small patches to existing files, shown as a diff.
@@ -55,6 +56,15 @@ are never called `README.md` inside `docs/`; running `/factory-init` again renam
 
 **Running it again is safe.** It duplicates nothing. Files you customized since the last install
 are shown as a diff and never overwritten without asking.
+
+**Running it again reconciles `.factory/config.toml`.** Keys that a newer swfactory knows and your
+file lacks are added with their default value and a comment `# added by swfactory <version>:
+default`; the plan lists them under `config`. Values already there are never changed. If a table is
+written in a way a key can't be inserted into (an inline table), a warning asks you to add it by
+hand. The plan also lists, under `obsolete`, workarounds in your repository that a current release
+no longer needs (today: checks wrapped in `bash -c` or `sh -c`), each with the evidence and what to
+do instead; they are suggestions and nothing is rewritten. Applying records the version in
+`[init] swfactory_version`.
 
 **Undo.** `swfactory init --restore <backup>` puts back what a run modified or deleted.
 
