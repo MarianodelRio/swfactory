@@ -1,4 +1,3 @@
-<!-- factory-template: skills/factory-help/references/overview.md@8 -->
 # swfactory in short
 
 Talk to the agents in English or Spanish (the examples below show both). What they write to the
@@ -60,7 +59,8 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`), `integrate` (`pr`/`merge`),
 `cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[models.<provider>]` model and
 effort per role · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]` ·
-`[[environments]]`.
+`[[environments]]`; also `[verify]`, `[review] instructions`, `[approvals.categories]`,
+`[memory]` and a check's `ci` and `cwd`: see `docs/guide/configuration.md`.
 
 ## Updating the Factory
 

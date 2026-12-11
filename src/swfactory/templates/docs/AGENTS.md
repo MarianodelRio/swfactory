@@ -1,4 +1,4 @@
-<!-- factory-template: docs/AGENTS.md@4 -->
+<!-- factory-template: docs/AGENTS.md@5 -->
 # AGENTS.md
 
 <!-- The short index every agent reads first. Keep it between 60 and 120 lines: link to docs/ instead
@@ -52,7 +52,9 @@ This repository is developed with the Software Factory on local Orca.
 - Skills: `/factory-design` (design and approve a change), `/factory-build <task>` (build a task
   in its own Orca workspace), `/factory-quick` (a small change without design),
   `/factory-status` (tracking, notes, recovery, merges, memory), `/factory-board` (live kanban),
-  `/factory-help` (how it works, what to do next), `/factory-init` (prepare or update this repo).
+  `/factory-help` (how it works, what to do next), `/factory-init` (prepare or update this repo),
+  `/factory-swarm` (parallel read-only research or review), `/factory-deploy` (check readiness for
+  an environment; never deploys), `/factory-improve` (propose improvements from past tasks).
 - The `swfactory` CLI is the only way to change Factory state (`.factory/`). Never edit
   `.factory/state/`, `approval.json`, `rejection.json` or `tasks.yaml` by hand.
 - Approving or rejecting a design needs an explicit message from the person that names the

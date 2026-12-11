@@ -1,4 +1,3 @@
-<!-- factory-template: skills/factory-init/references/areas.md@2 -->
 # Investigating the repository
 
 Fan out with the `factory-swarm` skill, one worker per area (`swfactory install-skill` installs it

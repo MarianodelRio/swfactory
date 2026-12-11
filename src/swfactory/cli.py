@@ -48,12 +48,14 @@ Handler = Callable[[argparse.Namespace], Result]
 
 
 class UsageError(Exception):
-    pass
+    def __init__(self, message: str, next: str | None = None) -> None:
+        super().__init__(message)
+        self.next = next
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        raise UsageError(f"{self.prog}: {message}")
+        raise UsageError(f"{self.prog}: {message}", f"{self.prog} --help")
 
 
 def change_id(value: str) -> str:
@@ -73,9 +75,11 @@ def task_ids(value: str) -> list[str]:
 
 def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
     if args.tasks is None and args.since is None:
-        raise FactoryError("usage_error", "improve extract needs --tasks or --since", EXIT_USAGE)
+        raise FactoryError("usage_error", "improve extract needs --tasks or --since", EXIT_USAGE,
+                           next="swfactory improve extract --help")
     if args.until is not None and args.since is None:
-        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE)
+        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
+                           next="swfactory improve extract --help")
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
     return improve.extract(args.tasks or [], TaskStore(paths.state_dir()), Path.home(), since, until, main)
@@ -390,7 +394,7 @@ def build_parser() -> Parser:
 
     review = command(task_cmds, "review", "task review", "launch a review; the first one moves the task to in_review")
     review.add_argument("task", type=task_id)
-    review.add_argument("--agent")
+    review.add_argument("--agent", choices=config.AGENT_NAMES)
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
     review.add_argument("--whole", action="store_true",
@@ -544,7 +548,7 @@ FLAG_RULES: tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...] 
 def _validate(args: argparse.Namespace) -> None:
     for command, wrong, message in FLAG_RULES:
         if args.command == command and wrong(args):
-            raise UsageError(message)
+            raise UsageError(message, f"swfactory {command} --help")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -555,7 +559,8 @@ def main(argv: list[str] | None = None) -> int:
         args.full = getattr(args, "full", False)
         _validate(args)
     except UsageError as exc:
-        return _emit(error_envelope(FactoryError("usage_error", str(exc), EXIT_USAGE)), as_json, EXIT_USAGE)
+        error = FactoryError("usage_error", str(exc), EXIT_USAGE, next=exc.next)
+        return _emit(error_envelope(error), as_json, EXIT_USAGE)
 
     handler = HANDLERS[args.command]
     try:
