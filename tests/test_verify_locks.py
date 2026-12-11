@@ -120,7 +120,7 @@ def test_verify_exclusive_waits_for_the_other_task(claimed, store, capsys, monke
         assert store.read_task(TASK)["checks"] is None  # nothing ran while waiting
         holder.__exit__(None, None, None)
 
-    monkeypatch.setattr(locks.time, "sleep", release)
+    monkeypatch.setattr(locks, "_sleep", release)
     assert main(["task", "verify", TASK, "--json"]) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out)["ok"]
@@ -175,7 +175,7 @@ def test_verify_exclusive_rejects_a_task_that_was_blocked_while_waiting(
         assert main(["task", "block", TASK, "--reason", "stop"]) == 0
         holder.__exit__(None, None, None)
 
-    monkeypatch.setattr(locks.time, "sleep", block_and_release)
+    monkeypatch.setattr(locks, "_sleep", block_and_release)
     assert main(["task", "verify", TASK, "--json"]) != 0
     assert store.read_task(TASK)["checks"] is None
 

@@ -19,6 +19,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
 - `proof.py` — requirement sources, proof plans, structured conformance coverage.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
+- `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.

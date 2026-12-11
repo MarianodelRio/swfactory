@@ -48,6 +48,11 @@ VERIFY_POLL_SECONDS = 1.0
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
+
+def _sleep(seconds: float) -> None:
+    """Waiting for the shared verify lock (a seam the tests replace without touching other waits)."""
+    time.sleep(seconds)
+
 def acquire(root: Path, environment: str, task_id: str, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> bool:
     """Take the lock for `task_id` if it is free, stale or already this task's (then it is
     refreshed). False if another task holds a fresh lock."""
@@ -133,7 +138,7 @@ def shared_verify(root: Path, task_id: str) -> Iterator[None]:
         if current >= notice:
             print(mask_secrets(f"waiting for the verify of {who}"), file=sys.stderr, flush=True)
             notice = current + VERIFY_NOTICE_SECONDS
-        time.sleep(VERIFY_POLL_SECONDS)
+        _sleep(VERIFY_POLL_SECONDS)
 
 
 @contextlib.contextmanager

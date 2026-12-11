@@ -10,11 +10,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
-- `[verify] exclusive = true`: the verifies of different tasks run one at a time; a waiting one
-  says which task it waits for and gives up after 60 minutes with `verify_busy`.
-- `[verify] ready`: a command that `task verify` and `swfactory check` run first. If it fails they
-  answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
-  shared Compose datastore.
+- Check and acceptance commands have a time limit (`[verify] timeout_minutes`, default 30, or a
+  check's own `timeout_minutes`): past it, the command and everything it started are killed and it
+  is `failed`.
+- Their output can be followed while they run: it is written to the evidence file as it arrives
+  (stdout and stderr together, under `--- output ---`), and `task verify` and `check` print its path.
+- `swfactory task verify --failed` and `--only <id>[,<id>...]` run part of the verification. Results
+  kept from an older commit are `stale`, and `task finish` still requires all of them on the current
+  one (#40).
 - `swfactory doctor` warns when the repository's installed skills don't match this swfactory:
   older or missing (run `/factory-init`), newer (upgrade swfactory) or edited by hand.
   `swfactory report` counts it as `skills_outdated`.
@@ -47,6 +50,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   `/factory-deploy` hands it to you, filled in, instead of the `gh workflow run` flow and never
   runs it; `swfactory task check-deploy` reports it under `deploy_commands`; and `/factory-init`
   asks for it when the repository shows a deploy command (#36).
+- `[verify] exclusive = true`: the verifies of different tasks run one at a time; a waiting one
+  says which task it waits for and gives up after 60 minutes with `verify_busy`.
+- `[verify] ready`: a command that `task verify` and `swfactory check` run first. If it fails they
+  answer `environment_not_ready`, run no check and record nothing. `doctor` suggests it for a
+  shared Compose datastore.
 
 ### Fixed
 - Two `task verify` runs of the same task can no longer overlap: the second one is refused with

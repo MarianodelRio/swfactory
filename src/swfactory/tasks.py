@@ -13,6 +13,7 @@ Raises FactoryError with these codes:
 - approval_not_valid (EXIT_PRECONDITION): unblock while the change's approval is not valid.
 - evidence_not_found / ac_not_in_task / ac_not_manual / secret_file_refused (EXIT_PRECONDITION): bad
   `verify --manual`.
+- verification_unknown_id (EXIT_USAGE): `verify --only` names no execution; `details` lists the ids.
 - manual_evidence_stale (EXIT_PRECONDITION): a conformance review while a `manual` AC's evidence is
   missing or stale; `details` lists the ids (from swfactory.reviews).
 - review_invalid (EXIT_PRECONDITION): the reviewer JSON does not follow the reviewer JSON contract.
@@ -43,6 +44,8 @@ import json
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -62,6 +65,7 @@ from swfactory import (
     proof,
     review_policy,
     reviews,
+    runner,
     sync,
     system,
     verification,
@@ -1039,18 +1043,24 @@ def proof_plan_template(task_id: str, ctx: Context) -> dict[str, Any]:
             "verifications": proof.verification_ids(proof.execution_ids(task, _config(ctx)["checks"]))}
 
 
-def verify(task_id: str, ctx: Context, plan_only: bool = False) -> tuple[dict[str, Any], list[str]]:
+def verify(task_id: str, ctx: Context, plan_only: bool = False, only: list[str] | None = None,
+           failed: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run the project checks and each AC command in the task's workspace. An AC is
-    `verified` only on exit code 0; a command that cannot run is `not_run`, never passed."""
+    `verified` only on exit code 0; a command that cannot run is `not_run`, never passed.
+
+    `only` (execution ids or check names) and `failed` run part of the plan and keep the other
+    results with the commit they ran on, so those of an older commit are `stale`."""
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if plan_only:
         return {"task": task_id, "plan": entries, "plan_digest": verification.digest(entries)}, []
+    if only is not None:
+        _selected(only, entries)  # an unknown id is refused before waiting for any lock
     shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
               else contextlib.nullcontext())
     with locks.task_verify(ctx.store.root, task_id), shared:
-        return _run_verify(task_id, ctx)
+        return _run_verify(task_id, ctx, only, failed)
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1060,7 +1070,8 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     return task, record
 
 
-def _run_verify(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
+                failed: bool) -> tuple[dict[str, Any], list[str]]:
     """`verify` once its locks are held: everything is read again, as the wait may have been long."""
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
@@ -1074,53 +1085,146 @@ def _run_verify(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         return [f"evidence: {output}"]
 
     _require_ready(cfg, cwd, evidence_of_ready)
-    evidence_dir = _evidence_dir(task_id, ctx)
+    selected = None if only is None else _selected(only, entries)
+    partial = failed or selected is not None
+    policy_digest = file_policy.digest(cfg)
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    results: dict[str, str] = {}
-    check_evidence: dict[str, str] = {}
-    acceptance: dict[str, dict[str, Any]] = {}
-    executions = []
-    for number, entry in enumerate(entries, start=1):
+    if failed:
+        kept = _kept_runs(record, plan_digest, policy_digest, ctx)
+        selected = {entry["id"] for entry in entries
+                    if _needs_run(kept.get(entry["id"]), commit, dirty)}
+    to_run = [(number, entry) for number, entry in enumerate(entries, start=1)
+              if selected is None or entry["id"] in selected]
+    ran: dict[str, dict[str, Any]] = {}
+    evidence_dir = _evidence_dir(task_id, ctx) if to_run else None
+    for number, entry in to_run:
+        assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
-        outcome, evidence = _run_evidence(entry["command"], cwd, output, ctx, entry.get("cwd", ""))
-        executions.append({**entry, "status": outcome, "evidence": evidence, "commit": commit})
-        for name in entry["checks"]:
-            results[name], check_evidence[name] = outcome, evidence
-        for ac in entry["acceptance"]:
-            acceptance[ac] = {"status": "verified" if outcome == "passed" else outcome,
-                              "evidence": evidence, "execution": entry["id"], "commit": commit}
-    if not results or "not_run" in results.values():
-        checks_status = "not_run"
-    else:
-        checks_status = "failed" if "failed" in results.values() else "passed"
+        _announce(f"verify: running {entry['id']} (output: {output})")
+        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
+        ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
+                            "evidence": output.relative_to(ctx.store.root).as_posix()}
     after_changed, after_untracked = git.uncommitted(cwd)
     changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
     dirty = dirty or bool(after_changed) or changed_during_run
+    for execution in ran.values():
+        execution["dirty"] = dirty
     untracked = sorted(set(untracked) | set(after_untracked))
+    executions: list[dict[str, Any]] = []
+    discarded = False
 
     def apply(state: State) -> State:
+        nonlocal executions, discarded
         if state["state"] not in ("in_progress", "in_review"):
             _reject(state, "verify", f"it became {state['state']} while verifying")
-        state["checks"] = {"status": checks_status, "at": now(), "commit": commit, "dirty": dirty,
-                           "results": results, "evidence": check_evidence,
-                           "plan_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
-                           "changed_during_run": changed_during_run}
-        for ac in task["acceptance"]:
+        kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
+        discarded = partial and not kept and bool(state.get("verification_runs"))
+        merged = {**kept, **ran}
+        executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
+        results: dict[str, str] = {}
+        check_evidence: dict[str, str] = {}
+        for ac, how in task["acceptance"].items():
             state["acceptance"].setdefault(ac, {"status": "pending", "evidence": None})
-        state["acceptance"].update(acceptance)
+            if how != "manual":  # without a result in this plan, an earlier one no longer counts
+                state["acceptance"][ac] = {"status": "pending", "evidence": None}
+        for execution in executions:
+            for name in execution["checks"]:
+                results[name], check_evidence[name] = execution["status"], execution["evidence"]
+            outcome = execution["status"] if execution["commit"] == commit else "stale"
+            for ac in execution["acceptance"]:
+                state["acceptance"][ac] = {
+                    "status": "verified" if outcome == "passed" else outcome, "evidence": execution["evidence"],
+                    "execution": execution["id"], "commit": execution["commit"]}
+        state["checks"] = {"status": _checks_status(entries, merged, commit), "at": now(), "commit": commit,
+                           "dirty": dirty or any(e.get("dirty") for e in executions),
+                           "results": results, "evidence": check_evidence,
+                           "plan_digest": plan_digest, "policy_digest": policy_digest,
+                           "changed_during_run": changed_during_run}
         state["verification_runs"] = executions
         return state
 
     updated = ctx.store.update_task(task_id, apply, "verify")
-    warnings = [UNCOMMITTED_VERIFY] if dirty else []
+    warnings = [UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
     warnings += _untracked_warning(untracked)
+    if partial:
+        warnings += _partial_warnings(entries, executions, commit, discarded, bool(to_run))
     return {"task": task_id, "checks": updated["checks"], "acceptance": updated["acceptance"],
             "executions": executions}, warnings
 
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
+
+
+def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
+    """The execution ids `--only` names; a check may be named without its `check:` prefix."""
+    valid = [entry["id"] for entry in entries]
+    selected = set()
+    for name in only:
+        found = name if name in valid else f"check:{name}"
+        if found not in valid:
+            raise FactoryError("verification_unknown_id", f"unknown --only id '{name}'; valid ids: "
+                               f"{', '.join(valid)}", EXIT_USAGE, valid)
+        selected.add(found)
+    return selected
+
+
+def _kept_runs(record: State, plan_digest: str, policy_digest: str, ctx: Context) -> dict[str, dict[str, Any]]:
+    """The recorded executions a partial run can keep: none after the plan or the file policy
+    changed, and never one whose evidence is gone."""
+    checks = record.get("checks") or {}
+    if checks.get("plan_digest") != plan_digest or checks.get("policy_digest") != policy_digest:
+        return {}
+    return {run["id"]: {"dirty": checks.get("dirty", False), **run}
+            for run in record.get("verification_runs", []) if _evidence_exists(run.get("evidence"), ctx)}
+
+
+def _needs_run(previous: dict[str, Any] | None, commit: str, dirty: bool) -> bool:
+    """What `--failed` runs: no result, not passed, or not taken on this commit. A result taken
+    with uncommitted changes is replaced once the workspace is clean."""
+    return (previous is None or previous["status"] != "passed" or previous["commit"] != commit
+            or (previous["dirty"] and not dirty))
+
+
+def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], commit: str) -> str:
+    """`not_run`, `failed`, `stale` (a result of an older commit) or `passed`."""
+    project = [entry["id"] for entry in entries if entry["checks"]]
+    current = {key: run["status"] for key, run in runs.items() if run["commit"] == commit}
+    if not project or any(key not in runs or current.get(key) == "not_run" for key in project):
+        return "not_run"
+    if any(current.get(key) == "failed" for key in project):
+        return "failed"
+    return "stale" if len(current) < len(runs) else "passed"
+
+
+def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], commit: str,
+                      discarded: bool, ran_any: bool) -> list[str]:
+    warnings = [] if ran_any else ["nothing to run: every execution already passed on this commit"]
+    recorded = {e["id"] for e in executions}
+    missing = [entry["id"] for entry in entries if entry["id"] not in recorded]
+    if discarded and missing:
+        warnings.append("the verification plan or file policy changed: earlier results were discarded; "
+                        "run a full verify")
+    if stale := [e["id"] for e in executions if e["commit"] != commit]:
+        warnings.append(f"results of an older commit ({', '.join(stale)}): run them again (`--failed`) "
+                        "or a full verify before finishing")
+    if missing:
+        warnings.append(f"no result yet ({', '.join(missing)}): run them (`--failed`) or a full verify")
+    return warnings
+
+
+def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
+    """A project check may set its own limit; AC commands use `verify.timeout_minutes`."""
+    own = [cfg["checks"][name].get("timeout_minutes") for name in entry["checks"]]
+    return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
+
+
+def _announce(line: str) -> None:
+    """Tell whoever is waiting where to follow the output; stdout is left to the result."""
+    print(mask_secrets(line), file=sys.stderr, flush=True)
+
+
 UNCOMMITTED_VERIFY = "the workspace has uncommitted changes: commit them and verify again before finishing"
 
 
@@ -1148,7 +1252,7 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def _run_command(command: str, root: Path, subdir: str,
+def _run_ready_command(command: str, root: Path, subdir: str,
                  timeout: float | None = None) -> subprocess.CompletedProcess[str] | str:
     """Run one check or AC command (an argument list, never a shell) in `root/subdir`; the reason,
     as text, when it cannot run or takes longer than `timeout` seconds."""
@@ -1165,24 +1269,6 @@ def _run_command(command: str, root: Path, subdir: str,
         return str(exc)
 
 
-def _run_evidence(command: str, root: Path, output: Path, ctx: Context, subdir: str = "") -> tuple[str, str]:
-    """Run one check or AC command and save its evidence.
-    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
-    header = f"command: {command}\n" + (f"cwd: {subdir}\n" if subdir else "")
-    done = _run_command(command, root, subdir)
-    if isinstance(done, str):
-        output.write_text(mask_secrets(f"{header}not run: {done}\n"), encoding="utf-8")
-        return "not_run", output.relative_to(ctx.store.root).as_posix()
-    output.write_text(
-        mask_secrets(
-            f"{header}exit code: {done.returncode}\n\n"
-            f"--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
-        ),
-        encoding="utf-8",
-    )
-    return ("passed" if done.returncode == 0 else "failed"), output.relative_to(ctx.store.root).as_posix()
-
-
 def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
     """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
     what `details` makes of its output."""
@@ -1190,7 +1276,7 @@ def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], lis
     if not ready:
         return
     command = ready["command"]
-    done = _run_command(command, root, ready["cwd"], timeout=READY_TIMEOUT_SECONDS)
+    done = _run_ready_command(command, root, ready["cwd"], timeout=READY_TIMEOUT_SECONDS)
     if isinstance(done, str):
         outcome = f"not run: {done}"
     elif done.returncode == 0:
@@ -1204,7 +1290,8 @@ def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], lis
 
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
-    Nothing is recorded; a failed check's output (its end) is returned."""
+    Nothing is recorded (the output can be followed in a file that is removed at the end); a
+    failed check's output (its end) is returned."""
     cfg = _config(ctx)
     checks = cfg["checks"]
     if not checks:
@@ -1212,15 +1299,14 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     # Nothing is recorded here, so the end of the output goes in the error itself.
     _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     results: dict[str, dict[str, str]] = {}
-    for name, check in checks.items():
-        command = check["command"]
-        done = _run_command(command, cwd, check["cwd"])
-        if isinstance(done, str):
-            results[name] = {"command": command, "status": "not_run", "output": mask_secrets(done)}
-            continue
-        failed = done.returncode != 0
-        results[name] = {"command": command, "status": "failed" if failed else "passed",
-                         "output": mask_secrets((done.stdout + done.stderr)[-3000:]) if failed else ""}
+    with tempfile.TemporaryDirectory(prefix="swfactory-check-", ignore_cleanup_errors=True) as folder:
+        for number, (name, check) in enumerate(checks.items(), start=1):
+            log = Path(folder) / f"check-{number}.txt"
+            _announce(f"check: running {name} (output: {log})")
+            done = runner.run(check["command"], cwd, check["cwd"], log,
+                              _timeout_minutes({"checks": [name]}, cfg))
+            kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+            results[name] = {"command": check["command"], "status": done.status, "output": kept}
     return {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results}, []
 
 
