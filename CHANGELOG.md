@@ -10,6 +10,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ## [Unreleased]
 
 ### Added
+- `swfactory doctor` reports the repository's `projects` (manifests tracked by git, up to three folders
+  deep), the `commands` they offer (Makefile targets, `package.json` scripts, `justfile` recipes), each
+  workflow's `ci_jobs`, the `compose` services, the `worktree_hooks` of `orca.yaml` and the `github`
+  settings (visibility, merge methods, the default branch's rules and required checks; `null` with a
+  warning when `gh` cannot answer). `stack` now includes every project's stack (#46).
 - A `[checks]` entry can be proven by the PR's CI (`ci = true`): `task verify` and `swfactory check`
   do not run it (execution `ci`, its criteria `deferred`), `task finish` warns about it and the PR
   body names what its CI proves. `[verify] ci_checks = "local"`, a task's `ci_checks: local` or a
