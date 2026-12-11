@@ -112,6 +112,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   subagents and `/factory-improve` no longer miss them.
 
 ### Changed
+- `/factory-init` investigates the repository with subagents (`factory-swarm`), always asks every
+  decision with the evidence, a recommendation, alternatives and what it changes (language, checks,
+  CI, isolation, integration, conventions, agents, reviews, environments, approvals, sensitive data,
+  decision records), and tries the setup and the checks with `swfactory init --trial` after applying
+  (#46).
+- `factory-swarm` runs its subagents on a lighter model than the lead, can ask them for facts with
+  evidence, and lets a calling skill have them run commands only in a throwaway workspace (#46).
+- `swfactory install-skill` also installs `factory-swarm`, so `/factory-init` can investigate a repo
+  that has no Factory yet (#46).
 - Review runs no longer store the design (`design_text`): the approved design is kept once per
   version in a file, named by the run's new `design_snapshot`. Review prompts and `task review --json`
   are now a few KB, a prompt over 24 KB is handed to the reviewer as a file, and `/factory-build`

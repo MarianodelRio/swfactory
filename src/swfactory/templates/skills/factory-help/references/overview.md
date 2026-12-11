@@ -1,4 +1,4 @@
-<!-- factory-template: skills/factory-help/references/overview.md@4 -->
+<!-- factory-template: skills/factory-help/references/overview.md@5 -->
 # swfactory in short
 
 Talk to the agents in English or Spanish (the examples below show both). What they write to the
@@ -8,7 +8,7 @@ repository — designs, commits, PRs, docs, memory — follows `[language] artif
 
 | Skill | What for |
 |---|---|
-| `/factory-init` | Prepare or update the repository: one plan (create, modify, delete, respect, migrate from another workflow), applied after one confirmation, with backups. |
+| `/factory-init` | Prepare or update the repository: investigates it with subagents, asks every decision with a recommendation, applies one confirmed plan (create, modify, delete, respect, migrate from another workflow) with backups, and tries the setup and checks in a throwaway workspace. |
 | `/factory-design <what>` | Design a change: an outline first, then the design with acceptance criteria and tasks. Approve it with "approve CHG-12" ("apruebo CHG-12"). |
 | `/factory-build <task>` | Build approved tasks: each in its own Orca workspace with a lead agent ("with claude opus 5.5, review codex" / "con claude opus 5.5, revisa codex"). Several at once: "12.1 12.2", "CHG-12", "all the ready ones" ("todas las ready"). |
 | `/factory-quick <what>` | A small change without design or workspace: change, checks, commit, PR or merge. |

@@ -93,3 +93,50 @@ def test_help_overview_names_every_shipped_skill():
     missing = [name for name in sorted(shipped) if not re.search(rf"`/{name}[` ]", overview)]
     assert not missing, f"factory-help's overview does not list: {missing}"
     assert "max_rounds" not in overview
+
+
+DECISIONS = ("Language", "Checks", "What CI proves", "Environment and worktree isolation", "Integration",
+             "PR title and commit conventions", "Lead and reviewer agents", "Review modes", "Deploy environments",
+             "Approval categories", "Sensitive data", "Decision records")
+AREAS = ("Stack and commands", "Tests, services and isolation", "CI", "GitHub and integration",
+         "Docs, conventions and rules", "Existing setup")
+
+
+def flat_file(name, path="SKILL.md"):
+    return " ".join(skill_dir(name).joinpath(path).read_text().split())
+
+
+def headings(name, path):
+    text = skill_dir(name).joinpath(path).read_text()
+    return tuple(re.findall(r"^## \d+\. (.+)$", text, re.MULTILINE))
+
+
+def test_init_skill_investigates_through_swarm_and_tries_after_applying():
+    text = flat_file("factory-init")
+    for needle in ("factory-swarm", "`references/areas.md`", "`references/decisions.md`"):
+        assert needle in text
+    order = ("swfactory doctor --json", "**Investigate**", "**Decide**", "swfactory init --plan --json",
+             "swfactory init --apply", "swfactory init --trial --json")
+    positions = [text.index(step) for step in order]
+    assert positions == sorted(positions)
+    assert headings("factory-init", "references/areas.md") == AREAS
+
+
+def test_init_skill_asks_every_decision_with_evidence_and_a_recommendation():
+    assert headings("factory-init", "references/decisions.md") == DECISIONS
+    catalog = skill_dir("factory-init").joinpath("references/decisions.md").read_text()
+    for block in re.split(r"^## \d+\. .+$", catalog, flags=re.MULTILINE)[1:]:
+        for field in ("- Evidence:", "- Recommend:", "- Alternatives:", "- Changes:"):
+            assert field in block
+    text = flat_file("factory-init")
+    assert "every question, always" in text
+    for needle in ("evidence", "recommendation", "alternatives"):
+        assert needle in text
+
+
+def test_swarm_names_the_model_codex_fact_and_throwaway_workspace_rules():
+    text = flat_file("factory-swarm")
+    for needle in ("lighter model than the lead", "`sonnet`", "`haiku`", "Codex", "in plain words",
+                   "`facts`", "`evidence`", "`verified: ran|read|inferred`", "`unknowns`",
+                   "only in a throwaway workspace", "never the main checkout", "never a deploy"):
+        assert needle in text

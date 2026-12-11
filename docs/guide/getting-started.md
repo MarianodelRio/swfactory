@@ -25,7 +25,7 @@ Once per machine:
 
 ```bash
 uv tool install swfactory   # the `swfactory` command, in ~/.local/bin
-swfactory install-skill     # copies /factory-init to ~/.claude/skills/ and ~/.agents/skills/
+swfactory install-skill     # copies /factory-init and factory-swarm to ~/.claude/skills/ and ~/.agents/skills/
 ```
 
 It is a regular Python package, so `pipx install swfactory` or `pip install swfactory` (inside a
@@ -43,7 +43,7 @@ Once per machine:
 
 ```bash
 uv tool upgrade swfactory      # or: pipx upgrade swfactory
-swfactory install-skill        # updates /factory-init in ~/.claude/skills and ~/.agents/skills
+swfactory install-skill        # updates /factory-init and factory-swarm in ~/.claude/skills and ~/.agents/skills
 swfactory --version
 ```
 
@@ -69,7 +69,8 @@ warns about docs that still name an old skill or command (`/factory-implement`),
 
 In an agent terminal at the root of your repository:
 
-1. **Prepare the repository** with `/factory-init`, review the plan, confirm it once and commit
+1. **Prepare the repository** with `/factory-init`: answer its questions, review the plan, confirm
+   it once and commit
    what it writes on the base branch ([Preparing a repository](init.md)).
 2. **Design a change** in your own words:
 
