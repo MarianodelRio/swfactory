@@ -20,8 +20,7 @@ model's id with Orca's model catalog (`swfactory models` lists them) and refuses
 doesn't know, showing the ones it does. Without the catalog, a name is completed to the provider's id
 scheme when it follows it: Claude's ("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such
 as `Opus` become `opus`) and OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is
-passed as written. The quality review runs as a subagent of the lead, with the `reviewer` model of
-the lead's provider.
+passed as written.
 
 **Several at once.** `/factory-build 1.1 1.2`, `/factory-build CHG-1` (its ready tasks) or "launch
 all the ready ones" (Spanish: "lanza todas las ready"): it lists which tasks will start and which
@@ -106,7 +105,7 @@ execution to pass.
 A check with [`ci = true`](configuration.md#checks-proven-by-ci) is proven by the PR's CI. `verify`
 does not run it: its execution is `ci`, the criteria it verifies are `deferred`, and the checks are
 `passed` when everything run locally passed. `--only <check>` still runs one on request and records
-the result. `task finish` accepts them with a warning naming them, the conformance reviewer is told
+the result. `task finish` accepts them with a warning naming them, the reviewer is told
 which criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on
 red.**
 
@@ -123,12 +122,12 @@ observation it is (`--by person` or `--by agent`, the default). Secret files are
 evidence.
 
 Manual evidence belongs to the commit it was taken on: a later change in behavior makes it stale,
-and a conformance review does not start until it is renewed. When the later commits cannot affect
+and the review does not start until it is renewed. When the later commits cannot affect
 what was checked, the agent renews it with `swfactory task verify <task> --manual AC-NN --refresh
 --reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
 check is done again.
 
-For conformance coverage and shared verifications, see
+For review coverage and shared verifications, see
 [Verification internals](../internals/verification.md).
 
 ## Keeping a task up to date
@@ -143,39 +142,39 @@ same one, so merging it never counts other tasks' work as this task's.
 never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
 leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
 neither the task's state nor the design's approval. Code that arrives with the merge makes the
-evidence and reviews stale, so verify and review again.
+evidence and the review stale, so verify and review again.
 
 The lead agent does this before verifying and before finishing. If the task is still behind at
 `finish`, it finishes anyway with a warning.
 
 ## Reviews
 
-After verifying, the agent re-reads its own diff and asks for the first review, which delivers your
-pending notes (a pause stops it) and moves the task to `in_review`. No review starts unless the
-checks are proven for the current code.
-Quality runs first; conformance starts after a current quality pass when both are required:
+After verifying, the agent re-reads its own diff and asks for the review, which delivers your
+pending notes (a pause stops it) and moves the task to `in_review`. It does not start unless the
+checks are proven for the current code and the manual evidence is current.
 
-- **Quality**: a read-only subagent reviews the diff for readability, structure, duplication,
-  error handling, conventions and meaningful tests.
-- **Conformance**: Orca launches the reviewer agent you chose in the same workspace. It checks each
-  criterion against the code and the evidence, and checks that the change stays in scope and
-  respects existing decisions.
+There is **one review**, of conformance and quality together. Orca launches the reviewer agent you
+chose (the lead's provider when you chose none), with the `reviewer` model of that provider, in the
+task's workspace. It judges:
 
-Both reviewers also check the change against the repository's rules (`AGENTS.md`,
-`docs/conventions.md` and the rule files they point to) and flag a change that would break stored
-data, configuration or deployed clients.
+- **conformance**: every criterion and constraint is implemented and proven by its evidence, nothing
+  is out of scope, and the design and decision records are respected;
+- **quality**: correctness, failure paths, meaningful tests and maintainability;
+- the repository's rules (`AGENTS.md`, `docs/conventions.md` and the rule files they point to), and
+  that stored data, configuration and deployed clients keep working.
 
-Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) directly to
-swfactory under its reserved review id, and never edits product files. A review passes only when
-the reviewer says `pass` and there are no `blocker` or `major` findings: a reviewer's `fail` is
-kept even without findings. Otherwise the agent fixes them, verifies again and repeats that review.
-When the fix is small (up to 200 changed lines, same design and base), the repeated review is a
-**delta**: it looks at the change since the last one, at its findings and at what the change could
-break, instead of the whole task again. After two deltas in a row the next one is full; so is one
-requested with `task review --full`.
-**After two rounds without a pass, the task is blocked** (`review_not_converging`), the findings
-are kept, and it is your call. `minor` findings don't block anything; they go in the PR
-description.
+It reads the evidence of this commit instead of running the checks again, and never edits product
+files. It delivers its verdict, findings (`blocker`, `major`, `minor`) and a line per criterion
+directly to swfactory under its reserved review id. The review passes only when the reviewer says
+`pass`, there are no `blocker` or `major` findings and every criterion is satisfied. Otherwise the
+agent fixes them, verifies again and reviews again.
+
+The repeated review is a **delta** (same design and base): it looks at the change since the last
+one, at its open findings and at what the change could break, instead of the whole task again.
+After three deltas in a row the next one covers the whole task, as does one after a binary file
+changed or requested with `task review --whole`.
+**After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
+and it is your call. `minor` findings don't block anything; they go in the PR description.
 
 For how reviews are delivered and counted, see [Review internals](../internals/reviews.md).
 
@@ -205,12 +204,12 @@ what is missing:
 - the workspace has no uncommitted changes to tracked files (untracked files are only a warning:
   they are not part of the branch);
 - the project checks passed, on the last commit and without uncommitted changes;
-- every required review passed, on the last commit that changed code;
+- the review, if the task needs one, passed on the last commit that changed code;
 - memory was evaluated (even if the answer is "nothing to add");
 - the change's approval is still valid.
 
-Files changed outside the task's `scope` produce a warning, and the conformance review decides if
-it is a deviation.
+Files changed outside the task's `scope` produce a warning, and the review decides if it is a
+deviation.
 
 ## Publishing and integrating
 

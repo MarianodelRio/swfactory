@@ -11,7 +11,7 @@ from test_review_runs import project as project  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import proof, reviews, tasks
+from swfactory import board, improve, proof, reviews, tasks
 from swfactory.output import FactoryError
 
 
@@ -23,68 +23,50 @@ def deliver(ctx, tmp_path, run, verdict="pass", findings=(), **fields):
     return reviews.complete(TASK, run["review_id"], path, ctx)[0]
 
 
-def conform(ctx, tmp_path):
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
-    test = cwd / "tests/bookings/test_recurrence.py"
-    test.parent.mkdir(parents=True, exist_ok=True)
-    test.write_text("def test_weekly():\n    assert len(range(4)) == 4\n")
-    tasks.git.run(["add", str(test)], cwd)
-    tasks.git.run(["commit", "-m", "add acceptance fixture"], cwd)
-    tasks.verify(TASK, ctx)
-    quality = reserve(ctx)
-    deliver(ctx, tmp_path, quality)
-    # Manual acceptance evidence is still required, even with a shared green suite.
-    manual = tmp_path / "manual.txt"
-    manual.write_text("observed the expected calendar")
-    tasks.verify_manual(TASK, "AC-02", manual, ctx)
-    return reserve(ctx, "conformance")
-
-
 def status(ctx):
     return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx)
 
 
-def test_empty_conformance_pass_cannot_complete(ctx, tmp_path):
-    run = conform(ctx, tmp_path)
+def test_a_pass_without_coverage_cannot_complete(ctx, tmp_path):
+    run = reserve(ctx)
     with pytest.raises(FactoryError, match="coverage"):
-        deliver(ctx, tmp_path, run)
-    assert status(ctx)["conformance"] == "running"
+        deliver(ctx, tmp_path, run, coverage={})
+    assert status(ctx)["review"] == "running"
 
 
-@pytest.mark.parametrize("change", ["missing", "unknown", "unverified", "deviation", "wrong_evidence", "no_bound"])
+@pytest.mark.parametrize("change", ["missing", "unknown", "unverified", "no_note", "wrong_evidence", "no_bound"])
 def test_incomplete_or_misbound_conformance_is_rejected(ctx, tmp_path, change):
-    run = conform(ctx, tmp_path)
+    run = reserve(ctx)
     rows = coverage(run["run"])
-    deviations = []
     if change == "missing":
         rows.pop("AC-01")
     elif change == "unknown":
         rows["AC-99"] = rows["AC-01"]
     elif change == "unverified":
         rows["AC-01"]["status"] = "unverified"
-    elif change == "deviation":
-        deviations = ["a seventh public operation was added"]
+    elif change == "no_note":
+        rows["AC-01"].pop("note")
     elif change == "wrong_evidence":
         rows["AC-01"]["evidence"] = ["evidence/not-reserved.txt"]
     else:
         rows["AC-01"]["evidence"] = [f"git:{run['run']['commit']}"]
     with pytest.raises(FactoryError):
-        deliver(ctx, tmp_path, run, coverage=rows, deviations=deviations)
-    assert len(ctx.store.read_task(TASK)["reviews"]) == 1  # only quality
+        deliver(ctx, tmp_path, run, coverage=rows)
+    assert not ctx.store.read_task(TASK)["reviews"]
 
 
 def test_complete_conformance_uses_reserved_sources_and_is_idempotent(ctx, tmp_path):
-    run = conform(ctx, tmp_path)
+    run = reserve(ctx)
     snapshot = run["run"]
     assert "Acceptance criteria" in (ctx.store.root / snapshot["design_snapshot"]).read_text(encoding="utf-8")
     assert snapshot["verification_digest"]
-    fields = {"coverage": coverage(snapshot), "deviations": []}
+    fields = {"coverage": coverage(snapshot)}
     first = deliver(ctx, tmp_path, run, **fields)
     assert deliver(ctx, tmp_path, run, **fields)["review"] == first["review"]
-    assert status(ctx)["conformance"] == "passed"
+    assert status(ctx)["review"] == "passed"
     evidence = snapshot["acceptance_evidence"]["AC-02"]
     (ctx.store.root / evidence).unlink()
-    assert status(ctx)["conformance"] == "evidence_missing"
+    assert status(ctx)["review"] == "evidence_missing"
 
 
 def test_new_verification_definition_invalidates_review_context(ctx, tmp_path):
@@ -93,7 +75,7 @@ def test_new_verification_definition_invalidates_review_context(ctx, tmp_path):
     cfg = ctx.main_checkout / ".factory/config.toml"
     cfg.parent.mkdir(exist_ok=True)
     cfg.write_text('[checks]\ntest = "python --version"\n')
-    assert status(ctx)["quality"] == "stale"
+    assert status(ctx)["review"] == "stale"
 
 
 def test_compiled_task_cannot_silently_drop_an_approved_obligation(ctx):
@@ -137,7 +119,7 @@ def test_findings_require_explicit_resolution_and_survive_continuation(ctx, tmp_
     assert third["run"]["previous_findings"][finding_id]["status"] == "partial"
     resolution = {finding_id: {"status": "resolved", "reason": "retry test now checks no duplicate copy"}}
     deliver(ctx, tmp_path, third, finding_status=resolution)
-    assert status(ctx)["quality"] == "passed"
+    assert status(ctx)["review"] == "passed"
     assert deliver(ctx, tmp_path, reserve(ctx), "fail", [MAJOR])["state"] == "in_review"
 
 
@@ -166,54 +148,99 @@ def test_late_prior_period_result_cannot_consume_new_allowance(ctx, tmp_path):
     assert ctx.store.read_task(TASK).get("review_diagnosis") is None
 
 
-def test_failed_conformance_can_record_unverified_coverage(ctx, tmp_path):
-    run = conform(ctx, tmp_path)
+def test_a_failed_review_can_record_unverified_coverage(ctx, tmp_path):
+    run = reserve(ctx)
     rows = coverage(run["run"])
     rows["AC-01"]["status"] = "unverified"
-    result = deliver(ctx, tmp_path, run, "fail", [MAJOR], coverage=rows, deviations=["contract differs"])
+    result = deliver(ctx, tmp_path, run, "fail", [MAJOR], coverage=rows)
     assert result["review"]["coverage"]["AC-01"]["status"] == "unverified"
     assert result["state"] == "in_review"
 
 
-def test_unresolved_old_findings_get_stable_readable_ids(ctx):
+def test_old_findings_are_not_assessed_by_the_one_review(ctx):
     ctx.store.update_task(TASK, lambda s: {**s, "reviews": [
         {"type": "quality", "verdict": "fail", "findings": [MAJOR]}]}, "old-state")
     run = reserve(ctx)
     old = run["run"]["previous_findings"]
-    assert list(old) == ["history-quality-1.F1"]
+    assert old == {}  # findings of the 3.x review types are history
 
 
 def test_manual_evidence_must_cover_current_behavior(ctx, tmp_path, working):
-    old = conform(ctx, tmp_path)
+    old = reserve(ctx)
     reviews.cancel(TASK, old["review_id"], "correct behavior before review", ctx)
     cwd = tasks.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/change.py", "print('changed')", "change after manual observation", cwd=cwd)
     tasks.verify(TASK, ctx)  # refreshes automatic evidence, not the manual observation
-    deliver(ctx, tmp_path, reserve(ctx))
     with pytest.raises(FactoryError, match="stale or missing for AC-02"):
-        reserve(ctx, "conformance")
+        reserve(ctx)
     stale = {**old["run"], "acceptance_status": {**old["run"]["acceptance_status"], "AC-02": "stale"}}
-    report = {"coverage": coverage(stale), "deviations": [], "verdict": "pass"}
     with pytest.raises(FactoryError, match="verification did not pass"):
-        proof.validate_coverage(report, stale)
+        proof.validate_coverage({"coverage": coverage(stale), "verdict": "pass"}, stale)
 
 
-def test_failure_without_a_diagnosis_is_not_silently_accepted(ctx, tmp_path):
+@pytest.mark.parametrize("diagnosis", [None, "the retry still duplicates"])
+def test_diagnosis_is_optional_free_text(ctx, tmp_path, diagnosis):
+    fields = {} if diagnosis is None else {"diagnosis": diagnosis}
+    deliver(ctx, tmp_path, reserve(ctx), "fail", [MAJOR], **fields)
+    saved = ctx.store.read_task(TASK)["review_diagnosis"]
+    assert saved["cause"] == "undetermined"
+    assert saved["explanation"] == (diagnosis or "No diagnosis supplied")
+
+
+def test_a_violated_requirement_or_serious_finding_forces_a_fail(ctx, tmp_path):
     run = reserve(ctx)
-    path = report(tmp_path, run, "fail", [MAJOR])
-    data = json.loads(path.read_text())
-    data.pop("diagnosis")
-    path.write_text(json.dumps(data))
-    with pytest.raises(FactoryError, match="diagnosis"):
-        reviews.complete(TASK, run["review_id"], path, ctx)
+    rows = coverage(run["run"])
+    rows["AC-01"].update(status="violated", note="the calendar skips a week")
+    assert deliver(ctx, tmp_path, run, coverage=rows)["review"]["verdict"] == "fail"
 
 
-def test_old_conformance_pass_is_readable_but_needs_coverage(ctx):
-    config = ctx.main_checkout / ".factory/config.toml"
-    config.parent.mkdir(exist_ok=True)
-    config.write_text('[review]\nconformance = "always"\n')
+def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     record = ctx.store.read_task(TASK)
     commit = tasks.git.run(["rev-parse", "HEAD"], tasks.workspace_path(record))
-    ctx.store.update_task(TASK, lambda s: {**s, "reviews": [{"type": "conformance", "commit": commit,
-                          "verdict": "pass", "findings": []}]}, "legacy")
-    assert status(ctx)["conformance"] == "coverage_missing"
+    old = {"type": "conformance", "id": "old", "status": "completed", "commit": commit, "agent": "codex",
+           "design_text": "x", "report_version": 2}
+    report = {"type": "conformance", "run_id": "old", "commit": commit, "verdict": "pass", "findings": [],
+              "round": 1, "reviewer": "codex"}
+    quality = {"type": "quality", "id": "q", "status": "running", "commit": commit, "agent": "claude-subagent"}
+    ctx.store.update_task(TASK, lambda s: {**s, "review_runs": [old, quality], "reviews": [report]}, "legacy")
+    assert status(ctx) == {"review": "missing"}
+    # history in the views: no gate of theirs, and one review everywhere
+    row = next(t for t in board.collect(ctx, ctx.main_checkout.parent / "home")["tasks"] if t["id"] == TASK)
+    assert row["review_status"] == {"review": "missing"}
+    assert [r["type"] for r in row["review_details"]] == ["conformance"]
+    listed = next(t for t in tasks.status(ctx)[0]["tasks"] if t["id"] == TASK)
+    assert listed["review_status"] == {"review": "missing"}
+    assert improve._lifecycle(ctx.store.read_task(TASK), ctx.store)["reviews"] == {
+        "conformance": {"rounds": 1, "verdicts": ["pass"]}}
+    with pytest.raises(FactoryError, match="no review to wait for"):
+        reviews.wait(TASK, None, 0, ctx)
+    with pytest.raises(FactoryError, match="earlier version"):
+        reviews.complete(TASK, "q", _write_report(ctx, {"commit": commit}), ctx)
+    run = reserve(ctx)
+    assert run["review_id"] != "q" and "delta" not in run["run"]
+    deliver(ctx, ctx.main_checkout.parent, run)
+    assert status(ctx) == {"review": "passed"}
+    assert [r["type"] for r in ctx.store.read_task(TASK)["reviews"]] == ["conformance", "review"]
+    assert ctx.store.read_task(TASK)["reviews"][-1]["round"] == 1
+
+
+def _write_report(ctx, fields):
+    path = ctx.main_checkout.parent / "old-report.json"
+    path.write_text(json.dumps({"verdict": "pass", "findings": [], **fields}))
+    return path
+
+
+def test_the_prompt_is_light_and_complete(ctx):
+    run = reserve(ctx)
+    prompt, stored = run["prompt"], run["run"]
+    assert len(prompt.encode()) < 4 * 1024
+    assert f"git diff --stat {stored['base_commit']}..{stored['commit']}" in prompt
+    assert "src/bookings/model.py " in prompt and " task work" in prompt  # stat and log
+    assert f"`git diff {stored['base_commit']}..{stored['commit']} -- <path>`" in prompt
+    for key in stored["requirements"]:
+        assert f"- {key}: " in prompt
+    assert f"[verified, evidence {stored['acceptance_evidence']['AC-01']}]" in prompt
+    for needle in (stored["design_snapshot"], "review-complete", '"coverage"', '"finding_status"'):
+        assert needle in prompt
+    for absent in ("task show", "verification_digest", "policy_digest", "task_definition"):
+        assert absent not in prompt

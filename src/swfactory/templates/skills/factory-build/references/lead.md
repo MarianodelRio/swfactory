@@ -16,14 +16,14 @@ Your role: `roles/lead.md`. You own the task end to end, inside its workspace.
   the previous lead and its unfinished reviews are cancelled, so request the ones still needed.
 - If the task is `blocked`, tell the person why and ask before going on; with their OK,
   `swfactory task unblock <task> --json` (a `design_changed` block waits for the design's approval).
-- If this is a recovered attempt and the task already has reviews, verify again, then run
-  only the reviews whose latest verdict is not `pass` on the current commit.
+- If this is a recovered attempt and the task already has reviews, verify again, then review
+  only if `review_status` is not `passed` on the current commit.
 - If `swfactory task show` has `record.rework` entries and the last one's `attempt` equals the current
   attempt id, this attempt exists because the person reviewed the finished work and requested
   changes. The feedback is the job: read it, read what the branch already has (`git log origin/<base>..HEAD`,
   and the PR if any), make exactly those changes (do not redo untouched work), then checkpoint,
-  verify, run the reviews `task show` reports as not passed (they are stale after new
-  commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
+  verify, review again if `task show` does not report the review as passed (it is stale after
+  new commits), finish and publish again: the same PR gets the new commits. If the feedback needs a
   design change, block with the reason instead.
 - Read the approved design from `design_path` in `swfactory task show` (the main checkout's copy;
   your workspace's may be older), `docs/conventions.md` and `docs/working-agreements.md`, and the
@@ -50,8 +50,8 @@ use a subagent anyway and say so. Skip it for trivial tasks.
 | Complexity | Flow |
 |---|---|
 | `trivial` | Implement → checks |
-| `normal` | Short plan → tests first → implement → checks → reviews |
-| `complex` | Plan with a Planner subagent (`roles/planner.md`) → small steps with checkpoints → checks → reviews |
+| `normal` | Short plan → tests first → implement → checks → review |
+| `complex` | Plan with a Planner subagent (`roles/planner.md`) → small steps with checkpoints → checks → review |
 
 - **Checkpoint** after each significant step: `swfactory task checkpoint <task> --done "..." --next "..." --json`.
   Read the `notes` it returns. If `paused` is true, stop immediately and say so.
@@ -87,16 +87,16 @@ is down, tell the person instead of starting it.
 
 ## Verify
 
-1. Evaluate and write project memory using `memory.md` before final verification and reviews.
+1. Evaluate and write project memory using `memory.md` before final verification and the review.
    `task show --full` exposes `memory_policy`; configured package docs are valid destinations too.
    Commit the memory with this task. Do not revert a lesson just because it is outside product
-   scope; inspect the policy. Instructions, ADRs and executable docs may require fresh review.
+   scope; inspect the policy. A review is stale after a later commit, memory included.
 2. Before `verify`, and again before `finish`, check that the base has not moved: if `behind` in
    `swfactory task show <task> --json --full` is not 0, commit your work and run
    `swfactory task update <task> --json`. It fetches and merges the base into the task branch (never
    a rebase). If it returns `conflicts`, the merge is in progress: resolve those files, `git add`
    them and `git commit`; if you cannot resolve them with what the task knows, stop and tell the
-   person. Then verify, and repeat the reviews `task show` no longer reports as `passed`. It never
+   person. Then verify, and review again if `task show` no longer reports it as `passed`. It never
    needs the design approved again.
 3. Commit first: `finish` refuses uncommitted changes and checks run while there were any. Keep
    evidence files outside the repo (or ignored), so they do not end up in the branch.
@@ -114,8 +114,8 @@ is down, tell the person instead of starting it.
    - `environment_not_ready`: not your code; tell the person, with the evidence path, and never
      start shared services from the task's worktree.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`; `<base>...HEAD` without a remote).
-5. If the task needs no reviews (`review: []` and none forced by the config or asked by the person),
-   go to "Memory, finish and publish". Otherwise go to "Reviews".
+5. If the task needs no review (`review: false` or `[]`, none forced by the config nor asked by the
+   person), go to "Memory, finish and publish". Otherwise go to "Review".
 
 ## Manual criteria
 
@@ -128,27 +128,25 @@ real evidence for a `manual` AC. Never record a secret file as evidence.
   conversation exactly what to look at and how, and wait for the answer; never answer for them.
   Save their answer verbatim, with the time, as a note outside the repo and record it
   `--by person`, adding to the note the path of any screenshot they give.
-- Evidence becomes stale after a later behavioral commit, and `task review <task> conformance`
+- Evidence becomes stale after a later behavioral commit, and `task review <task>`
   then refuses with `manual_evidence_stale` (`details` lists the ACs). Before requesting
-  conformance, renew stale evidence with
+  the review, renew stale evidence with
   `swfactory task verify <task> --manual AC-NN --refresh --reason "<why it still holds>" --json`
   only when the commits since it was taken cannot affect it. Otherwise produce it again (when it
   was the person's, ask them again).
 
-## Reviews
+## Review
 
-Run **quality first, then conformance** when both are required. Do not change code while a
-review is outstanding. `task show` reports `review_status`: only `passed` covers the current
-code and design; `stale` means repeat it after corrections.
+One review judges both conformance with the design and code quality, by a reviewer agent that
+Orca launches in this workspace. Do not change code while it is outstanding. `task show` reports
+`review_status`: only `passed` covers the current code and design; `stale` means review again
+after corrections.
 
-1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. The first one also hands over the pending `notes` and moves the task to `in_review`:
-   if `paused` is true, stop. A review needs the checks proven on the current code: on
-   `verify_needed`, run `swfactory task verify <task> --json` and request it again.
-   Launch a read-only native subagent with the answer's `run.model` and `run.effort`
-   (when set and your client can choose them) and exactly that prompt: pass it as returned,
-   never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
-   subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
+1. `swfactory task review <task> --json` reserves a review id and launches the task's reviewer
+   (`--agent <agent>` picks another one) with its prompt; do not launch anything yourself. The
+   first review also hands over the pending `notes` and moves the task to `in_review`: if `paused`
+   is true, stop. It needs the checks proven on the current code: on `verify_needed`, run
+   `swfactory task verify <task> --json` and request it again. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task wait <task> --review <id> --json` waits up to 300 s (`--timeout`, at most 600)
    for the persisted result: give your shell longer than that, run it as a long command, or pass a
@@ -158,50 +156,43 @@ code and design; `stale` means repeat it after corrections.
    If it returns `limited`, the reviewer stopped at a usage limit: tell the person when it resets
    and stop; do not cancel that review.
    Terminal silence, a timeout or an idle TUI is never a verdict. Do not schedule continuation
-   wakeups or relaunch on silence. A repeated launch request reuses the reserved review.
-   Wait at most 30 minutes from the launch; then check the reviewer's terminal (or subagent).
+   wakeups or relaunch on silence. A repeated request reuses the reserved review.
+   Wait at most 30 minutes from the launch; then check the reviewer's terminal.
    If it is still working, give it 30 more minutes, once. If it is gone or stuck, or has still not
    delivered after those, `swfactory task review-cancel <task> --review <id> --reason "..." --json`
    and start the review again, once. If the replacement ends the same way, cancel it too,
    `swfactory task block <task> --reason "..." --json` and tell the person which review is stuck.
 3. Read the findings (`task show --full` has all of them). Fix blocker/major findings or the reason
-   for a `fail`, commit,
-   verify and repeat quality as needed. Assess prior findings by id; do not silently omit them.
-   The configured limit counts applicable failures per type since the last authorized continuation,
-   not passes or delivery retries. If blocked, explain `review_diagnosis` and outstanding findings;
-   stop and tell the person (`status --json --full` has `review_diagnosis`). Minor findings go to the PR.
-4. Once quality is a current pass and no manual evidence is stale (see "Manual criteria"),
-   `swfactory task review <task> --type conformance --json`
-   launches the chosen conformance reviewer. Wait on its returned review id the same way.
-   If its corrections change code, verify and obtain a current quality pass before repeating
-   conformance. Use `task show` to identify obsolete passes before attempting finish.
-5. A re-review after a small fix is a **delta** on its own (`delta` in the answer): the new
-   reviewer looks at the change since the last review of that type, its findings and what the
-   change could break. It counts like any review. Pass `--full` only when the fix reached beyond
-   its lines (a refactor, a moved responsibility).
-6. A failed launch or abandoned reviewer remains visible. Inspect it; only when it is known to
+   for a `fail`, commit, verify and review again. The configured limit counts failed reviews since
+   the last authorized continuation, not passes or delivery retries. If blocked, explain
+   `review_diagnosis` and outstanding findings; stop and tell the person
+   (`status --json --full` has `review_diagnosis`). Minor findings go to the PR.
+4. A re-review is a **delta** on its own (`delta` in the answer): the new reviewer looks at the
+   change since the last review, its open findings and what the change could break. It counts like
+   any review. Pass `--whole` only when the fix reached beyond its lines (a refactor, a moved
+   responsibility).
+5. A failed launch or abandoned reviewer remains visible. Inspect it; only when it is known to
    be abandoned, or step 2's limit is reached, use
    `swfactory task review-cancel <task> --review <id> --reason "..." --json` before starting a
    replacement. Cancellation does not stop its agent. Late reports remain
    in history, without replacing a newer result or reopening a closed task.
 
-Reviewers do not edit product files or approve designs. Their permitted write is their own
-report via `swfactory task review-complete <task> --review <id> --file <report.json> --json`
-(or `--file -` for stdin). The file lives outside the repo.
+Reviewers do not edit product files or approve designs. Their only write is their own report via
+`swfactory task review-complete`, from a file outside the repo.
 
-These managed reviews are the gate. When a change would also benefit from extra independent
-angles at once (security, performance, migration safety), the `factory-swarm` skill is the
+This managed review is the gate. When a change would also benefit from extra independent angles
+at once (security, performance, migration safety), the `factory-swarm` skill is the
 general-purpose fan-out for that; its findings feed your fixes but are not recorded reviews.
 
 ## Memory, finish and publish
 
-1. Memory was prepared before reviews. If a new lesson appears now, commit it and refresh the
-   reviews indicated by `task show`; behavioral checks only need repeating when their inputs changed.
+1. Memory was prepared before the review. If a new lesson appears now, commit it and review
+   again; behavioral checks only need repeating when their inputs changed.
 2. Check `behind` (step 2 of "Verify"; update, verify and review again if it is not 0),
    then `swfactory task finish <task> --memory "<summary of what you proposed>" --json` (or
    `--memory none`): the task becomes `to_merge`, and `done` once its work is merged. It hands over pending notes first: stop if `paused`. If it answers
    `gates_not_met`, fix each item in `error.details` (`--full` when it ends in "… and N more"). Mention any "changed outside the task scope"
-   warning to the person; the conformance review decides whether it is a deviation.
+   warning to the person; the review decides whether it is a deviation.
 3. Publishing follows `git.pr_on_done` in `.factory/config.toml` and the task's integration
    (`integrate` in `swfactory task show`, else `git.integrate`):
    - `pr`: `offer` (default) → offer "push the branch and open the PR?"; `always` → do it;

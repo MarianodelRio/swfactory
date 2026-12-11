@@ -36,7 +36,7 @@ The **Tasks** section is a YAML block. Each task has:
 | `title` | What the task delivers |
 | `depends_on` | Tasks that must be **done** (merged into the base branch) before this one can start. Without it, tasks are independent and can run in parallel: the design must say every real dependency here, not only in the text |
 | `complexity` | `trivial`, `normal` or `complex`: decides how the lead works ([Building a task](build.md#what-the-lead-agent-does)) |
-| `review` | `[]`, `[quality]` or `[quality, conformance]` |
+| `review` | `true` or `false`: whether the task needs the review (the 3.x lists of `quality` and `conformance` still mean `true` when not empty) |
 | `scope` | Optional globs of the files the task should touch; changes outside it are flagged at finish |
 | `integrate` | Optional: `pr` (you merge its PR) or `merge` (merged as soon as it is finished); default `git.integrate` |
 | `ci_checks` | Optional: `local`, to run the [checks proven by CI](configuration.md#checks-proven-by-ci) locally too (high-risk changes) |
@@ -47,14 +47,7 @@ An AC command is one program with its arguments, run in the task's workspace **w
 (wrap them as `bash -c '...'`), and warns when the program is not found, such as a sentence written
 where a command goes. What only a person or a screenshot can prove is `manual`.
 
-How `review` is usually chosen:
-
-| Task | `review` |
-|---|---|
-| Trivial | `[]` |
-| Normal, no new visible behavior | `[quality]` |
-| Changes visible behavior, or has several AC | `[quality, conformance]` |
-| Complex or risky (security, data, public interfaces) | `[quality, conformance]` |
+`review` is `false` for trivial tasks and `true` otherwise.
 
 ## Approving and rejecting
 

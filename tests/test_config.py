@@ -7,7 +7,7 @@ DEFAULTS = {
     "schema_version": 1,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"quality": "auto", "conformance": "auto", "max_rounds": 2},
+    "review": {"mode": "auto", "max_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -44,7 +44,7 @@ def test_empty_file_returns_defaults(tmp_path):
 
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
-    assert cfg["review"] == {"quality": "always", "conformance": "auto", "max_rounds": 2}
+    assert cfg["review"] == {"mode": "always", "quality": "always", "max_rounds": 2}
     assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"}
 
 
@@ -61,8 +61,7 @@ lint = "ruff check ."
 typecheck = "mypy src"
 
 [review]
-quality = "never"
-conformance = "always"
+mode = "never"
 max_rounds = 3
 
 [git]
@@ -77,7 +76,7 @@ artifacts = "es"
         "orca": {"min_version": "1.5.0"},
         "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
                    (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
-        "review": {"quality": "never", "conformance": "always", "max_rounds": 3},
+        "review": {"mode": "never", "max_rounds": 3},
         "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask"},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
@@ -92,9 +91,19 @@ artifacts = "es"
 
 @pytest.mark.parametrize("value", ["auto", "always", "never"])
 def test_review_values_accepted(tmp_path, value):
-    cfg = load_config(write(tmp_path, f'[review]\nquality = "{value}"\nconformance = "{value}"\n'))
-    assert cfg["review"]["quality"] == value
-    assert cfg["review"]["conformance"] == value
+    assert load_config(write(tmp_path, f'[review]\nmode = "{value}"\n'))["review"]["mode"] == value
+
+
+@pytest.mark.parametrize(("text", "mode"), [
+    ('quality = "always"\nconformance = "never"', "always"),
+    ('quality = "never"\nconformance = "always"', "always"),
+    ('quality = "never"\nconformance = "never"', "never"),
+    ('quality = "never"', "auto"),
+    ('quality = "never"\nconformance = "auto"', "auto"),
+    ('mode = "never"\nquality = "always"', "never"),  # the new key wins
+])
+def test_old_review_keys_are_read_as_one_mode(tmp_path, text, mode):
+    assert load_config(write(tmp_path, f"[review]\n{text}\n"))["review"]["mode"] == mode
 
 
 @pytest.mark.parametrize("value", ["offer", "always", "never"])
@@ -109,7 +118,7 @@ def test_unknown_sections_and_keys_are_kept(tmp_path):
     assert cfg["review"]["extra"] == 5
 
 
-@pytest.mark.parametrize("key", ["quality", "conformance"])
+@pytest.mark.parametrize("key", ["mode", "quality", "conformance"])
 def test_invalid_review_value(tmp_path, key):
     message = invalid(write(tmp_path, f'[review]\n{key} = "sometimes"\n'))
     assert f"review.{key}" in message

@@ -2,7 +2,7 @@
 name: factory-swarm
 description: Decide whether to fan a research or review question out to several parallel subagents and, if so, give each a self-contained brief and synthesize their reports into one answer that keeps disagreements visible. Only for two or more genuinely independent sub-questions — comparing alternatives, testing unrelated hypotheses, reviewing a change from independent angles — never for splitting implementation work. Use for "/factory-swarm", "research these in parallel" / "investiga esto en paralelo", "compare these options in parallel" / "compara estas opciones en paralelo", "fan this out", "review this from several angles", or when another factory skill points here.
 ---
-<!-- factory-template: skills/factory-swarm@5 -->
+<!-- factory-template: skills/factory-swarm@6 -->
 
 # /factory-swarm
 
@@ -82,5 +82,5 @@ brief hoping for a different answer.
   harder problem, deliberately out of scope; independent approved tasks already run in parallel,
   each in its own workspace, through `/factory-build`.
 - **A single delegation** (N=1): just use one subagent; this skill is only the fan-out decision.
-- **The managed Factory reviews** (`swfactory task review`, quality and conformance): they keep
+- **The managed Factory reviews** (`swfactory task review`): they keep
   their own flow; this skill is for extra angles beyond them.

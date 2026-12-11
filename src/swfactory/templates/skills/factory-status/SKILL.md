@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@10 -->
+<!-- factory-template: skills/factory-status@11 -->
 
 # /factory-status
 
@@ -21,7 +21,7 @@ compact: the summary and each task's state, `next_step` and `attention`. Add `--
 question needs more (agent, workspace, checkpoint, AC, reviews, PR):
 - **Summary**: changes awaiting approval and tasks by state.
 - **Per task**: state (and reason), agent and model (and the reviewer's), workspace and branch, last checkpoint and its age, AC
-  verified/total, reviews, PR and next step.
+  verified/total, review, PR and next step.
 - **Attention**: each task's `attention` and the summary's `awaiting_approval` (pending approvals,
   blocked or interrupted tasks, reviews that do not converge, tasks waiting for a dependency to be merged, agents without a checkpoint
   for more than 10 minutes — a warning only, never a crash). A session with liveness `unknown` is

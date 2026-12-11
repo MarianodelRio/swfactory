@@ -2,7 +2,7 @@
 name: factory-quick
 description: Make a quick, small change without the Software Factory's design, approval and task workspace — a fix, a rename, a doc or config tweak — in this session, with the project checks, a commit and a push with PR or merge. Use for "/factory-quick <what>", "quick fix …" / "cambio rápido …", or when the person wants something small done fast without a design.
 ---
-<!-- factory-template: skills/factory-quick@3 -->
+<!-- factory-template: skills/factory-quick@4 -->
 
 # /factory-quick
 
@@ -32,8 +32,8 @@ stop and propose the same.
 4. **Check**: `swfactory check --json` runs the project checks here. Fix what fails and run it
    again until `passed` is true. Never skip or weaken a check to make it pass.
 5. **Review** (only if the person asks, "with review" / "con review"): a read-only subagent with
-   `references/roles/quality_reviewer.md` on `git diff <base>...HEAD`; fix `blocker` and `major`
-   findings and check again.
+   `references/roles/reviewer.md` on `git diff <base>...HEAD` (there is no design or report here: it
+   answers with its findings); fix `blocker` and `major` findings and check again.
 6. **Commit** with a clear message: only the files of this change (`git add <paths>`).
 7. **Integrate**: ask once, suggesting `git.integrate` from `.factory/config.toml`:
    - **PR**: `git push -u origin <branch>`, then `gh pr create --base <base> --fill`. The person

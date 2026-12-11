@@ -43,7 +43,7 @@ VERSION_FLOOR = re.compile(r"\d+(\.\d+)*")
 # swfactory's config schema: section -> the key names it knows. Anything else is only counted.
 KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "orca": ("min_version",),
-    "review": ("quality", "conformance", "max_rounds", "max_failed_rounds"),
+    "review": ("mode", *config.OLD_REVIEW_KEYS, "max_rounds", "max_failed_rounds"),
     "git": ("pr_on_done", "integrate", "cleanup"),
     "language": ("artifacts",),
     "board": ("port", "idle_minutes"),
