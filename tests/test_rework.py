@@ -10,6 +10,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory import tasks
 from swfactory.cli import main
+from swfactory.output import FactoryError
 
 
 def cli(capsys, *argv):
@@ -37,7 +38,9 @@ def test_rework_opens_a_new_attempt(finished, capsys):  # noqa: F811
     assert record["state"] == "in_progress"
     assert [a["id"] for a in record["attempts"]] == [1, 2]
     assert record["attempts"][0]["result"] == "rework" and record["attempts"][0]["ended_at"]
-    assert record["attempts"][1]["agent"] is None
+    new = record["attempts"][1]
+    assert (new["agent"], new["model"], new["effort"], new["reviewer"]) == ("codex", "m1", "high", "claude")
+    assert new["operation_id"] is None and new["terminal"] is None and new["ended_at"] is None
     entry = record["rework"][0]
     assert entry["round"] == 1 and entry["attempt"] == 2
     assert entry["feedback"] == "Rename the recurrence rule to weekly_rule"
@@ -129,3 +132,26 @@ def test_workspace_missing(finished, fake_orca, capsys):  # noqa: F811
 def test_requires_feedback_flag(finished, capsys):  # noqa: F811
     code, out = cli(capsys, "task", "rework", TASK)
     assert (code, out["error"]["code"]) == (2, "usage_error")
+
+
+def test_launch_after_rework_overrides_the_inherited_choice_once(finished, capsys):  # noqa: F811
+    store = finished["store"]
+    assert rework(capsys)[0] == 0
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert code == 0, out
+    assert store.read_task(TASK)["attempts"][1]["agent"] == "claude"
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex")
+    assert code != 0 and out["error"]["code"] == "already_launched"
+
+
+def test_failed_launch_after_rework_keeps_the_inherited_choice(finished, monkeypatch, capsys):  # noqa: F811
+    store = finished["store"]
+    assert rework(capsys)[0] == 0
+    before = store.read_task(TASK)["attempts"][1]
+
+    def refused(*args, **kwargs):
+        raise FactoryError("orca_failed", "refused")
+
+    monkeypatch.setattr("swfactory.orca.launch_agent", refused)
+    assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")[0] != 0
+    assert store.read_task(TASK)["attempts"][1] == before

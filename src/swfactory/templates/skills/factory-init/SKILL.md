@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory on local Orca. Analyzes the repo, proposes one plan (files to create, modify, delete with reason, respect and migrate from another workflow, plus Orca actions) and applies it after a single confirmation, with backups. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@5 -->
+<!-- factory-template: skills/factory-init@6 -->
 
 # /factory-init
 
@@ -18,7 +18,11 @@ first: `orca skills get orca-cli`.
    prompts disabled: then the approval protection rests only on the skills' rules).
 2. **Check commands**: the analysis lists the test, lint, typecheck and build commands it found
    (they go to `[checks]` in `.factory/config.toml`). If one is marked "ask", ask the person for
-   it: a task cannot be finished until at least one check is configured.
+   it: a task cannot be finished until at least one check is configured. Checks run without a
+   shell: never propose `cd …`, `&&`, a pipe or a redirection in `[checks]`. To run one in a
+   subfolder (a monorepo package) use the table form,
+   `lint = { command = "ruff check .", cwd = "apps/backend" }`; for several steps, a Makefile
+   target or a script.
 3. **Plan**: `swfactory init --plan --json`. Present the lists and the Orca actions:
    - **Create**, **Modify** (with the diff), **Delete** (each with its reason), **Respect**;
    - **Migrate**: what another workflow left (`migrate`: instruction files, skills, agents and
