@@ -50,6 +50,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
   (`archive_hook_failed`).
 
 ### Changed
+- Review runs no longer store the design (`design_text`): the approved design is kept once per
+  version in a file, named by the run's new `design_snapshot`. Review prompts and `task review --json`
+  are now a few KB, a prompt over 24 KB is handed to the reviewer as a file, and `/factory-build`
+  passes the prompt unchanged.
 - Reviewers check the change against the repository's rules (`AGENTS.md`, `docs/conventions.md`)
   and against persisted data, stored configuration and deployed contracts; the designer and the
   design critic ask about them too.

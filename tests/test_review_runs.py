@@ -10,7 +10,7 @@ from test_review import MAJOR, cli
 from test_review import project as project  # noqa: F401
 from test_review import working as working  # noqa: F401
 
-from swfactory import reviews, tasks
+from swfactory import design, reviews, tasks
 from swfactory.cli import main
 from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
@@ -296,3 +296,105 @@ def test_manual_evidence_stale_refuses_conformance_until_manual_refresh(ctx, wor
                      "--reason", "only tests changed"]) == 0
     capsys.readouterr()
     assert reserve(ctx, "conformance")["launched"]
+
+
+def amend_design(ctx, extra):
+    """Add prose to the approved design and approve it again."""
+    path = ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]
+    text = f"{path.read_text(encoding='utf-8')}\n## Background\n\n{extra}\n"
+    path.write_text(text, encoding="utf-8")
+    approval = path.parent / "approval.json"
+    data = json.loads(approval.read_text(encoding="utf-8"))
+    approval.write_text(json.dumps({**data, "design_digest": design.digest(text)}), encoding="utf-8")
+    return text
+
+
+def test_design_snapshot_replaces_the_design_in_the_run(ctx, capsys):
+    text = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).read_text(encoding="utf-8")
+    code, out = cli(capsys, "task", "review", TASK, "--type", "quality")
+    assert code == 0, out
+    run = out["data"]["run"]
+    assert "design_text" not in run
+    assert run["design_snapshot"] == f"evidence/{TASK}/design-{run['design_digest'].split(':')[1][:12]}.md"
+    snapshot = ctx.store.root / run["design_snapshot"]
+    assert snapshot.read_text(encoding="utf-8") == text
+    stored = ctx.store.read_task(TASK)["review_runs"][-1]
+    assert "design_text" not in stored and stored["design_snapshot"] == run["design_snapshot"]
+
+    snapshot.write_text("written once", encoding="utf-8")
+    reviews.cancel(TASK, run["id"], "again", ctx)
+    second = reserve(ctx)
+    assert second["review_id"] != run["id"] and second["run"]["design_snapshot"] == run["design_snapshot"]
+    assert snapshot.read_text(encoding="utf-8") == "written once"
+    assert [p.name for p in snapshot.parent.glob("*design-*")] == [snapshot.name]
+
+
+def test_design_snapshot_masks_secrets(ctx):
+    amend_design(ctx, "Connect with password=do-not-store")
+    run = reserve(ctx)
+    written = (ctx.store.root / run["run"]["design_snapshot"]).read_text(encoding="utf-8")
+    assert "do-not-store" not in written and "## Background" in written
+
+
+def test_compact_prompt_names_the_snapshot_instead_of_the_design(ctx, capsys):
+    amend_design(ctx, "A long explanation of the weekly calendar. " * 700)  # about 30 KB
+    assert main(["task", "review", TASK, "--type", "quality", "--json"]) == 0
+    printed = capsys.readouterr().out
+    data = json.loads(printed)["data"]
+    snapshot = ctx.store.root.resolve() / data["run"]["design_snapshot"]
+    assert snapshot.stat().st_size > 30_000
+    assert len(data["prompt"].encode()) < 10 * 1024 and len(printed.encode()) < 15 * 1024
+    assert f"read the approved design from {snapshot}" in data["prompt"]
+    assert "weekly calendar. A long" not in data["prompt"] and "design_text" not in data["prompt"]
+    assert not list(snapshot.parent.glob("review-*.md"))
+
+
+def test_compact_prompt_moves_a_large_contract_to_a_file(ctx, tmp_path, fake_orca):
+    first = reserve(ctx)
+    finding = {**MAJOR, "problem": "the retry duplicates the booking. " * 900}
+    reviews.complete(TASK, first["review_id"], report(tmp_path, first, "fail", [finding]), ctx)
+    run = reserve(ctx, agent="codex")
+    full = ctx.store.root.resolve() / "evidence" / TASK / f"review-{run['review_id']}.md"
+    assert len(run["prompt"].encode()) < 2 * 1024 and str(full) in run["prompt"]
+    contents = full.read_text(encoding="utf-8")
+    assert len(contents.encode()) > 24 * 1024
+    assert "Reserved review contract" in contents and f"--review {run['review_id']}" in contents
+    launch = [c for c in fake_orca.calls() if c[:2] == ["agent", "launch"]][-1]
+    assert launch[launch.index("--prompt") + 1] == run["prompt"]
+
+
+def make_legacy(ctx):
+    """Turn the last run into one recorded by a version that embedded the design."""
+
+    def apply(state):
+        run = state["review_runs"][-1]
+        run.pop("design_snapshot")
+        run["design_text"] = "the whole design, as it was embedded"
+        return state
+
+    ctx.store.update_task(TASK, apply, "legacy")
+
+
+def test_legacy_design_text_run_waits_completes_and_gates(ctx, tmp_path):
+    run = reserve(ctx)
+    make_legacy(ctx)
+    assert reviews.wait(TASK, run["review_id"], 0, ctx)["pending"]
+    saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
+    assert saved["review"]["verdict"] == "pass" and not saved["review"]["historical"]
+    assert reviews.wait(TASK, run["review_id"], 0, ctx)["review"]["verdict"] == "pass"
+    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
+        "quality": "passed"}
+
+
+def test_legacy_design_text_run_gets_a_snapshot_when_reused(ctx):
+    first = reserve(ctx)
+    snapshot = ctx.store.root / first["run"]["design_snapshot"]
+    snapshot.unlink()
+    make_legacy(ctx)
+    second = reserve(ctx)
+    assert second["reused"] and second["review_id"] == first["review_id"]
+    assert "design_text" not in second["run"] and "the whole design" not in second["prompt"]
+    assert str(snapshot.resolve()) in second["prompt"] and snapshot.is_file()
+    stored = ctx.store.read_task(TASK)["review_runs"][-1]
+    assert stored["design_snapshot"] == first["run"]["design_snapshot"]
+    assert stored["design_text"] == "the whole design, as it was embedded"  # existing state is not shrunk

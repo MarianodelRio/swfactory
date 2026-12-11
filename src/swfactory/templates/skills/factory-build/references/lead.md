@@ -141,7 +141,8 @@ review is outstanding. `task show` reports `review_status`: only `passed` covers
 code and design; `stale` means repeat it after corrections.
 
 1. `swfactory task review <task> --type quality --json` reserves a review id and returns its
-   `prompt`. Launch a read-only native subagent with exactly that prompt. If your client has no
+   `prompt`. Launch a read-only native subagent with exactly that prompt: pass it as returned,
+   never paraphrased, summarized or extended (it names the files the reviewer reads). If your client has no
    subagents, add `--agent <agent>` and Orca launches it. The reviewer delivers its report
    directly with `task review-complete`; never copy its JSON from a terminal.
 2. `swfactory task review-wait <task> --review <id> --timeout 60 --json` observes the persisted

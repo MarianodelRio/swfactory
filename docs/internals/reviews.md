@@ -17,6 +17,14 @@ abandon a launch explicitly; it does not terminate the agent. Late results remai
 that same freshness check. A review of a branch that changes nothing against its base is refused (`review_empty_diff`);
 `--allow-empty-diff` reserves it anyway, records `empty_diff: true` on the run and asks the reviewer
 to check the tree at the target commit against the requirements.
+
+A run does not carry the design. At reservation, the approved `design.md` is written (secrets masked)
+once per design digest to `.factory/state/evidence/<task>/design-<first 12 hex digits>.md`; the run
+records that path, relative to `.factory/state/`, as `design_snapshot`, and `design_digest` binds the
+run, the snapshot and the approval. The prompt names the file by absolute path. A prompt still over
+24 KB is written next to it as `review-<run id>.md`, and a short prompt pointing there is returned
+and launched. Runs reserved by earlier versions keep their `design_text`, which nothing reads; one
+reused while still reserved gets its snapshot then.
 Existing `task review --record` remains for historical/manual reports.
 Imports cannot replace managed results. A bare conformance pass cannot satisfy the new coverage
 contract. Existing reservations retain their delivery format, but old conformance passes need a

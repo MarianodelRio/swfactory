@@ -77,7 +77,7 @@ def test_incomplete_or_misbound_conformance_is_rejected(ctx, tmp_path, change):
 def test_complete_conformance_uses_reserved_sources_and_is_idempotent(ctx, tmp_path):
     run = conform(ctx, tmp_path)
     snapshot = run["run"]
-    assert "Acceptance criteria" in snapshot["design_text"]
+    assert "Acceptance criteria" in (ctx.store.root / snapshot["design_snapshot"]).read_text(encoding="utf-8")
     assert snapshot["verification_digest"] and snapshot["proof_plan"]
     fields = {"coverage": coverage(snapshot), "deviations": []}
     first = deliver(ctx, tmp_path, run, **fields)
