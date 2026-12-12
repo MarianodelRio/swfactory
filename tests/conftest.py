@@ -254,9 +254,11 @@ def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
             changed = data
             for before, after in swaps:
                 changed = changed.replace(before.encode(), after.encode())
-            if changed != data:
-                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)  # Git leaves some files read-only on Windows
-                path.write_bytes(changed)
+            if changed != data:  # Git leaves some files read-only, and a worktree's `.git` hidden on
+                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)  # Windows, which refuses to recreate it
+                with path.open("r+b") as handle:
+                    handle.write(changed)
+                    handle.truncate()
     return True
 
 
