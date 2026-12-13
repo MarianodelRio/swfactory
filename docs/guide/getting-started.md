@@ -66,7 +66,7 @@ warns about docs that still name an old skill or command (`/factory-implement`),
 - `/factory-init` renames `docs/decisions/README.md` to `index.md`, offers to migrate leftovers of
   other workflows and creates a root `README.md` if there is none.
 
-**From 3.x to 4.0** (4.0 is a major release: reviews, models and the CLI's output changed):
+**From 3.4 to 3.5** (it has breaking changes: reviews, models and the CLI's output):
 
 1. Upgrade the command and the machine's skills (`uv tool upgrade swfactory`, then
    `swfactory install-skill`), as above.

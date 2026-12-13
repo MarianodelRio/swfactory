@@ -1,6 +1,6 @@
 [project]
 name = "swfactory"
-version = "3.4.0"
+version = "3.5.0"
 description = "A local software factory for coding agents (Claude Code, Codex) on Orca: design, your approval, isolated builds with evidence for each criterion, review and PR, all steered from a live board."
 readme = "README.md"
 requires-python = ">=3.11"
