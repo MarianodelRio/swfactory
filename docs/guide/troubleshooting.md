@@ -24,7 +24,8 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
 | A review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
-| Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
+| `orca_unavailable`, `orca_not_running` or `orca_outdated` at launch | `[terminal] open = "orca"` and Orca is missing, closed or too old | Open or update Orca, or set `[terminal] open` to `auto`, a terminal or `manual` |
+| `terminal_unavailable` or `no_graphical_session` | `[terminal] open` names a terminal that is not installed, or there is no desktop (SSH) | Install it, set `auto` (falls back to `manual`) or `manual` and run the printed command in any terminal |
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
 | `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |

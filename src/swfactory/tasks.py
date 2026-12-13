@@ -2216,7 +2216,7 @@ def _attention(row: dict[str, Any]) -> list[str]:
     if state == "in_progress" and (row["minutes_since_checkpoint"] or 0) > STALE_MINUTES:
         notes.append(f"{task}: no checkpoint for {row['minutes_since_checkpoint']} minutes (only a warning)")
     if row["broken_link"]:
-        notes.append(f"{task} has a broken link: its Orca workspace no longer exists")
+        notes.append(f"{task} has a broken link: its workspace no longer exists")
     return notes
 
 
@@ -2346,7 +2346,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                    f"abandoned (out of quota, stuck), confirm with --replace to stop it")
         raise FactoryError("session_alive", message, EXIT_PRECONDITION)
     if broken:
-        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
 
     if ctx.store.read_claim(task_id) is None:

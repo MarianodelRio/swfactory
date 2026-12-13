@@ -63,7 +63,7 @@ published to PyPI via GitHub Actions trusted publishing.
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
-  `open`/`focus`, and `detect`. Not wired into the commands yet.
+  `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
   a process is alive by pid and start time).
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
@@ -77,8 +77,10 @@ published to PyPI via GitHub Actions trusted publishing.
   `swfactory agent status|stop|restart` use. The only module that runs agent programs.
 - `spawn.py` — starts an agent: creates the run record, leaves the real prompt in a private side file
   (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked
-  copy) and opens an Orca terminal (`orca terminal create --command "exec swfactory agent run --run <id>"`)
-  that runs the launcher. Lead, reviewer and designer launches all go through it.
+  copy) and opens a terminal that runs the launcher (`swfactory agent run --run <id>`). Which terminal is the
+  `[terminal] open` setting, resolved by `spawn.resolve` to an `Opener`: `orca.OrcaTerminal` (an adapter of
+  `orca terminal create`), an operating system terminal from `terminals.py`, or `terminals.Manual`. The run
+  stores `terminal = {"opener", "ref"}`. Lead, reviewer and designer launches all go through it.
 - `activity.py` — what runs in a task's workspace, for the board and `status`: the task's run records
   (state from the hooks, `needs_you`) and the subagents (the runs' own plus Claude's and Codex's session
   folders). Never asks Orca.
@@ -98,7 +100,9 @@ diagram (design → approve → build → verify → review → publish → done
 ### Launching and resuming an agent
 
 1. `task launch`, `task review` and `idea design` call `spawn.start`: a run record (`created`), then an
-   Orca terminal in the worktree running `swfactory agent run --run <id>`. The task's attempt stores
+   terminal (the opener `spawn.resolve` picks, see `[terminal] open`) in the worktree running
+   `swfactory agent run --run <id>`; a `manual` run opens nothing and the command is returned, and it is
+   not called finished until 24 hours pass without a launcher claiming it. The task's attempt stores
    `run` (a review run, `agent_run`; an idea's `designing`, `run`); records from before have `terminal`
    and `operation_id`, which are tolerated and read as liveness "unknown".
 2. The launcher claims the run, starts the agent in that terminal and keeps the record current.
@@ -116,12 +120,16 @@ diagram (design → approve → build → verify → review → publish → done
    POSIX `shlex.join`; on Windows PowerShell (Claude, `"shell": "powershell"`) and `cmd.exe` (Codex,
    `commandWindows`). A hook never prints and never fails. Codex's `-c hooks.<Event>` replaces any hooks the
    user has configured for that event in that launch.
-5. The board's "Open terminal" focuses the terminal reference stored in the run (`orca terminal switch`).
+5. The board's "Open terminal" and a relaunch use the run's own opener: `spawn.focus` asks that opener to focus
+   the reference stored in the run (`orca terminal switch` for Orca; best effort for an OS terminal, which may
+   answer that it cannot; a manual run says where to run it again). Orca needs to be installed only when it is
+   the opener: `orca.ready` (short probes, cached for 30 s) decides whether its extras (cards, PR links,
+   showing the workspaces, the board's browser tab) are tried at all, and they stay best effort.
 
 ## Integrations
 
-- **Orca** — shows the Git-made workspaces (`external-worktree-visibility`), opens the agents' terminals,
-  the sidebar cards (by `path:` selector); reached only via `orca.py`.
+- **Orca** (optional) — shows the Git-made workspaces (`external-worktree-visibility`), can open the agents'
+  terminals (when it is the opener), the sidebar cards (by `path:` selector); reached only via `orca.py`.
 - **GitHub** (`gh`) — PRs, merges, CI status; reached only via `git.py`.
 - **PyPI** — release publishing via GitHub Actions OIDC trusted publishing, no stored token (see
   `docs/releasing.md`).

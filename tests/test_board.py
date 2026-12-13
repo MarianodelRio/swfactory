@@ -15,7 +15,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, design, planning, runs, tasks
+from swfactory import board, design, orca, planning, runs, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -443,6 +443,7 @@ def test_open_falls_back_to_the_browser(working, home, fake_orca, monkeypatch, c
 
 def test_open_without_orca_uses_the_browser_without_a_warning(working, home, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("SWFACTORY_ORCA", json.dumps([str(tmp_path / "no-such-orca")]))
+    orca.reset_ready()  # the answer for the fake Orca of the fixtures is cached
     opened_urls = []
     monkeypatch.setattr(board.webbrowser, "open", lambda url: opened_urls.append(url) or True)
     _, out = cli(capsys, "board", "open", "--port", str(free_port()))
