@@ -28,7 +28,7 @@ external tools.
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
-| `orca.min_version` | `1.4.229` | Oldest Orca swfactory accepts |
+| `orca.min_version` | `1.4.244` | Oldest Orca swfactory accepts |
 | `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `deploy_command`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
 | `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
 | `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions |

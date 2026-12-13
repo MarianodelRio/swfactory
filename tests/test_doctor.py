@@ -71,7 +71,7 @@ def test_empty_repo(project, capsys):
 def test_orca_gh_and_agents(project, capsys):
     report = doctor(capsys)
     assert report["orca"]["ok"] is True
-    assert report["orca"]["version"] == "1.4.229"
+    assert report["orca"]["version"] == "1.4.244"
     assert report["orca"]["repo_registered"] is True
     assert report["git"]["base_branch"] == "main"
     assert report["orca"]["external_worktrees_shown"] is False

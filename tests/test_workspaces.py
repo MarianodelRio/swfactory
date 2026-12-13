@@ -247,3 +247,18 @@ def test_task_setup_without_a_hook_says_so(project, capsys):
     cli(capsys, "task", "claim", TASK)
     code, out = cli(capsys, "task", "setup", TASK)
     assert (code, out["error"]["code"]) == (3, "no_setup_hook")
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "..", "", "-x", "a\\b", "/abs"])
+def test_a_workspace_name_is_one_safe_path_component(repo, name):
+    with pytest.raises(FactoryError) as caught:
+        workspaces.create(name, "main", repo.root, cfg())
+    assert caught.value.code == "workspace_name_invalid"
+
+
+def test_copy_patterns_never_leave_the_checkout(repo, tmp_path):
+    (repo.root.parent / "outside.txt").write_text("secret")
+    target = tmp_path / "target"
+    target.mkdir()
+    assert workspaces.copy_files(repo.root, target, ["../outside.txt", str(repo.root.parent / "outside.txt")]) == []
+    assert not any(target.rglob("outside.txt"))

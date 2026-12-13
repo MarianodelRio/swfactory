@@ -20,7 +20,7 @@ def _defaults() -> dict[str, Any]:
     """A fresh copy of the defaults, so a load can fill them in without copying."""
     return {
         "schema_version": SCHEMA_VERSION,
-        "orca": {"min_version": "1.4.229"},
+        "orca": {"min_version": "1.4.244"},
         "checks": {},
         "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
         # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`).

@@ -155,7 +155,7 @@ def respond(argv, cwd):
     if spec is not None:
         answer(spec.get("exit", 0), spec.get("stdout", ""))
     if command == "version":
-        answer(0, "1.4.229")
+        answer(0, "1.4.244")
     closed = STATE / "closed"  # one handle per line: terminals closed with `terminal close`
     gone = closed.read_text().split() if closed.exists() else []
     if command == "terminal close":

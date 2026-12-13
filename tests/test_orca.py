@@ -54,7 +54,7 @@ def test_orca_not_installed_says_where_windows_keeps_it(repo, monkeypatch, windo
 
 def test_check_ok(repo, fake_orca):
     info = orca.check("1.4.229")
-    assert info == {"version": "1.4.229", "local": True}
+    assert info == {"version": "1.4.244", "local": True}
 
 
 def test_check_old_version(repo, fake_orca):

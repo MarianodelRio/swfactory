@@ -329,6 +329,23 @@ def test_setup_runs_before_the_agent_and_is_recorded(tmp_path):
     assert record["end_reason"] == "exited"
 
 
+def test_launches_in_one_workspace_run_setup_once(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    counter = tmp_path / "count"
+    body = (f"import time\nopen({str(counter)!r}, 'a').write('x')\ntime.sleep(2)\n")
+    runs_ = [make_run(state, work, setup=setup_hook(tmp_path, body)) for _ in range(2)]
+    seen = tmp_path / "seen.json"
+    env = fake_environment(state, FAKE_AGENT_OUT=str(seen), FAKE_AGENT_EXIT="0")
+    children = [subprocess.Popen(agent_command(r["id"]), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True) for r in runs_]
+    outputs = [child.communicate(timeout=90)[0] for child in children]
+    assert [child.returncode for child in children] == [0, 0], outputs
+    assert counter.read_text() == "x"  # the hook ran once
+    assert sum("setup already done" in out for out in outputs) == 1
+    assert all(runs.read(state, r["id"])["setup"]["exit_code"] == 0 for r in runs_)
+
+
 def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
     state, work = tmp_path / "state", tmp_path / "work"
     work.mkdir()

@@ -21,6 +21,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import queue
@@ -32,6 +33,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import uuid
 from collections.abc import Callable
@@ -135,7 +137,7 @@ class Supervisor:
 
     def out(self, text: str) -> None:
         try:
-            sys.stdout.write(text)
+            sys.stdout.write(mask_secrets(text))
             sys.stdout.flush()
         except (OSError, ValueError):  # the terminal is already gone
             pass
@@ -408,8 +410,21 @@ class Supervisor:
             install_console_handler(self)
 
     def setup(self, run: runs.Run) -> bool:
-        """Run the workspace's setup hook in this terminal before the first agent starts. When it fails the
-        agent is not started: the run ends as `setup_failed` and the terminal stays open to be read."""
+        """Run the workspace's setup hook in this terminal before the first agent starts, once per workspace:
+        launches that start together wait on a lock, and the ones that find the hook already done by another
+        run of the task skip it. When it fails the agent is not started: the run ends as `setup_failed` and
+        the terminal stays open to be read."""
+        key = hashlib.sha1(os.path.normcase(os.path.abspath(self.cwd)).encode()).hexdigest()[:16]
+        with system.exclusive_lock(Path(tempfile.gettempdir()) / f"swfactory-setup-{key}.lock"):
+            for other in runs.list_runs(self.root, run["subject"]):
+                done = other.get("setup") or {}
+                if other["id"] != run["id"] and done.get("exit_code") == 0:
+                    self.out(f"[swfactory] setup already done by {other['id']}\n")
+                    self.patch(setup={**run["setup"], "exit_code": 0, "at": done.get("at") or runs.now()})
+                    return True
+            return self.run_setup(run)
+
+    def run_setup(self, run: runs.Run) -> bool:
         hook = run["setup"]
         self.out(f"[swfactory] setup: {mask_secrets(hook['command'])}\n")
         code: int | None = None

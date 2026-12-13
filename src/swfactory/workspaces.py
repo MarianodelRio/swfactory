@@ -67,9 +67,13 @@ def root(main: Path, cfg: dict[str, Any]) -> Path:
 def create(name: str, start_ref: str, main: Path, cfg: dict[str, Any]) -> dict[str, str]:
     """A new workspace: a worktree on a new branch `name` from `start_ref`, with the `[workspace] copy`
     files in it. `{"path", "branch"}`."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or ".." in name:
+        raise FactoryError("workspace_name_invalid", f"{name!r} is not a safe workspace name", EXIT_PRECONDITION)
     folder = root(main, cfg)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder.resolve() / name
+    if path.parent != folder.resolve():
+        raise FactoryError("workspace_name_invalid", f"{name!r} is not a safe workspace name", EXIT_PRECONDITION)
     if path.exists():
         raise FactoryError("workspace_exists", f"{path} already exists", EXIT_PRECONDITION,
                            next="remove that folder (or `git worktree remove` it) and claim again")
@@ -108,14 +112,18 @@ def copy_files(main: Path, target: Path, patterns: list[str]) -> list[str]:
     Missing files are ignored; symbolic links, folders and anything that resolves outside `main` are not
     copied, and a file that cannot be copied is skipped."""
     base = main.resolve()
+    inside = target.resolve()
     copied: list[str] = []
     for pattern in patterns:
+        if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
+            continue  # a pattern is relative to the main checkout and never leaves it
         for found in sorted(base.glob(pattern)):
             relative = found.relative_to(base)
-            destination = target / relative
+            destination = inside / relative
             try:
                 if (found.is_symlink() or not found.is_file() or not found.resolve().is_relative_to(base)
-                        or ".git" in relative.parts or destination.exists()):
+                        or ".git" in relative.parts or not destination.resolve().is_relative_to(inside)
+                        or destination.exists()):
                     continue
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(found, destination)
@@ -139,8 +147,10 @@ def hook_env(main: Path, path: Path, branch: str) -> dict[str, str]:
 
 
 def shell_command(command: str) -> list[str] | str:
-    """`command` ready for `subprocess` through the system shell: an argument list on POSIX, one command
-    line for `cmd.exe` on Windows (a list would have its quotes escaped as C programs read them)."""
+    """`command` (only ever a configured setup or archive hook, never anything swfactory builds) ready for
+    `subprocess` through the system shell: an argument list on POSIX. On Windows it is the one place that
+    passes a command line string instead of a list: `cmd.exe` parses its own command line, and a list would
+    have the hook's quotes escaped as C programs read them, which cmd does not undo."""
     if system.WINDOWS:
         return f'{os.environ.get("COMSPEC") or "cmd.exe"} /d /s /c "{command}"'
     return ["/bin/sh", "-c", command]
