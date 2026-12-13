@@ -48,8 +48,7 @@ CONTINUE_PROMPT = "Continue where you left off."
 RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alternate screen, no bracketed paste
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 COMMANDS = ("status", "stop", "restart")
-POSIX = not system.WINDOWS
-if POSIX:
+if sys.platform != "win32":
     import termios
 
 
@@ -210,7 +209,7 @@ class Supervisor:
         try:
             system.check_batch_arguments(argv, argv[1:])
             options: dict[str, Any] = {"cwd": self.cwd, "env": self.environment()}
-            if POSIX:
+            if sys.platform != "win32":
                 self.saved_tty = None
                 with contextlib.suppress(termios.error, OSError):
                     self.saved_tty = termios.tcgetattr(0)
@@ -223,10 +222,10 @@ class Supervisor:
         except (OSError, FactoryError) as exc:
             raise FactoryError("launch_failed", f"cannot start the agent: {exc}", EXIT_ERROR) from exc
         finally:
-            if POSIX:
+            if sys.platform != "win32":
                 signal.signal(signal.SIGTTOU, signal.SIG_IGN)  # so the wrapper may hand the terminal over
                 signal.signal(signal.SIGTSTP, signal.SIG_IGN)
-        if POSIX:
+        if sys.platform != "win32":
             self.give_terminal(self.child.pid)
         else:
             windows_close_job(self.job)  # the previous agent's job, if any
@@ -238,7 +237,7 @@ class Supervisor:
             self.patch(started_at=runs.now())
 
     def give_terminal(self, group: int) -> None:
-        if self.interactive:
+        if sys.platform != "win32" and self.interactive:
             with contextlib.suppress(OSError):
                 os.tcsetpgrp(0, group)
 
@@ -273,12 +272,12 @@ class Supervisor:
 
     def signal_child(self, graceful: bool) -> None:
         assert self.child is not None
-        if graceful and POSIX:
+        if graceful and sys.platform != "win32":
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.child.pid, signal.SIGTERM)
         elif graceful:
             windows_break()
-        elif POSIX:
+        elif sys.platform != "win32":
             system.kill_tree(self.child)
         else:
             windows_terminate(self.job, self.child)
@@ -286,7 +285,7 @@ class Supervisor:
     def after_child(self) -> None:
         """The agent is gone: take the terminal back and leave it usable."""
         assert self.child is not None
-        if POSIX:
+        if sys.platform != "win32":
             self.give_terminal(os.getpgrp())
             if self.saved_tty is not None:
                 with contextlib.suppress(termios.error, OSError):
@@ -302,7 +301,7 @@ class Supervisor:
                    agent_state=state if state == "error" else "ended")
 
     def terminal_alive(self) -> bool:
-        if not (POSIX and self.interactive):
+        if sys.platform == "win32" or not self.interactive:
             return True
         try:
             os.tcgetpgrp(0)
@@ -394,7 +393,7 @@ class Supervisor:
 
     # ---- life of the wrapper
     def install_signals(self) -> None:
-        if POSIX:
+        if sys.platform != "win32":
             signal.signal(signal.SIGINT, lambda *_: None)  # Ctrl+C is for the agent, never for the wrapper
             signal.signal(signal.SIGHUP, lambda *_: self.hangup.set())
             signal.signal(signal.SIGTERM, lambda *_: self.terminated.set())
@@ -526,7 +525,8 @@ def windows_job(child: subprocess.Popen[bytes]) -> Any:
     limits = ExtendedLimits()
     limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-    kernel.AssignProcessToJobObject(job, int(child._handle))  # the handle Popen keeps for the process
+    handle = int(child._handle)  # type: ignore[attr-defined,unused-ignore]  # Popen keeps it on Windows
+    kernel.AssignProcessToJobObject(job, handle)
     return job
 
 

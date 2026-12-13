@@ -166,8 +166,11 @@ def test_a_zombie_is_dead():
     import subprocess
     import sys
 
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    # It reads one line before it exits, so its start time is taken while it surely runs.
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
     start = system.process_start(child.pid)
+    assert child.stdin is not None
+    child.stdin.close()
     try:
         for _ in range(200):  # it exits, and stays a zombie until we wait for it
             if system.process_start(child.pid) is None:
