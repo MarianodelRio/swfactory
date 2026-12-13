@@ -34,7 +34,7 @@ its own workspace.
 2. It **claims** the task (only one agent can), fetches `origin`, and creates a Git worktree
    (`<repo>-worktrees/<task>-<title>`, or under `workspace.root`) with its own branch from the latest
    `origin/<base>`, copying the files of `workspace.copy`. Orca is told to show it.
-3. It **launches the lead agent** in that workspace, in an Orca terminal. If the repo has a setup hook
+3. It **launches the lead agent** in that workspace, in a terminal (Orca, your system's or, with `manual`, one you open yourself: see `[terminal] open`). If the repo has a setup hook
    (`workspace.setup` or `orca.yaml`), it runs first in that terminal and the agent starts only if it
    succeeded; otherwise the terminal says so and `swfactory task setup <task>` runs it again. A card
    appears in Orca's sidebar, and your main session is free for other things.

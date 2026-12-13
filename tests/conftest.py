@@ -25,6 +25,8 @@ from test_design_parse import VALID
 
 from swfactory import git as swgit
 from swfactory import orca as sworca
+from swfactory import spawn as swspawn
+from swfactory import terminals
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -44,7 +46,8 @@ PLATFORM_MODULES = {
     "test_init", "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_orca",
     "test_orca_workspace", "test_output", "test_paths", "test_publish", "test_report", "test_runs",
     "test_secrets", "test_shared_verification", "test_snapshot", "test_state", "test_sync", "test_system",
-    "test_telemetry", "test_terminals", "test_trial", "test_verify", "test_verify_locks", "test_verify_runs",
+    "test_telemetry", "test_terminal_choice", "test_terminals", "test_trial", "test_verify",
+    "test_verify_locks", "test_verify_runs",
     "test_workspaces",
 }
 
@@ -81,6 +84,25 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No real Orca session variables, a Git identity that does not depend on the machine, and the
     fake `orca` and `gh` first on PATH, so no test can reach the real tools (the fakes refuse to
     run unless their fixture is used)."""
+    # No test opens a real terminal: the choice is manual and the programs of the openers refuse to start,
+    # unless a test replaces them (the fakes of test_terminals.py) or SWFACTORY_REAL_TERMINAL is set.
+    if not os.environ.get("SWFACTORY_REAL_TERMINAL"):
+        real_spawn, real_run = terminals.spawn, terminals.run
+
+        def guarded_spawn(argv: list[str], cwd: Path | None = None, **options: object) -> int:
+            if argv[0] != sys.executable and shutil.which(argv[0]):
+                raise AssertionError(f"a test tried to open a real terminal: {argv[0]}")
+            return real_spawn(argv, cwd, **options)
+
+        def guarded_run(argv: list[str], timeout: float) -> tuple[int, str]:
+            if argv[0] in ("osascript", "xdotool", "xprop"):
+                raise AssertionError(f"a test tried to drive a real terminal: {argv[0]}")
+            return real_run(argv, timeout)
+
+        monkeypatch.setattr(terminals, "spawn", guarded_spawn)
+        monkeypatch.setattr(terminals, "run", guarded_run)
+        monkeypatch.setattr(swspawn, "detect", lambda preferred=None: terminals.Manual())
+    sworca.reset_ready()  # one answer of "is Orca running" per test
     for name in list(os.environ):
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)

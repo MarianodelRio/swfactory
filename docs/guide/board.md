@@ -55,7 +55,7 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, every criterion and how it is verified, review findings, the history (checkpoints,
   reviews, changes requested) and technical details. The address with `#CHG-1.1` opens that task.
-  For a blocked task, **Open terminal** brings its agent's terminal to the front in Orca, to answer
+  For a blocked task, **Open terminal** brings its agent's terminal to the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it shows the command to run again), to answer
   it there.
 
 ## On a phone

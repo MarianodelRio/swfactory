@@ -70,6 +70,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    terminals,
     verification,
     workspaces,
 )
@@ -971,7 +972,9 @@ def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
 
 
 def _show_in_orca(ctx: Context) -> list[str]:
-    """Have Orca list the repo's Git-made worktrees; a failure is only a warning."""
+    """Have Orca list the repo's Git-made worktrees, when Orca is running; a failure is only a warning."""
+    if not orca.ready(min_version(ctx)):
+        return []
     try:
         orca.show_external_worktrees(ctx.main_checkout)
     except FactoryError as exc:
@@ -1060,9 +1063,10 @@ def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tup
 
 
 def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
-           note: str | None = None) -> tuple[dict[str, Any], list[str]]:
+           note: str | None = None, terminal: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
-    given are those of the previous attempt, else `[agents]`; their models come from the config."""
+    given are those of the previous attempt, else `[agents]`; their models come from the config. `terminal`
+    names the opener of an earlier run to reuse while it is usable."""
     task = _task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
@@ -1072,7 +1076,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
     model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
-    orca.check(min_version(ctx))
+    where = opener(ctx, terminal)
 
     before: dict[str, Any] = {}
 
@@ -1094,7 +1098,6 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
     if note:
         prompt += f"\n{note}"
-    where = f"path:{workspace_path(record)}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
     try:
@@ -1107,7 +1110,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
             if unconfirmed:  # its launcher may still start: keep the run, so liveness can tell
                 _set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
-                       f"Check the workspace in Orca; if no agent is there, use swfactory task recover {task_id}")
+                       f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
         _set_attempt(ctx, task_id, before, "launch_failed")
         raise
@@ -1119,8 +1122,8 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
                                  f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model,
-            "run": launched["id"], "terminal": (launched["terminal"] or {}).get("ref"),
-            "message": f"{task_id} launched; open it from the Orca sidebar"}
+            "run": launched["id"], **spawn.receipt(launched),
+            "message": f"{task_id} launched; {spawn.message(launched)}"}
     return data, warnings
 
 
@@ -1162,6 +1165,11 @@ def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str)
 def min_version(ctx: Context) -> str:
     """The Orca version the config requires."""
     return str(_config(ctx)["orca"]["min_version"])
+
+
+def opener(ctx: Context, prefer: str | None = None) -> terminals.Opener:
+    """Where agents open (`[terminal] open`); `prefer` is the opener of an earlier run, kept while usable."""
+    return spawn.resolve(str(_config(ctx)["terminal"]["open"]), min_version(ctx), prefer)
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
@@ -2208,7 +2216,7 @@ def _attention(row: dict[str, Any]) -> list[str]:
     if state == "in_progress" and (row["minutes_since_checkpoint"] or 0) > STALE_MINUTES:
         notes.append(f"{task}: no checkpoint for {row['minutes_since_checkpoint']} minutes (only a warning)")
     if row["broken_link"]:
-        notes.append(f"{task} has a broken link: its Orca workspace no longer exists")
+        notes.append(f"{task} has a broken link: its workspace no longer exists")
     return notes
 
 
@@ -2338,7 +2346,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                    f"abandoned (out of quota, stuck), confirm with --replace to stop it")
         raise FactoryError("session_alive", message, EXIT_PRECONDITION)
     if broken:
-        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
 
     if ctx.store.read_claim(task_id) is None:
@@ -2395,11 +2403,11 @@ def _recovery_report(
         if base:
             report["commits"] = git.run(["log", "--oneline", f"{base}..HEAD"], cwd).splitlines()
     if liveness == "alive":
-        report["proposal"] = ("the previous session is alive: continue in it from the Orca sidebar, or, if the "
+        report["proposal"] = ("the previous session is alive: continue in its terminal, or, if the "
                               "person says it is abandoned, confirm with --replace to launch another agent")
     elif liveness == "unknown":
-        report["proposal"] = ("Orca cannot say whether the previous session is alive; if it is gone, confirm to "
-                              "launch a new agent in the same workspace")
+        report["proposal"] = ("swfactory cannot say whether the previous session is alive; if it is gone, confirm "
+                              "to launch a new agent in the same workspace")
     else:
         report["proposal"] = "launch a new agent in the same workspace (confirm first)"
     return report

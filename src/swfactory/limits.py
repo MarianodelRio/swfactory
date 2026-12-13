@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, launcher, orca, runs, spawn, system, workspaces
+from swfactory import activity, launcher, runs, spawn, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso, now
 
@@ -464,6 +464,8 @@ def _still_limited(record: State, hint: str) -> FactoryError:
 def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     """Make the agent of the run `run_id` go on with `prompt`: in its own terminal if its launcher is
     alive, else in a new run that resumes its session. The id of the run that holds the agent now."""
+    from swfactory import tasks
+
     run = runs.read(ctx.store.root, run_id)
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
@@ -473,11 +475,20 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     if not run.get("session_id"):
         why = "never started" if run["status"] == "created" else "ended without telling its session"
         raise FactoryError("session_unknown", f"{run_id} {why}, so it cannot be resumed", EXIT_PRECONDITION)
+    where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
     started = spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
-                          run["title"], run.get("model"), run.get("effort"), f"path:{run['cwd']}",
+                          run["title"], run.get("model"), run.get("effort"), where,
                           review_id=run.get("review_id"), attempt=run.get("attempt"),
                           resume_session=run["session_id"])
     return str(started["id"])
+
+
+def _manual_command(ctx: Context, run_id: str) -> list[str]:
+    """A resumed agent of a manual run waits for the person: the warning carries the command to run."""
+    run = runs.read(ctx.store.root, run_id)
+    if run is None or (run.get("terminal") or {}).get("opener") != "manual" or runs.liveness(run) == "alive":
+        return []
+    return [f"{run_id} was not opened: {spawn.message(run)}"]
 
 
 def _can_continue(ctx: Context, run_id: str | None) -> bool:
@@ -491,7 +502,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
 
     task_id = task["id"]
     if not can_resume(record, ctx.accounts()):
-        raise _still_limited(record, "wait for the reset, or switch the account in Orca and use --relaunch")
+        raise _still_limited(record, "wait for the reset, or switch the account and use --relaunch")
     found = evaluate(record, ctx, scan(record, ctx, Path.home()))
     stopped = {s["review_id"] for s in (found or {}).get("sessions", [])}
     reviewers = [r for r in record.get("review_runs", []) if r["id"] in stopped and r["status"] in UNFINISHED_RUNS]
@@ -525,6 +536,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
             if now_run != run["agent_run"]:
                 reviews._update(task_id, run["id"], {"agent_run": now_run}, ctx)
             sent.append(now_run)
+            warnings += _manual_command(ctx, now_run)
         except FactoryError as exc:
             warnings.append(f"{problem}: {exc.message}; {advice}")
     if not lead:
@@ -535,6 +547,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
             if now_run != lead:
                 tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
             sent.append(now_run)
+            warnings += _manual_command(ctx, now_run)
         except FactoryError:
             ctx.store.update_task(task_id, lambda state: {**state, **previous}, "resume_failed")
             raise
@@ -549,11 +562,10 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
 
     task_id = task["id"]
     if not can_relaunch(record, ctx.accounts()):
-        raise _still_limited(record, "relaunch needs another active account below 100 % in Orca, or the reset")
+        raise _still_limited(record, "relaunch needs another active account below 100 %, or the reset")
     previous = record["attempts"][-1]
     agent, reviewer = previous.get("agent"), previous.get("reviewer")  # their models: the config's
     tasks.launch_choices(agent, reviewer, ctx)  # fail early
-    orca.check(tasks.min_version(ctx))
     if not workspaces.exists(tasks.workspace_path(record)):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
@@ -592,9 +604,10 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
     stopped = clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
+    prefer = ((runs.read(ctx.store.root, previous["run"]) or {}).get("terminal") or {}).get("opener")
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:
-        data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note)
+        data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note, terminal=prefer)
     except FactoryError as exc:
         if exc.code != "launch_unconfirmed":
             exc.message = (f"{task_id} has a new attempt but its lead agent did not start: {exc.message}. "

@@ -552,7 +552,7 @@ function designDialog(idea) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
       act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent },
-        () => toast("Design started: continue the conversation in its Orca terminal")); } },
+        (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : "Design started")); } },
     h("h2", {}, "Design this idea"),
     h("div", { class: "dim" }, idea.text),
     providerForm(values, false),
@@ -577,7 +577,7 @@ function reworkDialog(task) {
 }
 const sendToDo = (task, remove) => act("todo:" + task.id, "api/tasks/todo", { task: task.id, remove: Boolean(remove) },
   () => toast(remove ? `${shortId(task.id)} moved back to Planning` : `${shortId(task.id)} added to To do`));
-const focusTerminal = (body, key) => act(key, "api/terminal", body, () => toast("Terminal opened in Orca"));
+const focusTerminal = (body, key) => act(key, "api/terminal", body, (d) => toast(d.message || "Terminal brought to the front"));
 
 // --- Usage limits -----------------------------------------------------------------------------------
 function clockOf(iso) {

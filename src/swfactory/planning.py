@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import design, orca, spawn, system, tasks
+from swfactory import design, spawn, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -112,8 +112,10 @@ def drop_idea(state_dir: Path, idea_id: str) -> tuple[dict[str, Any], list[str]]
 
 
 def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
-    """Start `/factory-design <idea>` with an agent in the main checkout's Orca workspace. The provider
-    and its lead model are chosen like a lead launch does. On an Orca error the idea stays open."""
+    """Start `/factory-design <idea>` with an agent in the main checkout. The provider
+    and its lead model are chosen like a lead launch does. If the terminal cannot be opened the idea stays open."""
+
+    where = tasks.opener(ctx)  # before the idea lock: probing Orca can take seconds
 
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
@@ -123,16 +125,15 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
         chosen, warnings = tasks.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
-        orca.check(tasks.min_version(ctx))
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
                                design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
-                               chosen["model"], chosen["effort"], f"path:{ctx.main_checkout}")
+                               chosen["model"], chosen["effort"], where)
         idea["state"] = "designing"
         idea["designing"] = {"agent": lead, "model": chosen["model"], "run": launched["id"],
                              "started_at": now()}
         shown = {"idea": idea, "agent": lead, "model": chosen["model"], "run": launched["id"],
-                 "terminal": (launched["terminal"] or {}).get("ref"),
-                 "message": "design started; continue the conversation in its Orca terminal"}
+                 **spawn.receipt(launched),
+                 "message": f"design started; {spawn.message(launched, conversation=True)}"}
         return shown, warnings
 
     # The launch happens inside the lock so two designs of one idea never both start.

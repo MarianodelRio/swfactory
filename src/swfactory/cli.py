@@ -184,6 +184,12 @@ def agent_command(args: argparse.Namespace) -> Result:
         return {"exit_code": launcher.run_agent(agent_root(), args.run)}, []
     if action == "status":
         return launcher.status(agent_root(), args.run_id), []
+    if action == "open":
+        from swfactory import spawn
+
+        ctx = task_context()
+        run = spawn.reopen(ctx.store.root, args.run_id, tasks.opener(ctx))
+        return {"run": run["id"], **spawn.receipt(run), "message": spawn.message(run)}, []
     return launcher.command(agent_root(), args.run_id, action, getattr(args, "prompt", None)), []
 
 
@@ -311,7 +317,7 @@ HANDLERS: dict[str, Handler] = {
     "models": models_command,
     "init": init_command,
     "install-skill": install_skill_command,
-    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart")},
+    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open")},
     "agent-event": agent_event_command,
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
@@ -568,6 +574,7 @@ def build_parser() -> Parser:
         "--run", required=True, help="run id")
     for name, help_text in (("status", "a run's record and whether it is alive"),
                             ("stop", "stop the agent of a run"),
+                            ("open", "open a terminal again for a run nobody has started"),
                             ("restart", "resume the agent of a run in its terminal")):
         agent_cmd = command(agent_cmds, name, f"agent {name}", f"(internal) {help_text}")
         agent_cmd.add_argument("run_id", metavar="run", help="run id")

@@ -36,6 +36,7 @@ AGENT_STATES = ("starting", "working", "waiting", "idle", "limited", "error", "e
 END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed",
                "setup_failed")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
+MANUAL_GRACE_SECONDS = 24 * 3600  # a manual run waits for the person to run its command
 MESSAGE_LIMIT = 300
 SUBAGENT_LIMIT = 20  # subagents kept in a run: the newest
 RATE_LIMIT_ERRORS = ("rate_limit",)
@@ -232,9 +233,10 @@ def liveness(run: Run, at: datetime | None = None) -> str:
     if run["status"] in ("starting", "running") and wrapper.get("pid"):
         return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
     if run["status"] == "created" and not wrapper:
-        age = (at or datetime.now(UTC)) - datetime.strptime(run["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=UTC)
-        if age.total_seconds() > CREATED_GRACE_SECONDS:
+        since = run.get("opened_at") or run["created_at"]  # a reopened run counts from its new terminal
+        age = (at or datetime.now(UTC)) - datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        manual = (run.get("terminal") or {}).get("opener") == "manual"
+        if age.total_seconds() > (MANUAL_GRACE_SECONDS if manual else CREATED_GRACE_SECONDS):
             return "finished"
     return "unknown"
 

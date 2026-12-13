@@ -11,6 +11,7 @@ from test_review import working as working  # noqa: F401
 
 from swfactory import design, reviews, runs, tasks
 from swfactory.cli import build_parser, main
+from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
 
@@ -57,7 +58,7 @@ def test_same_request_never_launches_another_agent(ctx, fake_orca):
 
 def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
     def lost(*args, **kwargs):
-        raise FactoryError("orca_unavailable", "lost reply")
+        raise OrcaError("lost reply")
 
     monkeypatch.setattr("swfactory.orca.open_terminal", lost)
     with pytest.raises(FactoryError):

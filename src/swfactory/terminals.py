@@ -87,6 +87,32 @@ class Opener(Protocol):
     def focus(self, ref: str) -> bool: ...
 
 
+class Manual:
+    """No terminal is opened: the person runs the command (`command_line`) wherever they like (SSH, tmux,
+    an IDE's terminal). Nothing to focus."""
+
+    name = "manual"
+
+    def available(self) -> bool:
+        return True
+
+    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
+        return None
+
+    def focus(self, ref: str) -> bool:
+        return False
+
+
+def command_line(argv: list[str]) -> str:
+    """`argv` as one line to paste in the person's shell: quoted for POSIX shells, and on Windows the PowerShell
+    form `& 'program' 'arg' ...` (PowerShell is the default shell; `cmd` does not run it)."""
+    if platform() == "win32":
+        from swfactory.agents import _powershell  # PowerShell is the default shell: the call operator `&`
+
+        return _powershell(argv)
+    return shlex.join(argv)
+
+
 def failed(message: str) -> FactoryError:
     return FactoryError("terminal_failed", mask_secrets(message), EXIT_UNAVAILABLE)
 
@@ -311,6 +337,10 @@ ORDER: dict[str, tuple[Opener, ...]] = {
     "darwin": (MacTerminal(),),
     "linux": (Ptyxis(), GnomeTerminal(), Konsole(), Xfce4Terminal(), XTerminalEmulator(), Xterm()),
 }
+LABELS = {"orca": "Orca", "manual": "your own terminal", "windows-terminal": "Windows Terminal",
+          "console": "a console window", "macos-terminal": "Terminal.app", "ptyxis": "Ptyxis",
+          "gnome-terminal": "GNOME Terminal", "konsole": "Konsole", "xfce4-terminal": "Xfce Terminal",
+          "x-terminal-emulator": "the system terminal", "xterm": "xterm"}
 HINTS = {
     "win32": "install Windows Terminal (winget install Microsoft.WindowsTerminal)",
     "darwin": "Terminal.app and osascript are part of macOS; check that osascript is on PATH",

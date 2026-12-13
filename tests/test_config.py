@@ -6,6 +6,7 @@ from swfactory.output import EXIT_PRECONDITION, FactoryError
 DEFAULTS = {
     "schema_version": 1,
     "orca": {"min_version": "1.4.244"},
+    "terminal": {"open": "auto"},
     "checks": {},
     "review": {"mode": "auto", "max_failed_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
@@ -75,6 +76,7 @@ artifacts = "es"
     assert cfg == {
         "schema_version": 1,
         "orca": {"min_version": "1.5.0"},
+        "terminal": {"open": "auto"},
         "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
                    (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
         "review": {"mode": "never", "max_rounds": 3},
