@@ -35,6 +35,8 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - Every write goes through `mask_secrets`; never log or print raw session/task content unmasked.
 - `git.py`/`orca.py` are the only modules that run `git`/`gh`/`orca`; always with argument lists,
   never a shell string, and `orca`/`gh` always with `--json`.
+- `launcher.py` is the only module that runs agent programs (`claude`, `codex`), and `runs.py` the
+  only one that writes `.factory/state/runs/`; `agents.py` only builds their command lines.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.
 - A skill or role template change bumps its `@N` `factory-template` mark (CI checks it).

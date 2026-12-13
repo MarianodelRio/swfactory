@@ -1,3 +1,3 @@
-from swfactory.cli import run
+from swfactory.entry import run
 
 run()

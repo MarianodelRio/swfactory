@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""A fake interactive agent (claude or codex): the launcher's tests run it in place of the real one.
+
+It prints its arguments and the launcher's environment, then behaves like a TUI that owns the
+terminal: raw keys, its own SIGINT handling, `q` to quit with code 7. Environment switches:
+FAKE_AGENT_EXIT=N exit at once with N; FAKE_AGENT_STUBBORN=1 ignore SIGTERM; FAKE_AGENT_COOKED=1
+leave the terminal in line mode (Ctrl+C becomes SIGINT); FAKE_AGENT_GRANDCHILD=file start a
+grandchild and write its pid there; FAKE_AGENT_OUT=file also write argv/env/cwd there as JSON."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+stubborn = bool(os.environ.get("FAKE_AGENT_STUBBORN"))
+sigints = 0
+
+
+def say(text):
+    sys.stdout.write(text + "\r\n")
+    sys.stdout.flush()
+
+
+def on_interrupt(*_):
+    global sigints
+    sigints += 1
+    say(f"FAKE got SIGINT #{sigints}")
+
+
+def on_term(*_):
+    say("FAKE got SIGTERM")
+    if not stubborn:
+        sys.exit(143)
+
+
+signal.signal(signal.SIGINT, on_interrupt)
+signal.signal(signal.SIGTERM, on_term)
+if hasattr(signal, "SIGHUP"):
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+
+if os.environ.get("FAKE_AGENT_OUT"):
+    with open(os.environ["FAKE_AGENT_OUT"], "w", encoding="utf-8") as file:
+        json.dump({"argv": sys.argv[1:], "run": os.environ.get("SWFACTORY_RUN"),
+                   "state": os.environ.get("SWFACTORY_STATE"), "cwd": os.getcwd()}, file)
+if os.environ.get("FAKE_AGENT_EXIT"):
+    sys.exit(int(os.environ["FAKE_AGENT_EXIT"]))
+if os.environ.get("FAKE_AGENT_GRANDCHILD"):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    with open(os.environ["FAKE_AGENT_GRANDCHILD"], "w", encoding="utf-8") as file:
+        file.write(str(child.pid))
+
+tty = sys.stdin.isatty() and os.name == "posix"
+if tty and not os.environ.get("FAKE_AGENT_COOKED"):
+    import tty as ttymod
+
+    ttymod.setraw(0)
+foreground = tty and os.tcgetpgrp(0) == os.getpgrp()
+say(f"FAKE start run={os.environ.get('SWFACTORY_RUN')} fg={foreground} argv={json.dumps(sys.argv[1:])}")
+
+while True:
+    if not sys.stdin.isatty():
+        time.sleep(0.1)  # no terminal: just wait to be stopped
+        continue
+    try:
+        key = os.read(0, 1)
+    except InterruptedError:
+        continue
+    except OSError:
+        sys.exit(5)
+    if not key:
+        sys.exit(6)
+    if key == b"q":
+        say("FAKE quit")
+        sys.exit(7)
+    say(f"FAKE key {key!r}")

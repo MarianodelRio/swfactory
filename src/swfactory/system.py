@@ -237,6 +237,69 @@ def program(command: str) -> str:
     return shlex.split(command.strip(), posix=False)[0].strip('"')
 
 
+def process_start(pid: int) -> str | None:
+    """A token that stays the same for one process's life and differs for a process that reuses its
+    pid (its start time), or None if no such process runs. A zombie counts as gone. Never raises."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        if sys.platform == "win32":
+            return _windows_process_start(pid)
+        if sys.platform.startswith("linux"):
+            return _linux_process_start(pid)
+        return _ps_process_start(pid)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _linux_process_start(pid: int) -> str | None:
+    data = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
+    fields = data[data.rindex(")") + 2:].split()  # the name before it may hold spaces and parentheses
+    if fields[0] in ("Z", "X"):
+        return None
+    return fields[19]  # field 22: start time in clock ticks since boot
+
+
+def _ps_process_start(pid: int) -> str | None:
+    """macOS and the other Unixes: `ps` gives the state and the start time (to the second)."""
+    done = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True,
+                          env={**os.environ, "LC_ALL": "C"}, timeout=5)
+    state, _, started = done.stdout.strip().partition(" ")
+    if done.returncode != 0 or not started.strip() or state.startswith("Z"):
+        return None
+    return " ".join(started.split())
+
+
+def _windows_process_start(pid: int) -> str | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created, ended, kernel_time, user_time = (wintypes.FILETIME() for _ in range(4))
+        if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(ended),
+                                      ctypes.byref(kernel_time), ctypes.byref(user_time)):
+            return None
+        code = wintypes.DWORD()
+        if kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+            return None  # it ended, but a handle somewhere keeps its pid listed
+        return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def process_alive(pid: int | None, start: str | None) -> bool:
+    """Whether the process `pid` that started at `start` (from `process_start`) still runs: a
+    different start token means the pid now belongs to someone else."""
+    return bool(pid) and start is not None and process_start(pid or 0) == start
+
+
 def same_path(first: Any, second: Any) -> bool:
     """Whether two paths given as text name the same place (Windows: any case, either slash)."""
     if not first or not second:

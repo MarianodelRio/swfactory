@@ -35,7 +35,7 @@ Changelog = "https://github.com/MarianodelRio/swfactory/blob/main/CHANGELOG.md"
 Issues = "https://github.com/MarianodelRio/swfactory/issues"
 
 [project.scripts]
-swfactory = "swfactory.cli:run"
+swfactory = "swfactory.entry:run"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]

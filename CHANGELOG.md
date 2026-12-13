@@ -9,6 +9,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+- New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). Nothing in the task flow uses them yet.
+
 ## [3.5.0] - 2026-12-13
 
 **Upgrading from 3.4:** this release has breaking changes (marked **Breaking:**). Follow

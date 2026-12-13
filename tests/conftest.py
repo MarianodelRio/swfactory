@@ -39,12 +39,12 @@ OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES 
 # Modules whose behaviour depends on the operating system (processes, signals, locks, paths,
 # encodings, the Git and Orca/gh boundaries): pull requests run them on macOS and Windows too.
 PLATFORM_MODULES = {
-    "test_approve", "test_board", "test_checks", "test_config", "test_design_cli",
-    "test_design_parse", "test_doctor", "test_e2e", "test_harness", "test_improve_extract",
-    "test_init", "test_locks", "test_merged_at", "test_orca", "test_orca_workspace", "test_output",
-    "test_paths", "test_publish", "test_report", "test_secrets", "test_shared_verification", "test_snapshot",
-    "test_state", "test_sync", "test_system", "test_telemetry", "test_trial", "test_verify",
-    "test_verify_locks", "test_verify_runs",
+    "test_agent_event", "test_agents", "test_approve", "test_board", "test_checks", "test_config",
+    "test_design_cli", "test_design_parse", "test_doctor", "test_e2e", "test_harness", "test_improve_extract",
+    "test_init", "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_orca",
+    "test_orca_workspace", "test_output", "test_paths", "test_publish", "test_report", "test_runs",
+    "test_secrets", "test_shared_verification", "test_snapshot", "test_state", "test_sync", "test_system",
+    "test_telemetry", "test_trial", "test_verify", "test_verify_locks", "test_verify_runs",
 }
 
 

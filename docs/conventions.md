@@ -5,6 +5,8 @@
 - Lines wrap at 120 chars (`ruff`), `mypy` strict on `src/`. No logic in `cli.py` — it only wires
   argparse to the other modules.
 - `git.py`/`orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`.
+- `launcher.py` is the only module that runs agent programs (`claude`, `codex`); `agents.py` builds
+  their command lines and `runs.py` is the only writer of `.factory/state/runs/`.
 - Every value written to `.factory/state/` goes through `mask_secrets` (`output.py`).
 
 ## Tests
