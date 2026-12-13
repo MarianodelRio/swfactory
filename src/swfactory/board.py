@@ -41,6 +41,7 @@ from swfactory import (
     orca,
     planning,
     runs,
+    spawn,
     sync,
     system,
     tasks,
@@ -584,11 +585,16 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     else:
         subject = design.full_id(_text(body, "task"))
         holder = tasks.last_attempt(ctx.store.read_task(subject))
+    run = runs.read(ctx.store.root, str(holder["run"])) if holder.get("run") else None
     handle = runs.terminal_ref(ctx.store.root, holder.get("run")) or holder.get("terminal")
-    if not handle:
+    opener = ((run or {}).get("terminal") or {}).get("opener")
+    if not handle and opener != "manual":
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
-    orca.focus_terminal(str(handle))
-    return {"terminal": handle, "focused": True}, []
+    focused, message = spawn.focus(run, str(handle) if handle else None)
+    shown = {"terminal": handle, "focused": focused, "opener": opener or "orca", "message": message}
+    if opener == "manual" and run:
+        shown["command"] = spawn.command_for(run["id"])
+    return shown, []
 
 
 def _text(body: dict[str, Any], field: str) -> str:
@@ -1021,14 +1027,17 @@ def stop(main_checkout: Path, state_dir: Path) -> dict[str, Any]:
 
 
 def open_board(main_checkout: Path, state_dir: Path, port: int | None) -> tuple[dict[str, Any], list[str]]:
-    """Start the board if needed and open it in an Orca browser tab, or else in the system browser."""
+    """Start the board if needed and open it in an Orca browser tab when Orca is running, else (with no
+    warning: Orca is optional) in the system browser."""
     info = start(main_checkout, state_dir, port)
     warnings: list[str] = []
-    opened: str | None
-    try:
-        orca.run(["tab", "create", "--url", info["url"], "--worktree", f"path:{main_checkout}"])
-        opened = "orca"
-    except FactoryError as exc:
-        warnings.append(f"could not open an Orca tab ({exc.message}); opening the system browser")
+    opened: str | None = None
+    if orca.ready():
+        try:
+            orca.run(["tab", "create", "--url", info["url"], "--worktree", f"path:{main_checkout}"])
+            opened = "orca"
+        except FactoryError as exc:
+            warnings.append(f"could not open an Orca tab ({exc.message}); opening the system browser")
+    if opened is None:
         opened = "browser" if webbrowser.open(info["url"]) else None
     return {**info, "opened_in": opened}, warnings

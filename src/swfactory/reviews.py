@@ -387,7 +387,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if selected["id"] != run["id"]:
         return {**data, "reused": True}, warnings
     try:
-        orca.check(tasks.min_version(ctx))
+        where = tasks.opener(ctx)
     except FactoryError as exc:
         _update(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)
@@ -396,7 +396,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     try:
         started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
                               f"{tasks._short_id(task_id)} · review", model, effort,
-                              f"path:{cwd}", review_id=run["id"], attempt=attempt["id"],
+                              where, review_id=run["id"], attempt=attempt["id"],
                               setup=tasks.setup_for(task_id, record, ctx))
     except FactoryError as exc:
         status = "launch_failed" if isinstance(exc, orca.OrcaError) and exc.orca_code else "launch_unknown"
@@ -407,7 +407,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         _update(task_id, run["id"], fields, ctx)
         _keep_notes(exc, delivered)
         raise
-    receipt = {"agent_run": started["id"], "terminal": (started["terminal"] or {}).get("ref")}
+    receipt = {"agent_run": started["id"], **spawn.receipt(started)}
     _update(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
     sent = _find(ctx.store.read_task(task_id) or {}, run["id"])
     return {**data, "launched": True, **receipt, "run": sent}, warnings

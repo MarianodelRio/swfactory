@@ -125,22 +125,23 @@ def _version_tuple(text: str) -> tuple[int, ...]:
     return tuple(parts + [0] * (3 - len(parts)))
 
 
-def check(min_version: str) -> dict[str, Any]:
-    """Orca is installed, recent enough, running, local and has every command the CLI uses."""
+def check(min_version: str, timeout: float | None = None) -> dict[str, Any]:
+    """Orca is installed, recent enough, running, local and has every command the CLI uses. With
+    `timeout`, each probe is bounded by it (OrcaTimeout); without, by the default bound."""
     require_local()
 
-    installed = version()
+    installed = version(timeout)
     if _version_tuple(installed) < _version_tuple(min_version):
         raise unavailable("orca_outdated", f"Orca {installed} is older than the required {min_version}")
 
     try:
-        status = run(["status"])
+        status = run(["status"], timeout=timeout)
     except OrcaError as exc:
         raise unavailable("orca_not_running", f"Orca is not running: {exc.message}. Open Orca.") from exc
     try:
         reachable = status["runtime"]["reachable"]
         local = status["target"]["kind"] == "local"
-        context = run(["agent-context"])["commands"]
+        context = run(["agent-context"], timeout=timeout)["commands"]
         commands = {c["command"]: set(c.get("flags", [])) for c in context}
     except (KeyError, TypeError, AttributeError) as exc:
         raise OrcaError(f"Orca answered in an unexpected format ({exc!r})") from exc
@@ -157,6 +158,32 @@ def check(min_version: str) -> dict[str, Any]:
             flags_text = ", ".join(f"--{f}" for f in missing)
             raise unavailable("orca_missing_command", f"`orca {command}` lacks {flags_text}")
     return {"version": installed, "local": True}
+
+
+READY_SECONDS = 5.0  # each probe of `ready`
+READY_CACHE_SECONDS = 30.0  # how long an answer of `ready` is kept (a command lives far shorter)
+_ready: dict[str, Any] = {}
+
+
+def reset_ready() -> None:
+    """Forget the cached answer of `ready` (tests, and a person who has just started Orca)."""
+    _ready.clear()
+
+
+def ready(min_version: str | None = None) -> bool:
+    """Whether Orca is installed and running and can be used (what `check` verifies), found with short
+    probes and kept for a few seconds so one command asks once. Never raises: it is how swfactory
+    decides to use Orca at all, and which of its extras to try."""
+    cached = _ready.get("at")
+    if cached is not None and time.monotonic() - cached < READY_CACHE_SECONDS:
+        return bool(_ready["ok"])
+    try:
+        check(min_version or "0", READY_SECONDS)
+        ok = True
+    except (FactoryError, OSError):
+        ok = False
+    _ready.update(at=time.monotonic(), ok=ok)
+    return ok
 
 
 def missing_commands(commands: dict[str, set[str]]) -> list[str]:
@@ -272,6 +299,8 @@ def _set_worktree(path: Path, args: list[str], discover: bool = False) -> Any:
 
 def link_pull_request(path: Path, number: int) -> list[str]:
     """Show the pull request on the workspace's card; a failure is only a warning."""
+    if not ready():
+        return []
     try:
         _set_worktree(path, ["--pr", str(number)])
     except FactoryError as exc:
@@ -302,6 +331,26 @@ def open_terminal(selector: str, title: str, argv: list[str]) -> str:
         return str(result["terminal"]["handle"])
     except (KeyError, TypeError) as exc:
         raise OrcaError("orca terminal create answered without a terminal handle") from exc
+
+
+class OrcaTerminal:
+    """Orca as an opener (`terminals.Opener`): a tab in the Orca workspace at the folder. Its reference is
+    the terminal handle; `available` is `ready`."""
+
+    name = "orca"
+
+    def __init__(self, min_version: str | None = None) -> None:
+        self.min_version = min_version
+
+    def available(self) -> bool:
+        return ready(self.min_version)
+
+    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
+        return open_terminal(f"path:{cwd}", title, argv)
+
+    def focus(self, ref: str) -> bool:
+        focus_terminal(ref)
+        return True
 
 
 def accounts() -> dict[str, Any]:
@@ -360,6 +409,8 @@ def update_card(path: Path, task_id: str, title: str, state: str, detail: str | 
     """Update the card of the workspace at `path` for the task's state. Never raises: a failure only gives
     a warning, and if Orca refuses some value the comment alone is updated. `discover`: the workspace
     was just created, Orca may not know it yet."""
+    if not ready():
+        return []  # without Orca there is no card to update
     status, fixed, unread = CARDS[state]
     comment = mask_secrets(fixed or detail or "")
     shown = task_id.removeprefix("CHG-") if "." in task_id else task_id  # `12.1`; ids before 2.0 in full
