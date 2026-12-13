@@ -26,6 +26,14 @@ def test_a_registered_repo_is_not_added_again(repo, fake_orca):
     assert [c[:2] for c in fake_orca.calls()] == [["repo", "show"], ["repo", "set"]]
 
 
+def test_visibility_is_not_set_again_when_it_already_shows(repo, fake_orca):
+    shown = load_fixture("repo-show-with-base-ref")
+    shown["result"]["repo"]["externalWorktreeVisibility"] = "show"
+    fake_orca.respond("repo show", shown)
+    orca.show_external_worktrees(repo.root)
+    assert [c[:2] for c in fake_orca.calls()] == [["repo", "show"]]
+
+
 def test_cards_and_pull_requests_use_path_selectors(repo, fake_orca):
     orca.update_card(repo.root, "CHG-0012-01", "T", "in_progress", "next")
     orca.link_pull_request(repo.root, 7)

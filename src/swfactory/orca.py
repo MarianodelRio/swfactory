@@ -244,7 +244,9 @@ def show_external_worktrees(main_checkout: Path) -> None:
     `--external-worktree-visibility`."""
     selector = f"path:{main_checkout}"
     try:
-        run(["repo", "show", "--repo", selector])
+        shown = run(["repo", "show", "--repo", selector])
+        if isinstance(shown, dict) and (shown.get("repo") or shown).get("externalWorktreeVisibility") == "show":
+            return
     except OrcaError as exc:
         if exc.orca_code != "repo_not_found":
             raise

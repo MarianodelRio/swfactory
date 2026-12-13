@@ -925,7 +925,6 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if ctx.store.read_claim(task_id) is not None:
         raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
                            next=f"swfactory task show {task_id}")
-    orca.check(min_version(ctx))
     base = ctx.base_or_raise()
     synced = sync_repo(ctx)
     shown = view(task, ctx)
@@ -992,7 +991,9 @@ def setup_for(task_id: str, record: State, ctx: Context) -> dict[str, Any] | Non
     if not command or not workspace or (workspace.get("setup") or {}).get("exit_code") == 0:
         return None
     subject = {"kind": "task", "id": task_id}
-    if any((r.get("setup") or {}).get("exit_code") == 0 for r in runs.list_runs(ctx.store.root, subject)):
+    here = workspace_path(record)
+    if any((r.get("setup") or {}).get("exit_code") == 0 and workspaces.same_folder(Path(r["cwd"]), here)
+           for r in runs.list_runs(ctx.store.root, subject)):
         return None
     env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]))
     return {"command": command, "env": env, "exit_code": None, "at": None}
@@ -1006,7 +1007,8 @@ def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
         return "done"
     latest = (record["workspace"].get("setup") or {}).get("exit_code")
     for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
-        if (run.get("setup") or {}).get("exit_code") is not None:
+        if (run.get("setup") or {}).get("exit_code") is not None and workspaces.same_folder(
+                Path(run["cwd"]), workspace_path(record)):
             latest = run["setup"]["exit_code"]
             break
     return "failed" if latest is not None else "pending"
@@ -1024,7 +1026,8 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if not workspaces.exists(path):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
     env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
-    done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
+    with system.exclusive_lock(workspaces.setup_lock(path)):  # not while a launcher runs it too
+        done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
     code = 124 if done.exit_code is None else done.exit_code
 
     def apply(state: State) -> State:
@@ -2130,6 +2133,8 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
             else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
+            else f"{task['id']}: its setup hook failed: fix the cause and run swfactory task setup {task['id']}"
+            if needing["state"] == "setup_failed"
             else f"{task['id']}: its agent failed: {needing.get('detail') or 'unknown error'}")
         rows.append(row)
         attention += _attention(row)
@@ -2192,7 +2197,7 @@ def _attention(row: dict[str, Any]) -> list[str]:
         notes.append(f"{task}: {limits.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
     elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
-    if state == "interrupted":
+    if state == "interrupted" and not row.get("needs_you"):
         notes.append(f"{task} is interrupted: recover it with /factory-status")
     if row.get("needs_you") and not (state == "blocked" and reason == limits.REASON):  # that one says it already
         notes.append(row["needs_note"])

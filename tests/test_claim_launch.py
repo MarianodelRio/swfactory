@@ -94,18 +94,14 @@ def test_workspace_failure_releases_the_claim(project, store, fake_orca, capsys)
 
 
 @pytest.mark.parametrize("break_orca", ["closed", "remote"])
-def test_orca_unavailable_claims_nothing(project, store, fake_orca, capsys, monkeypatch, break_orca):
+def test_claim_does_not_need_orca(project, store, fake_orca, capsys, monkeypatch, break_orca):
     if break_orca == "closed":
         fake_orca.fail("status", code="runtime_unavailable", message="Orca is not running")
     else:
         monkeypatch.setenv("ORCA_PAIRING_CODE", "orca://pair?x")
-    code, _ = cli(capsys, "task", "claim", TASK)
-    assert code == 5
-    assert store.read_claim(TASK) is None
-    assert not (project.root.parent / "project-worktrees").exists()
-    monkeypatch.delenv("ORCA_PAIRING_CODE", raising=False)
-    _, listed = cli(capsys, "task", "list")
-    assert listed["ok"] is True  # the state is still viewable
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out  # showing the workspace in Orca is best effort
+    assert store.read_task(TASK)["state"] == "in_progress"
 
 
 def test_card_failure_does_not_fail_the_claim(project, store, fake_orca, capsys):

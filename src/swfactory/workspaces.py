@@ -21,10 +21,13 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -78,7 +81,15 @@ def create(name: str, start_ref: str, main: Path, cfg: dict[str, Any]) -> dict[s
         raise FactoryError("workspace_exists", f"{path} already exists", EXIT_PRECONDITION,
                            next="remove that folder (or `git worktree remove` it) and claim again")
     git.worktree_add(path, name, start_ref, main)
-    copy_files(main, path, cfg["workspace"]["copy"])
+    try:
+        copy_files(main, path, cfg["workspace"]["copy"])
+    except BaseException:  # the worktree was made for nothing
+        with contextlib.suppress(FactoryError):
+            git.worktree_remove(path, main, True)
+        with contextlib.suppress(FactoryError):
+            if git.ref_exists(f"refs/heads/{name}", main):
+                git.delete_branch(name, main)
+        raise
     return {"path": str(path), "branch": name}
 
 
@@ -133,6 +144,16 @@ def copy_files(main: Path, target: Path, patterns: list[str]) -> list[str]:
     return copied
 
 
+def same_folder(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def setup_lock(path: Path) -> Path:
+    """The lock file that makes one setup hook at a time run in the workspace at `path` (nothing reads it)."""
+    key = hashlib.sha1(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"swfactory-setup-{key}.lock"
+
+
 def hook(main: Path, cfg: dict[str, Any], kind: str) -> str | None:
     """The command of the `setup` or `archive` hook: `[workspace]`'s, else the repo's `orca.yaml`."""
     configured = (cfg.get("workspace") or {}).get(kind)
@@ -152,7 +173,7 @@ def shell_command(command: str) -> list[str] | str:
     passes a command line string instead of a list: `cmd.exe` parses its own command line, and a list would
     have the hook's quotes escaped as C programs read them, which cmd does not undo."""
     if system.WINDOWS:
-        return f'{os.environ.get("COMSPEC") or "cmd.exe"} /d /s /c "{command}"'
+        return f'"{os.environ.get("COMSPEC") or "cmd.exe"}" /d /s /c "{command}"'
     return ["/bin/sh", "-c", command]
 
 

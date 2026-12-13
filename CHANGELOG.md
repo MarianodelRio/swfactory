@@ -24,9 +24,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - New `[git] base` (written by `/factory-init`): the base branch is no longer read from Orca; else `origin/HEAD`, else `main`/`master`, else `base_branch_unknown`. `/factory-init` plans `repo set --external-worktree-visibility show` instead of `repo set-base-ref`.
 - New `[workspace]` keys: `root`, `copy` (untracked files copied into each workspace), `setup` and `archive` (hooks, falling back to the `orca.yaml` scripts, with `ORCA_ROOT_PATH`, `ORCA_WORKTREE_PATH` and `SWFACTORY_*` variables). Setup runs in the agent's terminal before its first agent and blocks it on failure (`swfactory task setup <task>` retries; `task show` has `setup`); archive runs at `task cleanup` (120 s) and a failure refuses the removal unless `--ignore-hook-failure`.
 - Orca's minimum version is now 1.4.244 (was 1.4.229), the release that makes `orca repo set --external-worktree-visibility show` list the worktrees Git creates, which swfactory now relies on.
+- `task claim` no longer needs Orca (showing the workspace there is best effort); a failed setup hook shows as "setup failed" with its retry command on the board and in `swfactory status`; the setup hook's output is masked, and it runs in its own process group so closing the terminal stops it.
 - Workspace names must be one safe path component, `[workspace] copy` patterns cannot be absolute or contain `..`, and a setup hook runs once per workspace even when several agents start together (the others wait for it).
 - `swfactory init --trial` no longer needs Orca: it creates and removes its workspace with Git and runs the setup hook directly.
-- New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). Nothing in the task flow uses them yet.
+- New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). The task flow launches agents through them.
 
 ## [3.5.0] - 2026-12-13
 

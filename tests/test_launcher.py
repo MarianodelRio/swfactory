@@ -358,3 +358,39 @@ def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
     record = runs.read(state, run["id"])
     assert (record["status"], record["end_reason"], record["setup"]["exit_code"]) == ("finished", "setup_failed", 4)
     assert record["child"] is None
+
+
+def test_the_setup_output_is_masked(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    secret = "ghp_" + "a" * 36
+    run = make_run(state, work, setup=setup_hook(tmp_path, f"print('token={secret}')\n"))
+    done = run_to_end(state, run["id"], FAKE_AGENT_EXIT="0")
+    assert done.returncode == 0 and secret not in done.stdout and "token=" in done.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="signals are POSIX")
+def test_terminating_the_launcher_ends_a_long_setup(tmp_path):
+    import signal
+
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    pidfile = tmp_path / "hook.pid"
+    body = f"import os, time\nopen({str(pidfile)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n"
+    run = make_run(state, work, setup=setup_hook(tmp_path, body))
+    child = subprocess.Popen(agent_command(run["id"]), env=fake_environment(state), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    wait_for(pidfile.exists, what="the setup hook")
+    wait_for(lambda: pidfile.read_text(), what="its pid")
+    hook_pid = int(pidfile.read_text())
+    child.send_signal(signal.SIGTERM)
+    child.communicate(timeout=30)
+
+    def gone():
+        try:
+            os.kill(hook_pid, 0)
+        except OSError:
+            return True
+        return False
+
+    assert wait_for(gone, 15, "the setup hook to end")

@@ -943,7 +943,7 @@ function startAll(tasks) {
 }
 // What an agent's run record says it is doing (from swfactory's own hooks).
 const AGENT_STATES = { starting: "starting", working: "working", waiting: "waiting for you", idle: "idle", limited: "usage limit",
-  error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start" };
+  error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start", setup_failed: "setup failed" };
 function card(task) {
   const change = changeOf(task.change) || {};
   const phase = phaseOf(task);
@@ -1061,7 +1061,7 @@ function taskDrawer(task) {
         h("span", {}, "Complexity"), h("span", {}, task.complexity || "—"),
         h("span", {}, "Review"), h("span", {}, ((task.review_status || {}).review || "").replaceAll("_", " ") || ((task.required_reviews || []).length ? "required" : "none")),
         h("span", {}, "Next step"), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
-        h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role || "agent"} (${AGENT_STATES[r.state] || r.state}${r.state === "waiting" && r.detail ? ": " + r.detail : ""})`).join(", ") || "—"),
+        h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role || "agent"} (${r.state === "setup_failed" ? "setup failed: run swfactory task setup " + task.id : AGENT_STATES[r.state] || r.state}${r.state === "waiting" && r.detail ? ": " + r.detail : ""})`).join(", ") || "—"),
         h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))),
     phone ? nextBox(task) : null);
 }

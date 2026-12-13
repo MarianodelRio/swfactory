@@ -262,3 +262,59 @@ def test_copy_patterns_never_leave_the_checkout(repo, tmp_path):
     target.mkdir()
     assert workspaces.copy_files(repo.root, target, ["../outside.txt", str(repo.root.parent / "outside.txt")]) == []
     assert not any(target.rglob("outside.txt"))
+
+
+def test_a_failed_copy_removes_the_new_worktree_and_branch(repo, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(workspaces, "copy_files", broken)
+    with pytest.raises(RuntimeError):
+        workspaces.create(NAME, "main", repo.root, cfg())
+    assert not (repo.root.parent / "project-worktrees" / NAME).exists()
+    assert git("branch", "--list", NAME, cwd=repo.root) == ""
+    assert len(worktree_paths(repo.root)) == 1
+
+
+def test_claim_works_without_orca_installed_or_running(project, store, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("SWFACTORY_ORCA", json.dumps([str(tmp_path / "no-such-orca")]))
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress" and Path(out["data"]["path"]).is_dir()
+    assert out["warnings"]  # Orca could not be told: only a warning
+
+
+def test_claim_works_with_orca_not_running(project, store, capsys, fake_orca):
+    fake_orca.fail("status", code="runtime_unavailable", message="Orca is closed")
+    fake_orca.fail("repo show", code="runtime_unavailable", message="Orca is closed")
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress"
+
+
+def test_task_setup_waits_for_the_workspace_lock(project, store, capsys, tmp_path):
+    import threading
+
+    from swfactory import system
+
+    configure_setup(project, tmp_path)
+    cli(capsys, "task", "claim", TASK)
+    path = Path(store.read_task(TASK)["workspace"]["path"])
+    done = []
+    with system.exclusive_lock(workspaces.setup_lock(path)):
+        thread = threading.Thread(target=lambda: done.append(cli(capsys, "task", "setup", TASK)[0]))
+        thread.start()
+        thread.join(1.5)
+        assert thread.is_alive() and not done  # a launcher's setup holds the lock
+    thread.join(30)
+    assert done == [0]
+
+
+def test_a_setup_done_in_another_folder_does_not_count(project, store, capsys, tmp_path):
+    configure_setup(project, tmp_path)
+    cli(capsys, "task", "claim", TASK)
+    other = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "claude", "p", str(tmp_path / "elsewhere"),
+                        "t", None, None)
+    runs.update(store.root, other["id"], lambda r: r.update(setup={"exit_code": 0}))
+    _, shown = cli(capsys, "task", "show", TASK)
+    assert shown["data"]["setup"] == "pending"

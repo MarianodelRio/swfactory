@@ -890,3 +890,17 @@ def test_a_finished_task_is_never_marked_as_needing_you(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: s.update(state="done") or s, "test")
     assert task_in(collect(working, home))["needs_you"] is False
+
+
+def test_a_failed_setup_shows_how_to_retry_on_the_board_and_in_status(working, home, capsys):
+    store = TaskStore(working.root / ".factory" / "state")
+    run_id = lead_run(working)
+    runs.update(store.root, run_id, lambda r: r.update(status="finished", ended_at=runs.now(),
+                                                       end_reason="setup_failed", agent_state="ended"))
+    data = collect(working, home)
+    task = task_in(data)
+    assert task["runs"][0]["state"] == "setup_failed" and task["runs"][0]["active"] is False
+    assert task["needs_you"] is True and task["attention"]["kind"] == "needs_you"
+    assert f"swfactory task setup {TASK}" in task["attention"]["text"]
+    _, shown = cli(capsys, "status")
+    assert any(f"swfactory task setup {TASK}" in line for line in shown["data"]["attention"])

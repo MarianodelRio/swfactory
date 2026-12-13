@@ -21,7 +21,6 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import queue
@@ -33,7 +32,6 @@ import socket
 import socketserver
 import subprocess
 import sys
-import tempfile
 import threading
 import uuid
 from collections.abc import Callable
@@ -414,15 +412,22 @@ class Supervisor:
         launches that start together wait on a lock, and the ones that find the hook already done by another
         run of the task skip it. When it fails the agent is not started: the run ends as `setup_failed` and
         the terminal stays open to be read."""
-        key = hashlib.sha1(os.path.normcase(os.path.abspath(self.cwd)).encode()).hexdigest()[:16]
-        with system.exclusive_lock(Path(tempfile.gettempdir()) / f"swfactory-setup-{key}.lock"):
+        with system.exclusive_lock(workspaces.setup_lock(Path(self.cwd))):
             for other in runs.list_runs(self.root, run["subject"]):
                 done = other.get("setup") or {}
-                if other["id"] != run["id"] and done.get("exit_code") == 0:
+                if (other["id"] != run["id"] and done.get("exit_code") == 0
+                        and workspaces.same_folder(Path(other["cwd"]), Path(self.cwd))):
                     self.out(f"[swfactory] setup already done by {other['id']}\n")
                     self.patch(setup={**run["setup"], "exit_code": 0, "at": done.get("at") or runs.now()})
                     return True
             return self.run_setup(run)
+
+    def relay(self, process: subprocess.Popen[str]) -> None:
+        """Show the hook's output in the terminal line by line, masked."""
+        assert process.stdout is not None
+        with contextlib.suppress(OSError, ValueError):
+            for line in process.stdout:
+                self.out(line)
 
     def run_setup(self, run: runs.Run) -> bool:
         hook = run["setup"]
@@ -430,7 +435,11 @@ class Supervisor:
         code: int | None = None
         try:
             process = subprocess.Popen(workspaces.shell_command(hook["command"]), cwd=self.cwd,
-                                       env={**os.environ, **hook.get("env", {})})
+                                       env={**os.environ, **hook.get("env", {})}, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       encoding="utf-8", errors="replace", **system.own_group())
+            reader = threading.Thread(target=self.relay, args=(process,), daemon=True)
+            reader.start()
             while code is None:
                 try:
                     code = process.wait(POLL_SECONDS)
@@ -439,6 +448,7 @@ class Supervisor:
                         system.kill_tree(process)
                         process.wait()
                         code = 128
+            reader.join(5)
         except OSError as exc:
             self.out(f"[swfactory] the setup hook could not be started: {mask_secrets(str(exc))}\n")
             code = 127
