@@ -233,8 +233,8 @@ def liveness(run: Run, at: datetime | None = None) -> str:
     if run["status"] in ("starting", "running") and wrapper.get("pid"):
         return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
     if run["status"] == "created" and not wrapper:
-        age = (at or datetime.now(UTC)) - datetime.strptime(run["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=UTC)
+        since = run.get("opened_at") or run["created_at"]  # a reopened run counts from its new terminal
+        age = (at or datetime.now(UTC)) - datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         manual = (run.get("terminal") or {}).get("opener") == "manual"
         if age.total_seconds() > (MANUAL_GRACE_SECONDS if manual else CREATED_GRACE_SECONDS):
             return "finished"

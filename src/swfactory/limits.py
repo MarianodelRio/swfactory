@@ -483,6 +483,14 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     return str(started["id"])
 
 
+def _manual_command(ctx: Context, run_id: str) -> list[str]:
+    """A resumed agent of a manual run waits for the person: the warning carries the command to run."""
+    run = runs.read(ctx.store.root, run_id)
+    if run is None or (run.get("terminal") or {}).get("opener") != "manual" or runs.liveness(run) == "alive":
+        return []
+    return [f"{run_id} was not opened: {spawn.message(run)}"]
+
+
 def _can_continue(ctx: Context, run_id: str | None) -> bool:
     """Whether the agent of that run can go on: its launcher is alive, or it left a session to resume."""
     run = runs.read(ctx.store.root, run_id) if run_id else None
@@ -494,7 +502,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
 
     task_id = task["id"]
     if not can_resume(record, ctx.accounts()):
-        raise _still_limited(record, "wait for the reset, or switch the account in Orca and use --relaunch")
+        raise _still_limited(record, "wait for the reset, or switch the account and use --relaunch")
     found = evaluate(record, ctx, scan(record, ctx, Path.home()))
     stopped = {s["review_id"] for s in (found or {}).get("sessions", [])}
     reviewers = [r for r in record.get("review_runs", []) if r["id"] in stopped and r["status"] in UNFINISHED_RUNS]
@@ -528,6 +536,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
             if now_run != run["agent_run"]:
                 reviews._update(task_id, run["id"], {"agent_run": now_run}, ctx)
             sent.append(now_run)
+            warnings += _manual_command(ctx, now_run)
         except FactoryError as exc:
             warnings.append(f"{problem}: {exc.message}; {advice}")
     if not lead:
@@ -538,6 +547,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
             if now_run != lead:
                 tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
             sent.append(now_run)
+            warnings += _manual_command(ctx, now_run)
         except FactoryError:
             ctx.store.update_task(task_id, lambda state: {**state, **previous}, "resume_failed")
             raise
@@ -552,7 +562,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
 
     task_id = task["id"]
     if not can_relaunch(record, ctx.accounts()):
-        raise _still_limited(record, "relaunch needs another active account below 100 % in Orca, or the reset")
+        raise _still_limited(record, "relaunch needs another active account below 100 %, or the reset")
     previous = record["attempts"][-1]
     agent, reviewer = previous.get("agent"), previous.get("reviewer")  # their models: the config's
     tasks.launch_choices(agent, reviewer, ctx)  # fail early
@@ -594,7 +604,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
     stopped = clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
-    prefer = (runs.read(ctx.store.root, previous["run"]) or {}).get("terminal", {}).get("opener")
+    prefer = ((runs.read(ctx.store.root, previous["run"]) or {}).get("terminal") or {}).get("opener")
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:
         data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note, terminal=prefer)

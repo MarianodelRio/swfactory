@@ -1110,7 +1110,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
             if unconfirmed:  # its launcher may still start: keep the run, so liveness can tell
                 _set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
-                       f"Check the workspace in Orca; if no agent is there, use swfactory task recover {task_id}")
+                       f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
         _set_attempt(ctx, task_id, before, "launch_failed")
         raise
@@ -2403,11 +2403,11 @@ def _recovery_report(
         if base:
             report["commits"] = git.run(["log", "--oneline", f"{base}..HEAD"], cwd).splitlines()
     if liveness == "alive":
-        report["proposal"] = ("the previous session is alive: continue in it from the Orca sidebar, or, if the "
+        report["proposal"] = ("the previous session is alive: continue in its terminal, or, if the "
                               "person says it is abandoned, confirm with --replace to launch another agent")
     elif liveness == "unknown":
-        report["proposal"] = ("Orca cannot say whether the previous session is alive; if it is gone, confirm to "
-                              "launch a new agent in the same workspace")
+        report["proposal"] = ("swfactory cannot say whether the previous session is alive; if it is gone, confirm "
+                              "to launch a new agent in the same workspace")
     else:
         report["proposal"] = "launch a new agent in the same workspace (confirm first)"
     return report

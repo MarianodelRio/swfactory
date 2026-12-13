@@ -399,7 +399,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                               where, review_id=run["id"], attempt=attempt["id"],
                               setup=tasks.setup_for(task_id, record, ctx))
     except FactoryError as exc:
-        status = "launch_failed" if isinstance(exc, orca.OrcaError) and exc.orca_code else "launch_unknown"
+        # Only an Orca that did not answer leaves it unknown; a terminal that failed did not open.
+        status = "launch_unknown" if isinstance(exc, orca.OrcaError) and exc.orca_code is None else "launch_failed"
         fields: dict[str, Any] = {"status": status, "error": exc.message}
         if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
                                                               review_id=run["id"])):

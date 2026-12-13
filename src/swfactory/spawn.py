@@ -26,6 +26,11 @@ def launcher_argv(run_id: str) -> list[str]:
     return [*agents.swfactory_program(), "agent", "run", "--run", run_id]
 
 
+def detect(preferred: str | None = None) -> terminals.Opener:
+    """`terminals.detect`, behind a seam so the test suite can never open a real terminal."""
+    return terminals.detect(preferred)
+
+
 def named(name: str, min_version: str | None = None) -> terminals.Opener | None:
     """The opener called `name` if it can be used now (Orca running, the terminal installed), else None."""
     if name == "manual":
@@ -33,7 +38,7 @@ def named(name: str, min_version: str | None = None) -> terminals.Opener | None:
     if name == "orca":
         return orca.OrcaTerminal(min_version) if orca.ready(min_version) else None
     try:
-        found = terminals.detect(name)
+        found = detect(name)
     except FactoryError:
         return None
     return found if found.name == name else None
@@ -49,7 +54,7 @@ def resolve(setting: str, min_version: str | None = None, prefer: str | None = N
         if orca.ready(min_version):
             return orca.OrcaTerminal(min_version)
         try:
-            return terminals.detect()
+            return detect()
         except FactoryError:  # no terminal, or no graphical session (SSH): the person opens it
             return terminals.Manual()
     if setting == "orca":
@@ -57,7 +62,7 @@ def resolve(setting: str, min_version: str | None = None, prefer: str | None = N
         return orca.OrcaTerminal(min_version)
     if setting == "manual":
         return terminals.Manual()
-    found = terminals.detect(setting)  # no_graphical_session when there is no desktop
+    found = detect(setting)  # no_graphical_session when there is no desktop
     if found.name != setting:
         raise FactoryError("terminal_unavailable", f"the terminal '{setting}' is not available here",
                            EXIT_UNAVAILABLE, next=f"set [terminal] open to one of: auto, orca, manual, "
@@ -154,8 +159,27 @@ def reopen(root: Path, run_id: str, opener: terminals.Opener) -> runs.Run:
     if run["status"] != "created":
         raise FactoryError("run_started", f"{run_id} is {run['status']}: only a run nobody has started can be "
                            "opened again", EXIT_PRECONDITION, next=f"swfactory agent status {run_id}")
-    handle = opener.open(run["title"], Path(run["cwd"]), launcher_argv(run_id), run_id)
-    return runs.update(root, run_id, lambda current: current.update(terminal={"opener": opener.name, "ref": handle}))
+    before: dict[str, Any] = {}
+
+    def claim(current: runs.Run) -> None:
+        if current["status"] != "created" or current.get("wrapper"):  # a launcher got there first
+            raise FactoryError("run_started", f"{run_id} is {current['status']}: only a run nobody has started "
+                               "can be opened again", EXIT_PRECONDITION, next=f"swfactory agent status {run_id}")
+        before.update(terminal=current.get("terminal"), opened_at=current.get("opened_at"))
+        current.update(terminal={"opener": opener.name, "ref": None}, opened_at=runs.now())
+
+    runs.update(root, run_id, claim)  # holds the record for us: a launcher that starts meanwhile only claims it
+    try:
+        handle = opener.open(run["title"], Path(run["cwd"]), launcher_argv(run_id), run_id)
+    except FactoryError:
+        runs.update(root, run_id, lambda current: current.update(**before))
+        raise
+
+    def keep(current: runs.Run) -> None:
+        if (current.get("terminal") or {}).get("opener") == opener.name:
+            current["terminal"] = {"opener": opener.name, "ref": handle}
+
+    return runs.update(root, run_id, keep)
 
 
 def find(root: Path, subject: dict[str, str], role: str, attempt: int | None = None,

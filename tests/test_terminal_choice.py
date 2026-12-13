@@ -48,8 +48,7 @@ def no_orca(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 @pytest.fixture
 def os_terminal(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
     fake = FakeOpener()
-    monkeypatch.setattr(terminals, "detect", lambda preferred=None: fake)
-    monkeypatch.setattr(spawn.terminals, "detect", lambda preferred=None: fake)
+    monkeypatch.setattr(spawn, "detect", lambda preferred=None: fake)
     return fake
 
 
@@ -78,7 +77,7 @@ def test_auto_falls_back_to_manual(no_orca: None, monkeypatch: pytest.MonkeyPatc
     def refuse(preferred: str | None = None) -> terminals.Opener:
         raise FactoryError(code, "none", EXIT_UNAVAILABLE)
 
-    monkeypatch.setattr(terminals, "detect", refuse)
+    monkeypatch.setattr(spawn, "detect", refuse)
     assert spawn.resolve("auto").name == "manual"
 
 
@@ -97,6 +96,7 @@ def test_manual_is_always_manual(fake_orca: Any, os_terminal: FakeOpener) -> Non
 
 
 def test_a_named_terminal_must_be_available(no_orca: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spawn, "detect", terminals.detect)  # the real choice, with fake programs
     monkeypatch.setattr(terminals, "platform", lambda: "linux")
     monkeypatch.setattr(terminals, "which", lambda name: "/bin/xterm" if name == "xterm" else None)
     monkeypatch.setenv("DISPLAY", ":0")
@@ -112,6 +112,7 @@ def test_a_named_terminal_must_be_available(no_orca: None, monkeypatch: pytest.M
 
 
 def test_a_terminal_of_another_system_is_unavailable(no_orca: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spawn, "detect", terminals.detect)
     monkeypatch.setattr(terminals, "platform", lambda: "linux")
     monkeypatch.setattr(terminals, "which", lambda name: "/bin/xterm" if name == "xterm" else None)
     monkeypatch.setenv("DISPLAY", ":0")
@@ -190,9 +191,11 @@ def test_a_manual_run_shows_its_command_and_does_not_expire(tmp_path: Path) -> N
 
 
 def test_the_manual_command_is_quoted_for_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(terminals, "platform", lambda: "linux")
     assert terminals.command_line(["a b", "c"]) == "'a b' c"
     monkeypatch.setattr(terminals, "platform", lambda: "win32")
-    assert terminals.command_line(["C:\\Program Files\\x.exe", "run"]) == '"C:\\Program Files\\x.exe" run'
+    assert terminals.command_line(["C:\\Program Files\\x.exe", "run", "it's"]) == \
+        "& 'C:\\Program Files\\x.exe' 'run' 'it''s'"
 
 
 def test_reopen_a_created_run(tmp_path: Path) -> None:
@@ -204,6 +207,111 @@ def test_reopen_a_created_run(tmp_path: Path) -> None:
     with pytest.raises(FactoryError) as error:
         spawn.reopen(tmp_path, run["id"], again)
     assert error.value.code == "run_started"
+
+
+def test_reopen_counts_its_grace_from_the_new_terminal(tmp_path: Path) -> None:
+    run = start(tmp_path, terminals.Manual(), tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(created_at="2020-01-01T00:00:00Z"))
+    reopened = spawn.reopen(tmp_path, run["id"], FakeOpener())
+    assert reopened["opened_at"] and runs.liveness(reopened) == "unknown"  # not finished at once
+
+
+def test_reopen_never_takes_a_run_a_launcher_claimed(tmp_path: Path) -> None:
+    run = start(tmp_path, terminals.Manual(), tmp_path)
+    again = FakeOpener()
+    real_update = runs.update
+
+    def late_launcher(root: Path, run_id: str, fn: Any) -> runs.Run:
+        # A launcher claims the run just before the reopen takes the record.
+        real_update(root, run_id, lambda r: r.update(status="running", wrapper={"pid": 1, "start": None}))
+        return real_update(root, run_id, fn)
+
+    import swfactory.spawn as spawn_module
+    original = spawn_module.runs.update
+    spawn_module.runs.update = late_launcher  # type: ignore[assignment]
+    try:
+        with pytest.raises(FactoryError) as error:
+            spawn.reopen(tmp_path, run["id"], again)
+    finally:
+        spawn_module.runs.update = original  # type: ignore[assignment]
+    assert error.value.code == "run_started" and not again.opened
+    assert runs.read(tmp_path, run["id"])["terminal"]["opener"] == "manual"
+
+
+def test_reopen_restores_the_record_when_the_terminal_fails(tmp_path: Path) -> None:
+    run = start(tmp_path, terminals.Manual(), tmp_path)
+    with pytest.raises(FactoryError):
+        spawn.reopen(tmp_path, run["id"], FakeOpener(fail=True))
+    assert runs.read(tmp_path, run["id"])["terminal"] == {"opener": "manual", "ref": None}
+
+
+def test_a_relaunch_survives_a_previous_run_without_a_terminal(project: Any, fake_orca: Any, capsys: Any) -> None:
+    store = TaskStore(project.root / ".factory/state")
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    run_id = cli(capsys, "task", "launch", TASK, "--agent", "claude")[1]["data"]["run"]
+    runs.update(store.root, run_id, lambda r: r.update(terminal=None, status="finished"))
+    from swfactory import limits
+
+    run = runs.read(store.root, run_id)
+    assert ((run or {}).get("terminal") or {}).get("opener") is None
+    assert limits._manual_command(tasks.Context(project.root, store), run_id) == []
+
+
+def test_resume_of_a_manual_run_returns_the_command(project: Any, no_orca: None, capsys: Any) -> None:
+    from swfactory import limits
+
+    set_terminal(project, "manual")
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    run_id = cli(capsys, "task", "launch", TASK, "--agent", "claude")[1]["data"]["run"]
+    store = TaskStore(project.root / ".factory/state")
+    runs.update(store.root, run_id, lambda r: r.update(status="finished", session_id="s-1"))
+    context = tasks.Context(project.root, store)
+    new_id = limits._continue(context, run_id, "go on")
+    [warning] = limits._manual_command(context, new_id)
+    assert new_id in warning and "run this in any terminal: " in warning and "agent run --run" in warning
+
+
+def test_a_failed_os_terminal_fails_the_review_launch(project: Any, no_orca: None, monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: Any) -> None:
+    from review_support import commit_work, prove
+
+    from swfactory import reviews
+
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    commit_work(project)
+    prove()
+    store = TaskStore(project.root / ".factory/state")
+    context = tasks.Context(project.root, store)
+    broken = FakeOpener(fail=True)
+    monkeypatch.setattr(spawn, "detect", lambda preferred=None: broken)
+    with pytest.raises(FactoryError):
+        reviews.start(TASK, "claude", context)
+    assert store.read_task(TASK)["review_runs"][-1]["status"] == "launch_failed"
+    broken.fail = False
+    assert reviews.start(TASK, "claude", context)[0]["launched"]
+
+
+def test_review_without_orca_through_manual(project: Any, no_orca: None, capsys: Any) -> None:
+    from review_support import commit_work, prove
+
+    from swfactory import reviews
+
+    set_terminal(project, "manual")
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    commit_work(project)
+    prove()
+    context = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    started = reviews.start(TASK, "claude", context)[0]
+    assert started["launched"] and started["opener"] == "manual" and "agent run --run" in started["command"]
+
+
+def test_the_orca_probe_is_cached_per_minimum_version(fake_orca: Any) -> None:
+    assert orca.ready("1.4.244") is True
+    fake_orca.fail("status", code="runtime_unavailable", message="closed")
+    assert orca.ready("1.4.244") is True  # cached
+    assert orca.ready("9.9.9") is False  # another minimum is asked again
+    orca.reset_ready()
+    assert orca.ready() is False
 
 
 def test_focus_uses_the_opener_of_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,7 +365,7 @@ def test_launch_with_orca_required_but_absent_still_fails(project: Any, no_orca:
 def test_a_failed_os_opener_lets_the_launch_be_retried(project: Any, no_orca: None, monkeypatch: pytest.MonkeyPatch,
                                                       capsys: Any) -> None:
     broken = FakeOpener(fail=True)
-    monkeypatch.setattr(terminals, "detect", lambda preferred=None: broken)
+    monkeypatch.setattr(spawn, "detect", lambda preferred=None: broken)
     assert cli(capsys, "task", "claim", TASK)[0] == 0
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code != 0 and out["error"]["code"] == "terminal_failed"

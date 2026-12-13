@@ -15,7 +15,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, design, orca, planning, runs, tasks
+from swfactory import board, design, orca, planning, runs, spawn, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -703,8 +703,6 @@ def test_open_an_agent_terminal_from_the_board(live, project, fake_orca, capsys)
 
 
 def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, monkeypatch):  # noqa: F811
-    from swfactory import runs, terminals
-
     url, token, _ = live
     (project.root / ".factory/config.toml").write_text('[terminal]\nopen = "manual"\n')
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
@@ -724,7 +722,7 @@ def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, 
             return True
 
     term = Term()
-    monkeypatch.setattr(terminals, "detect", lambda preferred=None: term)
+    monkeypatch.setattr(spawn, "detect", lambda preferred=None: term)
     runs.update(root, run["id"], lambda r: r.update(terminal={"opener": "fake-term", "ref": "w:1"}))
     status, answer = post(url + "api/terminal", {"task": TASK}, token)
     assert status == 200 and answer["data"]["focused"] is True and term.seen == ["w:1"]

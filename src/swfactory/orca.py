@@ -162,7 +162,7 @@ def check(min_version: str, timeout: float | None = None) -> dict[str, Any]:
 
 READY_SECONDS = 5.0  # each probe of `ready`
 READY_CACHE_SECONDS = 30.0  # how long an answer of `ready` is kept (a command lives far shorter)
-_ready: dict[str, Any] = {}
+_ready: dict[str, tuple[float, bool]] = {}  # by minimum version: (when, answer)
 
 
 def reset_ready() -> None:
@@ -174,16 +174,20 @@ def ready(min_version: str | None = None) -> bool:
     """Whether Orca is installed and running and can be used (what `check` verifies), found with short
     probes and kept for a few seconds so one command asks once. Never raises: it is how swfactory
     decides to use Orca at all, and which of its extras to try."""
-    cached = _ready.get("at")
-    if cached is not None and time.monotonic() - cached < READY_CACHE_SECONDS:
-        return bool(_ready["ok"])
+    key = min_version or "0"
+    now = time.monotonic()
+    # An answer for the same minimum is reused; a passing one for a real minimum also answers "any version".
+    for known in (key, *(k for k in _ready if key == "0" and _ready[k][1])):
+        at, ok = _ready.get(known, (None, False))
+        if at is not None and now - at < READY_CACHE_SECONDS:
+            return bool(ok)
     try:
-        check(min_version or "0", READY_SECONDS)
-        ok = True
+        check(key, READY_SECONDS)
+        found = True
     except (FactoryError, OSError):
-        ok = False
-    _ready.update(at=time.monotonic(), ok=ok)
-    return ok
+        found = False
+    _ready[key] = (now, found)
+    return found
 
 
 def missing_commands(commands: dict[str, set[str]]) -> list[str]:

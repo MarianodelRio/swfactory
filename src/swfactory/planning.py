@@ -115,6 +115,8 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
     """Start `/factory-design <idea>` with an agent in the main checkout. The provider
     and its lead model are chosen like a lead launch does. If the terminal cannot be opened the idea stays open."""
 
+    where = tasks.opener(ctx)  # before the idea lock: probing Orca can take seconds
+
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
         if idea["state"] != "open":
@@ -123,7 +125,6 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
         chosen, warnings = tasks.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
-        where = tasks.opener(ctx)
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
                                design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
                                chosen["model"], chosen["effort"], where)

@@ -104,9 +104,13 @@ class Manual:
 
 
 def command_line(argv: list[str]) -> str:
-    """`argv` as one line to paste in the person's shell: quoted for POSIX shells, and on Windows the
-    form `cmd` and PowerShell both run (double quotes, only where needed)."""
-    return subprocess.list2cmdline(argv) if platform() == "win32" else shlex.join(argv)
+    """`argv` as one line to paste in the person's shell: quoted for POSIX shells, and on Windows the PowerShell
+    form `& 'program' 'arg' ...` (PowerShell is the default shell; `cmd` does not run it)."""
+    if platform() == "win32":
+        from swfactory.agents import _powershell  # PowerShell is the default shell: the call operator `&`
+
+        return _powershell(argv)
+    return shlex.join(argv)
 
 
 def failed(message: str) -> FactoryError:
