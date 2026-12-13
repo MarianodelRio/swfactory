@@ -43,7 +43,7 @@ PLATFORM_MODULES = {
     "test_design_parse", "test_doctor", "test_e2e", "test_harness", "test_improve_extract",
     "test_init", "test_locks", "test_merged_at", "test_orca", "test_orca_workspace", "test_output",
     "test_paths", "test_publish", "test_report", "test_secrets", "test_shared_verification", "test_snapshot",
-    "test_state", "test_sync", "test_system", "test_telemetry", "test_trial", "test_verify",
+    "test_state", "test_sync", "test_system", "test_telemetry", "test_terminals", "test_trial", "test_verify",
     "test_verify_locks", "test_verify_runs",
 }
 

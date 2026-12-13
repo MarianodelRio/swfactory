@@ -57,6 +57,9 @@ published to PyPI via GitHub Actions trusted publishing.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
+- `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
+  console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
+  `open`/`focus`, and `detect`. Not wired into the commands yet.
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
   data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
