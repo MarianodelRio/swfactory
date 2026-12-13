@@ -11,9 +11,10 @@ from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_st
 from swfactory import launcher, runs, spawn
 from swfactory.state import TaskStore
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
+pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
 
 
+@pytestmark_posix
 def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, monkeypatch, tmp_path, capsys):
     for name, value in fake_environment(tmp_path / "unused").items():
         if name.startswith("SWFACTORY_") and name != "SWFACTORY_STATE":
@@ -47,6 +48,16 @@ def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, m
         launcher.stop(state, run_id)
 
 
-def test_launcher_command_names_this_swfactory_and_the_run():
-    argv = spawn.launcher_argv("r-1")
-    assert argv[-4:] == ["agent", "run", "--run", "r-1"] and argv[0]
+def test_launcher_command_prefers_the_running_swfactory_then_python_then_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(spawn.shutil, "which", lambda name: "/usr/bin/swfactory")
+    tail = ["agent", "run", "--run", "r-1"]
+    program = tmp_path / "swfactory"
+    program.write_text("")
+    monkeypatch.setattr(sys, "argv", [str(program), "status"])
+    assert spawn.launcher_argv("r-1") == [str(program.resolve()), *tail]
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "__main__.py")])  # python -m swfactory
+    assert spawn.launcher_argv("r-1") == [sys.executable, "-m", "swfactory", *tail]
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    assert spawn.launcher_argv("r-1") == ["/usr/bin/swfactory", *tail]
+    monkeypatch.setattr(spawn.shutil, "which", lambda name: None)
+    assert spawn.launcher_argv("r-1") == [sys.executable, "-m", "swfactory", *tail]

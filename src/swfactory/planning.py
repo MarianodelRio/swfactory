@@ -12,7 +12,7 @@ Raises FactoryError with these codes:
 - change_not_found (EXIT_PRECONDITION): no change folder has that id.
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
-- agent_missing (EXIT_USAGE) and the `orca_*` codes: from the agent launch.
+- agent_missing (EXIT_USAGE) and the `orca_*` codes: from launching the agent.
 """
 
 from __future__ import annotations

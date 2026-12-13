@@ -2229,7 +2229,8 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     if ctx.store.read_claim(task_id) is None:
         raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
                            next=f"swfactory task show {task_id}")
-    if liveness == "alive" and not launcher.stop(ctx.store.root, record["attempts"][-1].get("run")):
+    # A run that never started (unknown) is ended too, so a launcher that comes late is refused.
+    if liveness != "finished" and not launcher.stop(ctx.store.root, record["attempts"][-1].get("run")):
         raise FactoryError("session_alive", f"the lead agent of {task_id} did not stop: close its terminal, "
                            "then try again", EXIT_PRECONDITION)
 

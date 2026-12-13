@@ -265,3 +265,24 @@ def test_a_task_from_before_runs_has_unknown_liveness(working, store, capsys):
     assert store.read_task(TASK)["state"] == "in_progress"
     code, out = cli(capsys, "task", "recover", TASK)
     assert code == 0 and out["data"]["liveness"] == "unknown"
+
+
+def test_recover_ends_a_run_that_never_started(working, store, capsys):
+    set_liveness(store.root, lead_run(store), "unknown")  # launch unconfirmed: its launcher may still come
+    code, _ = cli(capsys, "task", "recover", TASK, "--confirm")
+    assert code == 0
+    ended = runs.read(store.root, store.read_task(TASK)["attempts"][0]["run"])
+    assert (ended["status"], ended["end_reason"]) == ("finished", "launch_failed")
+
+
+def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys):
+    store = TaskStore(project.root / ".factory" / "state")
+    cli(capsys, "task", "claim", TASK)
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("swfactory.runs.put_prompt", broken)
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert code != 0 and out["error"]["code"] == "launch_failed"
+    assert store.read_task(TASK)["attempts"][0]["agent"] is None  # nothing stuck as already_launched

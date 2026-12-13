@@ -471,8 +471,8 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
         launcher.command(ctx.store.root, run_id, "restart", prompt)
         return run_id
     if not run.get("session_id"):
-        raise FactoryError("session_unknown", f"{run_id} ended without telling its session, so it cannot be "
-                           "resumed", EXIT_PRECONDITION)
+        why = "never started" if run["status"] == "created" else "ended without telling its session"
+        raise FactoryError("session_unknown", f"{run_id} {why}, so it cannot be resumed", EXIT_PRECONDITION)
     started = spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
                           run["title"], run.get("model"), run.get("effort"), f"path:{run['cwd']}",
                           review_id=run.get("review_id"), attempt=run.get("attempt"),

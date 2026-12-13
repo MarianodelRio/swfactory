@@ -263,3 +263,24 @@ def test_a_graceful_windows_stop_reaches_only_the_agents_group(monkeypatch):
     launcher.windows_break(4242)
     launcher.windows_break(0)
     assert sent == [(1, 4242)]
+
+
+def test_a_launcher_that_comes_late_cannot_claim_an_abandoned_run(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    runs.put_prompt(state, run["id"], "the prompt")
+    runs.abandon(state, run["id"])
+    runs.put_prompt(state, run["id"], "the prompt")  # as if the terminal opened after the abandon
+    seen = tmp_path / "seen.json"
+    done = run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen))
+    assert done.returncode != 0 and not seen.exists()  # the agent never ran
+    assert "abandoned" in done.stderr + done.stdout
+    assert runs.read(state, run["id"])["status"] == "finished"
+    assert (state / "runs" / f"{run['id']}.prompt").exists()  # not read by a launcher that was refused
+
+
+def test_stop_abandons_a_run_that_has_not_started(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    assert launcher.stop(state, run["id"]) is True
+    assert runs.read(state, run["id"])["status"] == "finished"

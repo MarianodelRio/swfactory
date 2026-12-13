@@ -98,6 +98,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
     `resume_session` its launcher resumes that session at its first start instead of opening a new one."""
     stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject['id']}-{role}")
     with system.exclusive_lock(_dir(root) / ".create.mutex"):
+        sweep_prompts(root)
         taken = {int(m.group(1)) for p in _dir(root).glob(f"{stem}-*.json")
                  if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
         run_id = f"{stem}-{max(taken, default=0) + 1}"
@@ -138,6 +139,32 @@ def take_prompt(root: Path, run_id: str) -> str | None:
 
 def drop_prompt(root: Path, run_id: str) -> None:
     _prompt_path(root, run_id).unlink(missing_ok=True)
+
+
+def sweep_prompts(root: Path) -> None:
+    """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
+    cutoff = time.time() - CREATED_GRACE_SECONDS
+    for path in _dir(root).glob("*.prompt"):
+        try:
+            if path.stat().st_mtime > cutoff:
+                continue
+            run = read(root, path.stem)
+            if run is None or liveness(run) == "finished":
+                path.unlink(missing_ok=True)
+        except (OSError, FactoryError):
+            continue
+
+
+def abandon(root: Path, run_id: str) -> None:
+    """A run that never started will not: end it, so a launcher that comes late is refused."""
+
+    def apply(run: Run) -> None:
+        if run["status"] == "created":
+            run.update(status="finished", ended_at=now(), end_reason="launch_failed",
+                       error="abandoned before it started")
+
+    update(root, run_id, apply)
+    drop_prompt(root, run_id)
 
 
 def read(root: Path, run_id: str) -> Run | None:

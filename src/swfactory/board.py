@@ -142,7 +142,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["attention"] = _attention(row)
-        row["lead_run"] = (tasks.last_attempt(record).get("run")
+        row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None

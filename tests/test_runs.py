@@ -181,3 +181,45 @@ def test_a_hook_after_the_end_does_not_revive_the_agent(tmp_path):
     runs.record_event(tmp_path, run["id"], "PostToolUse", {"transcript_path": "/t.jsonl"})
     done = runs.read(tmp_path, run["id"])
     assert done["agent_state"] == "ended" and done["last_event"] == "PostToolUse"
+
+
+def test_old_prompt_files_of_runs_that_will_never_start_are_swept(tmp_path):
+    import os
+    import time
+
+    from swfactory import runs
+
+    state = tmp_path / "state"
+    subject = {"kind": "task", "id": "CHG-0012-01"}
+    done = runs.create(state, subject, "lead", "claude", "p", str(tmp_path), "t")
+    waiting = runs.create(state, subject, "lead", "claude", "p", str(tmp_path), "t")
+    fresh = runs.create(state, subject, "lead", "claude", "p", str(tmp_path), "t")
+    runs.update(state, done["id"], lambda r: r.update(status="finished"))
+    old = time.time() - runs.CREATED_GRACE_SECONDS - 5
+    for run in (done, fresh):
+        runs.put_prompt(state, run["id"], "secret prompt")
+    runs.put_prompt(state, "ghost-lead-1", "secret prompt")
+    runs.put_prompt(state, waiting["id"], "secret prompt")
+    for name in (done["id"], "ghost-lead-1", waiting["id"]):
+        os.utime(state / "runs" / f"{name}.prompt", (old, old))
+    runs.create(state, subject, "reviewer", "claude", "p", str(tmp_path), "t")  # any new run sweeps
+    left = sorted(p.stem for p in (state / "runs").glob("*.prompt"))
+    # a finished run's and a missing run's file went; a run still within its grace keeps its file
+    assert left == sorted([waiting["id"], fresh["id"]])
+
+
+def test_abandon_ends_a_run_that_never_started_and_leaves_others(tmp_path):
+    from swfactory import runs
+
+    state = tmp_path / "state"
+    subject = {"kind": "task", "id": "CHG-0012-01"}
+    waiting = runs.create(state, subject, "lead", "claude", "p", str(tmp_path), "t")
+    runs.put_prompt(state, waiting["id"], "x")
+    runs.abandon(state, waiting["id"])
+    ended = runs.read(state, waiting["id"])
+    assert (ended["status"], ended["end_reason"]) == ("finished", "launch_failed")
+    assert not (state / "runs" / f"{waiting['id']}.prompt").exists()
+    running = runs.create(state, subject, "lead", "claude", "p", str(tmp_path), "t")
+    runs.update(state, running["id"], lambda r: r.update(status="running"))
+    runs.abandon(state, running["id"])
+    assert runs.read(state, running["id"])["status"] == "running"

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from swfactory import orca, runs
-from swfactory.output import FactoryError
+from swfactory.output import EXIT_ERROR, FactoryError
 
 
 def launcher_argv(run_id: str) -> list[str]:
@@ -23,6 +23,8 @@ def launcher_argv(run_id: str) -> list[str]:
     name = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
     if name is not None and name.stem.lower() == "swfactory" and name.is_file():
         program = [str(name.resolve())]
+    elif name is not None and name.stem == "__main__":  # `python -m swfactory`: PATH may hold another copy
+        program = [sys.executable, "-m", "swfactory"]
     elif found := shutil.which("swfactory"):
         program = [found]
     else:
@@ -35,12 +37,18 @@ def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt:
           attempt: int | None = None, resume_session: str | None = None) -> runs.Run:
     """Create the run and open its terminal in the Orca worktree `where` (`id:<workspace id>` or
     `path:<folder>`); the run, with the terminal's reference stored in it."""
-    run = runs.create(root, subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
-                      resume_session)
+    try:
+        run = runs.create(root, subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
+                          resume_session)
+    except OSError as exc:
+        raise FactoryError("launch_failed", f"the run could not be recorded: {exc}", EXIT_ERROR) from exc
     run_id = run["id"]
     try:
-        runs.put_prompt(root, run_id, prompt)
-        handle = orca.open_terminal(where, title, launcher_argv(run_id))
+        try:
+            runs.put_prompt(root, run_id, prompt)
+            handle = orca.open_terminal(where, title, launcher_argv(run_id))
+        except OSError as exc:
+            raise FactoryError("launch_failed", f"the agent could not be started: {exc}", EXIT_ERROR) from exc
     except FactoryError as exc:
         message = exc.message
         unknown = isinstance(exc, orca.OrcaError) and exc.orca_code is None

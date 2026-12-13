@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -405,12 +406,16 @@ class Supervisor:
             signal.signal(signal.SIGINT, lambda *_: None)
             install_console_handler(self)
 
-    def run(self, first_argv: list[str], run: runs.Run) -> int:
+    def run(self, first_argv: Callable[[], list[str]], run: runs.Run) -> int:
         self.install_signals()
         self.serve()
         wrapper = {"pid": os.getpid(), "start": system.process_start(os.getpid())}
 
         def claim(current: runs.Run) -> None:
+            if current["status"] == "finished" and not current.get("wrapper"):
+                # Abandoned before it started (a relaunch or a recover gave up on it): too late to claim it.
+                raise FactoryError("run_abandoned", f"{current['id']} was abandoned before it started",
+                                   EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
             if runs.liveness(current) == "alive" and (current["wrapper"] or {}).get("pid") != os.getpid():
                 raise FactoryError("run_busy", f"{current['id']} is already supervised by another launcher",
                                    EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
@@ -423,7 +428,7 @@ class Supervisor:
             self.out(title_sequence(run["title"]))
         self.out(banner(run) + "\n")
         try:
-            self.spawn(first_argv)
+            self.spawn(first_argv())
         except FactoryError as exc:
             self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
                        error=mask_secrets(exc.message))
@@ -454,17 +459,21 @@ def run_agent(root: Path, run_id: str) -> int:
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
     supervisor = Supervisor(root, run, grace_seconds())
-    # The real prompt is in a side file the opener left (the record's copy is masked); it is read once.
-    prompt = runs.take_prompt(root, run_id) or run["prompt"]
     if run.get("resume_session"):  # a run that goes on with an earlier session
         supervisor.session = str(run["resume_session"])
-        argv = agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                  run["cwd"])
-    else:
-        if run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later
-            supervisor.session = str(uuid.uuid4())
-        argv = agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session)
-    return supervisor.run(argv, run)
+    elif run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later
+        supervisor.session = str(uuid.uuid4())
+
+    def first_argv() -> list[str]:
+        # The real prompt is in a side file the opener left (the record's copy is masked). It is read,
+        # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
+        prompt = runs.take_prompt(root, run_id) or run["prompt"]
+        if run.get("resume_session"):
+            return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
+                                      run["cwd"])
+        return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session)
+
+    return supervisor.run(first_argv, run)
 
 
 # ---- the client side
@@ -504,6 +513,9 @@ def stop(root: Path, run_id: str | None) -> bool:
     """Stop the agent of a run that is alive (not an error if it cannot be reached) and say whether the run
     is not alive afterwards. A run that is not alive, or that never existed, has nothing to stop."""
     run = runs.read(root, run_id) if run_id else None
+    if run is not None and run["status"] == "created":  # never started: it must not start later
+        runs.abandon(root, run["id"])
+        return True
     if run is None or runs.liveness(run) != "alive":
         return True
     with contextlib.suppress(FactoryError):
