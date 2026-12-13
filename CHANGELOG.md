@@ -14,9 +14,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - **Breaking:** state keys: an attempt stores `run` instead of `operation_id` and `terminal`; a review run stores `agent_run` instead of them; an idea being designed stores `designing.run` instead of `designing.terminal`; the board rows have `lead_run` instead of `lead_terminal`. Older records are still read (their liveness is "unknown").
 - Whether an agent is alive now comes from its run record, not from Orca's terminals, so status, `recover` and the board no longer need Orca for it.
 - `task resume` after a usage limit tells the stopped agents to continue through their launchers instead of typing into the terminals; an agent that ended with a known session is resumed in a new terminal. `task resume --relaunch` and `task recover --replace` stop the running agents themselves instead of asking you to close their terminals.
+- The board no longer reads Orca's hook files or asks `orca worktree ps` / `terminal list`: agent states and subagents come from the run records and the agents' own session folders. The workspace is "missing" when its folder is gone. The board JSON drops `sources.orca`, `sources.hooks` and `orca_error`; each run in a task has `run`, `state`, `status`, `since` and `detail`.
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Added
+- Agents swfactory starts carry swfactory's own hooks (Claude `--settings`, Codex `-c hooks.*`), which record their state in the run: *working*, *waiting for you*, *idle*, *usage limit*, *error*, their last message, notifications and subagents. A task with an agent waiting for you is marked **Needs you** on the board, and `swfactory status` says "<task> is waiting for you".
 - New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). Nothing in the task flow uses them yet.
 
 ## [3.5.0] - 2026-12-13

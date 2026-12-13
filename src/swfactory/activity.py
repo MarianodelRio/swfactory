@@ -1,7 +1,7 @@
-"""What runs in each task workspace: Orca terminals, the agents Orca's hooks report, and the
-subagents of Claude and Codex. Read-only and best effort: a source that cannot be read is
-reported as unavailable, never raised. Orca's hook files and the agents' session folders are
-internal formats of those tools, so every field is read defensively."""
+"""What runs in each task workspace: the agents swfactory started (from their run records, which
+swfactory's own hooks keep up to date) and the subagents of Claude and Codex. Read-only and best
+effort: a source that cannot be read is skipped, never raised. The agents' session folders are
+internal formats of those tools, so every field is read defensively. Nothing here asks Orca."""
 
 from __future__ import annotations
 
@@ -14,28 +14,18 @@ from typing import Any
 
 from swfactory import orca, system
 from swfactory import runs as run_records
-from swfactory.output import FactoryError, mask_secrets
+from swfactory.output import mask_secrets
 from swfactory.state import State, iso
 
-ACTIVE_SECONDS = 30  # a terminal that wrote less than this ago is "active"
+ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
 TEXT_LIMIT = 160
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
-TERMINAL_LIMIT = "1000"
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
 LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
 CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
-HOOK_DIRS = (".config/orca/agent-hooks", "Library/Application Support/orca/agent-hooks",
-             "AppData/Roaming/orca/agent-hooks")
-SUBAGENT_EVENTS = ("SubagentStart", "SubagentStop")
-# The agent's state after each of its own hook events (Orca keeps no status for ended sessions).
-TURN_STATES = {"SessionStart": "idle", "UserPromptSubmit": "working", "Stop": "done", "SessionEnd": "ended"}
-
-
-def iso_ms(value: Any) -> str | None:
-    """A millisecond epoch (Orca's timestamps) as the state's ISO format."""
-    if not isinstance(value, int | float) or value <= 0:
-        return None
-    return iso(value / 1000)
+NEEDS_YOU = ("waiting", "limited", "error")  # the states of a live agent that wait for the person
+ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed"}  # by the run's end reason; else "ended"
+REVIEW_RUNS = 4  # review runs of past attempts are not listed; the current ones and live ones are
 
 
 def _text(value: Any) -> str | None:
@@ -98,20 +88,7 @@ def codex_meta(path: Path) -> dict[str, Any] | None:
     return _metas[path][2]
 
 
-# --- Orca: workspaces and terminals (documented CLI) ---------------------------------------------
-
-
-def orca_view() -> dict[str, Any]:
-    """Every Orca workspace and live terminal, in two calls. `ok` is False when Orca cannot answer."""
-    view: dict[str, Any] = {"ok": True, "error": None, "worktrees": {}, "terminals": [], "complete": True}
-    try:
-        view["worktrees"] = {w["worktreeId"]: w for w in orca.run(["worktree", "ps"])["worktrees"]}
-        listed = orca.run(["terminal", "list", "--limit", TERMINAL_LIMIT])
-        view["terminals"] = list(listed["terminals"])
-        view["complete"] = not listed.get("truncated")
-    except (FactoryError, KeyError, TypeError) as exc:
-        view.update(ok=False, error=getattr(exc, "message", str(exc)), worktrees={}, terminals=[])
-    return view
+# --- The task and its agents (swfactory's run records) ------------------------------------------
 
 
 def liveness(record: State, root: Path) -> str:
@@ -120,86 +97,76 @@ def liveness(record: State, root: Path) -> str:
     return run_records.liveness_of(root, record["attempts"][-1].get("run") if record["attempts"] else None)
 
 
-def workspace_missing(record: State, view: dict[str, Any]) -> bool | None:
-    if not view["ok"]:
-        return None
-    return record["workspace"]["orca_id"] not in view["worktrees"]
+def workspace_path(record: State) -> Path | None:
+    """The folder of the task's workspace (its id is `<repo>::<folder>`), or None for a task without one."""
+    found = str((record.get("workspace") or {}).get("orca_id") or "")
+    return Path(found.split("::", 1)[1]) if "::" in found else None
 
 
-# --- Orca's agent hooks (internal files) ----------------------------------------------------------
-
-_spool_cache: dict[Path, tuple[float, int, tuple[dict[str, Any] | None, list[dict[str, Any]]]]] = {}
-
-
-def orca_hooks(home: Path) -> dict[str, Any]:
-    """The agents Orca's hooks saw, by terminal pane (`leafId`), and every subagent start/stop."""
-    candidates = [home / d for d in HOOK_DIRS]
-    if os.environ.get("APPDATA"):  # Windows keeps app data here, not always under the home folder
-        candidates.append(Path(os.environ["APPDATA"]) / "orca" / "agent-hooks")
-    folder = next((path for path in candidates if path.is_dir()), None)
-    result: dict[str, Any] = {"ok": folder is not None, "panes": {}, "subagents": []}
-    if folder is None:
-        return result
-    try:
-        entries = json.loads((folder / "last-status.json").read_text(encoding="utf-8")).get("entries", {})
-    except (OSError, ValueError, AttributeError):
-        entries = {}
-    for key, entry in entries.items() if isinstance(entries, dict) else []:
-        if not isinstance(entry, dict):
-            continue
-        payload: dict[str, Any] = entry["payload"] if isinstance(entry.get("payload"), dict) else {}
-        result["panes"][str(key).rsplit(":", 1)[-1]] = {
-            "provider": entry.get("source"),
-            "state": payload.get("state"),
-            "prompt": _text(payload.get("prompt")),
-            "at": iso_ms(entry.get("receivedAt")),
-        }
-    spool = sorted((folder / "spool").glob("pane-*.jsonl"))
-    for gone in set(_spool_cache) - set(spool):
-        del _spool_cache[gone]
-    for path in spool:
-        pane, subagents = _spool(path)
-        result["subagents"] += subagents
-        leaf = path.stem.removeprefix("pane-")
-        if pane and leaf not in result["panes"]:
-            result["panes"][leaf] = pane
-    return result
+def workspace_missing(record: State) -> bool:
+    """True when the task's workspace folder is gone: a plain look at the disk, no Orca."""
+    path = workspace_path(record)
+    return path is not None and not path.is_dir()
 
 
-def _spool(path: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """One pane's spool file: its agent's last state and its subagent events. Cached while the
-    file does not change."""
-    try:
-        stat = path.stat()
-    except OSError:
-        return None, []
-    cached = _spool_cache.get(path)
-    if cached and cached[:2] == (stat.st_mtime, stat.st_size):
-        return cached[2]
-    pane: dict[str, Any] | None = None
-    subagents = []
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-            payload = event["payload"]
-            name = payload["hook_event_name"]
-        except (ValueError, KeyError, TypeError):
-            continue
-        if name in TURN_STATES:
-            pane = {"provider": event.get("source"), "state": TURN_STATES[name], "at": iso_ms(event.get("receivedAt")),
-                    "prompt": _text(payload.get("prompt")) or (pane or {}).get("prompt")}
-        elif name in SUBAGENT_EVENTS and payload.get("agent_type"):  # untyped ones are the client's own
-            subagents.append({"event": name, "provider": event.get("source"), "cwd": payload.get("cwd"),
-                              "id": payload.get("agent_id"), "type": payload.get("agent_type"),
-                              "at": iso_ms(event.get("receivedAt")),
-                              "tasks": payload.get("background_tasks"),
-                              "last": _text(payload.get("last_assistant_message"))})
-    _spool_cache[path] = (stat.st_mtime, stat.st_size, (pane, subagents))
-    return pane, subagents
+def run_state(run: run_records.Run) -> str:
+    """What the run's agent is doing: the state its hooks last reported while it lives, else how it ended."""
+    if run["status"] == "finished" or run_records.liveness(run) == "finished":
+        return ENDED_STATES.get(str(run.get("end_reason")), "ended")
+    return str(run.get("agent_state") or "starting")
+
+
+def task_runs(task_id: str, record: State, state_root: Path,
+              index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[run_records.Run]:
+    """The runs worth showing for a task: its last lead and the reviewers of the current attempt (or still
+    alive), the lead first. `index` is `runs.by_subject`, read once for many tasks."""
+    mine = (run_records.for_subject(state_root, "task", task_id) if index is None
+            else index.get(("task", task_id), []))
+    attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
+    leads = [r for r in mine if r["role"] == "lead"][-1:]
+    reviewers = [r for r in mine if r["role"] == "reviewer"
+                 and (r.get("attempt") == attempt or run_records.liveness(r) == "alive")]
+    return leads + reviewers[-REVIEW_RUNS:]
+
+
+def _agent(run: run_records.Run) -> dict[str, Any]:
+    state = run_state(run)
+    live = state not in ("ended", "stopped", "launch_failed")
+    if state == "waiting":
+        detail = run.get("notification")
+    elif state in ("limited", "error"):
+        detail = run.get("error") or run.get("last_message")
+    else:
+        detail = run.get("last_message")
+    return {"kind": "agent", "run": run["id"], "role": run["role"], "provider": run["provider"],
+            "model": run.get("model"), "label": _text(run.get("title")), "state": state, "status": run["status"],
+            "since": run.get("started_at") or run["created_at"], "last_activity": run.get("last_event_at"),
+            "detail": _text(detail), "terminal": run.get("terminal"), "active": live}
+
+
+def task_needing(task_id: str, record: State, state_root: Path,
+                 index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> dict[str, Any] | None:
+    """`needing` for the task's runs, without the subagents (cheap enough for `swfactory status`)."""
+    return needing([_agent(run) for run in task_runs(task_id, record, state_root, index)])
+
+
+def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first live agent that waits for the person (a permission, a question), hit a usage limit or
+    failed; its `state` and `detail` say which."""
+    return next((r for r in found if r["kind"] == "agent" and r["state"] in NEEDS_YOU), None)
+
+
+def needs_you(found: list[dict[str, Any]]) -> bool:
+    return needing(found) is not None
+
+
+def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
+    """What the person is told about an agent that needs them, by its state."""
+    if agent["state"] == "waiting":
+        return f"{who} is waiting for you: open its terminal and answer it"
+    if agent["state"] == "limited":
+        return f"{who} stopped at a usage limit"
+    return f"{who} failed: {agent.get('detail') or 'unknown error'}"
 
 
 # --- Agents' own session folders (internal formats) -----------------------------------------------
@@ -320,51 +287,30 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
 # --- Everything that runs in one workspace --------------------------------------------------------
 
 
-def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, Any], home: Path,
-         now: float | None = None, roots: list[Path] | None = None,
-         state_root: Path | None = None) -> list[dict[str, Any]]:
-    """Terminals (with the agent in each), then subagents, for one task workspace. The lead's terminal is
-    the one its run was opened in (`state_root` holds the run records)."""
-    now = time.time() if now is None else now
-    lead = (run_records.terminal_ref(state_root, record["attempts"][-1].get("run"))
-            if state_root is not None and record["attempts"] else None)
-    found: list[dict[str, Any]] = []
-    for terminal in view["terminals"]:
-        if not system.same_path(terminal.get("worktreePath"), workspace):
-            continue
-        pane = hooks["panes"].get(str(terminal.get("leafId")))
-        last = terminal.get("lastOutputAt")
-        recent = isinstance(last, int | float) and now - last / 1000 < ACTIVE_SECONDS
-        if not terminal.get("connected"):
-            state = "closed"
-        elif pane and pane["state"]:
-            state = str(pane["state"])
-        else:
-            state = "active" if recent else "idle"
-        found.append({"kind": "agent" if pane else "terminal", "provider": pane["provider"] if pane else None,
-                      "role": "lead" if terminal.get("handle") == lead else None,
-                      "label": _text(terminal.get("title")), "state": state, "active": bool(recent),
-                      "last_activity": iso_ms(last), "detail": (pane or {}).get("prompt")})
-    found += _subagents(workspace, hooks, home, roots)
-    return found
+def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[Path] | None = None,
+         index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[dict[str, Any]]:
+    """The task's agents (from their run records), then its subagents: the ones their hooks reported and
+    the ones Claude and Codex keep in their own session folders."""
+    selected = task_runs(task_id, record, state_root, index)
+    found = [_agent(run) for run in selected]
+    workspace = workspace_path(record)
+    return found + _subagents(selected, workspace, home, roots)
 
 
-def _subagents(workspace: Path, hooks: dict[str, Any], home: Path,
+def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Path,
                roots: list[Path] | None) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
-    for event in hooks["subagents"]:
-        if not system.same_path(event["cwd"], workspace) or not event["id"]:
-            continue
-        item = merged.setdefault(event["id"], {"kind": "subagent", "provider": event["provider"],
-                                               "type": event["type"], "label": None, "state": "running",
-                                               "started": None, "last_activity": None, "detail": None})
-        if event["event"] == "SubagentStart":
-            item["started"] = event["at"]
-        else:
-            item.update(state="done", last_activity=event["at"], detail=event["last"])
-        for task in event["tasks"] if isinstance(event["tasks"], list) else []:
-            if isinstance(task, dict) and task.get("id") == event["id"]:
-                item["label"] = item["label"] or _text(task.get("description"))
+    for run in selected:
+        for sub in run.get("subagents") or []:
+            if not isinstance(sub, dict) or not sub.get("id"):
+                continue
+            ended = bool(sub.get("ended")) or run_state(run) in ("ended", "stopped", "launch_failed")
+            merged[str(sub["id"]).removeprefix("agent-")] = {
+                "kind": "subagent", "provider": run["provider"], "type": sub.get("type"), "label": None,
+                "state": "done" if ended else "running", "started": sub.get("started"),
+                "last_activity": sub.get("ended") or sub.get("started"), "detail": _text(sub.get("last"))}
+    if workspace is None:
+        return sorted(merged.values(), key=lambda s: s["started"] or "")
     for sub in claude_subagents(home, workspace, roots):
         item = merged.setdefault(sub["id"], {"kind": "subagent", "provider": "claude", "type": sub["type"],
                                              "label": None, "state": "running", "started": None,

@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from swfactory import (
+    activity,
     config,
     design,
     file_policy,
@@ -2015,6 +2016,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     cfg = _config(ctx)
     rows: list[dict[str, Any]] = []
     attention: list[str] = []
+    run_index = runs.by_subject(ctx.store.root)
     awaiting = awaiting_approval(ctx)
     attention += [f"{change} is awaiting approval" for change in awaiting]
 
@@ -2023,6 +2025,13 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         if observe:
             record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
+        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index)
+                   if record and record["state"] in ACTIVE else None)
+        row["needs_you"] = needing is not None
+        row["needs_note"] = needing and (
+            f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
+            else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
+            else f"{task['id']}: its agent failed: {needing.get('detail') or 'unknown error'}")
         rows.append(row)
         attention += _attention(row)
 
@@ -2086,6 +2095,8 @@ def _attention(row: dict[str, Any]) -> list[str]:
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted":
         notes.append(f"{task} is interrupted: recover it with /factory-status")
+    if row.get("needs_you") and not (state == "blocked" and reason == limits.REASON):  # that one says it already
+        notes.append(row["needs_note"])
     if state == "pending" and reason and "merged into" in reason:
         notes.append(f"{task} is pending: {reason}")
     if state == "to_merge" and (row.get("pull_request") or {}).get("closed"):

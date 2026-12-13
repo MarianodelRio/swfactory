@@ -136,15 +136,16 @@ def test_liveness_never_writes(tmp_path):
 @pytest.mark.parametrize(("event", "payload", "state"), [
     ("SessionStart", {}, "starting"),
     ("UserPromptSubmit", {}, "working"), ("PreToolUse", {}, "working"), ("PostToolUse", {}, "working"),
-    ("SubagentStart", {}, "working"), ("SubagentStop", {}, "working"),
+    ("SubagentStart", {"agent_type": "Explore"}, "working"), ("SubagentStop", {"agent_type": "Plan"}, "working"),
     ("PermissionRequest", {}, "waiting"),
     ("Notification", {"notification_type": "permission_prompt"}, "waiting"),
     ("Notification", {"notification_type": "elicitation_dialog"}, "waiting"),
     ("Notification", {"notification_type": "agent_needs_input"}, "waiting"),
     ("Notification", {"notification_type": "idle_prompt"}, "idle"),
     ("Stop", {}, "idle"), ("Interrupt", {}, "idle"),
-    ("StopFailure", {"error": "rate_limit"}, "error"),
-    ("SessionEnd", {}, "ended"),
+    ("StopFailure", {"error": "rate_limit"}, "limited"), ("StopFailure", {"error": "server_error"}, "error"),
+    ("StopFailure", {}, "error"), ("Notification", {"notification_type": "quota_auto_resume_fired"}, "working"),
+    ("SessionEnd", {}, "idle"),
 ])
 def test_event_states(tmp_path, event, payload, state):
     run = create(tmp_path)
@@ -173,6 +174,48 @@ def test_event_details(tmp_path):
     runs.record_event(tmp_path, run["id"], "SomethingNew", {})
     done = runs.read(tmp_path, run["id"])
     assert done["last_event"] == "SomethingNew" and done["agent_state"] == "working"
+
+
+def test_subagents_are_recorded_and_capped(tmp_path):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "SubagentStart", {"agent_id": "a1", "agent_type": "Explore"})
+    started = runs.read(tmp_path, run["id"])["subagents"]
+    assert [(s["id"], s["type"], s["ended"], s["last"]) for s in started] == [("a1", "Explore", None, None)]
+    assert started[0]["started"]
+    secret = "ghp_" + "c" * 36
+    runs.record_event(tmp_path, run["id"], "SubagentStop", {"agent_id": "a1", "agent_type": "Explore",
+                                                            "last_assistant_message": f"found {secret}"})
+    done = runs.read(tmp_path, run["id"])["subagents"]
+    assert len(done) == 1 and done[0]["ended"] and "found" in done[0]["last"] and secret not in done[0]["last"]
+    runs.record_event(tmp_path, run["id"], "SubagentStart", {"agent_id": "", "agent_type": "Explore"})
+    runs.record_event(tmp_path, run["id"], "SubagentStart", {"agent_id": "own", "agent_type": ""})
+    assert len(runs.read(tmp_path, run["id"])["subagents"]) == 1  # no id or no type: not a subagent of ours
+    for number in range(runs.SUBAGENT_LIMIT + 5):
+        runs.record_event(tmp_path, run["id"], "SubagentStart", {"agent_id": f"n{number}", "agent_type": "Plan"})
+    kept = runs.read(tmp_path, run["id"])["subagents"]
+    assert len(kept) == runs.SUBAGENT_LIMIT and kept[-1]["id"] == f"n{runs.SUBAGENT_LIMIT + 4}"
+
+
+def test_a_helper_without_a_type_does_not_wake_an_idle_agent(tmp_path):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "Stop", {})
+    runs.record_event(tmp_path, run["id"], "SubagentStop", {"agent_id": "x", "agent_type": ""})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "idle"
+
+
+def test_a_usage_limit_is_limited_and_keeps_the_error_text(tmp_path):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "StopFailure",
+                      {"error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"})
+    done = runs.read(tmp_path, run["id"])
+    assert (done["agent_state"], done["error"], done["last_message"]) == (
+        "limited", "rate_limit", "API Error: Rate limit reached")
+
+
+def test_for_subject_lists_the_runs_of_one_task(tmp_path):
+    mine = create(tmp_path)
+    runs.create(tmp_path, {"kind": "task", "id": "CHG-9999-01"}, "lead", "claude", "p", str(tmp_path), "t")
+    assert [r["id"] for r in runs.for_subject(tmp_path, "task", mine["subject"]["id"])] == [mine["id"]]
 
 
 def test_a_hook_after_the_end_does_not_revive_the_agent(tmp_path):
@@ -223,3 +266,31 @@ def test_abandon_ends_a_run_that_never_started_and_leaves_others(tmp_path):
     runs.update(state, running["id"], lambda r: r.update(status="running"))
     runs.abandon(state, running["id"])
     assert runs.read(state, running["id"])["status"] == "running"
+
+
+def state_after(tmp_path, before, event, payload=None):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(agent_state=before))
+    runs.record_event(tmp_path, run["id"], event, payload or {})
+    return runs.read(tmp_path, run["id"])["agent_state"]
+
+
+@pytest.mark.parametrize("before", ["waiting", "limited", "error"])
+def test_idle_reminders_and_subagent_events_leave_a_person_state_alone(tmp_path, before):
+    assert state_after(tmp_path, before, "Notification", {"notification_type": "idle_prompt"}) == before
+    assert state_after(tmp_path, before, "SubagentStart", {"agent_type": "Explore", "agent_id": "a"}) == before
+    assert state_after(tmp_path, before, "SubagentStop", {"agent_type": "Explore", "agent_id": "a"}) == before
+
+
+@pytest.mark.parametrize("before", [None, "starting", "working", "idle"])
+def test_idle_prompt_and_subagents_still_move_the_other_states(tmp_path, before):
+    assert state_after(tmp_path, before, "Notification", {"notification_type": "idle_prompt"}) == "idle"
+    assert state_after(tmp_path, before, "SubagentStart", {"agent_type": "Explore", "agent_id": "a"}) == "working"
+
+
+def test_session_end_of_a_running_agent_is_idle_not_ended(tmp_path):
+    assert state_after(tmp_path, "working", "SessionEnd") == "idle"
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(status="finished", agent_state="ended"))
+    runs.record_event(tmp_path, run["id"], "SessionEnd", {})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "ended"

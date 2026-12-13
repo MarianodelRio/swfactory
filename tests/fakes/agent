@@ -5,13 +5,17 @@ It prints its arguments and the launcher's environment, then behaves like a TUI 
 terminal: raw keys, its own SIGINT handling, `q` to quit with code 7. Environment switches:
 FAKE_AGENT_EXIT=N exit at once with N; FAKE_AGENT_STUBBORN=1 ignore SIGTERM; FAKE_AGENT_COOKED=1
 leave the terminal in line mode (Ctrl+C becomes SIGINT); FAKE_AGENT_GRANDCHILD=file start a
-grandchild and write its pid there; FAKE_AGENT_OUT=file also write argv/env/cwd there as JSON."""
+grandchild and write its pid there; FAKE_AGENT_OUT=file also write argv/env/cwd there as JSON;
+FAKE_AGENT_FIRE=folder fire the hooks it was configured with (Claude `--settings`, or Codex `-c hooks.*`),
+one per file `<folder>/fire-N.json` (`[event, payload]`, N = 1, 2, ...) and write `<folder>/done-N` once the
+hook command ended: how a test plays a session of the agent without a real one."""
 import json
 import os
 import signal
 import subprocess
 import sys
 import time
+import tomllib
 
 stubborn = bool(os.environ.get("FAKE_AGENT_STUBBORN"))
 sigints = 0
@@ -53,16 +57,63 @@ if os.environ.get("FAKE_AGENT_GRANDCHILD"):
     with open(os.environ["FAKE_AGENT_GRANDCHILD"], "w", encoding="utf-8") as file:
         file.write(str(child.pid))
 
+def configured_hooks():
+    """event -> the hook handler this launch configured, from `--settings` JSON or `-c hooks.X=...`."""
+    argv, found = sys.argv[1:], {}
+    for index, arg in enumerate(argv[:-1]):
+        if arg == "--settings":
+            for event, groups in json.loads(argv[index + 1])["hooks"].items():
+                found[event] = groups[0]["hooks"][0]
+        elif arg == "-c" and argv[index + 1].startswith("hooks."):
+            for event, groups in tomllib.loads(argv[index + 1])["hooks"].items():
+                found[event] = groups[0]["hooks"][0]
+    return found
+
+
+def fire(event, payload):
+    """Run the hook command of `event` as the agent would, JSON on its stdin."""
+    handler = configured_hooks().get(event)
+    if handler is None:
+        return
+    if os.name == "nt" and handler.get("shell") == "powershell":
+        command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", handler["command"]]
+    elif os.name == "nt":  # Codex: cmd.exe /C, the command line as it is
+        command = os.environ.get("COMSPEC", "cmd.exe") + ' /C "' + handler["commandWindows"] + '"'
+    else:
+        command = ["/bin/sh", "-c", handler["command"]]
+    payload = {"hook_event_name": event, "session_id": "fake-session", "transcript_path": "/fake/transcript.jsonl",
+               **payload}
+    subprocess.run(command, input=json.dumps(payload).encode(), timeout=60, check=False)
+
+
+fire_folder = os.environ.get("FAKE_AGENT_FIRE")
+fired = 0
+
+
+def fire_next():
+    global fired
+    path = os.path.join(fire_folder, f"fire-{fired + 1}.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as file:
+            event, payload = json.load(file)
+        fire(event, payload)
+        fired += 1
+        open(os.path.join(fire_folder, f"done-{fired}"), "w").close()
+
+
 tty = sys.stdin.isatty() and os.name == "posix"
 if tty and not os.environ.get("FAKE_AGENT_COOKED"):
     import tty as ttymod
 
     ttymod.setraw(0)
 foreground = tty and os.tcgetpgrp(0) == os.getpgrp()
-say(f"FAKE start run={os.environ.get('SWFACTORY_RUN')} fg={foreground} argv={json.dumps(sys.argv[1:])}")
+shown = ["<hooks>" if arg.startswith(("{\"hooks\"", "hooks.")) else arg for arg in sys.argv[1:]]  # not the long JSON
+say(f"FAKE start run={os.environ.get('SWFACTORY_RUN')} fg={foreground} argv={json.dumps(shown)}")
 
 while True:
     if not tty:  # no POSIX terminal (on Windows, NUL also says isatty)
+        if fire_folder:
+            fire_next()
         time.sleep(0.1)  # no terminal: just wait to be stopped
         continue
     try:
