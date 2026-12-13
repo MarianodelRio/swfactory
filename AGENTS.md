@@ -33,8 +33,9 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 
 - Change `.factory/state/` only through the `swfactory` CLI — never hand-edit task state.
 - Every write goes through `mask_secrets`; never log or print raw session/task content unmasked.
-- `git.py`/`orca.py` are the only modules that run `git`/`gh`/`orca`; always with argument lists,
-  never a shell string, and `orca`/`gh` always with `--json`.
+- `git.py`/`orca.py` are the only modules that run `git`/`gh`/`orca`, and `terminals.py` the only one that runs
+  terminal programs (wt, gnome-terminal, osascript, xdotool...); always with argument lists, never a shell
+  string, and `orca`/`gh` always with `--json`.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.
 - A skill or role template change bumps its `@N` `factory-template` mark (CI checks it).
