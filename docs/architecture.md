@@ -47,7 +47,11 @@ published to PyPI via GitHub Actions trusted publishing.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
-- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
+- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore. Orca is optional there:
+  its facts and actions appear only when it is installed (and the terminal setting allows them).
+- `trust.py` — first-time trust: marks the main checkout as trusted in each installed agent's own
+  settings (Claude `.claude.json`, also each Orca account's home; Codex `config.toml`), minimally, with a
+  backup beside the file; also how `doctor` and `report` check it. Reads and writes only those files.
 - `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
   `orca.yaml` hooks and GitHub settings; read-only and masked.
 - `workspaces.py` — task workspaces: `git worktree add/remove` (through `git.py`) in `<repo>-worktrees/`,

@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, init, orca, paths, system
+from swfactory import config, git, init, orca, paths, spawn, system, terminals, trust
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -43,6 +43,7 @@ VERSION_FLOOR = re.compile(r"\d+(\.\d+)*")
 # swfactory's config schema: section -> the key names it knows. Anything else is only counted.
 KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "orca": ("min_version",),
+    "terminal": ("open",),
     "review": ("mode", *config.OLD_REVIEW_KEYS, "max_rounds", "max_failed_rounds", "instructions"),
     "git": ("pr_on_done", "integrate", "cleanup"),
     "language": ("artifacts",),
@@ -66,6 +67,7 @@ def build(cwd: Path) -> dict[str, Any]:
     recorded as "unavailable": the report never crashes."""
     root = _repo_root(cwd)
     floor, shown_floor = _min_version(root)
+    setting = _terminal_setting(root)
     with ThreadPoolExecutor(max_workers=8) as pool:
         orca_job = pool.submit(orca.snapshot, floor, VERSION_TIMEOUT, ORCA_TIMEOUT, OVERALL_TIMEOUT)
         git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
@@ -80,16 +82,18 @@ def build(cwd: Path) -> dict[str, Any]:
         if isinstance(snapshot, dict):
             orca_facts = {k: v for k, v in snapshot.items() if k != "problems"}
             orca_facts["min_version"] = shown_floor
-            problems = list(snapshot["problems"])
+            problems = list(snapshot["problems"]) if setting == "orca" else []  # Orca is optional
         data: dict[str, Any] = {
             "report_version": REPORT_VERSION,
             "swfactory": _guard(_swfactory),
             "tools": _guard(lambda: {"git": _guard(git_job.result), "gh": _guard(gh_job.result),
                                      "uv": _guard(uv_job.result)}),
             "orca": orca_facts,
+            "terminal": _guard(lambda: _terminal(setting, snapshot)),
             "agents": _guard(lambda: {name: _guard(job.result) for name, job in agent_jobs.items()}),
             "repo": _guard(repo_job.result) if repo_job else None,
         }
+        data["trust"] = _guard(lambda: _trust(root)) if root else None
     data["doctor"] = _guard(lambda: _doctor(root, problems)) if root else None
     return _redact(data, root)
 
@@ -122,6 +126,46 @@ def _min_version(root: Path | None) -> tuple[str, str]:
     if isinstance(value, str) and VERSION_FLOOR.fullmatch(value):
         return value, value
     return default, "invalid"
+
+
+def _terminal_setting(root: Path | None) -> str:
+    """`[terminal] open`, shown only when it is one of the values that exist, else "other"."""
+    raw = _raw_config(root / ".factory" / "config.toml") if root else {}
+    section = (raw or {}).get("terminal")
+    value = section.get("open") if isinstance(section, dict) else None
+    if value is None:
+        return str(config.DEFAULTS["terminal"]["open"])
+    return value if value in ("auto", "orca", "manual", *terminals.names()) else "other"
+
+
+def _terminal(setting: str, snapshot: Any) -> dict[str, Any]:
+    """Where agents open with this setting. Orca counts as running if the bounded snapshot found it so
+    (nothing more is asked of it); otherwise the operating system's terminal, else manual."""
+    orca_up = isinstance(snapshot, dict) and snapshot.get("meets_min") and snapshot.get("reachable") \
+        and snapshot.get("local") and snapshot.get("missing_commands") == []
+    if setting == "orca" or (setting == "auto" and orca_up):
+        opener: Any = "orca" if orca_up else None
+    elif setting in ("auto", "other"):
+        try:
+            opener = spawn.detect().name
+        except FactoryError:
+            opener = "manual"
+    else:
+        opener = setting
+    return {"setting": setting, "opener": opener}
+
+
+def _trust(root: Path | None) -> dict[str, Any]:
+    """Per installed agent: whether it trusts the main checkout in its own settings (not Orca's accounts'
+    files, which would need Orca's answer). Only a state, never a path or the files' content."""
+    main = paths.main_checkout(root)
+    found: dict[str, Any] = {}
+    for agent in config.AGENT_NAMES:
+        states = [trust.check(t)[0] for t in trust.targets(main, None, (agent,))]
+        if states:
+            found[agent] = (trust.UNREADABLE if trust.UNREADABLE in states else
+                            trust.UNTRUSTED if trust.UNTRUSTED in states else trust.TRUSTED)
+    return found
 
 
 def _probe(fn: Callable[[], Any]) -> Any:

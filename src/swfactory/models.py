@@ -6,7 +6,8 @@ cannot be read, or does not list the agent, what the person said is completed to
 scheme when it follows it: Claude's `claude-<family>-<major>-<minor>` ("opus 5.5" is
 `claude-opus-5-5`) and its aliases in lowercase (`Opus` is `opus`), and OpenAI's lowercase
 `gpt-<version>-<codename>` ("GPT 6.1 Sol" and "Sol 6.1" are both `gpt-6.1-sol`). Any other name is
-passed as the person wrote it (with spaces turned into dashes). A warning says so either way.
+passed as the person wrote it (with spaces turned into dashes). A warning says so either way, unless Orca
+is not in use (there is no catalog to miss).
 
 Raises FactoryError with these codes (EXIT_USAGE):
 - model_unknown: the catalog lists the agent but no model matches; `details` lists them.
@@ -70,9 +71,11 @@ def _key(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def resolve(agent: str, wanted: str | None, effort: str | None, home: Path) -> tuple[str | None, list[str]]:
+def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
+            orca_used: bool = True) -> tuple[str | None, list[str]]:
     """The model id for what the person asked (`wanted`), checking `effort` when the catalog knows
-    the model's efforts. Returns (id, warnings)."""
+    the model's efforts. Returns (id, warnings). Without Orca (`orca_used` False: it is not where agents
+    open) there is no catalog to read, and the name is completed or passed as given without a warning."""
     if not wanted:
         return None, []
     known = catalog(home)
@@ -83,8 +86,8 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path) -> t
         given = re.sub(r"\s+", "-", wanted.strip())
         completed = {"claude": _claude_id, "codex": _gpt_id}.get(agent, lambda _: None)(wanted)
         if completed and completed != given:
-            return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"]
-        return given, [f"{where}: passing the model '{given}' as given"]
+            return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"] * orca_used
+        return given, [f"{where}: passing the model '{given}' as given"] * orca_used
     exact = [m for m in models if m["id"] == wanted.strip()]
     matches = exact or [m for m in models if _key(m["label"]) == _key(wanted)] or \
         [m for m in models if _key(m["id"]) == _key(wanted)]
@@ -101,13 +104,14 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path) -> t
     return model["id"], []
 
 
-def for_role(cfg: dict[str, Any], agent: str, role: str, home: Path) -> tuple[str | None, str | None, list[str]]:
+def for_role(cfg: dict[str, Any], agent: str, role: str, home: Path,
+             orca_used: bool = True) -> tuple[str | None, str | None, list[str]]:
     """The model id and effort `[models.<agent>]` sets for `role`, resolved. Returns (id, effort,
     warnings); None means the agent's own default. An agent takes no effort without a model."""
     table = cfg["models"].get(agent, {})
     wanted, effort = table.get(role) or None, table.get(f"{role}_effort") or None
     try:
-        model, warnings = resolve(agent, wanted, effort, home)
+        model, warnings = resolve(agent, wanted, effort, home, orca_used)
     except FactoryError as exc:
         exc.message = f"{exc.message} (models.{agent}.{role} in .factory/config.toml)"
         raise

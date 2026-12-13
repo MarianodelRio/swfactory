@@ -26,7 +26,7 @@ from test_design_parse import VALID
 from swfactory import git as swgit
 from swfactory import orca as sworca
 from swfactory import spawn as swspawn
-from swfactory import terminals
+from swfactory import terminals, trust
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -80,7 +80,7 @@ class Repo:
 
 
 @pytest.fixture(autouse=True)
-def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     """No real Orca session variables, a Git identity that does not depend on the machine, and the
     fake `orca` and `gh` first on PATH, so no test can reach the real tools (the fakes refuse to
     run unless their fixture is used)."""
@@ -109,7 +109,15 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real_which = shutil.which  # an installed swfactory is never the one a test's hooks or launcher run
     monkeypatch.setattr("swfactory.agents.shutil.which",
                         lambda name, *args, **kw: None if name == "swfactory" else real_which(name, *args, **kw))
+    # No test reads or writes an agent's real settings (~/.claude.json, $CLAUDE_CONFIG_DIR, ~/.codex): swfactory's
+    # first-time trust step edits them. HOME and CODEX_HOME point into a temporary folder of the test
+    # (CLAUDE_CONFIG_DIR is unset just below), and a test that needs another home sets it itself.
+    home = tmp_path_factory.mktemp("agent-home")  # beside tmp_path: a test may list that folder
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
+    monkeypatch.setattr(trust, "which", lambda name: None)  # no agent installed, unless a test says so
     monkeypatch.delenv("APPDATA", raising=False)  # on Windows Orca's real files are there, whatever the home is
     gitconfig = tmp_path / "gitconfig"
     gitconfig.write_text(

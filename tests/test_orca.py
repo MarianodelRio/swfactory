@@ -43,6 +43,18 @@ def test_orca_not_installed(repo, monkeypatch, tmp_path):
     assert failure(orca.check, "1.4.229").code == "orca_unavailable"
 
 
+def test_installed_only_looks_and_accounts_are_silent_without_orca(repo, fake_orca, monkeypatch, tmp_path):
+    assert orca.installed() is True
+    assert orca.accounts() != {} or fake_orca.calls() != []  # the fake answers: it was asked
+    monkeypatch.setenv("SWFACTORY_ORCA", str(tmp_path / "nope"))
+    before = len(fake_orca.calls())
+    assert orca.installed() is False
+    assert orca.accounts() == {}
+    assert len(fake_orca.calls()) == before
+    monkeypatch.setenv("SWFACTORY_ORCA", "[")
+    assert orca.installed() is False  # an invalid override is "not installed", not a crash
+
+
 @pytest.mark.parametrize("windows", [True, False])
 def test_orca_not_installed_says_where_windows_keeps_it(repo, monkeypatch, windows):
     monkeypatch.setattr(orca.system, "WINDOWS", windows)

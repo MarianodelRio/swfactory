@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -158,6 +159,14 @@ def check(min_version: str, timeout: float | None = None) -> dict[str, Any]:
             flags_text = ", ".join(f"--{f}" for f in missing)
             raise unavailable("orca_missing_command", f"`orca {command}` lacks {flags_text}")
     return {"version": installed, "local": True}
+
+
+def installed() -> bool:
+    """Whether an `orca` program can be found (on PATH, or `SWFACTORY_ORCA`). Runs nothing."""
+    try:
+        return shutil.which(system.tool_command("orca", "SWFACTORY_ORCA")[0]) is not None
+    except FactoryError:
+        return False
 
 
 READY_SECONDS = 5.0  # each probe of `ready`
@@ -360,7 +369,9 @@ class OrcaTerminal:
 def accounts() -> dict[str, Any]:
     """Orca's Claude and Codex accounts and the active one's usage, per provider:
     `{"accounts": [{id, home, active}], "session": {used_percent, resets_at}|None, "weekly": ...}`.
-    Optional: {} when this Orca has no `account list` or cannot answer. Not in REQUIRED."""
+    Optional: {} when Orca is not installed, has no `account list` or cannot answer. Not in REQUIRED."""
+    if not installed():
+        return {}
     try:
         result = run(["account", "list"], timeout=ACCOUNTS_TIMEOUT)
         usage = result.get("rateLimits") or {}

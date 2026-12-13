@@ -8,6 +8,11 @@
   proposed `[docs.adr]` keys; they confirm, or `--exclude docs.adr`.
 - **`agent_settings`** (id `agent-settings`): the files that get decision 13's values; if they said
   no, exclude the id.
+- **`trust`** (ids `trust-claude`, `trust-codex`): the agent's own settings file(s) that will mark
+  the main checkout as trusted, so its first launch does not stop at "do you trust this folder?".
+  Show the files and the `note` (close that agent's open sessions first: Claude rewrites its file
+  while it runs). It is applied only on the confirmation, with a backup next to each file; they may
+  `--exclude trust-claude`. Nothing is listed for an agent that is not installed or already trusts.
 - **`workspaces`** (ids `workspace:<task>`): live tasks with older Factory skills; apply updates and
   commits only those files, and leaves alone one with uncommitted changes to them.
 - **Re-run**: `config` (keys added or moved) and `obsolete` (workarounds no longer needed: propose

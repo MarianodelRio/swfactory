@@ -1056,8 +1056,9 @@ def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tup
         raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
                            EXIT_USAGE)
     reviewer = reviewer or cfg["agents"]["reviewer"] or agent
-    model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home())
-    reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home())
+    in_orca = orca_in_use(ctx)
+    model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home(), in_orca)
+    reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home(), in_orca)
     return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
 
@@ -1170,6 +1171,14 @@ def min_version(ctx: Context) -> str:
 def opener(ctx: Context, prefer: str | None = None) -> terminals.Opener:
     """Where agents open (`[terminal] open`); `prefer` is the opener of an earlier run, kept while usable."""
     return spawn.resolve(str(_config(ctx)["terminal"]["open"]), min_version(ctx), prefer)
+
+
+def orca_in_use(ctx: Context) -> bool:
+    """Whether agents open in Orca (so its model catalog is the one to read, and its accounts apply)."""
+    try:
+        return opener(ctx).name == "orca"
+    except FactoryError:
+        return False
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:

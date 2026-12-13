@@ -1,6 +1,6 @@
 """`swfactory doctor` and `swfactory init`: analysis, plan, apply, backups and restore.
 
-`doctor` only reads: it never writes to the repository or to Orca.
+`doctor` only reads: it never writes to the repository, to Orca or to an agent's configuration.
 """
 
 from __future__ import annotations
@@ -20,10 +20,12 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, git, memory, orca, system, workspaces
+from swfactory import config, facts, git, memory, orca, spawn, system, terminals, trust, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
+NOT_TRUSTED = "does not trust"
+TRUST_ID = "trust-"  # the plan items "trust-claude" and "trust-codex", for --exclude
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
 OTHER_INSTRUCTIONS = (".cursorrules", ".cursor/rules", ".windsurfrules", "GEMINI.md", ".github/copilot-instructions.md")
 # Quieter, cheaper sessions: provider -> (file in the repo, the values init proposes there). Claude's go in `env`.
@@ -61,6 +63,9 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
 
     projects = facts.projects(root)
     github, github_problem = facts.github(root)
+    setting = str((configured or config.DEFAULTS)["terminal"]["open"])
+    orca_facts = _orca(main_checkout, configured, problems, setting)
+    terminal = _terminal(configured, setting, warnings)
 
     report: dict[str, Any] = {
         "git": {
@@ -70,8 +75,9 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
             "pending_changes": len(git.run(["status", "--porcelain"], root).splitlines()),
             "worktrees": [str(p) for p in git.worktree_paths(root)],
         },
-        "orca": _orca(main_checkout, configured, problems),
-        "agents": _agents(),
+        "orca": orca_facts,
+        "terminal": terminal,
+        "agents": {agent: trust.installed(agent) for agent in config.AGENT_NAMES},
         "gh": git.gh_state(root),
         "stack": _stack(root, projects),
         "projects": projects,
@@ -86,6 +92,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "factory": {"installed": configured is not None},
         "detected_adr_location": _adr_location(root, configured),
     }
+    report["trust"] = _trust(main_checkout, terminal, warnings)
     report["agent_settings"] = _agent_settings(root, configured, report["agents"])
     report["quiet_checks"] = {kind: {"command": command, "quiet": quiet}
                               for kind, command in report["checks"].items() if (quiet := quiet_command(command))}
@@ -114,14 +121,21 @@ def _base_branch(main_checkout: Path, configured: dict[str, Any] | None) -> str 
         return None
 
 
-def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list[str]) -> dict[str, Any]:
+def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list[str], setting: str) -> dict[str, Any]:
+    """Orca's facts. Orca is optional: that it is missing or stopped is a problem only when
+    `[terminal] open` is `orca`."""
     min_version = (configured or config.DEFAULTS)["orca"]["min_version"]
+    if not orca.installed():
+        if setting == "orca":
+            problems.append("Orca: Orca is not installed or `orca` is not on PATH (`[terminal] open` is \"orca\")")
+        return {"ok": False, "installed": False, "problem": "Orca is not installed"}
     try:
         info = orca.check(min_version)
     except FactoryError as exc:
-        problems.append(f"Orca: {exc.message}")
-        return {"ok": False, "problem": exc.message}
-    result: dict[str, Any] = {"ok": True, "version": info["version"]}
+        if setting == "orca":
+            problems.append(f"Orca: {exc.message}")
+        return {"ok": False, "installed": True, "problem": exc.message}
+    result: dict[str, Any] = {"ok": True, "installed": True, "version": info["version"]}
     result["repo_registered"], result["external_worktrees_shown"] = False, False
     try:
         repo = orca.run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
@@ -137,12 +151,44 @@ def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list
     return result
 
 
-def _agents() -> dict[str, bool | None]:
+def _terminal(configured: dict[str, Any] | None, setting: str, warnings: list[str]) -> dict[str, Any]:
+    """Where agents will open: the setting and what it resolves to now (`opener`: orca, a terminal's
+    name or manual; None when the setting cannot be met)."""
+    min_version = str((configured or config.DEFAULTS)["orca"]["min_version"])
     try:
-        statuses = {s["agent"]: s["state"] for s in orca.run(["agent", "hooks", "status"])["statuses"]}
-    except (FactoryError, KeyError, TypeError):
-        return dict.fromkeys(config.AGENT_NAMES)
-    return {agent: statuses.get(agent) == "installed" for agent in config.AGENT_NAMES}
+        found = spawn.resolve(setting, min_version)
+    except FactoryError as exc:
+        if exc.code == "terminal_unavailable" or setting != "orca":
+            warnings.append(f"[terminal] open = \"{setting}\" cannot be met here: {exc.message}")
+        return {"setting": setting, "opener": None, "problem": exc.message}
+    return {"setting": setting, "opener": found.name, "label": terminals.LABELS.get(found.name, found.name)}
+
+
+def _trust(main_checkout: Path, terminal: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    """For each installed agent, whether it trusts the main checkout (so it does not ask on its first
+    launch there) in each of its configuration files: the person's own and, when Orca is where agents
+    open, each Orca account's."""
+    accounts = orca.accounts() if terminal.get("opener") == "orca" else {}
+    found: dict[str, Any] = {}
+    for agent in config.AGENT_NAMES:
+        files = []
+        for target in trust.targets(main_checkout, accounts, (agent,)):
+            checked, problem = trust.check(target)
+            files.append({"file": str(target.file), "key": target.key, "state": checked,
+                          **({"problem": problem} if problem else {})})
+        if not files:
+            continue
+        states = {f["state"] for f in files}
+        state = (trust.UNREADABLE if trust.UNREADABLE in states else
+                 trust.UNTRUSTED if trust.UNTRUSTED in states else trust.TRUSTED)
+        found[agent] = {"state": state, "files": files, "fix": trust.fix_hint(agent, main_checkout)}
+        if state == trust.UNTRUSTED:
+            warnings.append(f"{agent} {NOT_TRUSTED} this repository yet, so its first launch asks about it: "
+                            f"{found[agent]['fix']}")
+        for item in files:
+            if item["state"] == trust.UNREADABLE:
+                warnings.append(f"trust of {agent} not checked: {item['problem']}")
+    return found
 
 
 def _stack(root: Path, projects: list[dict[str, Any]]) -> list[str]:
@@ -528,7 +574,7 @@ TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*\n(?:[ \t]*(?:"[^"\n]
 MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
 CONFIG_PATH = ".factory/config.toml"
 # Tables of `config.DEFAULTS` whose scalar keys an existing config gets when it lacks them.
-RECONCILED_TABLES = ("orca", "review", "git", "language", "board", "agents", "verify")
+RECONCILED_TABLES = ("orca", "terminal", "review", "git", "language", "board", "agents", "verify")
 
 
 @dataclass(frozen=True)
@@ -682,6 +728,10 @@ class Plan:
         self.config: list[dict[str, Any]] = []
         self.obsolete: list[dict[str, str]] = []
         self.orca: list[dict[str, Any]] = []
+        # The agents' own settings that mark the main checkout as trusted (ids "trust-claude", "trust-codex"):
+        # outside the repository, applied only on the confirmation, each file backed up beside itself.
+        self.trust: list[dict[str, Any]] = []
+        self.terminal: dict[str, Any] = {}
         # Task workspaces whose branch has older Factory skills (id "workspace:<task>"): the lead
         # relaunched there (rework, recover) reads the skills of its own branch.
         self.workspaces: list[dict[str, Any]] = []
@@ -707,8 +757,8 @@ class Plan:
         body = {"create": self.create, "modify": self.modify, "delete": self.delete, "respect": self.respect,
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
                 "agent_settings": self.agent_settings, "customized": self.customized, "config": self.config,
-                "obsolete": self.obsolete, "orca": self.orca, "workspaces": self.workspaces,
-                "warnings": self.warnings}
+                "obsolete": self.obsolete, "orca": self.orca, "terminal": self.terminal, "trust": self.trust,
+                "workspaces": self.workspaces, "warnings": self.warnings}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
                                  sort_keys=True)
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
@@ -731,7 +781,9 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     plan.adr = candidate or (configured or config.DEFAULTS)["docs"]["adr"]
     plan.adr_dir = memory.adr_dir(plan.adr)
     plan.language = (configured or config.DEFAULTS)["language"]["artifacts"]
-    plan.warnings = report["warnings"] + [
+    plan.terminal = report["terminal"]
+    plan.trust = _trust_items(report)
+    plan.warnings = [w for w in report["warnings"] if not (plan.trust and f" {NOT_TRUSTED} " in w)] + [
         f"Codex asks before approve/reject through {CODEX_RULES} (a prompt rule): "
         "it loads only if this project is trusted in Codex"
     ]
@@ -1269,8 +1321,26 @@ def _record_init(body: str, key: str, value: str) -> str:
     return body[:header.end()] + (section if count else f"\n{line}{section}") + body[end:]
 
 
+def _trust_items(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """One item per installed agent that does not trust the main checkout yet: the files to change (those
+    that are readable and lack it) and the key each gets."""
+    items = []
+    for agent, found in report["trust"].items():
+        files = [f for f in found["files"] if f["state"] == trust.UNTRUSTED]
+        if files:
+            items.append({"id": f"{TRUST_ID}{agent}", "agent": agent, "files": [f["file"] for f in files],
+                          "key": files[0]["key"],
+                          "note": f"adds {agent}'s trust of this repository to its own settings; "
+                                  f"close {agent} sessions that use them first, since {agent} may rewrite the file "
+                                  "while it runs and undo the change"})
+    return items
+
+
 def _orca_actions(root: Path, main_checkout: Path, report: dict[str, Any], plan: Plan) -> list[dict[str, Any]]:
+    """Orca's actions, only when Orca is installed and agents open in it (`[terminal] open` is auto or orca)."""
     info = report["orca"]
+    if not info.get("installed", True) or report["terminal"]["setting"] not in ("auto", "orca"):
+        return []
     if not info.get("ok"):
         plan.warnings.append(f"Orca actions skipped: {info.get('problem')}")
         return []
@@ -1369,11 +1439,34 @@ def apply_init(
         except FactoryError as exc:
             results.append({"id": action["id"], "ok": False, "error": exc.message})
             warnings.append(f"Orca action {action['id']} failed: {exc.message}")
+    trusted, more = _apply_trust(plan, excluded)
+    warnings += more
     updated, more = _update_workspaces(plan, excluded)
     warnings += more + doctor(root, main_checkout)["warnings"]
     data = {"backup": backup.name, "created": created, "modified": modified, "deleted": deleted,
-            "customized": [c["path"] for c in plan.customized], "orca": results, "workspaces": updated}
+            "customized": [c["path"] for c in plan.customized], "orca": results, "trust": trusted,
+            "workspaces": updated}
     return data, warnings
+
+
+def _apply_trust(plan: Plan, excluded: Callable[[str], bool]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Trust the main checkout in each file of the confirmed trust items (see `trust.apply`). A file that
+    fails is reported and the others go on."""
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    when = trust.stamp()
+    for item in plan.trust:
+        if excluded(item["id"]):
+            continue
+        for file in item["files"]:
+            target = trust.Target(item["agent"], Path(file), item["key"])
+            try:
+                backup = trust.apply(target, when)
+                results.append({"id": item["id"], "file": file, "ok": True, "backup": backup})
+            except trust.TrustError as exc:
+                results.append({"id": item["id"], "file": file, "ok": False, "error": str(exc)})
+                warnings.append(f"trust {item['agent']} failed: {exc}")
+    return results, warnings
 
 
 def _remove_empty_parents(root: Path, folder: Path) -> None:

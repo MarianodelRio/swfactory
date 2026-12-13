@@ -12,10 +12,11 @@ task in progress (running tasks keep their own copy). `swfactory doctor` warns w
 **What happens.** It can take a while and use many tokens: the aim is that your first tasks meet
 no friction. Your feedback drives it, and every change it proposes comes with its reason.
 
-1. **Analysis, without changing anything.** `swfactory doctor` reports Git, Orca, the agents, `gh`,
-   the projects of the repository and the commands they offer, CI jobs, Compose services, Orca's
-   worktree hooks, GitHub's settings, instructions and documentation, and a previous swfactory
-   installation.
+1. **Analysis, without changing anything.** `swfactory doctor` reports Git, the terminal agents will
+   open in (`[terminal] open`, and what it resolves to now), Orca when it is installed (it is
+   optional), the agents installed and whether each one trusts the repository, `gh`, the projects of
+   the repository and the commands they offer, CI jobs, Compose services, worktree hooks, GitHub's
+   settings, instructions and documentation, and a previous swfactory installation.
 2. **Investigation.** The agent sends subagents (through
    [`/factory-swarm`](status.md#fanning-out-research-or-review-factory-swarm)), on a lighter model,
    to study one area each: stack and commands; tests, services and per-worktree isolation; CI;
@@ -49,7 +50,27 @@ no friction. Your feedback drives it, and every change it proposes comes with it
      `docs/` and deleting it, or deleting it. From a tracker it lists the pending work, so you can
      turn each item into a design.
 
-   Plus the Orca actions: register the repo, set its base branch, install or update Orca's skills.
+   Plus, only when Orca is installed and `[terminal] open` is `auto` or `orca`, the Orca actions:
+   register the repo, show its workspaces, install or update Orca's skills. Without Orca the plan
+   is the same minus these, and writes `[terminal] open = "auto"` and `[git] base` to the config.
+
+   Plus the **trust** of the repository, for each installed agent that does not have it yet (items
+   `trust-claude` and `trust-codex`, which you can leave out): the first launch of an agent in a
+   new folder stops at "do you trust this folder?", which an agent nobody is watching cannot
+   answer. On your confirmation, init marks the repository's main checkout as trusted in the
+   agent's own settings, and workspaces (which live beside it) inherit that:
+   - Claude Code: `projects["<repository>"].hasTrustDialogAccepted = true` in `.claude.json`, in
+     `$CLAUDE_CONFIG_DIR` if set, else in your home folder; and in the home of each Orca account
+     when agents open in Orca (Orca runs Claude with `CLAUDE_CONFIG_DIR` set to it).
+   - Codex: `[projects."<repository>"]` with `trust_level = "trusted"` in `config.toml`, in
+     `$CODEX_HOME` or `~/.codex` (the key Codex itself writes: the canonical path).
+
+   It changes nothing else in those files; before changing one, it copies it next to itself as
+   `<file>.swfactory-bak-<date>-<time>` (the same permissions; they may hold credentials, so delete
+   the backup when you are happy; `init --restore` does not cover it), and a file it cannot parse
+   is left alone with a warning. Claude rewrites `.claude.json` while it runs, so close Claude
+   sessions that use that configuration before applying. Nothing is done for an agent that is not
+   installed or that already trusts the repository.
    And the **task workspaces** of live tasks whose branch has older swfactory skills: it writes the
    current ones there and commits only those files on the task's branch, so a lead relaunched in
    that workspace (requested changes, recovery) finds `/factory-build`. swfactory's own skill

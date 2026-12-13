@@ -6,7 +6,7 @@ import pytest
 from conftest import TASK, cli, set_home
 from test_claim_launch import launched_run
 
-from swfactory import models
+from swfactory import models, orca
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -176,3 +176,30 @@ def test_another_agent_does_not_take_the_configured_model(claimed, fake_orca, ca
 def test_no_agent_anywhere(claimed, capsys):
     code, out = cli(capsys, "task", "launch", TASK)
     assert (code, out["error"]["code"]) == (2, "agent_missing")
+
+
+# --- Without Orca there is no catalog to miss ---
+
+
+def test_without_orca_a_missing_catalog_is_silent(tmp_path):
+    assert models.resolve("codex", "sol 6.1", None, tmp_path, orca_used=False) == ("gpt-6.1-sol", [])
+    assert models.resolve("claude", "Opus 5.5", None, tmp_path, orca_used=False) == ("claude-opus-5-5", [])
+    assert models.resolve("claude", "my model", None, tmp_path, orca_used=False) == ("my-model", [])
+
+
+def test_a_launch_without_orca_does_not_warn_about_the_catalog(claimed, monkeypatch, tmp_path, capsys):
+    (claimed.root / ".factory/config.toml").write_text('[models.claude]\nlead = "opus 9.9"\n')
+    (tmp_path / "home" / ".config/orca/agent-model-catalog.json").unlink()
+    monkeypatch.setenv("SWFACTORY_ORCA", str(tmp_path / "no-orca"))
+    orca.reset_ready()  # the claim above found Orca running
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
+    assert code == 0, out
+    assert out["warnings"] == [] and not any("catalog" in w for w in out["data"].get("warnings", []))
+
+
+def test_a_launch_in_orca_still_warns_about_the_catalog(claimed, tmp_path, capsys):
+    (claimed.root / ".factory/config.toml").write_text('[models.claude]\nlead = "opus 9.9"\n')
+    (tmp_path / "home" / ".config/orca/agent-model-catalog.json").unlink()
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
+    assert code == 0, out
+    assert any("catalog cannot be read" in w for w in out["warnings"])

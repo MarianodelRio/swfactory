@@ -1,0 +1,219 @@
+"""`/factory-init` and `doctor` without Orca, and the first-time trust step (tmp files only: the conftest points
+HOME and CODEX_HOME into the test's folder and no agent is installed unless a test says so)."""
+
+import json
+import os
+import tomllib
+from pathlib import Path
+
+import pytest
+from conftest import cli
+
+from swfactory import trust
+
+
+@pytest.fixture
+def project(repo, fake_gh, monkeypatch):
+    monkeypatch.chdir(repo.root)
+    (repo.root / "pyproject.toml").write_text('[project]\nname = "x"\n[tool.pytest.ini_options]\n[tool.ruff]\n')
+    return repo
+
+
+@pytest.fixture
+def no_orca(monkeypatch, tmp_path):
+    monkeypatch.setenv("SWFACTORY_ORCA", str(tmp_path / "no-orca"))
+
+
+@pytest.fixture
+def agents(monkeypatch):
+    monkeypatch.setattr(trust, "which", lambda name: f"/bin/{name}")
+
+
+def plan(capsys, *extra):
+    code, out = cli(capsys, "init", "--plan", *extra)
+    assert code == 0, out
+    return out["data"]
+
+
+def apply(capsys, plan_id, *extra):
+    code, out = cli(capsys, "init", "--apply", plan_id, *extra)
+    assert code == 0, out
+    return out
+
+
+def doctor(capsys):
+    code, out = cli(capsys, "doctor")
+    assert code == 0, out
+    return out["data"]
+
+
+def claude_json() -> Path:
+    return Path.home() / ".claude.json"
+
+
+def codex_toml() -> Path:
+    return Path(os.environ["CODEX_HOME"]) / "config.toml"
+
+
+# --- Without Orca ---
+
+
+def test_plan_and_apply_work_without_orca(project, no_orca, capsys):
+    report = doctor(capsys)
+    assert report["orca"] == {"ok": False, "installed": False, "problem": "Orca is not installed"}
+    assert report["problems"] == []
+    assert report["terminal"] == {"setting": "auto", "opener": "manual", "label": "your own terminal"}
+    data = plan(capsys)
+    assert data["orca"] == []
+    assert data["terminal"]["opener"] == "manual"
+    assert not any("Orca" in w for w in data["warnings"])
+    apply(capsys, data["plan_id"])
+    config = tomllib.loads((project.root / ".factory/config.toml").read_text())
+    assert config["terminal"] == {"open": "auto"}
+    assert config["git"]["base"] == "main"
+
+
+def test_an_existing_config_gets_the_terminal_key(project, no_orca, capsys):
+    apply(capsys, plan(capsys)["plan_id"])
+    path = project.root / ".factory/config.toml"
+    path.write_text(path.read_text().replace('[terminal]\nopen = "auto"\n', ""))
+    data = plan(capsys)
+    assert {"key": "terminal.open", "action": "add", "value": "auto"} in data["config"]
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(path.read_text())["terminal"] == {"open": "auto"}
+
+
+def test_without_orca_no_agent_hooks_status_is_asked(project, fake_orca, capsys):
+    doctor(capsys)
+    assert not any(call[:3] == ["agent", "hooks", "status"] for call in fake_orca.calls())
+
+
+def test_orca_is_a_problem_only_when_it_is_the_terminal(project, no_orca, capsys):
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[terminal]\nopen = "orca"\n')
+    report = doctor(capsys)
+    assert any(p.startswith("Orca:") for p in report["problems"])
+    assert report["terminal"]["opener"] is None
+
+
+def test_orca_stopped_is_not_a_problem_with_auto(project, fake_orca, capsys):
+    fake_orca.fail("status", code="runtime_unavailable", message="Orca is not running")
+    report = doctor(capsys)
+    assert report["orca"]["ok"] is False and report["orca"]["installed"] is True
+    assert report["problems"] == []
+    assert report["terminal"]["opener"] == "manual"
+    assert plan(capsys)["orca"] == []
+
+
+def test_with_orca_the_actions_are_planned_and_the_terminal_is_orca(project, fake_orca, capsys):
+    data = plan(capsys)
+    assert [a["id"] for a in data["orca"]] == ["show-worktrees", "skills-update"]
+    assert data["terminal"] == {"setting": "auto", "opener": "orca", "label": "Orca"}
+
+
+@pytest.mark.parametrize("setting", ["manual", "gnome-terminal"])
+def test_with_another_terminal_there_are_no_orca_actions(project, fake_orca, capsys, setting):
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text(f'schema_version = 1\n[terminal]\nopen = "{setting}"\n')
+    assert plan(capsys)["orca"] == []
+
+
+# --- Trust ---
+
+
+def test_no_agent_installed_nothing_to_trust(project, no_orca, capsys):
+    report = doctor(capsys)
+    assert report["trust"] == {}
+    assert plan(capsys)["trust"] == []
+
+
+def test_doctor_reports_trust_per_agent_with_the_fix(project, no_orca, agents, capsys):
+    report = doctor(capsys)
+    assert report["agents"] == {"claude": True, "codex": True}
+    assert report["trust"]["claude"]["state"] == "not_trusted"
+    assert report["trust"]["claude"]["files"][0]["file"] == str(claude_json())
+    assert "/factory-init" in report["trust"]["codex"]["fix"]
+    assert str(project.root.as_posix()) in report["trust"]["claude"]["fix"]
+    assert any("claude does not trust this repository" in w for w in report["warnings"])
+    assert doctor(capsys) == report  # and it only reads
+    assert not claude_json().exists() and not codex_toml().exists()
+
+
+def test_the_plan_lists_trust_and_changes_nothing(project, no_orca, agents, capsys):
+    claude_json().write_text(json.dumps({"userID": "u"}))
+    before = claude_json().read_text()
+    data = plan(capsys)
+    assert [(t["id"], t["files"]) for t in data["trust"]] == [
+        ("trust-claude", [str(claude_json())]), ("trust-codex", [str(codex_toml())])]
+    assert not any("does not trust" in w for w in data["warnings"])  # the plan item says it
+    assert claude_json().read_text() == before and not codex_toml().exists()
+
+
+def test_apply_trusts_with_a_backup_and_is_idempotent(project, no_orca, agents, capsys):
+    claude_json().write_text(json.dumps({"userID": "u", "projects": {"/x": {"a": 1}}}))
+    data = plan(capsys)
+    out = apply(capsys, data["plan_id"])
+    results = out["data"]["trust"]
+    assert [(r["id"], r["ok"]) for r in results] == [("trust-claude", True), ("trust-codex", True)]
+    assert results[0]["backup"].startswith(".claude.json.swfactory-bak-")
+    saved = json.loads(claude_json().read_text())
+    assert saved["projects"][project.root.as_posix()] == {"hasTrustDialogAccepted": True}
+    assert saved["userID"] == "u" and saved["projects"]["/x"] == {"a": 1}
+    assert tomllib.loads(codex_toml().read_text())["projects"][trust.codex_key(project.root)] == {
+        "trust_level": "trusted"}
+    assert (claude_json().parent / results[0]["backup"]).exists()
+    assert not any("does not trust" in w for w in out["warnings"])
+    assert doctor(capsys)["trust"]["claude"]["state"] == "trusted"
+    again = plan(capsys)
+    assert again["trust"] == []
+
+
+def test_an_excluded_trust_item_is_not_applied(project, no_orca, agents, capsys):
+    data = plan(capsys)
+    out = apply(capsys, data["plan_id"], "--exclude", "trust-claude")
+    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex"]
+    assert not claude_json().exists()
+    assert any("claude does not trust" in w for w in out["warnings"])  # doctor still says so
+
+
+def test_a_file_that_does_not_parse_is_left_alone_with_a_warning(project, no_orca, agents, capsys):
+    claude_json().write_text("{broken")
+    data = plan(capsys)
+    assert [t["id"] for t in data["trust"]] == ["trust-codex"]
+    assert any("not valid JSON" in w for w in data["warnings"])
+    out = apply(capsys, data["plan_id"])
+    assert claude_json().read_text() == "{broken"
+    assert [r["id"] for r in out["data"]["trust"]] == ["trust-codex"]
+
+
+def test_orca_account_homes_are_trusted_too(project, fake_orca, agents, tmp_path, capsys):
+    home = tmp_path / "account-home"
+    home.mkdir()
+    fake_orca.respond("account list", {"ok": True, "result": {
+        "claude": {"activeAccountId": "a1", "accounts": [{"id": "a1", "home": str(home)}]},
+        "codex": {"accounts": []}}})
+    data = plan(capsys)
+    claude = next(t for t in data["trust"] if t["id"] == "trust-claude")
+    assert claude["files"] == [str(claude_json()), str(home / ".claude.json")]
+    apply(capsys, data["plan_id"])
+    assert json.loads((home / ".claude.json").read_text())["projects"][project.root.as_posix()] == {
+        "hasTrustDialogAccepted": True}
+
+
+def test_without_orca_accounts_are_not_asked(project, no_orca, agents, capsys):
+    data = plan(capsys)
+    assert next(t for t in data["trust"] if t["id"] == "trust-claude")["files"] == [str(claude_json())]
+
+
+def test_a_trust_failure_is_a_warning_and_the_rest_goes_on(project, no_orca, agents, monkeypatch, capsys):
+    real = trust.apply
+
+    def failing(target, when):
+        if target.agent == "claude":
+            raise trust.TrustError("it cannot be written")
+        return real(target, when)
+
+    monkeypatch.setattr(trust, "apply", failing)
+    out = apply(capsys, plan(capsys)["plan_id"])
+    assert [(r["id"], r["ok"]) for r in out["data"]["trust"]] == [("trust-claude", False), ("trust-codex", True)]
+    assert any("trust claude failed: it cannot be written" in w for w in out["warnings"])
