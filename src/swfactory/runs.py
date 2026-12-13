@@ -1,0 +1,206 @@
+"""Agent run records in `<state>/runs/<run_id>.json`: the only module that writes them.
+
+A run is one supervised agent session (a lead, a reviewer or a designer). The record is what the
+launcher (`launcher.py`), the hook sink (`swfactory agent-event`) and the rest of swfactory share:
+who runs where, the wrapper and child processes, how it ended, what the agent is doing now. It
+holds the control token of the launcher, so the file is private to the user (mode 0600, where the
+OS has modes). One lock per run makes the writers take turns; every string goes through
+`mask_secrets`.
+
+Raises FactoryError with these codes:
+- run_not_found (EXIT_PRECONDITION): no record has that id.
+- invalid_run_id (EXIT_USAGE): the id is not a plain file name.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from swfactory import system
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+
+Run = dict[str, Any]
+
+SCHEMA_VERSION = 1
+ROLES = ("lead", "reviewer", "designer")
+PROVIDERS = ("claude", "codex")
+AGENT_STATES = ("starting", "working", "waiting", "idle", "error", "ended")
+END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed")
+CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
+MESSAGE_LIMIT = 300
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+STATE_VARIABLE = "SWFACTORY_STATE"
+RUN_VARIABLE = "SWFACTORY_RUN"
+
+
+def now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def root_from_env() -> Path | None:
+    """The state folder the launcher passed to an agent (and its hooks), or None outside one."""
+    value = os.environ.get(STATE_VARIABLE, "").strip()
+    return Path(value) if value else None
+
+
+def short(text: object, limit: int = MESSAGE_LIMIT) -> str:
+    """`text` masked and cut to `limit` characters (a message shown on the board)."""
+    text = mask_secrets(str(text))
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _dir(root: Path) -> Path:
+    return root / "runs"
+
+
+def _path(root: Path, run_id: str) -> Path:
+    if not RUN_ID.fullmatch(run_id):
+        raise FactoryError("invalid_run_id", f"'{run_id}' is not a run id", EXIT_USAGE)
+    return _dir(root) / f"{run_id}.json"
+
+
+def _mask(value: Any) -> Any:
+    if isinstance(value, str):
+        return mask_secrets(value)
+    if isinstance(value, dict):
+        return {key: _mask(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask(item) for item in value]
+    return value
+
+
+def _write(root: Path, run: Run) -> None:
+    """Mask and write atomically. The control token is ours (random hex), not content: left as is."""
+    token = (run.get("control") or {}).get("token")
+    masked = _mask(run)
+    if token is not None:
+        masked["control"]["token"] = token
+    system.write_atomic(_path(root, run["id"]), json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
+
+
+def _lock(root: Path, run_id: str) -> Any:
+    _path(root, run_id)  # validates the id
+    return system.exclusive_lock(_dir(root) / f".{run_id}.mutex")
+
+
+def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
+           model: str | None = None, effort: str | None = None, review_id: str | None = None,
+           attempt: int | None = None) -> Run:
+    """A new run in state `created`, with the next free id `<subject>-<role>-<n>`."""
+    stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject['id']}-{role}")
+    with system.exclusive_lock(_dir(root) / ".create.mutex"):
+        taken = {int(m.group(1)) for p in _dir(root).glob(f"{stem}-*.json")
+                 if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
+        run_id = f"{stem}-{max(taken, default=0) + 1}"
+        run: Run = {
+            "schema_version": SCHEMA_VERSION, "id": run_id, "subject": dict(subject), "role": role,
+            "review_id": review_id, "attempt": attempt, "provider": provider, "model": model, "effort": effort,
+            "prompt": prompt, "cwd": cwd, "title": title, "created_at": now(), "status": "created",
+            "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
+            "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
+            "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
+            "last_message": None, "notification": None, "error": None, "terminal": None,
+        }
+        _write(root, run)
+    return read(root, run_id) or run
+
+
+def read(root: Path, run_id: str) -> Run | None:
+    """The run's record, or None if there is none (or it is unreadable: a reader never waits)."""
+    for attempt in range(system.RETRIES):
+        try:
+            run: Run = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
+            return run
+        except PermissionError:  # Windows: the writer is replacing the file right now
+            if not system.WINDOWS or attempt == system.RETRIES - 1:
+                return None
+            time.sleep(system.RETRY_SECONDS)
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
+    """Lock, read, apply `fn` (it edits the copy it gets, or returns a new run) and write. If `fn`
+    raises, nothing changes."""
+    with _lock(root, run_id):
+        current = read(root, run_id)
+        if current is None:
+            raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                               next="swfactory agent status <run>")
+        edited = copy.deepcopy(current)
+        updated = fn(edited) or edited
+        _write(root, updated)
+    return read(root, run_id) or updated
+
+
+def list_runs(root: Path, subject: dict[str, str] | None = None) -> list[Run]:
+    """Every readable run, oldest first, optionally those of one subject ({"kind", "id"})."""
+    found = [run for path in sorted(_dir(root).glob("*.json")) if (run := read(root, path.stem))]
+    if subject is not None:
+        found = [r for r in found if r["subject"] == subject]
+    return sorted(found, key=lambda r: (r["created_at"], r["id"]))
+
+
+def liveness(run: Run, at: datetime | None = None) -> str:
+    """"alive" (its wrapper runs), "finished" (it ended, or its wrapper is gone, or it was never
+    started) or "unknown" (too early to tell). Read-only: a crashed wrapper's record stays as it is."""
+    if run["status"] == "finished":
+        return "finished"
+    wrapper = run.get("wrapper") or {}
+    if run["status"] in ("starting", "running") and wrapper.get("pid"):
+        return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
+    if run["status"] == "created" and not wrapper:
+        age = (at or datetime.now(UTC)) - datetime.strptime(run["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=UTC)
+        if age.total_seconds() > CREATED_GRACE_SECONDS:
+            return "finished"
+    return "unknown"
+
+
+# What each hook event says about the agent: the state it puts the agent in.
+EVENT_STATES: dict[str, str] = {
+    "sessionstart": "starting", "userpromptsubmit": "working", "pretooluse": "working",
+    "posttooluse": "working", "subagentstart": "working", "subagentstop": "working",
+    "permissionrequest": "waiting", "stop": "idle", "interrupt": "idle", "stopfailure": "error",
+    "sessionend": "ended",
+}
+WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "agent_needs_input")
+
+
+def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -> None:
+    """Put one hook event in the run: its session, transcript, state and, for Stop, the last message."""
+    name = event.lower()
+    kind = str(payload.get("notification_type", "")) if name == "notification" else ""
+
+    def apply(run: Run) -> None:
+        run["last_event"], run["last_event_at"] = event, now()
+        if not run.get("session_id") and isinstance(payload.get("session_id"), str):
+            run["session_id"] = payload["session_id"]
+        if isinstance(payload.get("transcript_path"), str):
+            run["transcript_path"] = payload["transcript_path"]
+        if name == "notification":
+            run["notification"] = short(payload.get("message", ""))
+            state = "waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt" else None
+        else:
+            state = EVENT_STATES.get(name)
+        if run["status"] == "finished":  # a hook that arrives after the end must not revive the agent
+            return
+        if state:
+            run["agent_state"] = state
+        if name == "stop" and payload.get("last_assistant_message"):
+            run["last_message"] = short(payload["last_assistant_message"])
+        if name == "stopfailure":
+            run["error"] = short(payload.get("error") or payload.get("error_type") or "unknown", 120)
+        if state == "working":
+            run["error"] = None
+
+    update(root, run_id, apply)

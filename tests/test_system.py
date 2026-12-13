@@ -3,6 +3,7 @@ for real by the Windows CI job."""
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -136,3 +137,67 @@ def test_write_atomic_cleans_up_when_the_replace_fails(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         system.write_atomic(tmp_path / "dir" / "state.json", "x")
     assert list((tmp_path / "dir").iterdir()) == []
+
+
+def test_process_start_is_stable_and_none_for_nothing():
+    first = system.process_start(os.getpid())
+    assert first and system.process_start(os.getpid()) == first
+    assert system.process_alive(os.getpid(), first)
+    assert not system.process_alive(os.getpid(), "not-the-start")  # the pid now belongs to someone else
+    assert not system.process_alive(os.getpid(), None) and not system.process_alive(None, first)
+    assert system.process_start(0) is None and system.process_start(-3) is None
+    assert system.process_start(2**22 + 12345) is None
+
+
+def test_a_finished_process_is_not_alive():
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    start = system.process_start(child.pid)
+    assert start and system.process_alive(child.pid, start)
+    child.kill()
+    child.wait()
+    assert not system.process_alive(child.pid, start)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a zombie is a POSIX thing")
+def test_a_zombie_is_dead():
+    import subprocess
+    import sys
+
+    # It reads one line before it exits, so its start time is taken while it surely runs.
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"], stdin=subprocess.PIPE)
+    start = system.process_start(child.pid)
+    assert child.stdin is not None
+    child.stdin.close()
+    try:
+        for _ in range(200):  # it exits, and stays a zombie until we wait for it
+            if system.process_start(child.pid) is None:
+                break
+            time.sleep(0.05)
+        assert system.process_start(child.pid) is None and start is not None
+        assert not system.process_alive(child.pid, start)
+    finally:
+        child.wait()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+def test_the_linux_start_token_survives_a_process_name_with_parentheses(tmp_path, monkeypatch):
+    stat = "42 (a) b (c) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 98765 24 25"
+    monkeypatch.setattr(system.Path, "read_bytes", lambda self: stat.encode())
+    assert system._linux_process_start(42) == "98765"
+    monkeypatch.setattr(system.Path, "read_bytes", lambda self: stat.replace(") S", ") Z").encode())
+    assert system._linux_process_start(42) is None
+
+
+def test_process_start_survives_a_probe_that_fails_or_times_out(monkeypatch):
+    import subprocess
+
+    def slow(pid):
+        raise subprocess.TimeoutExpired("ps", 5)
+
+    monkeypatch.setattr(system, "_linux_process_start", slow)
+    monkeypatch.setattr(system, "_ps_process_start", slow)
+    monkeypatch.setattr(system, "_windows_process_start", slow)
+    assert system.process_start(os.getpid()) is None

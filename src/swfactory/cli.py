@@ -169,6 +169,31 @@ def init_command(args: argparse.Namespace) -> Result:
                            args.exclude)
 
 
+def agent_root() -> Path:
+    """Where the runs live: the folder an agent's launcher passed on, else the repository's state."""
+    from swfactory import runs
+
+    return runs.root_from_env() or paths.state_dir()
+
+
+def agent_command(args: argparse.Namespace) -> Result:
+    from swfactory import launcher
+
+    action = args.command.removeprefix("agent ")
+    if action == "run":
+        return {"exit_code": launcher.run_agent(agent_root(), args.run)}, []
+    if action == "status":
+        return launcher.status(agent_root(), args.run_id), []
+    return launcher.command(agent_root(), args.run_id, action, getattr(args, "prompt", None)), []
+
+
+def agent_event_command(args: argparse.Namespace) -> Result:
+    from swfactory import entry
+
+    entry.agent_event(args.event)
+    return {}, []
+
+
 def board_command(args: argparse.Namespace) -> Result:
     from swfactory import board
 
@@ -285,6 +310,8 @@ HANDLERS: dict[str, Handler] = {
     "models": models_command,
     "init": init_command,
     "install-skill": install_skill_command,
+    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart")},
+    "agent-event": agent_event_command,
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
 
@@ -531,6 +558,20 @@ def build_parser() -> Parser:
     command(groups, "sync", "sync", "fetch origin and bring the base branch up to date")
     command(groups, "check", "check", "run the project checks here (for a quick change; nothing is recorded)")
 
+    agent_group = groups.add_parser("agent", help="(internal) run and control the agents swfactory supervises")
+    agent_cmds = agent_group.add_subparsers(dest="action", required=True, metavar="<action>")
+    command(agent_cmds, "run", "agent run", "(internal) supervise the agent of a run in this terminal").add_argument(
+        "--run", required=True, help="run id")
+    for name, help_text in (("status", "a run's record and whether it is alive"),
+                            ("stop", "stop the agent of a run"),
+                            ("restart", "resume the agent of a run in its terminal")):
+        agent_cmd = command(agent_cmds, name, f"agent {name}", f"(internal) {help_text}")
+        agent_cmd.add_argument("run_id", metavar="run", help="run id")
+        if name == "restart":
+            agent_cmd.add_argument("--prompt", help="what to tell the agent when it resumes")
+    command(groups, "agent-event", "agent-event", "(internal) record an agent hook event; reads JSON on stdin"
+            ).add_argument("event", help="the hook's event name, e.g. Stop")
+
     board_group = groups.add_parser("board", help="local kanban board of the tasks")
     board_cmds = board_group.add_subparsers(dest="action", required=True, metavar="<action>")
     for name, help_text in (
@@ -609,6 +650,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - last resort: still answer with the contract
         error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
+    if args.command == "agent run":  # the agent's own exit code; the banner was the output
+        return int(data["exit_code"])
+    if args.command == "agent-event":  # silent: whatever a hook prints reaches the agent
+        return EXIT_OK
     # A renderer gets the whole data; `task wait --full` prints it as any other command.
     markdown = None if as_json or (args.full and args.command == "task wait") else MARKDOWN.get(args.command)
     handled = data

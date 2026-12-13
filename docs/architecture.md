@@ -60,7 +60,19 @@ published to PyPI via GitHub Actions trusted publishing.
 - `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
   `open`/`focus`, and `detect`. Not wired into the commands yet.
-- `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).
+- `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
+  a process is alive by pid and start time).
+- `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
+  where, the launcher's and the agent's processes, how it ended, what the agent is doing (from hook
+  events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
+- `agents.py` — the command line of each agent program (`claude`, `codex`) to start or resume a
+  session; pure, no process is started.
+- `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
+  started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
+  ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`) that
+  `swfactory agent status|stop|restart` use. The only module that runs agent programs.
+- `entry.py` — the `swfactory` entry point: `swfactory agent-event <event>` (the agents' hook sink,
+  silent and fast) is handled here before the CLI is imported; everything else goes to `cli.py`.
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
   data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.

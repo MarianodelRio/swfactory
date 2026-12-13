@@ -1,0 +1,183 @@
+"""Run records: ids, atomic masked writes, private mode, liveness and the hook events."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from swfactory import runs, system
+from swfactory.output import FactoryError
+
+SUBJECT = {"kind": "task", "id": "CHG-0012-01"}
+
+
+def create(root, **kw):
+    args = {"subject": SUBJECT, "role": "lead", "provider": "claude", "prompt": "go", "cwd": "/w", "title": "t"}
+    return runs.create(root, **{**args, **kw})
+
+
+def test_create_writes_every_field_and_numbers_ids_per_subject_and_role(tmp_path):
+    first = create(tmp_path)
+    assert first["id"] == "CHG-0012-01-lead-1" and first["schema_version"] == 1
+    assert first["status"] == "created" and first["wrapper"] is None and first["restarts"] == 0
+    assert {"review_id", "attempt", "model", "effort", "control", "session_id", "transcript_path", "agent_state",
+            "last_event", "last_event_at", "last_message", "notification", "error", "terminal", "exit_code",
+            "signal", "end_reason", "started_at", "ended_at", "child"} <= set(first)
+    assert create(tmp_path)["id"] == "CHG-0012-01-lead-2"
+    assert create(tmp_path, role="reviewer")["id"] == "CHG-0012-01-reviewer-1"
+    idea = create(tmp_path, subject={"kind": "idea", "id": "idea-3"}, role="designer")
+    assert idea["id"] == "idea-3-designer-1"
+    assert [r["id"] for r in runs.list_runs(tmp_path)] == [
+        "CHG-0012-01-lead-1", "CHG-0012-01-lead-2", "CHG-0012-01-reviewer-1", "idea-3-designer-1"]
+    assert [r["id"] for r in runs.list_runs(tmp_path, {"kind": "idea", "id": "idea-3"})] == ["idea-3-designer-1"]
+
+
+def test_parallel_creates_never_share_an_id(tmp_path):
+    made: list[str] = []
+    threads = [threading.Thread(target=lambda: made.append(create(tmp_path)["id"])) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(set(made)) == 6
+
+
+def test_read_missing_and_invalid_ids(tmp_path):
+    assert runs.read(tmp_path, "nope-1") is None
+    with pytest.raises(FactoryError) as exc:
+        runs.read(tmp_path, "../escape")
+    assert exc.value.code == "invalid_run_id"
+    with pytest.raises(FactoryError) as exc:
+        runs.update(tmp_path, "nope-1", lambda run: None)
+    assert exc.value.code == "run_not_found"
+
+
+def test_update_applies_the_function_and_failure_changes_nothing(tmp_path):
+    run = create(tmp_path)
+
+    def boom(r):
+        r["status"] = "running"
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        runs.update(tmp_path, run["id"], boom)
+    assert runs.read(tmp_path, run["id"])["status"] == "created"
+    assert runs.update(tmp_path, run["id"], lambda r: r.update(status="starting"))["status"] == "starting"
+
+
+def test_every_string_is_masked_but_the_control_token_is_kept(tmp_path):
+    secret = "ghp_" + "a" * 36
+    run = create(tmp_path, prompt=f"use token {secret}")
+    assert secret not in (tmp_path / "runs" / f"{run['id']}.json").read_text()
+    token = "0123456789abcdef0123456789abcdef"
+    done = runs.update(tmp_path, run["id"], lambda r: r.update(control={"port": 1, "token": token},
+                                                                last_message=f"key {secret}"))
+    assert done["control"]["token"] == token and secret not in json.dumps(done)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file modes")
+def test_the_record_is_private(tmp_path):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(status="starting"))
+    assert (tmp_path / "runs" / f"{run['id']}.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_updates_from_many_threads_do_not_lose_any(tmp_path):
+    run = create(tmp_path)
+    threads = [threading.Thread(target=lambda: runs.update(tmp_path, run["id"], lambda r: r.update(
+        restarts=r["restarts"] + 1))) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert runs.read(tmp_path, run["id"])["restarts"] == 8
+
+
+def alive_wrapper():
+    return {"pid": os.getpid(), "start": system.process_start(os.getpid())}
+
+
+@pytest.mark.parametrize(("status", "wrapper", "age", "expected"), [
+    ("finished", "alive", 0, "finished"),
+    ("running", "alive", 0, "alive"),
+    ("starting", "alive", 0, "alive"),
+    ("running", "reused", 0, "finished"),  # the pid runs, but it is another process now
+    ("running", "dead", 0, "finished"),
+    ("created", None, 5, "unknown"),
+    ("created", None, 121, "finished"),  # nobody ever started it
+    ("starting", None, 5, "unknown"),
+])
+def test_liveness_table(tmp_path, status, wrapper, age, expected):
+    run = create(tmp_path)
+    run["status"] = status
+    run["created_at"] = (datetime.now(UTC) - timedelta(seconds=age)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if wrapper == "alive":
+        run["wrapper"] = alive_wrapper()
+    elif wrapper == "reused":
+        run["wrapper"] = {"pid": os.getpid(), "start": "1"}
+    elif wrapper == "dead":
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        start = system.process_start(dead.pid) or "1"
+        dead.wait()
+        run["wrapper"] = {"pid": dead.pid, "start": start}
+    assert runs.liveness(run) == expected
+
+
+def test_liveness_never_writes(tmp_path):
+    run = create(tmp_path)
+    run["status"], run["wrapper"] = "running", {"pid": 2**22 + 5, "start": "1"}
+    assert runs.liveness(run) == "finished"
+
+
+@pytest.mark.parametrize(("event", "payload", "state"), [
+    ("SessionStart", {}, "starting"),
+    ("UserPromptSubmit", {}, "working"), ("PreToolUse", {}, "working"), ("PostToolUse", {}, "working"),
+    ("SubagentStart", {}, "working"), ("SubagentStop", {}, "working"),
+    ("PermissionRequest", {}, "waiting"),
+    ("Notification", {"notification_type": "permission_prompt"}, "waiting"),
+    ("Notification", {"notification_type": "elicitation_dialog"}, "waiting"),
+    ("Notification", {"notification_type": "agent_needs_input"}, "waiting"),
+    ("Notification", {"notification_type": "idle_prompt"}, "idle"),
+    ("Stop", {}, "idle"), ("Interrupt", {}, "idle"),
+    ("StopFailure", {"error": "rate_limit"}, "error"),
+    ("SessionEnd", {}, "ended"),
+])
+def test_event_states(tmp_path, event, payload, state):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], event, payload)
+    done = runs.read(tmp_path, run["id"])
+    assert done["agent_state"] == state and done["last_event"] == event and done["last_event_at"]
+
+
+def test_event_details(tmp_path):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {"session_id": "abc", "transcript_path": "/t.jsonl"})
+    runs.record_event(tmp_path, run["id"], "PreToolUse", {"session_id": "other"})
+    done = runs.read(tmp_path, run["id"])
+    assert done["session_id"] == "abc" and done["transcript_path"] == "/t.jsonl"  # the first session id stays
+    runs.record_event(tmp_path, run["id"], "Notification", {"notification_type": "other", "message": "hello"})
+    done = runs.read(tmp_path, run["id"])
+    assert done["agent_state"] == "working" and done["notification"] == "hello"  # unknown kinds keep the state
+    secret = "ghp_" + "b" * 36
+    runs.record_event(tmp_path, run["id"], "Stop", {"last_assistant_message": f"{secret} " + "x" * 400})
+    done = runs.read(tmp_path, run["id"])
+    assert secret not in done["last_message"] and len(done["last_message"]) <= 300
+    runs.record_event(tmp_path, run["id"], "StopFailure", {"error": "rate_limit"})
+    assert runs.read(tmp_path, run["id"])["error"] == "rate_limit"
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {})
+    assert runs.read(tmp_path, run["id"])["error"] is None
+    runs.record_event(tmp_path, run["id"], "SomethingNew", {})
+    done = runs.read(tmp_path, run["id"])
+    assert done["last_event"] == "SomethingNew" and done["agent_state"] == "working"
+
+
+def test_a_hook_after_the_end_does_not_revive_the_agent(tmp_path):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(status="finished", agent_state="ended"))
+    runs.record_event(tmp_path, run["id"], "PostToolUse", {"transcript_path": "/t.jsonl"})
+    done = runs.read(tmp_path, run["id"])
+    assert done["agent_state"] == "ended" and done["last_event"] == "PostToolUse"

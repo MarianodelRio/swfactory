@@ -1,0 +1,236 @@
+"""`swfactory agent run` and its control channel, without a terminal (so on every OS), and the pure
+parts of the launcher."""
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from launcher_support import (
+    agent_command,
+    fake_environment,
+    make_run,
+    run_to_end,
+    wait_for,
+)
+
+from swfactory import launcher, runs, system
+from swfactory.output import FactoryError
+
+
+def test_pure_helpers():
+    assert launcher.exit_fields(3) == {"exit_code": 3, "signal": None}
+    assert launcher.exit_fields(-9) == {"exit_code": None, "signal": 9}
+    assert launcher.shell_code({"exit_code": 3, "signal": None}) == 3
+    assert launcher.shell_code({"exit_code": None, "signal": 9}) == 137
+    assert launcher.shell_code({"exit_code": None, "signal": None}) == 0
+    run = {"subject": {"id": "CHG-1-01"}, "role": "lead", "provider": "claude", "id": "CHG-1-01-lead-1",
+           "control": {"port": 5, "token": "secret-token"}}
+    assert "secret-token" not in launcher.banner(run) and "CHG-1-01" in launcher.banner(run)
+    assert "token" not in launcher.public(run)["control"] and launcher.public(run)["control"]["port"] == 5
+    assert launcher.title_sequence("12.1 · lead\x1b]0;x") == "\x1b]0;12.1 · lead]0;x\x07"
+
+
+def test_grace_seconds(monkeypatch):
+    monkeypatch.setenv(launcher.GRACE_VARIABLE, "0.5")
+    assert launcher.grace_seconds() == 0.5
+    monkeypatch.setenv(launcher.GRACE_VARIABLE, "soon")
+    assert launcher.grace_seconds() == launcher.DEFAULT_GRACE
+
+
+def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_ours(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    run = make_run(state, work)
+    seen = tmp_path / "seen.json"
+    done = run_to_end(state, run["id"], FAKE_AGENT_EXIT="3", FAKE_AGENT_OUT=str(seen))
+    assert done.returncode == 3, done.stderr
+    assert "CHG-0012-01 · lead · claude" in done.stdout
+    record = runs.read(state, run["id"])
+    assert (record["status"], record["end_reason"], record["exit_code"], record["signal"]) == (
+        "finished", "exited", 3, None)
+    assert record["agent_state"] == "ended" and record["control"] is None and record["ended_at"]
+    assert record["wrapper"]["pid"] and record["child"]["pid"] and record["started_at"]
+    assert record["session_id"] and record["restarts"] == 0
+    saw = json.loads(seen.read_text())
+    assert saw["run"] == run["id"] and saw["state"] == str(state)
+    assert saw["argv"] == ["--session-id", record["session_id"], "--model", "opus", "--effort", "high", "do the work"]
+    assert saw["cwd"] == str(work.resolve()) or saw["cwd"] == str(work)
+
+
+def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, "codex")
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    assert json.loads(seen.read_text())["argv"] == ["-m", "opus", "-c", 'model_reasoning_effort="high"', "do the work"]
+    assert runs.read(state, run["id"])["session_id"] is None
+
+
+def test_a_missing_program_is_a_launch_failure(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    done = run_to_end(state, run["id"], SWFACTORY_CLAUDE=json.dumps([str(tmp_path / "no-such-agent")]))
+    assert done.returncode == 1 and "launch_failed" in done.stderr
+    record = runs.read(state, run["id"])
+    assert (record["status"], record["end_reason"]) == ("finished", "launch_failed") and record["error"]
+
+
+def test_a_missing_run_and_a_busy_run(tmp_path):
+    state = tmp_path / "state"
+    missing = run_to_end(state, "nope-1")
+    assert missing.returncode == 3 and "run_not_found" in missing.stderr
+    run = make_run(state, tmp_path)
+    runs.update(state, run["id"], lambda r: r.update(status="running", wrapper={
+        "pid": os.getpid(), "start": system.process_start(os.getpid())}))
+    busy = run_to_end(state, run["id"], FAKE_AGENT_EXIT="0")
+    assert busy.returncode == 4 and "run_busy" in busy.stderr
+    assert runs.read(state, run["id"])["status"] == "running"  # nothing was touched
+
+
+def start_waiting_agent(state, run_id, **env):
+    return subprocess.Popen(agent_command(run_id), env=fake_environment(state, **env), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def test_control_channel_status_wrong_token_and_stop(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    wrapper = start_waiting_agent(state, run["id"])
+    try:
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        assert record["status"] == "running" and record["control"]["token"]
+        assert launcher.control(record, "status")["run"]["status"] == "running"
+        assert "token" not in launcher.control(record, "status")["run"]["control"]
+        bad = {**record, "control": {**record["control"], "token": "wrong"}}
+        assert launcher.control(bad, "stop") == {"ok": False, "error": "bad_token"}
+        assert launcher.control(bad, "restart", "hi")["ok"] is False
+        assert runs.read(state, run["id"])["status"] == "running"  # a wrong token does nothing
+        answer = launcher.control(record, "stop")
+        assert answer["ok"] and answer["run"]["status"] == "finished" and answer["run"]["end_reason"] == "stopped"
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+        done = runs.read(state, run["id"])
+        assert done["end_reason"] == "stopped" and done["control"] is None
+        assert not system.process_alive(record["child"]["pid"], record["child"]["start"])
+    finally:
+        wrapper.kill()
+        wrapper.wait()
+    with pytest.raises(FactoryError) as exc:
+        launcher.control(runs.read(state, run["id"]), "status")
+    assert exc.value.code == "run_unreachable"
+
+
+def test_a_stubborn_agent_is_killed_after_the_grace(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    ready = tmp_path / "ready.json"  # the fake writes it once its signal handlers are in place
+    wrapper = start_waiting_agent(state, run["id"], FAKE_AGENT_STUBBORN="1", FAKE_AGENT_OUT=str(ready))
+    try:
+        wait_for(ready.exists, what="the agent to be ready")
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        assert launcher.control(record, "stop")["ok"]
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+        done = runs.read(state, run["id"])
+        assert done["end_reason"] == "stopped" and (done["signal"] == 9 or done["exit_code"] is not None)
+        assert not system.process_alive(record["child"]["pid"], record["child"]["start"])
+    finally:
+        wrapper.kill()
+        wrapper.wait()
+
+
+def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, "codex")  # Codex's session id comes from its hook: not known yet
+    wrapper = start_waiting_agent(state, run["id"])
+    try:
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        answer = launcher.control(record, "restart", "continue")
+        assert answer["ok"] is False and answer["error"] == "session_unknown"
+        assert runs.read(state, run["id"])["restarts"] == 0
+        assert system.process_alive(record["child"]["pid"], record["child"]["start"])
+        assert launcher.control(record, "stop")["ok"]
+    finally:
+        wrapper.kill()
+        wrapper.wait()
+
+
+def test_restart_resumes_the_session_with_the_prompt(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    seen = tmp_path / "seen.json"
+    wrapper = start_waiting_agent(state, run["id"], FAKE_AGENT_OUT=str(seen))
+    try:
+        first = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        answer = launcher.control(first, "restart", "keep going")
+        assert answer["ok"], answer
+        second = runs.read(state, run["id"])
+        assert second["restarts"] == 1 and second["status"] == "running"
+        assert second["child"]["pid"] != first["child"]["pid"]
+        assert not system.process_alive(first["child"]["pid"], first["child"]["start"])
+        argv = wait_for(lambda: seen.exists() and json.loads(seen.read_text())["argv"][:1] == ["--resume"]
+                        and json.loads(seen.read_text())["argv"], what="the resumed agent")
+        assert argv == ["--resume", first["session_id"], "--model", "opus", "--effort", "high", "keep going"]
+        assert launcher.control(second, "stop")["ok"]
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+    finally:
+        wrapper.kill()
+        wrapper.wait()
+
+
+def test_the_agent_commands_of_the_cli(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    env = fake_environment(state)
+    shown = subprocess.run([sys.executable, "-m", "swfactory", "agent", "status", run["id"], "--json"], env=env,
+                           capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+    data = json.loads(shown.stdout)["data"]
+    assert data["run"]["id"] == run["id"] and data["liveness"] == "unknown"
+    gone = subprocess.run([sys.executable, "-m", "swfactory", "agent", "stop", run["id"]], env=env,
+                          capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+    assert gone.returncode == 5 and "run_unreachable" in gone.stderr
+
+
+def test_a_non_ascii_token_and_a_silent_client_do_not_hurt_the_launcher(tmp_path):
+    import json as jsonlib
+    import socket
+
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    wrapper = start_waiting_agent(state, run["id"])
+    try:
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        port = record["control"]["port"]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as silent:  # says nothing, holds a thread
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as odd:
+                odd.sendall((jsonlib.dumps({"token": "ñandú", "command": "stop"}, ensure_ascii=False) + "\n").encode())
+                reply = jsonlib.loads(odd.makefile("rb").readline())
+            assert reply == {"ok": False, "error": "bad_token"}
+            assert launcher.control(record, "status")["ok"]
+            assert silent.fileno() != -1
+        assert launcher.control(record, "stop")["ok"]
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+    finally:
+        wrapper.kill()
+        wrapper.wait()
+
+
+def test_a_graceful_windows_stop_reaches_only_the_agents_group(monkeypatch):
+    """CTRL_BREAK to group 0 would reach every process on the console (the person's shell, a test
+    runner): the launcher sends it only to the agent's own group."""
+    sent = []
+
+    class Kernel:
+        def GenerateConsoleCtrlEvent(self, event, group):  # noqa: N802 - the Windows name
+            sent.append((event, group))
+
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    monkeypatch.setattr(launcher.system, "kernel32", lambda: Kernel())
+    launcher.windows_break(4242)
+    launcher.windows_break(0)
+    assert sent == [(1, 4242)]

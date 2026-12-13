@@ -61,7 +61,12 @@ TASKLESS = {"idea list", "task list", "status", "sync", "check", "memory check",
             "board serve"}
 
 
-@pytest.mark.parametrize("command", sorted(swfactory_cli.HANDLERS))
+# Commands whose output is not their data: `agent run` ends with the agent's exit code and
+# `agent-event` prints nothing (tests/test_launcher.py and tests/test_agent_event.py).
+NO_DATA_OUTPUT = {"agent run", "agent-event"}
+
+
+@pytest.mark.parametrize("command", sorted(set(swfactory_cli.HANDLERS) - NO_DATA_OUTPUT))
 def test_full_returns_the_handler_data_and_compact_is_a_part_of_it(command, monkeypatch, capsys):
     data = SHAPED.get(command, GENERIC)
     monkeypatch.setitem(swfactory_cli.HANDLERS, command, lambda args: (data, []))
