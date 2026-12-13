@@ -47,6 +47,17 @@ def test_unknown_model_and_effort_are_refused_with_the_list(home):
     assert (exc.value.code, exc.value.details) == ("effort_unknown", ["low", "high"])
 
 
+def test_the_catalog_is_also_found_under_appdata(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert models.catalog(tmp_path / "home") is None
+    folder = tmp_path / "Roaming/orca"
+    folder.mkdir(parents=True)
+    (folder / "agent-model-catalog.json").write_text(json.dumps(CATALOG))
+    found = models.catalog(tmp_path / "home")
+    assert found is not None
+    assert [m["id"] for m in found["codex"]] == ["sol-6.1"]
+
+
 def test_without_a_catalog_the_model_is_completed_to_openais_id(tmp_path):
     model, warnings = models.resolve("codex", "sol 6.1", None, tmp_path)
     assert model == "gpt-6.1-sol"

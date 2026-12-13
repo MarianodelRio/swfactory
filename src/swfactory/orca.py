@@ -30,6 +30,7 @@ TIMEOUT = 120
 # `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
 REMOVE_TIMEOUT = 300
 ACCOUNTS_TIMEOUT = 10.0
+WINDOWS_CLI = r"%LOCALAPPDATA%\Programs\orca\resources\bin"
 
 # Commands and flags the CLI uses; `check` verifies them against `orca agent-context`.
 REQUIRED: dict[str, tuple[str, ...]] = {
@@ -74,7 +75,9 @@ def _exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> su
         return subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=TIMEOUT if timeout is None else timeout)
     except FileNotFoundError as exc:
-        message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA)"
+        message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA"
+        # Orca's Windows installer does not add its CLI to PATH.
+        message += f"; it is usually in {WINDOWS_CLI})" if system.WINDOWS else ")"
         raise unavailable("orca_unavailable", message) from exc
     except OSError as exc:  # e.g. the arguments are too long for the system
         raise OrcaError(f"orca {' '.join(args[:2])} could not be started: {exc}") from exc

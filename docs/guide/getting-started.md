@@ -17,7 +17,8 @@ language set by [`language.artifacts`](configuration.md) (English by default).
   swfactory pushes the task branch and leaves the PR to you.
 
 If `orca` or `gh` is not on your `PATH`, point `SWFACTORY_ORCA` or `SWFACTORY_GH` at the program
-(see [Configuration](configuration.md#environment-variables-and-commands)).
+(see [Configuration](configuration.md#environment-variables-and-commands)). On Windows, Orca's
+installer does not add `orca` to it: it is usually in `%LOCALAPPDATA%\Programs\orca\resources\bin`.
 
 ## Installing
 

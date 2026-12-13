@@ -84,6 +84,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
+    monkeypatch.delenv("APPDATA", raising=False)  # on Windows Orca's real files are there, whatever the home is
     gitconfig = tmp_path / "gitconfig"
     gitconfig.write_text(
         "[user]\n\temail = person@example.com\n\tname = Person\n[init]\n\tdefaultBranch = main\n"

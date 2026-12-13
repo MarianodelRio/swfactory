@@ -212,6 +212,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 - `task finish`, `task review`, `status` and `task list` run fewer git commands (finish 30 → 22, review 18 → 14, status 22 → 15 on a small repository), and task commands no longer re-read each change to sync it.
 
 ### Fixed
+- On Windows, the error for a missing `orca` says where Orca's installer usually leaves it (#27).
 - A design with `- AC-01:` and no text, or `- AC-01 : text`, was approved and then refused by `task review`; the design check now refuses the empty one and both read the same lines. A repeated key in a task's `acceptance` is refused instead of keeping the last, and `\"` inside a double-quoted AC command no longer reads as a pipe.
 - `/factory-init` left a top-level `review.quality = …` in place and added `review.mode = "auto"` over it; it now moves it, and `doctor` warns about the old keys. It no longer escapes non-ASCII text in `.claude/settings.json`, and `--apply` warns about what is left, not what it just fixed. The seeded default is `review.max_failed_rounds` (`max_rounds` still works).
 - `improve extract` kept no cost for a session whose continuation had none (it reported `0`), counted resumed sessions twice in the `repo` block, left Codex subagents with the `descendant` attribution, and read transcripts older than `--since`.
