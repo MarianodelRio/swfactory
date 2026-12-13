@@ -116,10 +116,12 @@ def run_state(run: run_records.Run) -> str:
     return str(run.get("agent_state") or "starting")
 
 
-def task_runs(task_id: str, record: State, state_root: Path) -> list[run_records.Run]:
+def task_runs(task_id: str, record: State, state_root: Path,
+              index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[run_records.Run]:
     """The runs worth showing for a task: its last lead and the reviewers of the current attempt (or still
-    alive), the lead first."""
-    mine = run_records.for_subject(state_root, "task", task_id)
+    alive), the lead first. `index` is `runs.by_subject`, read once for many tasks."""
+    mine = (run_records.for_subject(state_root, "task", task_id) if index is None
+            else index.get(("task", task_id), []))
     attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
     leads = [r for r in mine if r["role"] == "lead"][-1:]
     reviewers = [r for r in mine if r["role"] == "reviewer"
@@ -142,14 +144,29 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
             "detail": _text(detail), "terminal": run.get("terminal"), "active": live}
 
 
-def task_needs_you(task_id: str, record: State, state_root: Path) -> bool:
-    """`needs_you` for the task's runs, without the subagents (cheap enough for `swfactory status`)."""
-    return needs_you([_agent(run) for run in task_runs(task_id, record, state_root)])
+def task_needing(task_id: str, record: State, state_root: Path,
+                 index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> dict[str, Any] | None:
+    """`needing` for the task's runs, without the subagents (cheap enough for `swfactory status`)."""
+    return needing([_agent(run) for run in task_runs(task_id, record, state_root, index)])
+
+
+def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first live agent that waits for the person (a permission, a question), hit a usage limit or
+    failed; its `state` and `detail` say which."""
+    return next((r for r in found if r["kind"] == "agent" and r["state"] in NEEDS_YOU), None)
 
 
 def needs_you(found: list[dict[str, Any]]) -> bool:
-    """Whether any live agent waits for the person (a permission, a question), hit a usage limit or failed."""
-    return any(r["kind"] == "agent" and r["state"] in NEEDS_YOU for r in found)
+    return needing(found) is not None
+
+
+def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
+    """What the person is told about an agent that needs them, by its state."""
+    if agent["state"] == "waiting":
+        return f"{who} is waiting for you: open its terminal and answer it"
+    if agent["state"] == "limited":
+        return f"{who} stopped at a usage limit"
+    return f"{who} failed: {agent.get('detail') or 'unknown error'}"
 
 
 # --- Agents' own session folders (internal formats) -----------------------------------------------
@@ -270,11 +287,11 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
 # --- Everything that runs in one workspace --------------------------------------------------------
 
 
-def runs(task_id: str, record: State, home: Path, state_root: Path,
-         roots: list[Path] | None = None) -> list[dict[str, Any]]:
+def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[Path] | None = None,
+         index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[dict[str, Any]]:
     """The task's agents (from their run records), then its subagents: the ones their hooks reported and
     the ones Claude and Codex keep in their own session folders."""
-    selected = task_runs(task_id, record, state_root)
+    selected = task_runs(task_id, record, state_root, index)
     found = [_agent(run) for run in selected]
     workspace = workspace_path(record)
     return found + _subagents(selected, workspace, home, roots)

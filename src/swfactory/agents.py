@@ -93,7 +93,8 @@ def swfactory_program() -> list[str]:
 
 def _powershell(argv: list[str]) -> str:
     """One PowerShell command: `& 'program' 'arg' ...` (single quotes, doubled inside)."""
-    return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in argv)
+    quotes = {ord(c): c * 2 for c in "'\u2018\u2019\u201a\u201b"}  # PowerShell treats the curly ones as quotes
+    return "& " + " ".join("'" + part.translate(quotes) + "'" for part in argv)
 
 
 def _claude_hook(program: list[str], event: str, windows: bool) -> dict[str, object]:

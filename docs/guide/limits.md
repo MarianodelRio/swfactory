@@ -9,7 +9,7 @@ What swfactory cannot do, and the assumptions it works under.
   between versions. Codex subagents are shown only if Codex records them the way swfactory expects.
   Agent states come from hooks swfactory gives each agent it starts (Claude `--settings`, Codex
   `-c hooks.*` with `--dangerously-bypass-hook-trust`); an agent you start yourself has none. Codex
-  has no notification event: it shows *waiting for you* only for permission requests.
+  replaces your own hooks for the same event in those launches. It has no notification event: it shows *waiting for you* only for permission requests.
 - **Orca doesn't report the model an agent used.** swfactory records the model it asked for, if
   any. Model names are resolved with Orca's model catalog, an internal file; when it can't be read,
   Claude and GPT names are completed to their provider's id scheme and any other

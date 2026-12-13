@@ -854,3 +854,39 @@ def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(liv
         assert reply.headers["X-Frame-Options"] == "DENY"
         assert reply.headers["X-Content-Type-Options"] == "nosniff"
         assert reply.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
+def test_attention_wording_follows_the_state(working, home, capsys):
+    hook(working, "Notification", notification_type="permission_prompt", message="m")
+    assert "waiting for you" in task_in(collect(working, home))["attention"]["text"]
+    hook(working, "StopFailure", error="server_error")
+    task = task_in(collect(working, home))
+    assert task["attention"]["text"] == "An agent failed: server_error"
+    _, shown = cli(capsys, "status")
+    assert f"{TASK}: its agent failed: server_error" in shown["data"]["attention"]
+    hook(working, "StopFailure", error="rate_limit", last_assistant_message="API Error: Rate limit reached")
+    assert task_in(collect(working, home))["attention"]["text"] == "An agent stopped at a usage limit"
+    _, shown = cli(capsys, "status")
+    assert f"{TASK}: its agent stopped at a usage limit" in shown["data"]["attention"]
+
+
+def test_board_and_status_read_the_run_records_once(working, home, capsys, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("one list_runs call per task")
+
+    monkeypatch.setattr(runs, "for_subject", refuse)
+    calls = []
+    real = runs.list_runs
+    monkeypatch.setattr(runs, "list_runs", lambda *a, **k: calls.append(1) or real(*a, **k))
+    collect(working, home)
+    assert len(calls) <= 2  # one index for the board (limits and spawn may read their own)
+    calls.clear()
+    cli(capsys, "status")
+    assert len(calls) <= 2
+
+
+def test_a_finished_task_is_never_marked_as_needing_you(working, home):
+    hook(working, "Notification", notification_type="permission_prompt", message="m")
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: s.update(state="done") or s, "test")
+    assert task_in(collect(working, home))["needs_you"] is False

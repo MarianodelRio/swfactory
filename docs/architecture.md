@@ -110,7 +110,8 @@ diagram (design → approve → build → verify → review → publish → done
    `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `idle`, `limited`,
    `error`, `ended`), `last_message`, `notification` and `subagents`. The hook command is one shell command:
    POSIX `shlex.join`; on Windows PowerShell (Claude, `"shell": "powershell"`) and `cmd.exe` (Codex,
-   `commandWindows`). A hook never prints and never fails.
+   `commandWindows`). A hook never prints and never fails. Codex's `-c hooks.<Event>` replaces any hooks the
+   user has configured for that event in that launch.
 5. The board's "Open terminal" focuses the terminal reference stored in the run (`orca terminal switch`).
 
 ## Integrations

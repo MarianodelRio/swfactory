@@ -145,7 +145,7 @@ def test_liveness_never_writes(tmp_path):
     ("Stop", {}, "idle"), ("Interrupt", {}, "idle"),
     ("StopFailure", {"error": "rate_limit"}, "limited"), ("StopFailure", {"error": "server_error"}, "error"),
     ("StopFailure", {}, "error"), ("Notification", {"notification_type": "quota_auto_resume_fired"}, "working"),
-    ("SessionEnd", {}, "ended"),
+    ("SessionEnd", {}, "idle"),
 ])
 def test_event_states(tmp_path, event, payload, state):
     run = create(tmp_path)
@@ -266,3 +266,31 @@ def test_abandon_ends_a_run_that_never_started_and_leaves_others(tmp_path):
     runs.update(state, running["id"], lambda r: r.update(status="running"))
     runs.abandon(state, running["id"])
     assert runs.read(state, running["id"])["status"] == "running"
+
+
+def state_after(tmp_path, before, event, payload=None):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(agent_state=before))
+    runs.record_event(tmp_path, run["id"], event, payload or {})
+    return runs.read(tmp_path, run["id"])["agent_state"]
+
+
+@pytest.mark.parametrize("before", ["waiting", "limited", "error"])
+def test_idle_reminders_and_subagent_events_leave_a_person_state_alone(tmp_path, before):
+    assert state_after(tmp_path, before, "Notification", {"notification_type": "idle_prompt"}) == before
+    assert state_after(tmp_path, before, "SubagentStart", {"agent_type": "Explore", "agent_id": "a"}) == before
+    assert state_after(tmp_path, before, "SubagentStop", {"agent_type": "Explore", "agent_id": "a"}) == before
+
+
+@pytest.mark.parametrize("before", [None, "starting", "working", "idle"])
+def test_idle_prompt_and_subagents_still_move_the_other_states(tmp_path, before):
+    assert state_after(tmp_path, before, "Notification", {"notification_type": "idle_prompt"}) == "idle"
+    assert state_after(tmp_path, before, "SubagentStart", {"agent_type": "Explore", "agent_id": "a"}) == "working"
+
+
+def test_session_end_of_a_running_agent_is_idle_not_ended(tmp_path):
+    assert state_after(tmp_path, "working", "SessionEnd") == "idle"
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(status="finished", agent_state="ended"))
+    runs.record_event(tmp_path, run["id"], "SessionEnd", {})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "ended"

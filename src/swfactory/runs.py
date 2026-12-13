@@ -206,6 +206,14 @@ def list_runs(root: Path, subject: dict[str, str] | None = None) -> list[Run]:
     return sorted(found, key=lambda r: (r["created_at"], r["id"]))
 
 
+def by_subject(root: Path) -> dict[tuple[str, str], list[Run]]:
+    """Every run, read once, grouped by (kind, id) of its subject, each group oldest first."""
+    grouped: dict[tuple[str, str], list[Run]] = {}
+    for run in list_runs(root):
+        grouped.setdefault((run["subject"].get("kind", ""), run["subject"].get("id", "")), []).append(run)
+    return grouped
+
+
 def for_subject(root: Path, kind: str, subject_id: str) -> list[Run]:
     """The runs of one task or idea, oldest first (by creation)."""
     return list_runs(root, {"kind": kind, "id": subject_id})
@@ -245,8 +253,9 @@ EVENT_STATES: dict[str, str] = {
     "sessionstart": "starting", "userpromptsubmit": "working", "pretooluse": "working",
     "posttooluse": "working", "subagentstart": "working", "subagentstop": "working",
     "permissionrequest": "waiting", "stop": "idle", "interrupt": "idle", "stopfailure": "error",
-    "sessionend": "ended",
+    "sessionend": "idle",  # the session ended, not the run (/clear, resume): the launcher ends the run
 }
+NEEDS_PERSON = ("waiting", "limited", "error")
 WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")
 WORKING_NOTIFICATIONS = ("quota_auto_resume_fired",)  # Claude went on by itself after a usage limit
 
@@ -272,6 +281,12 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             state = None  # the agent's own helpers (prompt suggestions, side questions) say nothing
         else:
             state = EVENT_STATES.get(name)
+        current = run.get("agent_state")
+        if current in NEEDS_PERSON and (state == "idle" and name == "notification"
+                                        or name in ("subagentstart", "subagentstop")):
+            state = None  # a helper or a idle reminder says nothing about an agent that waits or failed
+        if name == "sessionend":  # Claude fires it on /clear and on resume: the launcher says when it ended
+            state = "idle"
         if run["status"] == "finished":  # a hook that arrives after the end must not revive the agent
             return
         if state:

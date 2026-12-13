@@ -32,9 +32,9 @@ def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, prov
         seen = [r["agent_state"] for r in play(state, run["id"], folder, steps)]
         assert seen == ["starting", "working", "waiting", "working", "idle"]
         done = runs.read(state, run["id"])
-        # Claude's id is the one the launcher chose; Codex tells its own through its hooks
-        assert done["session_id"] == ("fake-session" if provider == "codex" else done["session_id"])
-        assert done["session_id"] and done["transcript_path"] == "/fake/transcript.jsonl"
+        # Claude's id is the one the launcher chose (the hook's does not replace it); Codex tells its own
+        assert (done["session_id"] == "fake-session") == (provider == "codex") and done["session_id"]
+        assert done["transcript_path"] == "/fake/transcript.jsonl"
         assert done["last_message"] == "done, all green" and done["last_event"] == "Stop"
     finally:
         wrapper.kill()

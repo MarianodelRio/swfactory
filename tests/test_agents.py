@@ -93,6 +93,8 @@ def test_claude_hook_command_on_windows_is_powershell():
         hook = groups[0]["hooks"][0]
         assert hook["shell"] == "powershell"
         assert hook["command"] == f"& 'C:\\Program Files\\Python\\python.exe' '-m' 'swfactory' 'agent-event' '{event}'"
+    curly = claude_hooks(["C:\\it\u2019s\\\u2018x\u201a\u201b.exe"], windows=True)["Stop"][0]["hooks"][0]["command"]
+    assert curly == "& 'C:\\it\u2019\u2019s\\\u2018\u2018x\u201a\u201a\u201b\u201b.exe' 'agent-event' 'Stop'"
     quoted = claude_hooks(["C:\\Users\\O'Neil\\swfactory.exe"], windows=True)["Stop"][0]["hooks"][0]["command"]
     assert quoted == "& 'C:\\Users\\O''Neil\\swfactory.exe' 'agent-event' 'Stop'"
 
@@ -128,7 +130,9 @@ def test_codex_hooks_on_windows_add_the_cmd_command_line():
 
 def test_codex_hooks_escape_what_toml_needs_escaped():
     handler = parse(codex_arguments(['/a "b"/\\c'], windows=False)["Stop"])["Stop"][0]["hooks"][0]
-    assert "swfactory" not in handler["command"] and handler["command"].endswith("agent-event Stop")
+    import shlex
+
+    assert shlex.split(handler["command"]) == ['/a "b"/\\c', "agent-event", "Stop"]
 
 
 def test_hooks_for_an_unknown_provider_are_refused():

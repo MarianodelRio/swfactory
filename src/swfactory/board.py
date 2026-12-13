@@ -121,6 +121,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
+    run_index = runs.by_subject(ctx.store.root)
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
@@ -132,9 +133,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts)
+        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
                        if record and record.get("workspace") else [])
-        row["needs_you"] = activity.needs_you(row["runs"])
+        needing = activity.needing(row["runs"]) if active else None
+        row["needs_you"] = needing is not None
+        row["needs_text"] = activity.needs_words(needing) if needing else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
@@ -331,7 +334,7 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if row["design_changed"]:
         return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
     if row.get("needs_you"):
-        return {"kind": "needs_you", "text": "An agent is waiting for you: open its terminal and answer it"}
+        return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
