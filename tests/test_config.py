@@ -5,10 +5,11 @@ from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 DEFAULTS = {
     "schema_version": 1,
-    "orca": {"min_version": "1.4.229"},
+    "orca": {"min_version": "1.4.244"},
     "checks": {},
     "review": {"mode": "auto", "max_failed_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
+    "workspace": {"copy": []},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
     "agents": {"lead": "", "reviewer": ""},
@@ -78,6 +79,7 @@ artifacts = "es"
                    (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
         "review": {"mode": "never", "max_rounds": 3},
         "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask"},
+        "workspace": {"copy": []},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
         "agents": {"lead": "", "reviewer": ""},

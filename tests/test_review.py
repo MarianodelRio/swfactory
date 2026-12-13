@@ -33,7 +33,7 @@ def workspace_head():
 
     from swfactory.state import TaskStore
     record = TaskStore(Path.cwd() / ".factory" / "state").read_task("CHG-0012-01")
-    return git("rev-parse", "HEAD", cwd=record["workspace"]["orca_id"].split("::", 1)[1])
+    return git("rev-parse", "HEAD", cwd=record["workspace"]["path"])
 
 
 MAJOR = {"severity": "major", "kind": "quality", "file": "src/x.py", "line": 4,
@@ -124,7 +124,7 @@ def test_review_launches_an_orca_agent_with_the_reviewer_provider(proven, store,
     run = launched_run(store, fake_orca)
     assert (run["provider"], run["role"]) == ("claude", "reviewer")  # the attempt's --reviewer
     assert run["review_id"] == store.read_task(TASK)["review_runs"][-1]["id"]
-    assert launch[launch.index("--worktree") + 1] == f"id:{store.read_task(TASK)['workspace']['orca_id']}"
+    assert launch[launch.index("--worktree") + 1] == f"path:{store.read_task(TASK)['workspace']['path']}"
     assert launch[launch.index("--title") + 1] == f"{TASK} · review"
     assert store.read_task(TASK)["review_runs"][-1]["agent_run"] == run["id"]
     prompt = run["prompt"]

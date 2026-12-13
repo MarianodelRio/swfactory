@@ -41,7 +41,7 @@ def test_publish_pushes_only_the_branch_and_opens_a_pr(done, fake_gh, fake_orca,
     main_before = git("rev-parse", "origin/main", cwd=repo.root)
     code, out = publish(capsys)
     assert code == 0, out
-    assert remote_branches(repo) == ["main", BRANCH]
+    assert remote_branches(repo) == sorted(["main", BRANCH])
     assert git("ls-remote", "origin", f"refs/heads/{BRANCH}", cwd=repo.root).split()[0] == \
         git("rev-parse", "HEAD", cwd=done["workspace"])
     assert git("rev-parse", "origin/main", cwd=repo.root) == main_before
@@ -95,7 +95,7 @@ def test_without_gh_the_branch_is_pushed_and_the_pr_left_to_the_person(done, cap
     monkeypatch.setenv("SWFACTORY_GH", str(tmp_path / "no-such-gh"))
     code, out = publish(capsys)
     assert code == 0, out
-    assert remote_branches(done["repo"]) == ["main", BRANCH]
+    assert remote_branches(done["repo"]) == sorted(["main", BRANCH])
     assert out["data"]["pull_request"] is None
     assert any("gh" in w for w in out["warnings"])
 

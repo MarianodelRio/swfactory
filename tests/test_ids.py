@@ -29,7 +29,7 @@ def test_a_change_with_a_slug_folder_goes_end_to_end(approved, capsys):
     assert (tasks["CHG-12.1"]["state"], tasks["CHG-12.2"]["state"]) == ("ready", "pending")
     code, out = cli(capsys, "task", "claim", "12.1")  # typed short
     assert code == 0, out
-    assert out["data"]["branch"] == "user/chg-12.1-add-recurrence-model-validation"
+    assert out["data"]["branch"] == "chg-12.1-add-recurrence-model-validation"
     shown = cli(capsys, "task", "show", "chg-12.1")[1]["data"]
     assert shown["design"] == ".factory/changes/CHG-12-weekly-recurrence/design.md"
     assert git("show", "origin/main:.factory/changes/CHG-12-weekly-recurrence/approval.json", cwd=approved.root)

@@ -7,7 +7,7 @@ import pytest
 from conftest import TASK
 from conftest import git as run_git
 
-from swfactory import cli, config, git, init, orca
+from swfactory import cli, config, git, init, orca, workspaces
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -145,7 +145,7 @@ def test_an_interrupted_claim_leaves_no_claim(project, store, monkeypatch):
     def interrupted(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(orca, "create_workspace", interrupted)
+    monkeypatch.setattr(workspaces, "create", interrupted)
     assert main(["task", "claim", TASK]) == 130
     assert store.read_claim(TASK) is None
 

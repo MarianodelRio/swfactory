@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import pytest
 
 from swfactory import orca
 from swfactory.output import FactoryError
 
-WS = "repo::/w/CHG-0012-01"
+WS = Path("/w/CHG-0012-01")
 
 
 def set_call(fake_orca):
@@ -31,7 +33,7 @@ def test_card_follows_the_table(repo, fake_orca, state, detail, status, comment,
     warnings = orca.update_card(WS, "CHG-0012-01", "Add recurrence model", state, detail)
     assert warnings == []
     call = set_call(fake_orca)
-    assert value(call, "--worktree") == f"id:{WS}"
+    assert value(call, "--worktree") == f"path:{WS}"
     assert value(call, "--display-name") == "CHG-0012-01 · Add recurrence model"
     assert value(call, "--workspace-status") == status
     assert value(call, "--comment") == comment

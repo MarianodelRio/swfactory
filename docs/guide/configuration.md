@@ -15,6 +15,11 @@ external tools.
 | `review.max_failed_rounds` | `2` | Applicable failures of the review since the last authorized continuation; `max_rounds` is the older name and is read when this one is absent |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
 | `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
+| `git.base` | a branch name | The base branch tasks start from and merge into. Unset: the branch `origin/HEAD` points to, else `main` or `master`, else `base_branch_unknown`. `/factory-init` writes it; Orca's own base ref is not read |
+| `workspace.root` | a path, relative to the main checkout or absolute | Where task workspaces (Git worktrees) are created. Unset: `<repo>-worktrees/` next to the repository |
+| `workspace.copy` | `[]`, a list of file globs | Untracked files (for example `.env`) copied from the main checkout into each new workspace; missing files are ignored and symbolic links are never followed |
+| `workspace.setup` | unset, a command | Run in the workspace before the first agent of it starts (by the launcher, in the agent's terminal). Unset: `scripts.setup` of the repo's `orca.yaml`. If it fails the agent is not started; fix it and run `swfactory task setup <task>`. It runs through the system shell (`/bin/sh -c`, or `cmd.exe /d /s /c` on Windows) |
+| `workspace.archive` | unset, a command | Run in the workspace before `task cleanup` removes it (120 s limit); a failure refuses the removal unless `--ignore-hook-failure`. Unset: `scripts.archive` of `orca.yaml` |
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
@@ -23,7 +28,7 @@ external tools.
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
-| `orca.min_version` | `1.4.229` | Oldest Orca swfactory accepts |
+| `orca.min_version` | `1.4.244` | Oldest Orca swfactory accepts |
 | `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `deploy_command`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
 | `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
 | `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions |
@@ -31,6 +36,10 @@ external tools.
 | `init.swfactory_version` | a version | Written by `/factory-init`: the swfactory that last applied; don't edit |
 | `init.agent_settings` | `propose` (default), `applied`, `declined` | The answer to [quieter agent sessions](init.md): `declined` stops `/factory-init` proposing them |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
+
+Both hooks get the environment Orca gives its own: `ORCA_ROOT_PATH` (the main checkout) and
+`ORCA_WORKTREE_PATH` (the workspace), and the same as `SWFACTORY_ROOT_PATH` / `SWFACTORY_WORKTREE_PATH`,
+plus `SWFACTORY_WORKSPACE_NAME` and `SWFACTORY_BRANCH`.
 
 For how `memory.paths` and `memory.behavior_paths` affect freshness, see [Memory paths and final
 review order](../internals/verification.md#memory-paths-and-final-review-order).

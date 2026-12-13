@@ -54,7 +54,7 @@ def test_orca_not_installed_says_where_windows_keeps_it(repo, monkeypatch, windo
 
 def test_check_ok(repo, fake_orca):
     info = orca.check("1.4.229")
-    assert info == {"version": "1.4.229", "local": True}
+    assert info == {"version": "1.4.244", "local": True}
 
 
 def test_check_old_version(repo, fake_orca):
@@ -111,34 +111,6 @@ def test_check_missing_flag(repo, fake_orca):
             c["flags"].remove("command")
     fake_orca.respond("agent-context", context)
     assert "--command" in failure(orca.check, "1.4.229").message
-
-
-def test_base_branch(repo, fake_orca):
-    assert orca.base_branch(repo.root) == "main"
-    assert fake_orca.calls()[-1] == ["repo", "show", "--repo", f"path:{repo.root}", "--json"]
-
-
-@pytest.mark.parametrize(("ref", "branch"), [("origin/develop", "develop"),
-                                             ("refs/remotes/origin/release/1.x", "release/1.x"),
-                                             ("refs/heads/trunk", "trunk"), ("main", "main")])
-def test_base_branch_forms(repo, fake_orca, ref, branch):
-    body = load_fixture("repo-show-with-base-ref")
-    body["result"]["repo"]["worktreeBaseRef"] = ref
-    fake_orca.respond("repo show", body)
-    assert orca.base_branch(repo.root) == branch
-
-
-def test_base_branch_not_set(repo, fake_orca):
-    fake_orca.respond_fixture("repo show", "repo-show")
-    error = failure(orca.base_branch, repo.root)
-    assert error.code == "orca_base_branch_unset"
-    assert "set-base-ref" in error.message
-
-
-def test_base_branch_repo_not_registered(repo, fake_orca):
-    fake_orca.respond_fixture("repo show", "repo-show-not-found", exit=1)
-    error = failure(orca.base_branch, repo.root)
-    assert error.code == "orca_repo_not_registered"
 
 
 def test_check_short_version_is_padded(repo, fake_orca):

@@ -63,7 +63,7 @@ def test_commands_run_in_the_task_workspace(claimed, store, capsys):
     configure(claimed, {"where": 'python -c "import os; print(os.getcwd())"'})
     cli(capsys, "task", "verify", TASK)
     record = store.read_task(TASK)
-    workspace = record["workspace"]["orca_id"].split("::", 1)[1]
+    workspace = record["workspace"]["path"]
     text = (claimed.root / ".factory/state" / record["checks"]["evidence"]["where"]).read_text()
     assert workspace in text
 
@@ -141,7 +141,7 @@ def test_manual_refresh_rebinds_the_existing_evidence(claimed, store, capsys, tm
     (tmp_path / "note.txt").write_text("looks right")
     assert manual(capsys, "--evidence", str(tmp_path / "note.txt"), "--by", "person")[0] == 0
     before = store.read_task(TASK)["acceptance"]["AC-02"]
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     head = claimed.commit("tests/test_x.py", "x = 1\n", "only tests", cwd=workspace)
     code, out = manual(capsys, "--refresh", "--reason", "only tests changed")
     assert code == 0, out
@@ -192,7 +192,7 @@ def test_verify_needs_a_started_task(claimed, capsys):
 
 def test_evidence_lives_in_the_main_checkout(claimed, store, capsys, monkeypatch):
     configure(claimed, {"test": 'python -c "print(1)"'})
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     monkeypatch.chdir(workspace)
     cli(capsys, "task", "verify", TASK)
     assert (claimed.root / ".factory/state/evidence" / TASK).is_dir()
@@ -213,7 +213,7 @@ def test_each_run_keeps_its_own_evidence(claimed, store, capsys):
 
 def test_verify_records_uncommitted_files(claimed, store, capsys):
     configure(claimed, {"test": 'python -c "print(1)"'})
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     code, out = cli(capsys, "task", "verify", TASK)
     assert store.read_task(TASK)["checks"]["dirty"] is False
     assert out["warnings"] == []

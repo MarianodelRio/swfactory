@@ -10,7 +10,7 @@ Raises FactoryError with these codes:
 - approval_not_confirmed (EXIT_PRECONDITION): the id typed in the terminal is not the change id.
 - not_on_base_branch (EXIT_PRECONDITION): approve and reject only run on the base branch.
 - git_identity_missing (EXIT_PRECONDITION): `git config user.email` is not set.
-Plus the codes of factory.git (commit_failed, ...) and factory.orca (base branch).
+Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_branch_unknown).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, orca, sync, system, tasks, verification
+from swfactory import config, git, sync, system, tasks, verification, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 
@@ -679,7 +679,8 @@ def _refuse_rejected(change_id: str, folder: Path) -> None:
 
 def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple[str, str]:
     """The session is on the base branch and has a Git identity; return its email and the base."""
-    base = orca.base_branch(main_checkout)
+    cfg = config.load_config(main_checkout / ".factory" / "config.toml")
+    base = workspaces.base_branch(main_checkout, cfg["git"].get("base"))
     branch = git.current_branch(folder)
     if branch != base:
         where = branch or "a detached HEAD"

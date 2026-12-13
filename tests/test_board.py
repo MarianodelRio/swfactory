@@ -8,7 +8,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import TASK, cli, set_home
+from conftest import TASK, cli, set_home, worktree_paths
 from launcher_support import set_liveness
 from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
@@ -617,13 +617,13 @@ def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: 
     assert board_task(url)["state"] == "ready"
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "gemini"}, token)
     assert (status, answer["error"]["code"]) == (400, "usage_error")
-    assert TaskStore(state).read_task(TASK) is None and orca_calls(fake_orca, "worktree create") == []
+    assert TaskStore(state).read_task(TASK) is None and len(worktree_paths(project.root)) == 1
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex"}, token)
     assert status == 200, answer
     assert (answer["data"]["task"], answer["data"]["agent"]) == (TASK, "codex")
     record = TaskStore(state).read_task(TASK)
     assert record["state"] == "in_progress" and record["attempts"][-1]["agent"] == "codex"
-    assert len(orca_calls(fake_orca, "worktree create")) == 1
+    assert len(worktree_paths(project.root)) == 2
     assert (board_task(url)["state"], board_task(url)["agent"]) == ("in_progress", "codex")
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
     assert (status, answer["error"]["code"]) == (409, "task_claimed")
@@ -890,3 +890,17 @@ def test_a_finished_task_is_never_marked_as_needing_you(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: s.update(state="done") or s, "test")
     assert task_in(collect(working, home))["needs_you"] is False
+
+
+def test_a_failed_setup_shows_how_to_retry_on_the_board_and_in_status(working, home, capsys):
+    store = TaskStore(working.root / ".factory" / "state")
+    run_id = lead_run(working)
+    runs.update(store.root, run_id, lambda r: r.update(status="finished", ended_at=runs.now(),
+                                                       end_reason="setup_failed", agent_state="ended"))
+    data = collect(working, home)
+    task = task_in(data)
+    assert task["runs"][0]["state"] == "setup_failed" and task["runs"][0]["active"] is False
+    assert task["needs_you"] is True and task["attention"]["kind"] == "needs_you"
+    assert f"swfactory task setup {TASK}" in task["attention"]["text"]
+    _, shown = cli(capsys, "status")
+    assert any(f"swfactory task setup {TASK}" in line for line in shown["data"]["attention"])

@@ -89,7 +89,7 @@ def approved_change(repo, capsys):
 
 def workspace_of(repo, task):
     record = json.loads((repo.root / f".factory/state/{task}.json").read_text())
-    return Path(record["workspace"]["orca_id"].split("::", 1)[1])
+    return Path(record["workspace"]["path"])
 
 
 def record_review(repo, capsys, task, tmp_path, run_id):
@@ -166,7 +166,7 @@ def test_two_tasks_in_parallel(initialized, capsys):
     workspaces = {t["workspace"] for t in status["tasks"]}
     assert len(workspaces) == 2
     listed = worktree_paths(initialized.root)
-    assert all(Path(ws.split("::", 1)[1]).resolve() in listed for ws in workspaces)
+    assert all(Path(ws).resolve() in listed for ws in workspaces)
 
 
 def test_interruption_and_recovery(initialized, fake_orca, capsys):

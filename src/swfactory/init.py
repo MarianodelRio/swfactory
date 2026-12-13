@@ -20,7 +20,7 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, git, memory, orca, system
+from swfactory import config, facts, git, memory, orca, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
@@ -65,6 +65,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     report: dict[str, Any] = {
         "git": {
             "root": str(root),
+            "base_branch": _base_branch(main_checkout, configured),
             "branch": git.current_branch(root),
             "pending_changes": len(git.run(["status", "--porcelain"], root).splitlines()),
             "worktrees": [str(p) for p in git.worktree_paths(root)],
@@ -105,6 +106,14 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     return report
 
 
+def _base_branch(main_checkout: Path, configured: dict[str, Any] | None) -> str | None:
+    """The base branch swfactory will use, or None when it cannot be told yet."""
+    try:
+        return workspaces.base_branch(main_checkout, ((configured or {}).get("git") or {}).get("base"))
+    except FactoryError:
+        return None
+
+
 def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list[str]) -> dict[str, Any]:
     min_version = (configured or config.DEFAULTS)["orca"]["min_version"]
     try:
@@ -113,13 +122,13 @@ def _orca(main_checkout: Path, configured: dict[str, Any] | None, problems: list
         problems.append(f"Orca: {exc.message}")
         return {"ok": False, "problem": exc.message}
     result: dict[str, Any] = {"ok": True, "version": info["version"]}
-    result["repo_registered"], result["base_branch"] = False, None
+    result["repo_registered"], result["external_worktrees_shown"] = False, False
     try:
         repo = orca.run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
         result["repo_registered"] = True
-        result["base_branch"] = orca.base_branch(main_checkout, repo)
-    except FactoryError:
-        pass  # not registered, or registered without a base branch
+        result["external_worktrees_shown"] = repo.get("externalWorktreeVisibility") == "show"
+    except (FactoryError, AttributeError):
+        pass  # not registered
     try:
         skills = orca.run(["skills", "installed"])["skills"]
         result["orca_skills_installed"] = any(s.get("name") == "orca-cli" for s in skills)
@@ -776,7 +785,7 @@ def _task_workspaces(main_checkout: Path, skills: dict[str, str], plan: Plan) ->
         record = store.read_task(record_path.stem)
         if not record or record.get("state") not in WORKSPACE_STATES or not record.get("workspace"):
             continue
-        workspace = Path(str(record["workspace"].get("orca_id", "")).partition("::")[2])
+        workspace = workspaces.path_of(record["workspace"])
         if not workspace.is_dir() or workspace.resolve() == main_checkout.resolve():
             continue
         writes = {path: content for path, content in skills.items() if _read(workspace, path) != content}
@@ -1097,6 +1106,7 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
         body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
     from swfactory import __version__
 
+    body = _set_git_base(body, report["git"].get("base_branch") or _default_branch(root))
     body = _record_init(body, "swfactory_version", __version__)
     if agent_settings:
         body = _record_init(body, "agent_settings", agent_settings)
@@ -1110,6 +1120,21 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
             body = f"{body}\n\n[docs.adr]\n{keys}"
     table = "\n".join(f"{json.dumps(path)} = {json.dumps(sha)}" for path, sha in sorted(tracked.items()))
     return f"{body}\n\n[templates]\n{table}\n"
+
+
+def _set_git_base(body: str, base: str) -> str:
+    """Set `[git] base` when the config has none, so the base branch is written down (an existing
+    one is kept). Written in a way this cannot edit safely, the config stays as it is."""
+    if tomllib.loads(body).get("git", {}).get("base"):
+        return body
+    line = f"base = {json.dumps(base)}"
+    header = _table_header("git").search(body)
+    candidate = f"{body}\n\n[git]\n{line}" if header is None else f"{body[:header.end()]}\n{line}{body[header.end():]}"
+    try:
+        wanted = tomllib.loads(candidate)
+    except tomllib.TOMLDecodeError:
+        return body
+    return candidate if wanted.get("git", {}).get("base") == base else body
 
 
 def _without_templates(text: str) -> str:
@@ -1252,10 +1277,9 @@ def _orca_actions(root: Path, main_checkout: Path, report: dict[str, Any], plan:
     actions: list[dict[str, Any]] = []
     if not info.get("repo_registered"):
         actions.append({"id": "repo-add", "command": ["repo", "add", "--path", str(main_checkout)]})
-    if not info.get("base_branch"):
-        ref = f"origin/{_default_branch(root)}"
-        actions.append({"id": "set-base-ref",
-                        "command": ["repo", "set-base-ref", "--repo", f"path:{main_checkout}", "--ref", ref]})
+    if not info.get("external_worktrees_shown"):
+        actions.append({"id": "show-worktrees", "command": [
+            "repo", "set", "--repo", f"path:{main_checkout}", "--external-worktree-visibility", "show"]})
     verb = "update" if info.get("orca_skills_installed") else "install"
     actions.append({"id": f"skills-{verb}", "command": ["skills", verb, "--skill", "orca-cli"], "global": True})
     return actions

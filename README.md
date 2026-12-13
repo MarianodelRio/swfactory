@@ -49,7 +49,7 @@ evidence → independent review → pull request.** It is one system with three 
 
 You need Git, [uv](https://docs.astral.sh/uv/), [Claude Code](https://claude.com/claude-code)
 and/or [Codex](https://developers.openai.com/codex), and [Orca](https://github.com/stablyai/orca)
-1.4.229+ running locally (a free desktop app that gives each task its own worktree, terminal and
+1.4.244+ running locally (a free desktop app that gives each task its own worktree, terminal and
 agent). [`gh`](https://cli.github.com/) is optional, to open pull requests.
 
 ```bash

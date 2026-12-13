@@ -122,6 +122,9 @@ def test_liveness_comes_from_the_run_and_missing_workspace_from_the_disk(tmp_pat
     assert activity.liveness(record(run_id), state) == "finished"
     assert activity.liveness(record(None), state) == "unknown"  # a record from before runs
     assert activity.liveness(record("nobody-1"), state) == "unknown"
-    assert activity.workspace_missing(record(workspace=tmp_path)) is False
+    (tmp_path / ".git").write_text("gitdir: x")
+    assert activity.workspace_missing(record(workspace=tmp_path)) is False  # an old record: its Orca id
+    assert activity.workspace_missing({"attempts": [], "workspace": {"path": str(tmp_path)}}) is False
+    assert activity.workspace_missing({"attempts": [], "workspace": {"path": str(tmp_path / "x")}}) is True
     assert activity.workspace_missing(record(workspace=tmp_path / "gone")) is True
     assert activity.workspace_missing({"attempts": [], "workspace": None}) is False

@@ -20,7 +20,7 @@ def build_ready_to_finish(repo, tmp_path):
     assert main(["task", "claim", TASK]) == 0
     assert main(["task", "launch", TASK, "--agent", "claude"]) == 0
     store = TaskStore(repo.root / ".factory" / "state")
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
     assert main(["task", "verify", TASK]) == 0
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
@@ -39,7 +39,7 @@ def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path, snapshots):
         save_snapshot(snapshots, "ready", tmp_path)
     monkeypatch.chdir(repo.root)
     store = TaskStore(repo.root / ".factory" / "state")
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     capsys.readouterr()
     return {"repo": repo, "store": store, "workspace": workspace}
 

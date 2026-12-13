@@ -26,7 +26,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
-- `activity.py` — what runs in a task workspace (Orca terminals, agents, subagents), read-only.
+- `activity.py` — what runs in a task workspace (agents, subagents; Orca terminals), read-only.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts.
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
@@ -50,6 +50,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
 - `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
   `orca.yaml` hooks and GitHub settings; read-only and masked.
+- `workspaces.py` — task workspaces: `git worktree add/remove` (through `git.py`) in `<repo>-worktrees/`,
+  `[workspace] copy`, the base branch (`[git] base`, `origin/HEAD`, `main`/`master`), and the setup and
+  archive hooks (`[workspace]` or `orca.yaml`, with Orca's environment variables) run through the system
+  shell. The launcher runs a run's `setup` hook before its first agent.
 - `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
   holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
@@ -116,7 +120,8 @@ diagram (design → approve → build → verify → review → publish → done
 
 ## Integrations
 
-- **Orca** — workspaces, branches, launching agents, the sidebar; reached only via `orca.py`.
+- **Orca** — shows the Git-made workspaces (`external-worktree-visibility`), opens the agents' terminals,
+  the sidebar cards (by `path:` selector); reached only via `orca.py`.
 - **GitHub** (`gh`) — PRs, merges, CI status; reached only via `git.py`.
 - **PyPI** — release publishing via GitHub Actions OIDC trusted publishing, no stored token (see
   `docs/releasing.md`).

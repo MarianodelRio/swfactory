@@ -8,7 +8,6 @@ Raises FactoryError (all EXIT_UNAVAILABLE) with these codes:
 - orca_not_running: the Orca runtime cannot be reached.
 - orca_not_local: a remote Orca was selected.
 - orca_missing_command: a command or flag the Factory uses is not in `orca agent-context`.
-- orca_repo_not_registered / orca_base_branch_unset: no base branch can be read for the repo.
 """
 
 from __future__ import annotations
@@ -27,8 +26,6 @@ from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 from swfactory.state import iso
 
 TIMEOUT = 120
-# `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
-REMOVE_TIMEOUT = 300
 ACCOUNTS_TIMEOUT = 10.0
 WINDOWS_CLI = r"%LOCALAPPDATA%\Programs\orca\resources\bin"
 
@@ -37,8 +34,8 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     "status": (),
     "agent-context": (),
     "repo show": ("repo",),
-    "worktree create": ("repo", "name", "base-branch", "no-parent"),
-    "worktree show": ("worktree",),
+    "repo add": ("path",),
+    "repo set": ("repo", "external-worktree-visibility"),
     "worktree set": ("worktree", "display-name", "comment", "workspace-status", "unread", "read"),
     "terminal create": ("worktree", "command", "title", "focus"),
 }
@@ -242,92 +239,44 @@ def require_local() -> None:
             raise unavailable("orca_not_local", f"{variable} is set: the Factory only works with local Orca")
 
 
-def base_branch(main_checkout: Path, repo: dict[str, Any] | None = None) -> str:
-    """The repo's base branch in Orca (`worktreeBaseRef`, set by `/factory-init`); `repo` is the answer
-    of `orca repo show` when the caller already has it."""
+def show_external_worktrees(main_checkout: Path) -> None:
+    """Make Orca list the worktrees Git creates for the repo: register the repo (once) and turn on its
+    `--external-worktree-visibility`."""
+    selector = f"path:{main_checkout}"
     try:
-        repo = repo if repo is not None else run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
+        shown = run(["repo", "show", "--repo", selector])
+        if isinstance(shown, dict) and (shown.get("repo") or shown).get("externalWorktreeVisibility") == "show":
+            return
     except OrcaError as exc:
-        if exc.orca_code == "repo_not_found":
-            message = f"{main_checkout} is not registered in Orca; run /factory-init"
-            raise unavailable("orca_repo_not_registered", message) from exc
-        raise
-    ref = repo.get("worktreeBaseRef")
-    if not ref:
-        message = (
-            "the repo has no base branch in Orca; run /factory-init or "
-            f"`orca repo set-base-ref --repo path:{main_checkout} --ref origin/<branch>`"
-        )
-        raise unavailable("orca_base_branch_unset", message)
-    return _branch_name(str(ref))
+        if exc.orca_code != "repo_not_found":
+            raise
+        run(["repo", "add", "--path", str(main_checkout)])
+    run(["repo", "set", "--repo", selector, "--external-worktree-visibility", "show"])
 
 
-def _branch_name(ref: str) -> str:
-    for pattern in (r"^refs/remotes/[^/]+/", r"^refs/heads/", r"^origin/"):
-        ref = re.sub(pattern, "", ref)
-    return ref
+DISCOVERY_SECONDS = 3.0  # Orca may need a moment to notice a worktree Git has just created
 
 
-def create_workspace(name: str, base: str, main_checkout: Path) -> dict[str, str]:
-    """A new Orca workspace (Git worktree with its own branch) from `base`."""
-    created = run(
-        ["worktree", "create", "--repo", f"path:{main_checkout}", "--name", name, "--base-branch", base,
-         "--no-parent"]
-    )["worktree"]
-    branch = str(created["branch"]).removeprefix("refs/heads/")
-    return {"id": created["id"], "path": created["path"], "branch": branch}
+def _set_worktree(path: Path, args: list[str], discover: bool = False) -> Any:
+    """`orca worktree set` on the worktree at `path`; with `discover`, a worktree Orca does not know yet
+    is tried again for a few seconds."""
+    deadline = time.monotonic() + DISCOVERY_SECONDS
+    while True:
+        try:
+            return run(["worktree", "set", "--worktree", f"path:{path}", *args])
+        except OrcaError as exc:
+            if not discover or exc.orca_code != "selector_not_found" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.3)
 
 
-def link_pull_request(workspace_id: str, number: int) -> list[str]:
+def link_pull_request(path: Path, number: int) -> list[str]:
     """Show the pull request on the workspace's card; a failure is only a warning."""
     try:
-        run(["worktree", "set", "--worktree", f"id:{workspace_id}", "--pr", str(number)])
+        _set_worktree(path, ["--pr", str(number)])
     except FactoryError as exc:
         return [f"the Orca card was not linked to PR #{number}: {exc.message}"]
     return []
-
-
-def remove_workspace(workspace_id: str, allow_failed_hook: bool = False,
-                     force: bool = False) -> dict[str, Any] | None:
-    """Remove a workspace (its worktree folder) from Orca, running the repo's archive hooks. It is
-    never forced, except with `force`, for a throwaway workspace with uncommitted files. A failing
-    hook refuses the removal unless `allow_failed_hook`; the waived failure is returned (Orca's
-    `archiveHookOverride`), else None."""
-    args = ["worktree", "rm", "--worktree", f"id:{workspace_id}", "--run-hooks"]
-    if allow_failed_hook:
-        args.append("--allow-failed-archive-hook")
-    if force:
-        args.append("--force")
-    result = run(args, timeout=REMOVE_TIMEOUT)
-    override = result.get("archiveHookOverride") if isinstance(result, dict) else None
-    return override if isinstance(override, dict) else None
-
-
-def workspace_exists(workspace_id: str) -> bool:
-    try:
-        run(["worktree", "show", "--worktree", f"id:{workspace_id}"])
-    except OrcaError as exc:
-        if exc.orca_code == "selector_not_found":
-            return False
-        raise
-    return True
-
-
-def workspace_id_at(path: Path) -> str:
-    """The id of the workspace whose worktree is `path`."""
-    return str(run(["worktree", "show", "--worktree", f"path:{path}"])["worktree"]["id"])
-
-
-def terminals(workspace_id: str) -> list[str]:
-    """The handles of the workspace's terminals. Not in REQUIRED."""
-    listed = run(["terminal", "list", "--worktree", f"id:{workspace_id}"])["terminals"]
-    return [str(terminal["handle"]) for terminal in listed]
-
-
-def terminal_lines(handle: str, limit: int = 1000) -> list[str]:
-    """The last lines a terminal printed. Not in REQUIRED."""
-    shown = run(["terminal", "read", "--terminal", handle, "--limit", str(limit)])["terminal"]
-    return [str(line) for line in shown["tail"]]
 
 
 def focus_terminal(handle: str) -> None:
@@ -406,24 +355,25 @@ def done_comment(verified: int, total: int, pr_number: int | None, merged: bool 
     return f"{text} · merged" if merged else f"{text} · to merge"
 
 
-def update_card(workspace_id: str, task_id: str, title: str, state: str, detail: str | None) -> list[str]:
-    """Update the workspace card for the task's state. Never raises: a failure only gives a
-    warning, and if Orca refuses some value the comment alone is updated."""
+def update_card(path: Path, task_id: str, title: str, state: str, detail: str | None,
+                discover: bool = False) -> list[str]:
+    """Update the card of the workspace at `path` for the task's state. Never raises: a failure only gives
+    a warning, and if Orca refuses some value the comment alone is updated. `discover`: the workspace
+    was just created, Orca may not know it yet."""
     status, fixed, unread = CARDS[state]
     comment = mask_secrets(fixed or detail or "")
-    selector = ["worktree", "set", "--worktree", f"id:{workspace_id}"]
     shown = task_id.removeprefix("CHG-") if "." in task_id else task_id  # `12.1`; ids before 2.0 in full
-    full = [*selector, "--display-name", f"{shown} · {title}", "--workspace-status", status,
+    full = ["--display-name", f"{shown} · {title}", "--workspace-status", status,
             "--comment", comment, *(["--unread"] if unread else [])]
     try:
-        result = run(full)
+        result = _set_worktree(path, full, discover)
         return [str(w.get("message", w)) for w in result.get("warnings", [])]
     except OrcaError as exc:
         first = exc.message
     except FactoryError as exc:
         return [f"the Orca card was not updated: {exc.message}"]
     try:
-        run([*selector, "--comment", comment])
+        _set_worktree(path, ["--comment", comment])
         return [f"the Orca card only got its comment ({first})"]
     except FactoryError as exc:
         return [f"the Orca card was not updated: {exc.message}"]

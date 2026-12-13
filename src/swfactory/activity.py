@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, system
+from swfactory import orca, system, workspaces
 from swfactory import runs as run_records
 from swfactory.output import mask_secrets
 from swfactory.state import State, iso
@@ -23,8 +23,10 @@ CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
 LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
 CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
-NEEDS_YOU = ("waiting", "limited", "error")  # the states of a live agent that wait for the person
-ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed"}  # by the run's end reason; else "ended"
+NEEDS_YOU = ("waiting", "limited", "error", "setup_failed")  # the states of a live agent that wait for the person
+# by the run's end reason; else "ended"
+ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed", "setup_failed": "setup_failed"}
+ENDED_LIKE = ("ended", *ENDED_STATES.values())  # a run in one of these states is not live
 REVIEW_RUNS = 4  # review runs of past attempts are not listed; the current ones and live ones are
 
 
@@ -98,15 +100,17 @@ def liveness(record: State, root: Path) -> str:
 
 
 def workspace_path(record: State) -> Path | None:
-    """The folder of the task's workspace (its id is `<repo>::<folder>`), or None for a task without one."""
-    found = str((record.get("workspace") or {}).get("orca_id") or "")
-    return Path(found.split("::", 1)[1]) if "::" in found else None
+    """The folder of the task's workspace (a record from before 4.0 has an Orca id), or None for none."""
+    try:
+        return workspaces.path_of(record["workspace"]) if record.get("workspace") else None
+    except KeyError:
+        return None
 
 
 def workspace_missing(record: State) -> bool:
     """True when the task's workspace folder is gone: a plain look at the disk, no Orca."""
     path = workspace_path(record)
-    return path is not None and not path.is_dir()
+    return path is not None and not workspaces.exists(path)
 
 
 def run_state(run: run_records.Run) -> str:
@@ -131,15 +135,16 @@ def task_runs(task_id: str, record: State, state_root: Path,
 
 def _agent(run: run_records.Run) -> dict[str, Any]:
     state = run_state(run)
-    live = state not in ("ended", "stopped", "launch_failed")
+    live = state not in ENDED_LIKE
     if state == "waiting":
         detail = run.get("notification")
-    elif state in ("limited", "error"):
+    elif state in ("limited", "error", "setup_failed"):
         detail = run.get("error") or run.get("last_message")
     else:
         detail = run.get("last_message")
     return {"kind": "agent", "run": run["id"], "role": run["role"], "provider": run["provider"],
             "model": run.get("model"), "label": _text(run.get("title")), "state": state, "status": run["status"],
+            "task": (run.get("subject") or {}).get("id"),
             "since": run.get("started_at") or run["created_at"], "last_activity": run.get("last_event_at"),
             "detail": _text(detail), "terminal": run.get("terminal"), "active": live}
 
@@ -166,6 +171,9 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
         return f"{who} is waiting for you: open its terminal and answer it"
     if agent["state"] == "limited":
         return f"{who} stopped at a usage limit"
+    if agent["state"] == "setup_failed":
+        return ("The setup hook failed, so its agent never started: fix the cause and run "
+                f"swfactory task setup {agent.get('task')}")
     return f"{who} failed: {agent.get('detail') or 'unknown error'}"
 
 
@@ -304,7 +312,7 @@ def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Pa
         for sub in run.get("subagents") or []:
             if not isinstance(sub, dict) or not sub.get("id"):
                 continue
-            ended = bool(sub.get("ended")) or run_state(run) in ("ended", "stopped", "launch_failed")
+            ended = bool(sub.get("ended")) or run_state(run) in ENDED_LIKE
             merged[str(sub["id"]).removeprefix("agent-")] = {
                 "kind": "subagent", "provider": run["provider"], "type": sub.get("type"), "label": None,
                 "state": "done" if ended else "running", "started": sub.get("started"),

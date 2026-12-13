@@ -170,20 +170,27 @@ def compose(root: Path, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def worktree_hooks(root: Path) -> dict[str, bool]:
-    """Which scripts the repo's `orca.yaml` runs for a worktree (hooks set in Orca's UI are not
-    read). A file that cannot be read or parsed counts as no hook."""
-    hooks = {"setup": False, "archive": False}
+def worktree_scripts(root: Path) -> dict[str, str]:
+    """The scripts the repo's `orca.yaml` runs for a worktree, by hook name (`setup`, `archive`); hooks
+    set in Orca's UI are not read. A file that cannot be read or parsed counts as no script."""
+    scripts: dict[str, str] = {}
     for name in ORCA_YAML:
         try:
-            scripts = _yaml_mapping(root / name).get("scripts")
+            found = _yaml_mapping(root / name).get("scripts")
         except YAML_ERRORS:
             continue
-        if isinstance(scripts, dict):
-            for hook in hooks:
-                script = scripts.get(hook)
-                hooks[hook] |= isinstance(script, str) and bool(script.strip())
-    return hooks
+        if isinstance(found, dict):
+            for hook in ("setup", "archive"):
+                script = found.get(hook)
+                if isinstance(script, str) and script.strip():
+                    scripts.setdefault(hook, script)
+    return scripts
+
+
+def worktree_hooks(root: Path) -> dict[str, bool]:
+    """Which scripts the repo's `orca.yaml` runs for a worktree."""
+    scripts = worktree_scripts(root)
+    return {"setup": "setup" in scripts, "archive": "archive" in scripts}
 
 
 def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:

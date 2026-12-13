@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from swfactory import agents, runs, system
+from swfactory import agents, runs, system, workspaces
 from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
@@ -135,7 +135,7 @@ class Supervisor:
 
     def out(self, text: str) -> None:
         try:
-            sys.stdout.write(text)
+            sys.stdout.write(mask_secrets(text))
             sys.stdout.flush()
         except (OSError, ValueError):  # the terminal is already gone
             pass
@@ -407,6 +407,64 @@ class Supervisor:
             signal.signal(signal.SIGINT, lambda *_: None)
             install_console_handler(self)
 
+    def setup(self, run: runs.Run) -> bool:
+        """Run the workspace's setup hook in this terminal before the first agent starts, once per workspace:
+        launches that start together wait on a lock, and the ones that find the hook already done by another
+        run of the task skip it. When it fails the agent is not started: the run ends as `setup_failed` and
+        the terminal stays open to be read."""
+        with system.exclusive_lock(workspaces.setup_lock(Path(self.cwd))):
+            for other in runs.list_runs(self.root, run["subject"]):
+                done = other.get("setup") or {}
+                if (other["id"] != run["id"] and done.get("exit_code") == 0
+                        and workspaces.same_folder(Path(other["cwd"]), Path(self.cwd))):
+                    self.out(f"[swfactory] setup already done by {other['id']}\n")
+                    self.patch(setup={**run["setup"], "exit_code": 0, "at": done.get("at") or runs.now()})
+                    return True
+            return self.run_setup(run)
+
+    def relay(self, process: subprocess.Popen[str]) -> None:
+        """Show the hook's output in the terminal line by line, masked."""
+        assert process.stdout is not None
+        with contextlib.suppress(OSError, ValueError):
+            for line in process.stdout:
+                self.out(line)
+
+    def run_setup(self, run: runs.Run) -> bool:
+        hook = run["setup"]
+        self.out(f"[swfactory] setup: {mask_secrets(hook['command'])}\n")
+        code: int | None = None
+        try:
+            process = subprocess.Popen(workspaces.shell_command(hook["command"]), cwd=self.cwd,
+                                       env={**os.environ, **hook.get("env", {})}, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       encoding="utf-8", errors="replace", **system.own_group())
+            reader = threading.Thread(target=self.relay, args=(process,), daemon=True)
+            reader.start()
+            while code is None:
+                try:
+                    code = process.wait(POLL_SECONDS)
+                except subprocess.TimeoutExpired:
+                    if self.terminated.is_set() or self.hangup.is_set():
+                        system.kill_tree(process)
+                        process.wait()
+                        code = 128
+            reader.join(5)
+        except OSError as exc:
+            self.out(f"[swfactory] the setup hook could not be started: {mask_secrets(str(exc))}\n")
+            code = 127
+        done = {**hook, "exit_code": code, "at": runs.now()}
+        if code == 0:
+            self.patch(setup=done)
+            return True
+        self.out(f"[swfactory] setup failed (exit {code}): the agent was not started. Fix the cause and run "
+                 f"`swfactory task setup {run['subject']['id']}`, then launch again.\n")
+        self.patch(setup=done, status="finished", ended_at=runs.now(), end_reason="setup_failed", control=None,
+                   exit_code=code, agent_state="ended", error=f"the setup hook failed (exit {code})")
+        self.reason, self.ended = "setup_failed", True
+        if self.interactive:
+            self.out("press Enter to close\r\n")
+        return False
+
     def run(self, first_argv: Callable[[], list[str]], run: runs.Run) -> int:
         self.install_signals()
         self.serve()
@@ -428,12 +486,13 @@ class Supervisor:
         if sys.stdout.isatty():
             self.out(title_sequence(run["title"]))
         self.out(banner(run) + "\n")
-        try:
-            self.spawn(first_argv())
-        except FactoryError as exc:
-            self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
-                       error=mask_secrets(exc.message))
-            raise
+        if not run.get("setup") or self.setup(run):
+            try:
+                self.spawn(first_argv())
+            except FactoryError as exc:
+                self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", control=None,
+                           error=mask_secrets(exc.message))
+                raise
         try:
             self.loop()
         except BaseException:  # never leave the agent running with nobody watching it

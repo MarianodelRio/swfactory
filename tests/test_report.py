@@ -78,7 +78,7 @@ def test_json_shape(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_orca_present(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     orca = data_of(capsys)["orca"]
-    assert orca == {"installed": True, "version": "1.4.229", "min_version": "1.4.229", "meets_min": True,
+    assert orca == {"installed": True, "version": "1.4.244", "min_version": "1.4.244", "meets_min": True,
                     "running": True, "reachable": True, "local": True, "missing_commands": []}
 
 

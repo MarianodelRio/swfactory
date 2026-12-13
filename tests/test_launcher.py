@@ -305,3 +305,92 @@ def test_stop_abandons_a_run_that_has_not_started(tmp_path):
     run = make_run(state, tmp_path)
     assert launcher.stop(state, run["id"]) is True
     assert runs.read(state, run["id"])["status"] == "finished"
+
+
+def setup_hook(tmp_path, body):
+    """A setup hook that runs a Python script (the same text works in `sh` and in `cmd.exe`)."""
+    file = tmp_path / "setup.py"
+    file.write_text(body)
+    return {"command": f'"{sys.executable}" "{file}"', "env": {"SWFACTORY_BRANCH": "b1"}, "exit_code": None,
+            "at": None}
+
+
+def test_setup_runs_before_the_agent_and_is_recorded(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    marker, seen = tmp_path / "setup-ran", tmp_path / "seen.json"
+    hook = setup_hook(tmp_path, f"import os\nopen({str(marker)!r}, 'w').write(os.environ['SWFACTORY_BRANCH'])\n")
+    run = make_run(state, work, setup=hook)
+    done = run_to_end(state, run["id"], FAKE_AGENT_OUT=str(seen), FAKE_AGENT_EXIT="0")
+    assert done.returncode == 0, done.stderr
+    assert marker.read_text() == "b1" and seen.exists()  # the hook ran in the run's environment, then the agent
+    record = runs.read(state, run["id"])
+    assert record["setup"]["exit_code"] == 0 and record["setup"]["at"]
+    assert record["end_reason"] == "exited"
+
+
+def test_launches_in_one_workspace_run_setup_once(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    counter = tmp_path / "count"
+    body = (f"import time\nopen({str(counter)!r}, 'a').write('x')\ntime.sleep(2)\n")
+    runs_ = [make_run(state, work, setup=setup_hook(tmp_path, body)) for _ in range(2)]
+    seen = tmp_path / "seen.json"
+    env = fake_environment(state, FAKE_AGENT_OUT=str(seen), FAKE_AGENT_EXIT="0")
+    children = [subprocess.Popen(agent_command(r["id"]), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True) for r in runs_]
+    outputs = [child.communicate(timeout=90)[0] for child in children]
+    assert [child.returncode for child in children] == [0, 0], outputs
+    assert counter.read_text() == "x"  # the hook ran once
+    assert sum("setup already done" in out for out in outputs) == 1
+    assert all(runs.read(state, r["id"])["setup"]["exit_code"] == 0 for r in runs_)
+
+
+def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    seen = tmp_path / "seen.json"
+    run = make_run(state, work, setup=setup_hook(tmp_path, "import sys\nprint('boom')\nsys.exit(4)\n"))
+    done = run_to_end(state, run["id"], FAKE_AGENT_OUT=str(seen))
+    assert done.returncode == 4
+    assert "boom" in done.stdout and "swfactory task setup CHG-0012-01" in done.stdout
+    assert not seen.exists()  # the agent never started
+    record = runs.read(state, run["id"])
+    assert (record["status"], record["end_reason"], record["setup"]["exit_code"]) == ("finished", "setup_failed", 4)
+    assert record["child"] is None
+
+
+def test_the_setup_output_is_masked(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    secret = "ghp_" + "a" * 36
+    run = make_run(state, work, setup=setup_hook(tmp_path, f"print('token={secret}')\n"))
+    done = run_to_end(state, run["id"], FAKE_AGENT_EXIT="0")
+    assert done.returncode == 0 and secret not in done.stdout and "token=" in done.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="signals are POSIX")
+def test_terminating_the_launcher_ends_a_long_setup(tmp_path):
+    import signal
+
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    pidfile = tmp_path / "hook.pid"
+    body = f"import os, time\nopen({str(pidfile)!r}, 'w').write(str(os.getpid()))\ntime.sleep(120)\n"
+    run = make_run(state, work, setup=setup_hook(tmp_path, body))
+    child = subprocess.Popen(agent_command(run["id"]), env=fake_environment(state), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    wait_for(pidfile.exists, what="the setup hook")
+    wait_for(lambda: pidfile.read_text(), what="its pid")
+    hook_pid = int(pidfile.read_text())
+    child.send_signal(signal.SIGTERM)
+    child.communicate(timeout=30)
+
+    def gone():
+        try:
+            os.kill(hook_pid, 0)
+        except OSError:
+            return True
+        return False
+
+    assert wait_for(gone, 15, "the setup hook to end")

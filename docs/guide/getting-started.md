@@ -8,7 +8,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 ## Requirements
 
 - Linux, macOS or Windows, with Git.
-- Orca **1.4.229** or later, running locally (remote hosts are refused), with its `orca` CLI on
+- Orca **1.4.244** or later, running locally (remote hosts are refused), with its `orca` CLI on
   your `PATH`.
 - [Claude Code](https://claude.com/claude-code) and/or Codex, available as agents in Orca.
 - [uv](https://docs.astral.sh/uv/) (it provides Python 3.11+), with `~/.local/bin` on your `PATH`

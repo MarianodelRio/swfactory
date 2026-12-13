@@ -111,7 +111,7 @@ def test_a_warm_collect_is_the_same_and_much_cheaper(twenty, home, counted):  # 
     assert stable(second) == stable(first)
     assert cold["yaml"] == 1  # one tasks.yaml, read by the catalog and by the changes
     assert counted["yaml"] == 0
-    assert counted["git"] == ACTIVE + 1  # each active workspace's commit and the base tips
+    assert counted["git"] == ACTIVE + 2  # each active workspace's commit, the base tips and `origin/HEAD`
     assert counted["git"] * 4 <= cold["git"]
 
 
@@ -137,7 +137,7 @@ def test_a_row_is_computed_again_when_its_inputs_change(twenty, home, counted, m
     assert review_status(repo, home, unreviewed) == {}
     counted["git"] = 0
     collect(repo, home)
-    assert counted["git"] == ACTIVE + 1
+    assert counted["git"] == ACTIVE + 2
     settings.write_text('[review]\nmode = "always"\n')
     collect(repo, home)
     monkeypatch.setattr(board, "ROW_SECONDS", 0.0)  # the cap

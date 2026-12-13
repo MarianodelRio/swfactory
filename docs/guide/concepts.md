@@ -23,9 +23,9 @@ It is made of:
 - **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,
   the task state and the project's memory.
 
-swfactory does not run agents or manage worktrees itself. **Orca** does: it creates a workspace
-(a Git worktree with its own branch) for each task, launches the agents in it and shows each task
-as a card in its sidebar. swfactory brings the method and keeps the record.
+swfactory creates a workspace (a Git worktree with its own branch, in `<repo>-worktrees/`) for each
+task, itself, with Git. **Orca** opens the agents' terminals in it and shows each task as a card in
+its sidebar. swfactory brings the method and keeps the record.
 
 You can talk to the agents in English or Spanish; what they write to the repository is in the
 language set by [`language.artifacts`](configuration.md) (English by default).
@@ -82,7 +82,7 @@ overwrites your files without showing you first and keeping a backup.
  approved: tasks CHG-1.1, CHG-1.2 …  ── ready (or pending, waiting for a dependency)
       │  you: /factory-build CHG-1.1 with claude, review claude
       ▼
- Orca workspace + branch, lead agent launched ── in_progress
+ workspace + branch, lead agent launched ── in_progress
       │  tests first, code, commits, checkpoints, verify (checks + every AC)
       ▼
  first review ── in_review

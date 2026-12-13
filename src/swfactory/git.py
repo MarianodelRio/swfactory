@@ -244,6 +244,23 @@ def git_path(name: str, cwd: Path) -> Path:
     return cwd / run(["rev-parse", "--git-path", name], cwd)
 
 
+def worktree_add(path: Path, branch: str, start_ref: str, cwd: Path) -> None:
+    """`git worktree add -b <branch> <path> <start_ref>`: a new checkout on a new branch."""
+    run(["worktree", "add", "-q", "-b", branch, str(path), start_ref], cwd)
+
+
+def worktree_remove(path: Path, cwd: Path, force: bool = False) -> None:
+    """Remove a worktree's folder; git refuses one with uncommitted files unless `force`. Then forget
+    worktrees whose folder is gone."""
+    run(["worktree", "remove", *(["--force"] if force else []), str(path)], cwd)
+    run(["worktree", "prune"], cwd)
+
+
+def remote_head(cwd: Path) -> str:
+    """The branch `origin/HEAD` points to (`main`), or "" when the remote has none."""
+    return (_try(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], cwd) or "").removeprefix("origin/")
+
+
 def delete_branch(branch: str, cwd: Path) -> None:
     """Delete the local `branch`, merged or not."""
     run(["branch", "-q", "-D", branch], cwd)

@@ -1,16 +1,12 @@
 """`swfactory init --trial`: how a task's workspace will behave, tried in a throwaway one.
 
-A workspace is created from the base branch as for a task (Orca runs the setup hook), the main
-checkout's uncommitted changes are copied into it, `[verify] ready` and every check run there, and
-it is removed. Nothing is recorded.
-
-Orca does not say how a setup hook ended. It runs in a terminal of the new workspace, so an `echo
-...$?` typed there while it runs is answered by the shell with the hook's exit status.
+A workspace is created from the base branch as for a task (`workspaces.py`), its setup hook runs, the main
+checkout's uncommitted changes are copied into it, `[verify] ready` and every check run there, its archive
+hook runs and it is removed. Nothing is recorded, and Orca is not needed.
 """
 
 from __future__ import annotations
 
-import re
 import shutil
 import sys
 import tempfile
@@ -19,19 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, facts, git, orca, runner, system
+from swfactory import config, git, runner, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 NAME_PREFIX = "swfactory-trial-"
 SECONDS_PER_MINUTE = 60.0
 READY_MINUTES = 2  # `[verify] ready` has a fixed limit
-TERMINAL_WAIT_SECONDS = 30.0  # for the setup hook's terminal to show up
-SETUP_POLL_SECONDS = 1.0
 OUTPUT_CHARS = 3000
-SETUP_LINES = 40
-SETUP_MARKER = "swfactory-setup"
-# `$?` is a number in a POSIX shell and True or False in PowerShell.
-SETUP_STATUS = re.compile(rf"^{SETUP_MARKER}=(\d+|True|False)\s*$")
 
 
 def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -45,8 +35,7 @@ def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[
     if not cfg["checks"]:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
                            next="add them under [checks] in .factory/config.toml")
-    orca.check(cfg["orca"]["min_version"])
-    base = orca.base_branch(main_checkout)
+    base = workspaces.base_branch(main_checkout, cfg["git"].get("base"))
     pending = [p for p in git.pending_paths(main_checkout)
                if not p.startswith(".factory/state/") and p not in git.LOCAL_FILES]
     warnings = _base_warnings(main_checkout, base, pending)
@@ -54,19 +43,18 @@ def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[
 
     with system.exit_on_termination():
         try:
-            workspace = orca.create_workspace(name, git.base_ref(base, main_checkout), main_checkout)
+            workspace = workspaces.create(name, git.base_ref(base, main_checkout), main_checkout, cfg)
         except BaseException:
-            _discard_partial(name, main_checkout)
+            _discard_partial(name, main_checkout, cfg)
             raise
         try:
             root = Path(workspace["path"])
-            # Wait for the hook (the committed one) before copying, so it never sees half the changes.
-            setup = _follow_setup(workspace["id"], root, timeout_minutes or cfg["verify"]["timeout_minutes"],
-                                  warnings)
+            # The hook runs before the copy, so it never sees half the changes.
+            setup = _run_setup(main_checkout, cfg, workspace, timeout_minutes or cfg["verify"]["timeout_minutes"])
             copied = _copy(pending, main_checkout, root, warnings)
             ready, checks = _run_checks(cfg, root, timeout_minutes)
         finally:
-            warnings += _remove(name, workspace, main_checkout)
+            warnings += _remove(name, workspace, main_checkout, cfg)
 
     passed = (setup["status"] != "failed" and (ready is None or ready["status"] == "passed")
               and all(check["status"] == "passed" for check in checks.values()))
@@ -80,57 +68,25 @@ def _base_warnings(main_checkout: Path, base: str, pending: list[str]) -> list[s
     if branch != base:
         warnings.append(f"the main checkout is on {branch or 'a detached HEAD'}, not {base}: the trial starts "
                         "from the base branch and only its uncommitted changes are copied")
-    if any(p in facts.ORCA_YAML for p in pending):
-        warnings.append("orca.yaml has uncommitted changes: the new setup hook only runs once committed")
     return warnings
 
 
-def _follow_setup(workspace_id: str, root: Path, minutes: int, warnings: list[str]) -> dict[str, Any]:
-    """How the workspace's setup hook ended: `ran`, `failed` (with the end of its output), `none`
-    (the workspace has no hook) or `unknown` (its terminal could not be followed)."""
-    # Orca writes the hook's runner script in the worktree's Git folder when it runs one.
-    if not list(git.git_path("orca", root).glob("setup-runner*")):
+def _run_setup(main_checkout: Path, cfg: dict[str, Any], workspace: dict[str, str], minutes: int) -> dict[str, Any]:
+    """How the workspace's setup hook ended: `ran`, `failed` (with the end of its output) or `none`
+    (the repo has no setup hook)."""
+    command = workspaces.hook(main_checkout, cfg, "setup")
+    if not command:
         return {"status": "none"}
-    _announce("trial: waiting for the setup hook")
-    started = time.monotonic()
-    try:
-        handle = _setup_terminal(workspace_id)
-        if handle:
-            orca.send_text(handle, f'echo "{SETUP_MARKER}=$?"')
-            lines: list[str] = []
-            while time.monotonic() - started < minutes * SECONDS_PER_MINUTE:
-                lines = orca.terminal_lines(handle)
-                for number, line in enumerate(lines):
-                    if found := SETUP_STATUS.match(line):
-                        if found[1] in ("0", "True"):
-                            return {"status": "ran"}
-                        return {"status": "failed", "output": _setup_output(lines[:number])}
-                time.sleep(SETUP_POLL_SECONDS)
-            late = f"the setup hook did not finish in {minutes} minute{'s' if minutes != 1 else ''}"
-            return {"status": "failed", "output": f"{_setup_output(lines)}\n{late}"}
-        reason = "its terminal was not found"
-    except (FactoryError, KeyError, TypeError) as exc:
-        reason = exc.message if isinstance(exc, FactoryError) else "Orca answered in an unexpected format"
-    warnings.append(mask_secrets(f"the setup hook could not be followed ({reason}): the checks may have run "
-                                 "before it finished"))
-    return {"status": "unknown"}
-
-
-def _setup_terminal(workspace_id: str) -> str | None:
-    """The workspace terminal running the setup runner; Orca may take a moment to open it."""
-    deadline = time.monotonic() + TERMINAL_WAIT_SECONDS
-    while True:
-        for handle in orca.terminals(workspace_id):
-            if "setup-runner" in "".join(orca.terminal_lines(handle)):
-                return handle
-        if time.monotonic() >= deadline:
-            return None
-        time.sleep(SETUP_POLL_SECONDS)
-
-
-def _setup_output(lines: list[str]) -> str:
-    kept = [line for line in lines if SETUP_MARKER not in line]
-    return mask_secrets("\n".join(kept[-SETUP_LINES:]))[-OUTPUT_CHARS:]
+    _announce("trial: running the setup hook")
+    path = Path(workspace["path"])
+    done = workspaces.run_hook(command, path, workspaces.hook_env(main_checkout, path, workspace["branch"]),
+                               minutes * SECONDS_PER_MINUTE)
+    if done.exit_code == 0:
+        return {"status": "ran"}
+    late = ""
+    if done.exit_code is None:
+        late = f"\nthe setup hook did not finish in {minutes} minute{'s' if minutes != 1 else ''}"
+    return {"status": "failed", "output": mask_secrets(done.output + late)[-OUTPUT_CHARS:]}
 
 
 def _copy(pending: list[str], source: Path, target: Path, warnings: list[str]) -> list[str]:
@@ -184,31 +140,28 @@ def _announce(line: str) -> None:
     print(mask_secrets(line), file=sys.stderr, flush=True)
 
 
-def _remove(name: str, workspace: dict[str, str], main_checkout: Path) -> list[str]:
+def _remove(name: str, workspace: dict[str, str], main_checkout: Path, cfg: dict[str, Any]) -> list[str]:
     """Remove the throwaway workspace and its branch; what could not be removed is a warning."""
     warnings = []
+    path = Path(workspace["path"])
     try:
-        if orca.remove_workspace(workspace["id"], allow_failed_hook=True, force=True):
-            warnings.append("the archive hook failed and was ignored: what it should have removed may be "
-                            "left behind")
+        if (command := workspaces.hook(main_checkout, cfg, "archive")) and workspaces.exists(path):
+            env = workspaces.hook_env(main_checkout, path, workspace["branch"])
+            if workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT).exit_code != 0:
+                warnings.append("the archive hook failed and was ignored: what it should have removed "
+                                "may be left behind")
+        workspaces.remove(path, main_checkout, force=True)
         if git.ref_exists(f"refs/heads/{workspace['branch']}", main_checkout):
             git.delete_branch(workspace["branch"], main_checkout)
     except FactoryError as exc:
-        warnings.append(mask_secrets(f"the trial workspace {name} was not removed, remove it in Orca: "
-                                     f"{exc.message}"))
+        warnings.append(mask_secrets(f"the trial workspace {name} was not removed, remove it with "
+                                     f"`git worktree remove --force {path}`: {exc.message}"))
     return warnings
 
 
-def _discard_partial(name: str, main_checkout: Path) -> None:
-    """After a creation that failed, remove the workspace if Orca made it anyway."""
-    for path in git.worktree_paths(main_checkout):
-        if path.name != name:
-            continue
-        branch = git.current_branch(path)
-        try:
-            workspace = {"id": orca.workspace_id_at(path), "branch": branch}
-        except (FactoryError, KeyError, TypeError):
-            _announce(f"trial: {name} was left behind; remove it in Orca")
-            return
-        for warning in _remove(name, workspace, main_checkout):
+def _discard_partial(name: str, main_checkout: Path, cfg: dict[str, Any]) -> None:
+    """After a creation that failed, remove the workspace if Git made it anyway."""
+    path = workspaces.root(main_checkout, cfg).resolve() / name
+    if path in git.worktree_paths(main_checkout):
+        for warning in _remove(name, {"path": str(path), "branch": name}, main_checkout, cfg):
             _announce(f"trial: {warning}")

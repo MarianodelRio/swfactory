@@ -56,10 +56,11 @@ def test_real_tools_are_never_reached_without_fixtures(tmp_path):
         assert "fixture" in result.stderr
 
 
-def test_fake_orca_worktree_create_uses_the_repo_not_the_cwd(repo, fake_orca, tmp_path):
-    result = run("orca", "worktree", "create", "--name", "w1", "--json", cwd=tmp_path)
+def test_fake_orca_lists_the_git_worktrees_of_the_repo_not_the_cwd(repo, fake_orca, tmp_path):
+    repo.add_worktree("w1")
+    result = run("orca", "worktree", "ps", "--json", cwd=tmp_path)
     assert result.returncode == 0
-    assert "w1" in git("worktree", "list", "--porcelain", cwd=repo.root)
+    assert "w1" in result.stdout
 
 
 def test_fake_orca_sequence_and_per_terminal_answers(repo, fake_orca):
