@@ -284,3 +284,39 @@ def test_stop_abandons_a_run_that_has_not_started(tmp_path):
     run = make_run(state, tmp_path)
     assert launcher.stop(state, run["id"]) is True
     assert runs.read(state, run["id"])["status"] == "finished"
+
+
+def setup_hook(tmp_path, body):
+    """A setup hook that runs a Python script (the same text works in `sh` and in `cmd.exe`)."""
+    file = tmp_path / "setup.py"
+    file.write_text(body)
+    return {"command": f'"{sys.executable}" "{file}"', "env": {"SWFACTORY_BRANCH": "b1"}, "exit_code": None,
+            "at": None}
+
+
+def test_setup_runs_before_the_agent_and_is_recorded(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    marker, seen = tmp_path / "setup-ran", tmp_path / "seen.json"
+    hook = setup_hook(tmp_path, f"import os\nopen({str(marker)!r}, 'w').write(os.environ['SWFACTORY_BRANCH'])\n")
+    run = make_run(state, work, setup=hook)
+    done = run_to_end(state, run["id"], FAKE_AGENT_OUT=str(seen), FAKE_AGENT_EXIT="0")
+    assert done.returncode == 0, done.stderr
+    assert marker.read_text() == "b1" and seen.exists()  # the hook ran in the run's environment, then the agent
+    record = runs.read(state, run["id"])
+    assert record["setup"]["exit_code"] == 0 and record["setup"]["at"]
+    assert record["end_reason"] == "exited"
+
+
+def test_a_failing_setup_blocks_the_agent_and_says_how_to_retry(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    seen = tmp_path / "seen.json"
+    run = make_run(state, work, setup=setup_hook(tmp_path, "import sys\nprint('boom')\nsys.exit(4)\n"))
+    done = run_to_end(state, run["id"], FAKE_AGENT_OUT=str(seen))
+    assert done.returncode == 4
+    assert "boom" in done.stdout and "swfactory task setup CHG-0012-01" in done.stdout
+    assert not seen.exists()  # the agent never started
+    record = runs.read(state, run["id"])
+    assert (record["status"], record["end_reason"], record["setup"]["exit_code"]) == ("finished", "setup_failed", 4)
+    assert record["child"] is None

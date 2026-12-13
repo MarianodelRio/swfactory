@@ -89,10 +89,13 @@ def remove(path: Path, main: Path, force: bool = False) -> None:
 
 def path_of(workspace: dict[str, Any]) -> Path:
     """The folder of a task record's `workspace`: its `path`, or, in a record from before 4.0, the part
-    of its Orca id (`<repo id>::<path>`) after the `::`."""
+    of its Orca id (`<repo id>::<path>`) after the `::`. KeyError when it has neither."""
     if workspace.get("path"):
         return Path(str(workspace["path"]))
-    return Path(str(workspace.get("orca_id", "")).partition("::")[2])
+    _, separator, path = str(workspace.get("orca_id", "")).partition("::")
+    if not separator or not path:
+        raise KeyError("the workspace has no path")
+    return Path(path)
 
 
 def exists(path: Path) -> bool:

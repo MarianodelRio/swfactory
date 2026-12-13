@@ -7,7 +7,7 @@ from conftest import TASK, cli, git, load_fixture, worktree_paths
 from swfactory import planning, runs
 from swfactory.cli import main
 
-BRANCH = "user/chg-0012-01-add-recurrence-model-validation"  # Orca names it after the task and its title
+BRANCH = "chg-0012-01-add-recurrence-model-validation"  # the task and its title
 
 
 def orca_calls(fake_orca, command):
@@ -27,14 +27,17 @@ def test_claim_creates_workspace_state_claim_and_card(project, store, fake_orca,
     record = store.read_task(TASK)
     assert record["state"] == "in_progress"
     assert record["workspace"]["branch"] == BRANCH
-    assert record["workspace"]["orca_id"] == out["data"]["workspace"]
+    assert record["workspace"] == {"path": out["data"]["workspace"], "branch": BRANCH}
+    assert Path(out["data"]["path"]).parent == project.root.parent.resolve() / "project-worktrees"
     assert [a["id"] for a in record["attempts"]] == [1]
     assert record["attempts"][0]["agent"] is None
     assert store.read_claim(TASK)["attempt"] == 1
-    create = orca_calls(fake_orca, "worktree create")[0]
-    assert create[create.index("--base-branch") + 1] == "origin/main"
+    assert git("rev-parse", BRANCH, cwd=project.root) == git("rev-parse", "origin/main", cwd=project.root)
+    assert orca_calls(fake_orca, "repo set") == [["repo", "set", "--repo", f"path:{project.root}",
+                                                  "--external-worktree-visibility", "show", "--json"]]
     assert out["data"]["base"] == "origin/main"
     card = orca_calls(fake_orca, "worktree set")[-1]
+    assert card[card.index("--worktree") + 1] == f"path:{out['data']['path']}"
     assert card[card.index("--workspace-status") + 1] == "in-progress"
     assert Path(out["data"]["path"]).resolve() in worktree_paths(project.root)
 
@@ -80,10 +83,10 @@ def test_approval_must_be_on_the_base_branch(project, capsys):
 
 
 def test_workspace_failure_releases_the_claim(project, store, fake_orca, capsys):
-    fake_orca.fail("worktree create", code="worktree_create_failed", message="disk full")
+    (project.root.parent / "project-worktrees" / "chg-0012-01-add-recurrence-model-validation").mkdir(parents=True)
     code, out = cli(capsys, "task", "claim", TASK)
-    assert code == 5
-    assert "disk full" in out["error"]["message"]
+    assert code == 3
+    assert out["error"]["code"] == "workspace_exists"
     assert store.read_claim(TASK) is None
     assert store.read_task(TASK) is None
     _, listed = cli(capsys, "task", "show", TASK)
@@ -99,7 +102,7 @@ def test_orca_unavailable_claims_nothing(project, store, fake_orca, capsys, monk
     code, _ = cli(capsys, "task", "claim", TASK)
     assert code == 5
     assert store.read_claim(TASK) is None
-    assert orca_calls(fake_orca, "worktree create") == []
+    assert not (project.root.parent / "project-worktrees").exists()
     monkeypatch.delenv("ORCA_PAIRING_CODE", raising=False)
     _, listed = cli(capsys, "task", "list")
     assert listed["ok"] is True  # the state is still viewable
@@ -111,6 +114,22 @@ def test_card_failure_does_not_fail_the_claim(project, store, fake_orca, capsys)
     assert code == 0
     assert any("card service down" in w for w in out["warnings"])
     assert store.read_task(TASK)["state"] == "in_progress"
+
+
+def test_orca_not_showing_the_workspaces_is_only_a_warning(project, store, fake_orca, capsys):
+    fake_orca.fail("repo set", message="no such flag")
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert any("external worktree visibility" in w for w in out["warnings"])
+
+
+def test_the_card_waits_for_orca_to_discover_the_worktree(project, store, fake_orca, capsys):
+    fake_orca.respond_sequence("worktree set", [
+        {"exit": 1, "stdout": {"ok": False, "error": {"code": "selector_not_found", "message": "not yet"}}}])
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert len(orca_calls(fake_orca, "worktree set")) == 2
+    assert not any("card" in w for w in out["warnings"])
 
 
 def test_launch_records_the_attempt(project, store, fake_orca, capsys):
@@ -130,9 +149,9 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     assert run["subject"] == {"kind": "task", "id": TASK} and run["attempt"] == 1
     assert run["prompt"] == f"/factory-build {TASK} --reviewer claude"
     assert runs.take_prompt(store.root, run["id"]) == run["prompt"]  # the launcher reads the real one
-    assert run["cwd"] == str(Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1]))
+    assert run["cwd"] == str(Path(store.read_task(TASK)["workspace"]["path"]))
     launch = orca_calls(fake_orca, "terminal create")[0]
-    assert launch[launch.index("--worktree") + 1] == f"id:{store.read_task(TASK)['workspace']['orca_id']}"
+    assert launch[launch.index("--worktree") + 1] == f"path:{store.read_task(TASK)['workspace']['path']}"
     assert launch[launch.index("--title") + 1] == f"{TASK} · lead" and "--focus" in launch
     assert f"agent run --run {run['id']}" in launch[launch.index("--command") + 1]
     assert out["data"]["run"] == run["id"] and out["data"]["terminal"] == handle

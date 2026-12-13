@@ -131,14 +131,16 @@ def test_runs_join_terminals_hooks_and_subagents(tmp_path):
     assert (sub["label"], sub["state"], sub["detail"]) == ("Quality review of CHG-0012-01", "done", "pass")
 
 
-def test_liveness_comes_from_the_run_and_missing_workspace_from_the_orca_view(tmp_path):
+def test_liveness_comes_from_the_run_and_missing_workspace_from_its_folder(tmp_path):
     state, run_id = lead_state(tmp_path)
     assert activity.liveness(record(run_id), state) == "alive"
     set_liveness(state, run_id, "finished")
     assert activity.liveness(record(run_id), state) == "finished"
     assert activity.liveness(record(None), state) == "unknown"  # a record from before runs
     assert activity.liveness(record("nobody-1"), state) == "unknown"
-    view = {"ok": True, "terminals": [terminal("term_lead", "l")], "worktrees": {f"r::{WORKSPACE}": {}}}
-    assert activity.workspace_missing(record(), view) is False
-    down = {"ok": False, "terminals": [], "worktrees": {}}
-    assert activity.workspace_missing(record(), down) is None
+    here = {"workspace": {"path": str(tmp_path / "w")}}
+    assert activity.workspace_missing(here) is True  # the folder is not there
+    (tmp_path / "w").mkdir()
+    (tmp_path / "w" / ".git").write_text("gitdir: x")
+    assert activity.workspace_missing(here) is False
+    assert activity.workspace_missing(record()) is True  # an old record: its path comes from the Orca id

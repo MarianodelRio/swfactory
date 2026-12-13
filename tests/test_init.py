@@ -52,7 +52,7 @@ def test_plan_lists_everything_and_changes_nothing(project, capsys):
     assert ".claude/skills/factory-design/references/design-template.md" in created
     assert "docs/product.md" not in created  # small repo: AGENTS.md and conventions.md only
     assert data["delete"] == []
-    assert [a["id"] for a in data["orca"]] == ["skills-update"]
+    assert [a["id"] for a in data["orca"]] == ["show-worktrees", "skills-update"]
     assert data["plan_id"]
 
 
@@ -77,7 +77,7 @@ def test_apply_installs_without_committing(project, capsys):
         claude, codex = root / f".claude/skills/{skill}/SKILL.md", root / f".agents/skills/{skill}/SKILL.md"
         assert codex.read_text() == claude.read_text()
     assert (root / ".claude/skills/factory-build/references/adr-template.md").exists()
-    assert result["orca"] == [{"id": "skills-update", "ok": True}]
+    assert result["orca"] == [{"id": "show-worktrees", "ok": True}, {"id": "skills-update", "ok": True}]
 
 
 def test_apply_twice_gives_the_same_tree(project, capsys):
@@ -254,12 +254,11 @@ def test_orca_actions_when_the_repo_is_new(project, fake_orca, capsys):
     skills["result"]["skills"] = [s for s in skills["result"]["skills"] if s["name"] != "orca-cli"]
     fake_orca.respond("skills installed", skills)
     data = plan(capsys)
-    assert [a["id"] for a in data["orca"]] == ["repo-add", "set-base-ref", "skills-install"]
+    assert [a["id"] for a in data["orca"]] == ["repo-add", "show-worktrees", "skills-install"]
     apply(capsys, data["plan_id"])
-    calls = [c for c in fake_orca.calls() if c[0] in ("repo", "skills") and c[1] in ("add", "set-base-ref", "install")]
+    calls = [c for c in fake_orca.calls() if c[0] in ("repo", "skills") and c[1] in ("add", "set", "install")]
     assert calls[0][:4] == ["repo", "add", "--path", str(project.root)]
-    assert calls[1][:5] == ["repo", "set-base-ref", "--repo", f"path:{project.root}", "--ref"]
-    assert calls[1][5] == "origin/main"
+    assert calls[1][:6] == ["repo", "set", "--repo", f"path:{project.root}", "--external-worktree-visibility", "show"]
     assert calls[2][:4] == ["skills", "install", "--skill", "orca-cli"]
 
 
@@ -644,7 +643,7 @@ def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
     assert after.pop("init") == {"swfactory_version": __version__, "agent_settings": "applied"}
     values = flat(after)
     assert {k: v for k, v in values.items() if k in before} == before
-    assert set(values) - set(before) == MISSING_KEYS
+    assert set(values) - set(before) == MISSING_KEYS | {"git.base"}  # also written: the base branch
     for item in data["config"]:
         section, key = item["key"].split(".")
         assert values[item["key"]] == config.DEFAULTS[section][key] == item["value"]
@@ -786,3 +785,18 @@ def test_apply_reports_warnings_of_what_is_left_not_of_what_it_fixed(project, ca
     code, out = cli(capsys, "init", "--apply", data["plan_id"])
     assert code == 0, out
     assert not any("review.quality" in w for w in out["warnings"]), out["warnings"]
+
+
+def test_init_writes_the_base_branch_and_keeps_one_that_is_set(project, capsys):
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads((project.root / ".factory/config.toml").read_text())["git"]["base"] == "main"
+    cfg = write_config(project, '[git]\nbase = "develop"\nintegrate = "merge"\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads(cfg.read_text())["git"]["base"] == "develop"
+
+
+def test_init_adds_the_base_to_a_config_without_a_git_table(project, capsys):
+    cfg = write_config(project, '[review]\nmode = "auto"\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    loaded = tomllib.loads(cfg.read_text())
+    assert loaded["git"]["base"] == "main" and loaded["review"]["mode"] == "auto"

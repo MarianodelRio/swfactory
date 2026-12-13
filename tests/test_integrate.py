@@ -83,7 +83,7 @@ def test_merge_mode_without_gh_leaves_it_to_the_person(finished, fake_gh, capsys
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0, out
     assert out["data"]["state"] == "to_merge"
-    assert any("merge user/" in w for w in out["warnings"])
+    assert any("merge chg-" in w for w in out["warnings"])
 
 
 def merge(finished, capsys):  # noqa: F811

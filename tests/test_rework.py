@@ -1,6 +1,8 @@
 """`swfactory task rework`: the person requests changes on a finished (`to_merge`) task."""
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 from conftest import TASK, cli, git
@@ -115,7 +117,7 @@ def test_already_merged_by_pull_request(finished, fake_gh, capsys):  # noqa: F81
 
 
 def test_workspace_missing(finished, fake_orca, capsys):  # noqa: F811
-    fake_orca.respond_fixture("worktree show", "worktree-show-not-found", exit=1)
+    shutil.rmtree(Path(finished["store"].read_task(TASK)["workspace"]["path"]), ignore_errors=True)
     code, out = rework(capsys)
     assert (code, out["error"]["code"]) == (3, "workspace_missing")
     assert finished["store"].read_claim(TASK) is None

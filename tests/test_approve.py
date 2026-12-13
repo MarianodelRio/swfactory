@@ -178,11 +178,10 @@ def test_already_approved(project, capsys):
     assert out["error"]["code"] == "already_approved"
 
 
-def test_orca_unavailable_blocks_approval(project, capsys, fake_orca):
-    fake_orca.fail("repo show", code="repo_not_found")
+def test_orca_unavailable_does_not_block_approval(project, capsys, fake_orca):
+    fake_orca.fail("repo show", code="repo_not_found")  # the base branch comes from Git, not from Orca
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
-    assert code == 5
-    assert not (project.root / FOLDER / "approval.json").exists()
+    assert code == 0, out
 
 
 def test_reject(project, capsys):
@@ -239,8 +238,7 @@ def test_failed_commit_keeps_what_the_person_had_staged(project, capsys):
     assert git("show", f":{FOLDER}/design.md", cwd=project.root) == staged.strip()
 
 
-def test_remote_orca_blocks_approval(project, capsys, monkeypatch):
+def test_a_remote_orca_does_not_block_approval(project, capsys, monkeypatch):
     monkeypatch.setenv("ORCA_PAIRING_CODE", "orca://pair?x")
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
-    assert code == 5
-    assert out["error"]["code"] == "orca_not_local"
+    assert code == 0, out

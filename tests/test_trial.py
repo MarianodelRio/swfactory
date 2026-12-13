@@ -1,13 +1,21 @@
-"""`swfactory init --trial`: the setup and the checks, tried in a throwaway Orca workspace."""
+"""`swfactory init --trial`: the setup and the checks, tried in a throwaway workspace (no Orca needed)."""
 
 import json
+import sys
 
 import pytest
 from conftest import git, worktree_paths
 
-from swfactory import orca, runner, trial
+from swfactory import runner, trial, workspaces
 from swfactory.cli import main
-from swfactory.output import EXIT_OK, EXIT_PRECONDITION, EXIT_UNAVAILABLE, EXIT_USAGE
+from swfactory.output import (
+    EXIT_ERROR,
+    EXIT_OK,
+    EXIT_PRECONDITION,
+    EXIT_UNAVAILABLE,
+    EXIT_USAGE,
+    FactoryError,
+)
 
 PASS = 'python -c "print(1)"'
 SLEEP = 'python -c "import time; time.sleep(30)"'
@@ -36,19 +44,24 @@ def run_trial(capsys, *extra):
     return code, json.loads(capsys.readouterr().out)
 
 
-def assert_nothing_left(repo, fake_orca):
+def assert_nothing_left(repo, fake_orca=None):
     assert worktree_paths(repo.root) == {repo.root.resolve()}
-    assert git("branch", "--list", "user/*", cwd=repo.root) == ""
-    assert not list((fake_orca.state / "workspaces").glob("*"))
+    assert git("branch", "--list", "swfactory-trial-*", cwd=repo.root) == ""
+    folder = repo.root.parent / "project-worktrees"
+    assert not folder.exists() or not list(folder.glob("*"))
 
 
 def calls(fake_orca, *words):
     return [c for c in fake_orca.calls() if c[:len(words)] == list(words)]
 
 
-def setup_hook(fake_orca, exit_code):
-    fake_orca.state.mkdir(parents=True, exist_ok=True)
-    (fake_orca.state / "setup-hook").write_text(str(exit_code))
+def hook(tmp_path, repo, kind, body):
+    """Configure `[workspace] <kind>` as a Python script (the same text works in `sh` and `cmd.exe`)."""
+    file = tmp_path / f"{kind}.py"
+    file.write_text(body)
+    command = f'"{sys.executable}" "{file}"'
+    config = repo.root / ".factory/config.toml"
+    config.write_text(config.read_text() + f"\n[workspace]\n{kind} = {json.dumps(command)}\n")
 
 
 def test_copies_pending_changes_and_runs_every_check(project, fake_orca, capsys):
@@ -83,10 +96,7 @@ def test_copies_pending_changes_and_runs_every_check(project, fake_orca, capsys)
     assert data["checks"]["test"]["status"] == "passed" and data["checks"]["test"]["ci"] is False
     assert data["checks"]["e2e"]["status"] == "passed" and data["checks"]["e2e"]["ci"] is True
     assert data["checks"]["test"]["seconds"] >= 0 and data["checks"]["test"]["output"] == ""
-    create = calls(fake_orca, "worktree", "create")[0]
-    assert create[create.index("--base-branch") + 1] == "main"
-    assert "--force" in calls(fake_orca, "worktree", "rm")[0]
-    assert "--run-hooks" in calls(fake_orca, "worktree", "rm")[0]
+    assert fake_orca.calls() == []  # Orca is not asked for anything
     assert_nothing_left(project, fake_orca)
     assert not (root / ".factory/state/tasks").exists()  # nothing is recorded
     assert (root / "app.txt").read_text() == "after\n"
@@ -139,35 +149,39 @@ def test_a_failing_ready_leaves_the_checks_not_run(project, fake_orca, capsys):
 def test_missing_config_is_an_error_and_creates_nothing(project, fake_orca, capsys):
     code, out = run_trial(capsys)
     assert (code, out["error"]["code"]) == (EXIT_PRECONDITION, "config_missing")
-    assert not calls(fake_orca, "worktree", "create")
+    assert not (project.root.parent / "project-worktrees").exists()
 
 
 def test_no_checks_is_an_error(project, fake_orca, capsys):
     configure(project, {})
     code, out = run_trial(capsys)
     assert (code, out["error"]["code"]) == (EXIT_PRECONDITION, "checks_missing")
-    assert not calls(fake_orca, "worktree", "create")
+    assert not (project.root.parent / "project-worktrees").exists()
 
 
-def test_a_failed_creation_is_an_error(project, fake_orca, capsys):
+def test_a_failed_creation_is_an_error(project, fake_orca, capsys, monkeypatch):
     configure(project, {"test": PASS})
-    fake_orca.fail("worktree create")
+
+    def refuse(*args, **kwargs):
+        raise FactoryError("git_failed", "git worktree add failed: disk full", EXIT_ERROR)
+
+    monkeypatch.setattr(workspaces, "create", refuse)
     code, out = run_trial(capsys)
-    assert (code, out["error"]["code"]) == (EXIT_UNAVAILABLE, "orca_failed")
+    assert (code, out["error"]["code"]) == (EXIT_ERROR, "git_failed")
     assert_nothing_left(project, fake_orca)
 
 
 def test_a_creation_that_fails_half_way_is_removed(project, fake_orca, capsys, monkeypatch):
     configure(project, {"test": PASS})
-    real = orca.create_workspace
+    real = workspaces.create
 
-    def half(name, base, main_checkout):
-        real(name, base, main_checkout)
-        raise orca.OrcaError("orca worktree create did not answer in 120s")
+    def half(name, base, main_checkout, cfg):
+        real(name, base, main_checkout, cfg)
+        raise FactoryError("git_timeout", "git did not answer", EXIT_UNAVAILABLE)
 
-    monkeypatch.setattr(orca, "create_workspace", half)
+    monkeypatch.setattr(workspaces, "create", half)
     code, out = run_trial(capsys)
-    assert (code, out["error"]["code"]) == (EXIT_UNAVAILABLE, "orca_failed")
+    assert (code, out["error"]["code"]) == (EXIT_UNAVAILABLE, "git_timeout")
     assert_nothing_left(project, fake_orca)
 
 
@@ -182,68 +196,76 @@ def test_an_interrupted_trial_removes_the_workspace(project, fake_orca, capsys, 
     assert_nothing_left(project, fake_orca)
 
 
-def test_a_failing_archive_hook_is_waived(project, fake_orca, capsys):
+def test_a_failing_archive_hook_is_waived(project, fake_orca, capsys, tmp_path):
     configure(project, {"test": PASS})
-    fake_orca.state.mkdir(parents=True, exist_ok=True)
-    (fake_orca.state / "archive-hook-fails").write_text("dropdb: refused")
+    hook(tmp_path, project, "archive", "import sys\nsys.exit(1)\n")
     code, out = run_trial(capsys)
     assert code == EXIT_OK, out
     assert any("archive hook" in w for w in out["warnings"])
     assert_nothing_left(project, fake_orca)
 
 
-def test_a_removal_that_fails_is_a_warning(project, fake_orca, capsys):
+def test_a_removal_that_fails_is_a_warning(project, fake_orca, capsys, monkeypatch):
     configure(project, {"test": PASS})
-    fake_orca.fail("worktree rm", code="worktree_remove_failed")
+
+    def refuse(*args, **kwargs):
+        raise FactoryError("git_failed", "cannot remove", EXIT_ERROR)
+
+    monkeypatch.setattr(workspaces, "remove", refuse)
     code, out = run_trial(capsys)
     assert code == EXIT_OK, out
     assert any(out["data"]["workspace"] in w and "not removed" in w for w in out["warnings"])
 
 
-def test_a_pending_orca_yaml_is_warned_about(project, fake_orca, capsys):
+def test_an_uncommitted_orca_yaml_is_used_by_the_trial(project, fake_orca, capsys, tmp_path):
     configure(project, {"test": PASS})
-    (project.root / "orca.yaml").write_text("scripts:\n  setup: echo hi\n")
+    marker = tmp_path / "ran"
+    file = tmp_path / "s.py"
+    file.write_text(f"open({str(marker)!r}, 'w').write('1')\n")
+    command = f'"{sys.executable}" "{file}"'
+    (project.root / "orca.yaml").write_text(f"scripts:\n  setup: {json.dumps(command)}\n")
     code, out = run_trial(capsys)
-    assert code == EXIT_OK, out
-    assert any("orca.yaml" in w and "committed" in w for w in out["warnings"])
+    assert code == EXIT_OK and out["data"]["setup"] == {"status": "ran"}, out
+    assert marker.exists()
 
 
 @pytest.mark.parametrize(("exit_code", "status"), [(0, "ran"), (3, "failed")])
-def test_the_setup_hook_reports_how_it_ended(project, fake_orca, capsys, exit_code, status):
+def test_the_setup_hook_reports_how_it_ended(project, fake_orca, capsys, tmp_path, exit_code, status):
     configure(project, {"test": PASS})
-    setup_hook(fake_orca, exit_code)
+    hook(tmp_path, project, "setup", f"import sys\nprint('installing dependencies')\n"
+                                     f"print('password=hunter2secret')\nsys.exit({exit_code})\n")
     code, out = run_trial(capsys)
     assert code == EXIT_OK, out
     setup = out["data"]["setup"]
     assert setup["status"] == status and out["data"]["passed"] is (status == "ran")
     if status == "failed":
         assert "installing dependencies" in setup["output"]
-        assert "hunter2secret" not in str(out) and "swfactory-setup" not in setup["output"]
+        assert "hunter2secret" not in str(out)
     else:
         assert "output" not in setup
     assert out["data"]["checks"]["test"]["status"] == "passed"
-    assert len(calls(fake_orca, "terminal", "send")) == 1
+    assert_nothing_left(project, fake_orca)
 
 
-def test_a_setup_that_cannot_be_followed_is_unknown(project, fake_orca, capsys, monkeypatch):
+def test_the_setup_hook_runs_before_the_changes_are_copied(project, fake_orca, capsys, tmp_path):
     configure(project, {"test": PASS})
-    setup_hook(fake_orca, 0)
-    fake_orca.fail("terminal list")
-    monkeypatch.setattr(trial, "TERMINAL_WAIT_SECONDS", 0.2)
+    (project.root / "app.txt").write_text("changed\n")
+    seen = tmp_path / "seen"
+    hook(tmp_path, project, "setup", f"print(open('app.txt').read().strip(), file=open({str(seen)!r}, 'w'))\n")
     code, out = run_trial(capsys)
-    assert code == EXIT_OK, out
-    assert out["data"]["setup"] == {"status": "unknown"}
-    assert any("setup" in w for w in out["warnings"])
+    assert code == EXIT_OK and out["data"]["setup"]["status"] == "ran", out
+    assert seen.read_text().strip() == "before"
 
 
-def test_a_setup_past_its_limit_failed(project, fake_orca, capsys, monkeypatch):
+def test_a_setup_past_its_limit_failed(project, fake_orca, capsys, monkeypatch, tmp_path):
     configure(project, {"test": PASS})
-    setup_hook(fake_orca, "never")
-    monkeypatch.setattr(trial, "SECONDS_PER_MINUTE", 0.2)
+    hook(tmp_path, project, "setup", "import time\ntime.sleep(60)\n")
+    monkeypatch.setattr(trial, "SECONDS_PER_MINUTE", 0.5)
     code, out = run_trial(capsys, "--timeout-minutes", "1")
     assert code == EXIT_OK, out
     assert out["data"]["setup"]["status"] == "failed"
     assert "did not finish" in out["data"]["setup"]["output"]
+    assert_nothing_left(project, fake_orca)
 
 
 @pytest.mark.parametrize("argv", [

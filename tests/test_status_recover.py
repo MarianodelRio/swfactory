@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -94,7 +95,7 @@ def test_recent_checkpoint_gives_no_warning(working, capsys):
 
 
 def test_deleted_workspace_is_a_broken_link(working, store, fake_orca, capsys):
-    fake_orca.respond_fixture("worktree show", "worktree-show-not-found", exit=1)
+    shutil.rmtree(Path(store.read_task(TASK)["workspace"]["path"]), ignore_errors=True)
     data = status(capsys)
     assert task_in(data)["broken_link"] is True
     assert any("broken link" in a for a in data["attention"])
@@ -119,7 +120,7 @@ def test_awaiting_approval_and_blocked_in_attention(working, capsys):
 
 
 def test_recover_inspects_without_changing_anything(working, store, fake_orca, capsys):
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     (workspace / "wip.py").write_text("half done\n")
     set_liveness(store.root, lead_run(store), "finished")
     code, out = cli(capsys, "task", "recover", TASK)
@@ -135,7 +136,7 @@ def test_recover_inspects_without_changing_anything(working, store, fake_orca, c
 
 
 def test_recover_confirm_opens_a_new_attempt_and_keeps_files(working, store, fake_orca, capsys):
-    workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
     (workspace / "wip.py").write_text("half done\n")
     set_liveness(store.root, lead_run(store), "finished")
     code, out = cli(capsys, "task", "recover", TASK, "--confirm")
@@ -226,7 +227,7 @@ def test_working_on_a_blocked_task_says_how_to_unblock(working, capsys):
 
 def test_recover_with_a_broken_link(working, store, fake_orca, capsys):
     set_liveness(store.root, lead_run(store), "finished")
-    fake_orca.respond_fixture("worktree show", "worktree-show-not-found", exit=1)
+    shutil.rmtree(Path(store.read_task(TASK)["workspace"]["path"]), ignore_errors=True)
     _, out = cli(capsys, "task", "recover", TASK)
     assert out["data"]["broken_link"] is True
     code, out = cli(capsys, "task", "recover", TASK, "--confirm")

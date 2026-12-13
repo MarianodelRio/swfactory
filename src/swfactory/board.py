@@ -129,7 +129,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, ctx.store.root) if working and record else None
-        missing = activity.workspace_missing(record, view) if active and record else False
+        missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None

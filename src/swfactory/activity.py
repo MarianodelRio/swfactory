@@ -120,9 +120,8 @@ def liveness(record: State, root: Path) -> str:
     return run_records.liveness_of(root, record["attempts"][-1].get("run") if record["attempts"] else None)
 
 
-def workspace_missing(record: State, view: dict[str, Any]) -> bool | None:
-    if not view["ok"]:
-        return None
+def workspace_missing(record: State) -> bool:
+    """Whether the task's workspace folder is gone."""
     return not workspaces.exists(workspaces.path_of(record["workspace"]))
 
 

@@ -147,7 +147,7 @@ def forbid(monkeypatch):
         raise AssertionError("a read ran git, gh or Orca, or scanned transcripts")
 
     for module, names in ((git, ("run", "ref_exists", "pr_state", "pr_checks", "behind")),
-                          (orca, ("run", "base_branch", "update_card", "accounts")),
+                          (orca, ("run", "update_card", "accounts")),
                           (limits, ("scan",))):
         for name in names:
             monkeypatch.setattr(module, name, fail)
@@ -158,7 +158,7 @@ def test_show_and_list_read_only_the_files(project, store, monkeypatch, state): 
     if state:
         path = project.add_worktree(f"user/{TASK}")
         store.update_task(TASK, lambda s: {
-            **s, "state": state, "workspace": {"orca_id": f"r::{path}", "branch": f"user/{TASK}"},
+            **s, "state": state, "workspace": {"path": str(path), "branch": f"user/{TASK}"},
             "pull_request": {"number": 7, "url": "https://example.test/7"}}, "finish")
     ctx = tasks.Context(project.root, store)
     forbid(monkeypatch)
@@ -171,7 +171,7 @@ def test_show_and_list_read_only_the_files(project, store, monkeypatch, state): 
 def test_task_show_has_the_compact_shape(project, store, capsys):  # noqa: F811
     assert swfactory_cli.main(["task", "show", TASK, "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
-    assert set(data) == {"id", "title", "state", "reason", "branch", "workspace_path", "next_step", "acceptance",
+    assert set(data) == {"id", "title", "state", "reason", "branch", "workspace_path", "setup", "next_step", "acceptance",
                          "review_status", "checks", "pr", "last_checkpoint"}
     assert data["acceptance"]["verified"] == 0 and data["acceptance"]["pending"]
 
@@ -190,7 +190,7 @@ def test_show_of_a_claimed_task_only_reads(project, store, monkeypatch):  # noqa
     path = project.add_worktree(f"user/{TASK}")
     commit = git.run(["rev-parse", "HEAD"], path)
     store.update_task(TASK, lambda s: {
-        **s, "state": "in_progress", "workspace": {"orca_id": f"r::{path}", "branch": f"user/{TASK}"},
+        **s, "state": "in_progress", "workspace": {"path": str(path), "branch": f"user/{TASK}"},
         "attempts": [{"id": 1}], "rework": [{"attempt": 1, "feedback": "again"}],
         "checks": {"status": "passed", "commit": commit}}, "claim")
     for module, names in ((git, ("pr_state", "pr_checks")), (orca, ("update_card", "accounts")),
