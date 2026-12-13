@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design, reviews, tasks
+from swfactory import design, reviews, runs, tasks
 from swfactory.cli import build_parser, main
 from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
@@ -50,16 +50,16 @@ def test_same_request_never_launches_another_agent(ctx, fake_orca):
     first = reserve(ctx, agent="codex")
     second = reserve(ctx, agent="codex")
     assert second["reused"] and first["review_id"] == second["review_id"]
-    calls = [c for c in fake_orca.calls() if c[:2] == ["agent", "launch"]]
+    calls = [c for c in fake_orca.calls() if c[:2] == ["terminal", "create"]]
     assert len(calls) == 2  # lead, reviewer
-    assert first["run"]["terminal"] and first["run"]["operation_id"]
+    assert first["run"]["agent_run"] and first["terminal"]
 
 
 def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
     def lost(*args, **kwargs):
         raise FactoryError("orca_unavailable", "lost reply")
 
-    monkeypatch.setattr("swfactory.orca.launch_agent", lost)
+    monkeypatch.setattr("swfactory.orca.open_terminal", lost)
     with pytest.raises(FactoryError):
         reserve(ctx, agent="codex")
     run = ctx.store.read_task(TASK)["review_runs"][-1]
@@ -152,8 +152,8 @@ def test_no_agent_edit_during_review_can_claim_a_current_pass(ctx, tmp_path, wor
 
 def test_launch_prompt_replaces_terminal_scraping(ctx, fake_orca, tmp_path):
     run = reserve(ctx, agent="codex")
-    calls = [c for c in fake_orca.calls() if c[:2] == ["agent", "launch"]]
-    assert "review-complete" in calls[-1][calls[-1].index("--prompt") + 1]
+    run_id = ctx.store.read_task(TASK)["review_runs"][-1]["agent_run"]
+    assert "review-complete" in runs.read(ctx.store.root, run_id)["prompt"]
     reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)
     assert not [c for c in fake_orca.calls() if c[:2] == ["terminal", "read"]]
 
@@ -163,11 +163,12 @@ def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monke
         run = ctx.store.read_task(TASK)["review_runs"][-1]
         data = {"review_id": run["id"], "run": run}
         reviews.complete(TASK, run["id"], report(tmp_path, data), ctx)
-        return {"terminal": "term-fast", "operation_id": "op-fast", "kind": "terminal"}
+        return "term-fast"
 
-    monkeypatch.setattr("swfactory.orca.launch_agent", launch)
+    monkeypatch.setattr("swfactory.orca.open_terminal", launch)
     run = reserve(ctx, agent="codex")["run"]
-    assert run["status"] == "completed" and run["terminal"] == "term-fast" and run["operation_id"] == "op-fast"
+    assert run["status"] == "completed" and run["agent_run"]
+    assert runs.terminal_ref(ctx.store.root, run["agent_run"]) == "term-fast"
 
 
 def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys):  # noqa: F811
@@ -310,8 +311,8 @@ def test_compact_prompt_moves_a_large_contract_to_a_file(ctx, tmp_path, fake_orc
     contents = full.read_text(encoding="utf-8")
     assert len(contents.encode()) > 24 * 1024
     assert "Open findings" in contents and f"--review {run['review_id']}" in contents
-    launch = [c for c in fake_orca.calls() if c[:2] == ["agent", "launch"]][-1]
-    assert launch[launch.index("--prompt") + 1] == run["prompt"]
+    started = runs.read(ctx.store.root, ctx.store.read_task(TASK)["review_runs"][-1]["agent_run"])
+    assert started["prompt"] == run["prompt"]
 
 
 def waited(capsys, *argv):

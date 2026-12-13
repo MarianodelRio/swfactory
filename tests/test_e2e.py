@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, worktree_paths
+from conftest import git, worktree_paths
+from launcher_support import set_liveness
 
 from swfactory.cli import main
+from swfactory.state import TaskStore
 
 DESIGN = """# {change} — Recurring bookings
 
@@ -174,8 +176,9 @@ def test_interruption_and_recovery(initialized, fake_orca, capsys):
     ok(capsys, "task", "launch", task, "--agent", "claude")
     workspace = workspace_of(initialized, task)
     (workspace / "half.py").write_text("work in progress\n")
-    terminal = load_fixture("agent-launch")["result"]["outcome"]["handle"]
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=terminal)
+    store = TaskStore(initialized.root / ".factory/state")
+    run_id = store.read_task(task)["attempts"][-1]["run"]
+    set_liveness(store.root, run_id, "finished")  # the terminal was closed: the launcher ended with it
     status = ok(capsys, "status")
     assert next(t for t in status["tasks"] if t["id"] == task)["state"] == "interrupted"
     report = ok(capsys, "task", "recover", task)

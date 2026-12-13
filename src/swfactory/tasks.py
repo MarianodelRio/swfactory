@@ -56,6 +56,7 @@ from swfactory import (
     design,
     file_policy,
     git,
+    launcher,
     limits,
     locks,
     models,
@@ -64,6 +65,8 @@ from swfactory import (
     review_policy,
     reviews,
     runner,
+    runs,
+    spawn,
     sync,
     system,
     verification,
@@ -879,8 +882,7 @@ def new_attempt(number: int) -> dict[str, Any]:
         "effort": None,
         "reviewer_model": None,
         "reviewer_effort": None,
-        "operation_id": None,
-        "terminal": None,
+        "run": None,
         "started_at": now(),
         "ended_at": None,
         "result": None,
@@ -988,10 +990,17 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     if note:
         prompt += f"\n{note}"
     workspace_id = record["workspace"]["orca_id"]
+    subject = {"kind": "task", "id": task_id}
+    number = record["attempts"][-1]["id"]
     try:
-        launched = orca.launch_agent(workspace_id, agent, prompt, model, effort)
+        launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
+                               f"{_short_id(task_id)} · lead", model, effort, f"id:{workspace_id}",
+                               attempt=number)
     except orca.OrcaError as exc:
         if exc.orca_code is None:
+            unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
+            if unconfirmed:  # its launcher may still start: keep the run, so liveness can tell
+                _set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace in Orca; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
@@ -1000,12 +1009,11 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     except FactoryError:
         _set_attempt(ctx, task_id, before, "launch_failed")
         raise
-    _set_attempt(ctx, task_id, {"operation_id": launched["operation_id"], "terminal": launched["terminal"]},
-                 "launched")
+    _set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
     warnings += orca.update_card(workspace_id, task_id, task["title"], "in_progress", f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model,
-            "operation_id": launched["operation_id"], "terminal": launched["terminal"],
+            "run": launched["id"], "terminal": (launched["terminal"] or {}).get("ref"),
             "message": f"{task_id} launched; open it from the Orca sidebar"}
     return data, warnings
 
@@ -1030,6 +1038,11 @@ def _push_quietly(branch: str, ctx: Context) -> list[str]:
     except FactoryError as exc:
         return [f"the branch {branch} was not pushed: {exc.message}"]
     return []
+
+
+def _short_id(task_id: str) -> str:
+    """How a task is named in a terminal tab: `12.1`; ids before 2.0 in full."""
+    return task_id.removeprefix("CHG-") if "." in task_id else task_id
 
 
 def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str) -> None:
@@ -1946,7 +1959,7 @@ def _liveness_and_interrupt(task: dict[str, Any], ctx: Context) -> tuple[str | N
     if record is None or record["state"] not in WORKING:
         return None, record
     attempt = record["attempts"][-1]["id"]
-    liveness = orca.session_liveness(record["attempts"][-1].get("terminal"))
+    liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     if liveness == "finished":
         def interrupt(state: State) -> State:
             if state["state"] not in WORKING or state["attempts"][-1]["id"] != attempt:
@@ -2200,14 +2213,14 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
         _reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
-        liveness = orca.session_liveness(record["attempts"][-1].get("terminal"))
+        liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     broken = _broken_link(record)
 
     if not confirm:
         return _recovery_report(task, record, liveness, broken, ctx), []
     if liveness == "alive" and not replace:
         message = (f"the lead agent of {task_id} is still alive: continue in it, or, if the person says it is "
-                   f"abandoned (out of quota, stuck), confirm with --replace and close its terminal in Orca")
+                   f"abandoned (out of quota, stuck), confirm with --replace to stop it")
         raise FactoryError("session_alive", message, EXIT_PRECONDITION)
     if broken:
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
@@ -2216,6 +2229,10 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     if ctx.store.read_claim(task_id) is None:
         raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
                            next=f"swfactory task show {task_id}")
+    # A run that never started (unknown) is ended too, so a launcher that comes late is refused.
+    if liveness != "finished" and not launcher.stop(ctx.store.root, record["attempts"][-1].get("run")):
+        raise FactoryError("session_alive", f"the lead agent of {task_id} did not stop: close its terminal, "
+                           "then try again", EXIT_PRECONDITION)
 
     def apply(state: State) -> State:
         _require(state, RECOVERABLE, "recover")

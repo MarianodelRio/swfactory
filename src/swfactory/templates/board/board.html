@@ -733,7 +733,7 @@ function ideasBlock(ideas) {
       designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
         "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
-        ? [idea.designing && idea.designing.terminal ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
+        ? [idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost")]
         : [button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
@@ -873,7 +873,7 @@ function attentionAction(task) {
   if (["ready_to_merge", "ci_failed", "ci_pending"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_terminal && task.liveness === "alive")
+  if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_run && task.liveness === "alive")
     return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
   if (kind === "design_changed") return button("Review design", { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
   if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind))

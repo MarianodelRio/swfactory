@@ -9,6 +9,13 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** the lead, the reviewers and the idea designer are no longer started with `orca agent launch`: swfactory creates a run record and opens an Orca terminal (`orca terminal create`) that runs `swfactory agent run`, which supervises the agent. Orca needs `terminal create` (with `--worktree --command --title --focus`) instead of `agent launch`. `task launch` and `task review` output `run`/`agent_run` and `terminal` (the handle) instead of `operation_id`; `idea design` outputs `run`.
+- **Breaking:** state keys: an attempt stores `run` instead of `operation_id` and `terminal`; a review run stores `agent_run` instead of them; an idea being designed stores `designing.run` instead of `designing.terminal`; the board rows have `lead_run` instead of `lead_terminal`. Older records are still read (their liveness is "unknown").
+- Whether an agent is alive now comes from its run record, not from Orca's terminals, so status, `recover` and the board no longer need Orca for it.
+- `task resume` after a usage limit tells the stopped agents to continue through their launchers instead of typing into the terminals; an agent that ended with a known session is resumed in a new terminal. `task resume --relaunch` and `task recover --replace` stop the running agents themselves instead of asking you to close their terminals.
+- The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
+
 ### Added
 - New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). Nothing in the task flow uses them yet.
 

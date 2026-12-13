@@ -4,7 +4,7 @@ import json
 
 import pytest
 from conftest import TASK, cli, set_home
-from test_claim_launch import orca_calls
+from test_claim_launch import launched_run
 
 from swfactory import models
 from swfactory.cli import main
@@ -144,9 +144,8 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
         '[models.claude]\nlead = "opus 5.5"\nlead_effort = "high"\n[models.codex]\nreviewer = "sol 6.1"\n')
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
     assert code == 0, out
-    launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--model") + 1] == "opus"
-    assert launch[launch.index("--effort") + 1] == "high"
+    launch = launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)
+    assert (launch["model"], launch["effort"]) == ("opus", "high")
     attempt = TaskStore(claimed.root / ".factory/state").read_task(TASK)["attempts"][-1]
     assert (attempt["model"], attempt["reviewer"], attempt["reviewer_model"]) == ("opus", "codex", "sol-6.1")
     commit_work(claimed)
@@ -155,8 +154,8 @@ def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, caps
     capsys.readouterr()
     code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
-    review = orca_calls(fake_orca, "agent launch")[-1]
-    assert (review[review.index("--agent") + 1], review[review.index("--model") + 1]) == ("codex", "sol-6.1")
+    review = launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)
+    assert (review["provider"], review["model"]) == ("codex", "sol-6.1")
 
 
 def test_config_defaults_apply_only_to_their_agent(claimed, fake_orca, capsys):

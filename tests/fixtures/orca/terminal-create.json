@@ -1,0 +1,14 @@
+{
+  "id": "b2f0a6c1-7d1e-4c35-9a53-5d0e3c6f1a10",
+  "ok": true,
+  "result": {
+    "terminal": {
+      "handle": "term_9a495532-448e-4be8-9bc3-189ea21acb69",
+      "worktreeId": "326d8316-1914-4a47-ba66-4ea467bb3d21::/home/user/orca/workspaces/factory-spike/spike-a",
+      "title": "12.1 \u00b7 lead"
+    }
+  },
+  "_meta": {
+    "runtimeId": "58d6ebae-3b1d-4a59-b296-8b3d43e916a2"
+  }
+}

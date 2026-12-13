@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import TASK, cli
 from review_support import commit_work, deliver_review, prove, report_data
-from test_claim_launch import orca_calls
+from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
 from swfactory import tasks
@@ -111,7 +111,7 @@ def test_failed_launch_keeps_the_notes_in_the_error(proven, store, monkeypatch, 
     def lost(*args, **kwargs):
         raise FactoryError("orca_unavailable", "lost reply")
 
-    monkeypatch.setattr("swfactory.orca.launch_agent", lost)
+    monkeypatch.setattr("swfactory.orca.open_terminal", lost)
     cli(capsys, "task", "note", TASK, "--text", "mind the dates")
     _, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert "note from the person: mind the dates" in out["error"]["details"]
@@ -120,21 +120,24 @@ def test_failed_launch_keeps_the_notes_in_the_error(proven, store, monkeypatch, 
 def test_review_launches_an_orca_agent_with_the_reviewer_provider(proven, store, fake_orca, capsys):
     code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
-    launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--agent") + 1] == "claude"  # the attempt's --reviewer
+    launch = orca_calls(fake_orca, "terminal create")[-1]
+    run = launched_run(store, fake_orca)
+    assert (run["provider"], run["role"]) == ("claude", "reviewer")  # the attempt's --reviewer
+    assert run["review_id"] == store.read_task(TASK)["review_runs"][-1]["id"]
     assert launch[launch.index("--worktree") + 1] == f"id:{store.read_task(TASK)['workspace']['orca_id']}"
-    prompt = launch[launch.index("--prompt") + 1]
+    assert launch[launch.index("--title") + 1] == f"{TASK} · review"
+    assert store.read_task(TASK)["review_runs"][-1]["agent_run"] == run["id"]
+    prompt = run["prompt"]
     assert "for conformance and quality" in " ".join(prompt.split()) and TASK in prompt
     assert "git diff " in prompt and "review-complete" in prompt
     assert store.read_task(TASK)["review_runs"][-1]["commit"] in prompt
     assert out["data"]["launched"] is True and out["data"]["agent"] == "claude"
 
 
-def test_agent_option_overrides_the_provider(proven, fake_orca, capsys):
+def test_agent_option_overrides_the_provider(proven, store, fake_orca, capsys):
     _, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert out["data"]["agent"] == "codex"
-    launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--agent") + 1] == "codex"
+    assert launched_run(store, fake_orca)["provider"] == "codex"
 
 
 def test_review_type_option_is_gone():

@@ -1,9 +1,10 @@
+import os
 from pathlib import Path
 
 import pytest
 from conftest import TASK, cli, git, load_fixture, worktree_paths
 
-from swfactory import planning
+from swfactory import planning, runs
 from swfactory.cli import main
 
 BRANCH = "user/chg-0012-01-add-recurrence-model-validation"  # Orca names it after the task and its title
@@ -11,6 +12,13 @@ BRANCH = "user/chg-0012-01-add-recurrence-model-validation"  # Orca names it aft
 
 def orca_calls(fake_orca, command):
     return [c for c in fake_orca.calls() if " ".join(c[: len(command.split())]) == command]
+
+
+def launched_run(store, fake_orca, index=-1):
+    """The run record behind the n-th `terminal create`: its command names the run it supervises."""
+    command = orca_calls(fake_orca, "terminal create")[index]
+    run_id = command[command.index("--command") + 1].split(" --run ")[1].strip("'")
+    return runs.read(store.root, run_id)
 
 
 def test_claim_creates_workspace_state_claim_and_card(project, store, fake_orca, capsys):
@@ -111,24 +119,32 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex", "--reviewer", "claude")
     assert code == 0, out
     attempt = store.read_task(TASK)["attempts"][0]
-    body = load_fixture("agent-launch")["result"]
+    handle = load_fixture("terminal-create")["result"]["terminal"]["handle"]
     assert attempt["agent"] == "codex"
     assert attempt["reviewer"] == "claude"
     assert attempt["model"] == "gpt-x"
-    assert attempt["operation_id"] == body["operationId"]
-    assert attempt["terminal"] == body["outcome"]["handle"]
-    launch = orca_calls(fake_orca, "agent launch")[0]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK} --reviewer claude"
+    assert "operation_id" not in attempt and "terminal" not in attempt
+    run = runs.read(store.root, attempt["run"])
+    assert run["terminal"] == {"opener": "orca", "ref": handle}
+    assert (run["provider"], run["role"], run["model"], run["effort"]) == ("codex", "lead", "gpt-x", "high")
+    assert run["subject"] == {"kind": "task", "id": TASK} and run["attempt"] == 1
+    assert run["prompt"] == f"/factory-build {TASK} --reviewer claude"
+    assert runs.take_prompt(store.root, run["id"]) == run["prompt"]  # the launcher reads the real one
+    assert run["cwd"] == str(Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1]))
+    launch = orca_calls(fake_orca, "terminal create")[0]
     assert launch[launch.index("--worktree") + 1] == f"id:{store.read_task(TASK)['workspace']['orca_id']}"
+    assert launch[launch.index("--title") + 1] == f"{TASK} · lead" and "--focus" in launch
+    assert f"agent run --run {run['id']}" in launch[launch.index("--command") + 1]
+    assert out["data"]["run"] == run["id"] and out["data"]["terminal"] == handle
     assert out["data"]["message"].startswith(f"{TASK} launched")
 
 
 def test_launch_without_a_configured_reviewer_or_model(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
     cli(capsys, "task", "launch", TASK, "--agent", "claude")
-    launch = orca_calls(fake_orca, "agent launch")[0]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
-    assert "--model" not in launch
+    run = launched_run(store, fake_orca)
+    assert run["prompt"] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
+    assert run["model"] is None
     assert store.read_task(TASK)["attempts"][0]["model"] is None
 
 
@@ -138,7 +154,7 @@ def test_launch_twice_is_refused(project, fake_orca, capsys):
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code == 4
     assert out["error"]["code"] == "already_launched"
-    assert len(orca_calls(fake_orca, "agent launch")) == 1
+    assert len(orca_calls(fake_orca, "terminal create")) == 1
 
 
 def test_launch_before_claim_is_refused(project, capsys):
@@ -147,39 +163,52 @@ def test_launch_before_claim_is_refused(project, capsys):
     assert out["error"]["code"] == "invalid_transition"
 
 
-def test_lost_reply_records_one_agent(project, store, fake_orca, capsys):
-    cli(capsys, "task", "claim", TASK)
-    lost = {"id": "x", "ok": False, "error": {"code": "launch_reply_lost", "message": "lost",
-                                             "operationId": "op-3"}}
-    fake_orca.respond_sequence("agent launch", [{"exit": 1, "stdout": lost}])
-    code, _ = cli(capsys, "task", "launch", TASK, "--agent", "claude")
-    assert code == 0
-    attempts = store.read_task(TASK)["attempts"]
-    assert len(attempts) == 1
-    assert attempts[0]["operation_id"] == "op-3"
-
-
 def test_launch_refused_by_orca_can_be_retried(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
     refused = {"code": "agent_unavailable", "message": "codex is not installed"}
-    fake_orca.respond_sequence("agent launch", [{"exit": 1, "stdout": {"id": "x", "ok": False, "error": refused}}])
+    fake_orca.respond_sequence("terminal create", [{"exit": 1, "stdout": {"id": "x", "ok": False, "error": refused}}])
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex")
     assert code == 5
     assert "codex is not installed" in out["error"]["message"]
     assert store.read_task(TASK)["attempts"][0]["agent"] is None
+    [failed] = runs.list_runs(store.root)  # the run that never got a terminal ended, with its reason
+    assert (failed["status"], failed["end_reason"], failed["error"]) == (
+        "finished", "launch_failed", "orca terminal create failed: codex is not installed")
+    assert runs.liveness(failed) == "finished"
+    assert not (store.root / "runs" / f"{failed['id']}.prompt").exists()
     code, _ = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code == 0
 
 
 def test_launch_without_an_answer_is_not_repeated(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
-    fake_orca.respond_sequence("agent launch", [{"exit": 0, "stdout": "connection reset"}])
+    fake_orca.respond_sequence("terminal create", [{"exit": 0, "stdout": "connection reset"}])
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code == 5
-    assert "recover" in out["error"]["message"]
+    assert out["error"]["code"] == "launch_unconfirmed" and "recover" in out["error"]["message"]
+    [run] = runs.list_runs(store.root)  # a terminal may have opened: its run stays, unstarted and unfinished
+    assert run["status"] == "created" and runs.liveness(run) == "unknown"
+    assert store.read_task(TASK)["attempts"][0]["run"] == run["id"]
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code == 4
-    assert len(orca_calls(fake_orca, "agent launch")) == 1
+    assert len(orca_calls(fake_orca, "terminal create")) == 1
+
+
+def test_a_prompt_that_looks_like_a_secret_reaches_the_launcher_unmasked(project, store, fake_orca, capsys):
+    cli(capsys, "task", "claim", TASK)
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    run = launched_run(store, fake_orca)
+    assert "password" not in run["prompt"]
+    real = "Fix the login: password: hunter2hunter2 is rejected"
+    again = runs.create(store.root, run["subject"], "lead", "claude", real, run["cwd"], "t")
+    runs.put_prompt(store.root, again["id"], real)
+    assert "hunter2" not in again["prompt"]
+    path = store.root / "runs" / f"{again['id']}.prompt"
+    assert path.read_text() == real
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+    assert runs.take_prompt(store.root, again["id"]) == real
+    assert not path.exists() and runs.take_prompt(store.root, again["id"]) is None
 
 
 def _launch(root, results):
@@ -200,12 +229,11 @@ def test_concurrent_launches_start_one_agent(project, store, fake_orca, capsys):
         p.join()
     codes = sorted(results.get() for _ in procs)
     assert codes == [0, 4, 4, 4]
-    assert len(orca_calls(fake_orca, "agent launch")) == 1
+    assert len(orca_calls(fake_orca, "terminal create")) == 1
 
 
-def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, fake_orca, capsys):
+def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, store, fake_orca, capsys):
     (project.root / ".claude/skills/factory-implement").mkdir(parents=True)
     cli(capsys, "task", "claim", TASK)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
-    launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-implement {TASK} --reviewer claude"
+    assert launched_run(store, fake_orca)["prompt"] == f"/factory-implement {TASK} --reviewer claude"

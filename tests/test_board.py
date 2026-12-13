@@ -9,6 +9,7 @@ import urllib.request
 
 import pytest
 from conftest import TASK, cli, set_home
+from launcher_support import set_liveness
 from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
@@ -35,7 +36,12 @@ def working(project, capsys):  # noqa: F811
     cli(capsys, "task", "claim", TASK)
     cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")
     cli(capsys, "task", "checkpoint", TASK, "--done", "tests for AC-01", "--next", "implement")
+    set_liveness(project.root / ".factory" / "state", lead_run(project), "alive")  # its launcher runs
     return project
+
+
+def lead_run(repo):
+    return TaskStore(repo.root / ".factory" / "state").read_task(TASK)["attempts"][-1]["run"]
 
 
 def collect(repo, home):
@@ -62,7 +68,7 @@ def test_board_shows_columns_and_agents(working, home):
     assert [c["id"] for c in task["criteria"]] == ["AC-01", "AC-02"]
     [lead] = task["runs"]
     assert (lead["kind"], lead["role"], lead["state"]) == ("terminal", "lead", "active")
-    assert task["lead_terminal"] and task["started_at"]
+    assert task["lead_run"] and task["started_at"]
     [change] = data["changes"]
     assert (change["id"], change["phase"], change["group"]) == ("CHG-0012", "in_development", None)
     assert change["tasks"] == [TASK, "CHG-0012-02"] and change["proposed"] == []
@@ -77,7 +83,7 @@ def test_board_shows_columns_and_agents(working, home):
 
 
 def test_board_only_reads(working, home, fake_orca):
-    fake_orca.respond("terminal list", {"id": "x", "ok": True, "result": {"terminals": []}})
+    set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")  # its terminal was closed
     before, cards = state_files(working), len(orca_calls(fake_orca, "worktree set"))
     data = collect(working, home)
     task = task_in(data)
@@ -87,8 +93,15 @@ def test_board_only_reads(working, home, fake_orca):
     assert len(orca_calls(fake_orca, "worktree set")) == cards
 
 
-def test_orca_cutting_the_terminal_list_short_is_not_proof_of_closed(working, home, fake_orca):
+def test_a_terminal_list_cut_short_does_not_change_liveness(working, home, fake_orca):
     fake_orca.respond("terminal list", {"id": "x", "ok": True, "result": {"terminals": [], "truncated": True}})
+    task = task_in(collect(working, home))
+    assert (task["liveness"], task["column"], task["attention"]) == ("alive", "in_progress", None)
+
+
+def test_a_task_from_before_runs_shows_unknown_liveness(working, home):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: s["attempts"][-1].update(run=None, terminal="term_old") or s, "old")
     task = task_in(collect(working, home))
     assert (task["liveness"], task["column"], task["attention"]) == ("unknown", "in_progress", None)
 
@@ -162,7 +175,7 @@ def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
     fake_orca.fail("worktree ps", code="runtime_unavailable")
     data = collect(working, home)
     assert data["sources"]["orca"] == "unavailable" and data["orca_error"]
-    assert (task_in(data)["liveness"], task_in(data)["broken_link"]) == ("unknown", None)
+    assert (task_in(data)["liveness"], task_in(data)["broken_link"]) == ("alive", None)  # liveness is the run's
 
 
 # The folders the board looks for under the home folder, one per agent source it reports.

@@ -7,16 +7,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import TASK, cli, load_fixture, set_home
+from conftest import TASK, cli, set_home
+from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limits, orca, reviews, tasks
+from swfactory import improve, limits, orca, reviews, runs, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
-
-LEAD = load_fixture("agent-launch")["result"]["outcome"]["handle"]
-REVIEWER = "term_reviewer"
 
 
 def iso(moment):
@@ -250,10 +248,7 @@ def in_review(working, fake_orca, capsys):
     return working
 
 
-def launch_reviewer(repo, fake_orca, handle=REVIEWER):
-    answer = load_fixture("agent-launch")
-    answer["result"]["outcome"]["handle"] = handle
-    fake_orca.respond_sequence("agent launch", [{"exit": 0, "stdout": answer}])
+def launch_reviewer(repo, fake_orca):
     data, _ = reviews.start(TASK, "claude", context(repo))
     return data
 
@@ -280,12 +275,12 @@ def test_review_limited_wait_says_so_and_blocks(in_review, home, fake_orca, caps
 
 def test_review_limited_provider_refuses_a_new_reviewer(in_review, home, fake_orca, capsys):
     accounts(fake_orca, resets=ahead(hours=2))
-    launched = len(orca_calls(fake_orca, "agent launch"))
+    launched = len(orca_calls(fake_orca, "terminal create"))
     code, out = cli(capsys, "task", "review", TASK, "--agent", "claude")
     assert (code, out["error"]["code"]) == (3, "agent_limited"), out
     assert re.search(r"until .*\d\d:\d\d", out["error"]["message"])
     assert store_of(in_review).read_task(TASK)["review_runs"] == []
-    assert len(orca_calls(fake_orca, "agent launch")) == launched
+    assert len(orca_calls(fake_orca, "terminal create")) == launched
     code, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert code == 0 and out["data"]["launched"], out
 
@@ -305,46 +300,68 @@ def test_review_limited_does_not_discard_a_report_delivered_meanwhile(in_review,
 
 
 @pytest.fixture
-def stopped(in_review, home, fake_orca, capsys):
-    """The lead and a launched reviewer both stopped at the limit, which has not reset yet."""
+def launchers():
+    """`launchers(repo, run_id)`: a launcher that is alive for that run, answering `ok` to what it is told."""
+    made = []
+
+    def make(repo, run_id, **options):
+        made.append(FakeLauncher(store_of(repo).root, run_id, **options).__enter__())
+        return made[-1]
+
+    yield make
+    for launcher in made:
+        launcher.__exit__()
+
+
+@pytest.fixture
+def stopped(in_review, home, fake_orca, capsys, launchers):
+    """The lead and a launched reviewer both stopped at the limit, which has not reset yet; both
+    launchers are alive. The data of the review gets `lead` and `reviewer`: their launchers."""
     data = launch_reviewer(in_review, fake_orca)
     accounts(fake_orca, resets=ahead(hours=2))
     limited_reviewer(home, in_review, data)
     limited_lead(home, in_review)
     assert show(capsys)["reason"] == "usage_limit"
+    record = store_of(in_review).read_task(TASK)
+    data["lead"] = launchers(in_review, record["attempts"][-1]["run"])
+    data["reviewer"] = launchers(in_review, record["review_runs"][-1]["agent_run"])
     return data
 
 
-def sent(fake_orca):
-    return {c[c.index("--terminal") + 1]: c[c.index("--text") + 1] for c in orca_calls(fake_orca, "terminal send")
-            if "--enter" in c}
+def told(launcher):
+    return [(r["command"], r["prompt"]) for r in launcher.requests]
 
 
 def test_task_resume_is_refused_before_the_reset(stopped, in_review, fake_orca, capsys):
     code, out = cli(capsys, "task", "resume", TASK)
     assert (code, out["error"]["code"]) == (3, "agent_limited"), out
-    assert sent(fake_orca) == {}
+    assert told(stopped["lead"]) == [] and told(stopped["reviewer"]) == []
     assert store_of(in_review).read_task(TASK)["state"] == "blocked"
 
 
 def test_task_resume_unblocks_and_tells_each_limited_agent(stopped, in_review, fake_orca, capsys):
     accounts(fake_orca, used=3, resets=ahead(hours=5))
+    created = len(orca_calls(fake_orca, "terminal create"))
     code, out = cli(capsys, "task", "resume", TASK)
     assert code == 0 and out["data"]["state"] == "in_review", out
-    messages = sent(fake_orca)
-    assert set(messages) == {LEAD, REVIEWER}
-    assert "usage limit has reset" in messages[LEAD] and f"swfactory task show {TASK} --json" in messages[LEAD]
-    assert stopped["review_id"] in messages[REVIEWER] and "task review-complete" in messages[REVIEWER]
-    assert "usage limit has reset" in messages[REVIEWER]
+    [(lead_command, lead_prompt)] = told(stopped["lead"])
+    [(reviewer_command, reviewer_prompt)] = told(stopped["reviewer"])
+    assert lead_command == reviewer_command == "restart"
+    assert "usage limit has reset" in lead_prompt and f"swfactory task show {TASK} --json" in lead_prompt
+    assert stopped["review_id"] in reviewer_prompt and "task review-complete" in reviewer_prompt
+    assert "usage limit has reset" in reviewer_prompt
+    assert len(orca_calls(fake_orca, "terminal create")) == created  # in their own terminals: nothing opened
+    assert len(out["data"]["sent"]) == 2
     assert show(capsys)["state"] == "in_review"  # the old error does not block it again
     code, out = cli(capsys, "task", "resume", TASK)
     assert out["error"]["code"] == "invalid_transition"
 
 
-def test_task_resume_after_the_reset_time_passed(working, home, fake_orca, capsys):
+def test_task_resume_after_the_reset_time_passed(working, home, fake_orca, capsys, launchers):
     accounts(fake_orca, resets=ahead(hours=1))
     limited_lead(home, working)
     show(capsys)
+    lead = launchers(working, store_of(working).read_task(TASK)["attempts"][-1]["run"])
 
     def past(state):
         state["limit"]["resets_at"] = "2026-01-01T00:00:00Z"
@@ -352,33 +369,79 @@ def test_task_resume_after_the_reset_time_passed(working, home, fake_orca, capsy
 
     store_of(working).update_task(TASK, past, "test")
     code, out = cli(capsys, "task", "resume", TASK)
-    assert code == 0 and list(sent(fake_orca)) == [LEAD], out
+    assert code == 0 and [c for c, _ in told(lead)] == ["restart"], out
 
 
-def test_task_resume_keeps_the_block_when_the_leads_terminal_is_gone(stopped, in_review, fake_orca, capsys):
+def test_task_resume_keeps_the_block_when_the_lead_ended_without_a_session(stopped, in_review, fake_orca, capsys):
     accounts(fake_orca, used=3)
-    fake_orca.respond_fixture("terminal show", "terminal-show-stale", exit=1, target=LEAD)
+    set_liveness(store_of(in_review).root, stopped["lead"].run_id, "finished")
+    created = len(orca_calls(fake_orca, "terminal create"))
     code, out = cli(capsys, "task", "resume", TASK)
     assert code == 0 and out["data"]["state"] == "blocked", out
-    assert sent(fake_orca) == {} and any("--relaunch" in w for w in out["warnings"])
+    assert told(stopped["lead"]) == [] and told(stopped["reviewer"]) == []
+    assert any("--relaunch" in w for w in out["warnings"])
+    assert len(orca_calls(fake_orca, "terminal create")) == created
 
 
-def test_task_resume_skips_a_reviewer_that_is_gone(stopped, in_review, fake_orca, capsys):
+def test_task_resume_resumes_an_ended_lead_in_a_new_run(stopped, in_review, fake_orca, capsys):
     accounts(fake_orca, used=3)
-    fake_orca.respond_fixture("terminal show", "terminal-show-stale", exit=1, target=REVIEWER)
+    root = store_of(in_review).root
+    old = stopped["lead"].run_id
+    runs.update(root, old, lambda r: r.update(session_id="sess-lead-1"))
+    set_liveness(root, old, "finished")
     code, out = cli(capsys, "task", "resume", TASK)
-    assert code == 0 and list(sent(fake_orca)) == [LEAD], out
+    assert code == 0 and out["data"]["state"] == "in_review", out
+    new = store_of(in_review).read_task(TASK)["attempts"][-1]["run"]
+    assert new != old and new in out["data"]["sent"]
+    run = runs.read(root, new)
+    assert (run["resume_session"], run["role"], run["attempt"], run["provider"], run["cwd"]) == (
+        "sess-lead-1", "lead", 1, "claude", str(workspace(in_review)))
+    assert "usage limit has reset" in run["prompt"] and run["terminal"]["ref"]
+    launch = orca_calls(fake_orca, "terminal create")[-1]
+    assert launch[launch.index("--worktree") + 1] == f"path:{workspace(in_review)}"
+    assert told(stopped["lead"]) == []
+    assert [c for c, _ in told(stopped["reviewer"])] == ["restart"]
+
+
+def test_task_resume_skips_a_reviewer_that_ended_without_a_session(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    set_liveness(store_of(in_review).root, stopped["reviewer"].run_id, "finished")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0 and [c for c, _ in told(stopped["lead"])] == ["restart"], out
+    assert told(stopped["reviewer"]) == []
     assert any("review-cancel" in w for w in out["warnings"])
+
+
+def test_task_resume_resumes_an_ended_reviewer_in_a_new_run(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    root = store_of(in_review).root
+    runs.update(root, stopped["reviewer"].run_id, lambda r: r.update(session_id="sess-rev-1"))
+    set_liveness(root, stopped["reviewer"].run_id, "finished")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0, out
+    new = store_of(in_review).read_task(TASK)["review_runs"][-1]["agent_run"]
+    assert new != stopped["reviewer"].run_id
+    run = runs.read(root, new)
+    assert (run["resume_session"], run["role"], run["review_id"]) == ("sess-rev-1", "reviewer", stopped["review_id"])
+    assert stopped["review_id"] in run["prompt"]
 
 
 def test_task_resume_blocks_again_when_nothing_could_be_sent(stopped, in_review, fake_orca, capsys):
     accounts(fake_orca, used=3)
-    fake_orca.fail("terminal send")
+    stopped["lead"].answer_no = True  # alive on record, but it refuses
     code, out = cli(capsys, "task", "resume", TASK)
-    assert code == 5, out
+    assert (code, out["error"]["code"]) == (1, "control_refused"), out
     record = store_of(in_review).read_task(TASK)
     assert (record["state"], record["blocked_reason"], record["limit"]["provider"]) == (
         "blocked", "usage_limit", "claude")
+
+
+def test_task_resume_of_a_record_from_before_runs_says_so(stopped, in_review, fake_orca, capsys):
+    accounts(fake_orca, used=3)
+    store_of(in_review).update_task(TASK, lambda s: s["attempts"][-1].update(run=None, terminal="term_old") or s, "x")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0, out
+    assert any("no agent run is recorded" in w for w in out["warnings"])
 
 
 # --- Resume with the active account ---------------------------------------------------------------
@@ -389,7 +452,7 @@ def test_task_resume_same_session_ignores_another_active_account(stopped, in_rev
     accounts(fake_orca, active="acc-2", used=5, others=("acc-1",))
     code, out = cli(capsys, "task", "resume", TASK)
     assert (code, out["error"]["code"]) == (3, "agent_limited"), out
-    assert sent(fake_orca) == {}
+    assert not [r for r in stopped["lead"].requests]
 
 
 def test_task_resume_relaunch_needs_another_account(stopped, in_review, fake_orca, capsys):
@@ -398,7 +461,7 @@ def test_task_resume_relaunch_needs_another_account(stopped, in_review, fake_orc
     assert (code, out["error"]["code"]) == (3, "agent_limited"), out
     accounts(fake_orca, active="acc-2", used=100, resets=ahead(hours=1))
     assert cli(capsys, "task", "resume", TASK, "--relaunch")[1]["error"]["code"] == "agent_limited"
-    assert orca_calls(fake_orca, "terminal close") == []
+    assert told(stopped["lead"]) == [] and told(stopped["reviewer"]) == []
 
 
 def test_task_resume_relaunch_replaces_the_lead_in_order(stopped, in_review, fake_orca, capsys):
@@ -407,11 +470,11 @@ def test_task_resume_relaunch_replaces_the_lead_in_order(stopped, in_review, fak
     code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
     assert code == 0, out
     calls = fake_orca.calls()[before:]
-    steps = [(" ".join(c[:2]), c[c.index("--terminal") + 1] if "--terminal" in c else None) for c in calls
-             if " ".join(c[:2]) in ("terminal close", "terminal show", "agent launch")]
-    assert steps == [("terminal close", LEAD), ("terminal close", REVIEWER), ("terminal show", LEAD),
-                     ("terminal show", REVIEWER), ("agent launch", None)]
-    assert all("--tab" in c for c in calls if c[:2] == ["terminal", "close"])
+    root = store_of(in_review).root
+    assert told(stopped["lead"]) == [("stop", None)] and told(stopped["reviewer"]) == [("stop", None)]
+    for launcher in (stopped["lead"], stopped["reviewer"]):  # stopped for good, with nothing closed in Orca
+        assert runs.liveness(runs.read(root, launcher.run_id)) == "finished"
+    assert [c[:2] for c in calls if c[0] == "terminal"] == [["terminal", "create"]]
     record = store_of(in_review).read_task(TASK)
     assert (record["state"], record["limit"]) == ("in_progress", None)
     [run] = record["review_runs"]
@@ -420,8 +483,7 @@ def test_task_resume_relaunch_replaces_the_lead_in_order(stopped, in_review, fak
     assert old["result"] == "replaced" and old["limit"]["account"] == "acc-1"
     assert (new["agent"], new["reviewer"], new["relaunched_after"]) == ("claude", "claude", "usage_limit")
     assert store_of(in_review).read_claim(TASK)["attempt"] == 2
-    launch = next(c for c in calls if c[:2] == ["agent", "launch"])
-    prompt = launch[launch.index("--prompt") + 1]
+    prompt = runs.read(root, new["run"])["prompt"]
     assert prompt.startswith(f"/factory-build {TASK} --reviewer claude\n")
     assert "Relaunched after a usage limit: the previous lead (attempt 1) stopped at" in prompt
     assert "task show" in prompt and "do not start over" in prompt
@@ -430,20 +492,21 @@ def test_task_resume_relaunch_replaces_the_lead_in_order(stopped, in_review, fak
     assert shown["previous_limit"]["provider"] == "claude"
 
 
-def test_task_resume_relaunch_stops_if_a_terminal_stays_open(stopped, in_review, fake_orca, capsys):
+def test_task_resume_relaunch_stops_if_an_agent_stays_alive(stopped, in_review, fake_orca, capsys, launchers):
     accounts(fake_orca, active="acc-2", used=5)
-    fake_orca.respond_fixture("terminal show", "terminal-show-alive", target=REVIEWER)
-    launched = len(orca_calls(fake_orca, "agent launch"))
+    stubborn = launchers(in_review, stopped["reviewer"].run_id, refuse_stop=True)
+    launched = len(orca_calls(fake_orca, "terminal create"))
     code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
     assert (code, out["error"]["code"]) == (3, "terminal_still_open"), out
-    assert len(orca_calls(fake_orca, "agent launch")) == launched
+    assert [c for c, _ in told(stubborn)] == ["stop"]
+    assert len(orca_calls(fake_orca, "terminal create")) == launched
     record = store_of(in_review).read_task(TASK)
     assert (record["state"], len(record["attempts"]), record["review_runs"][0]["status"]) == ("blocked", 1, "running")
 
 
 def test_task_resume_relaunch_twice_launches_once(stopped, in_review, fake_orca):
     accounts(fake_orca, active="acc-2", used=5)
-    launched = len(orca_calls(fake_orca, "agent launch"))
+    launched = len(orca_calls(fake_orca, "terminal create"))
     results = []
 
     def go():
@@ -459,7 +522,7 @@ def test_task_resume_relaunch_twice_launches_once(stopped, in_review, fake_orca)
     for thread in threads:
         thread.join(timeout=60)
     assert sorted(results) == ["invalid_transition", "ok"]
-    assert len(orca_calls(fake_orca, "agent launch")) == launched + 1
+    assert len(orca_calls(fake_orca, "terminal create")) == launched + 1
 
 
 def test_task_resume_needs_a_usage_limit_block(working, capsys):

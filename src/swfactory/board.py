@@ -32,7 +32,20 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, design, git, limits, orca, planning, sync, system, tasks, verification
+from swfactory import (
+    activity,
+    config,
+    design,
+    git,
+    limits,
+    orca,
+    planning,
+    runs,
+    sync,
+    system,
+    tasks,
+    verification,
+)
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -115,21 +128,21 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         stamp = stamps[task["id"]]
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
-        live = activity.liveness(record, view) if working and record else None
+        live = activity.liveness(record, ctx.store.root) if working and record else None
         missing = activity.workspace_missing(record, view) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
-                                     roots=transcripts)
+                                     roots=transcripts, state_root=ctx.store.root)
                        if record and record.get("workspace") else [])
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["attention"] = _attention(row)
-        row["lead_terminal"] = (tasks.last_attempt(record).get("terminal")
+        row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
@@ -557,18 +570,19 @@ def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
 
 
 def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
-    """Bring a task's lead terminal (or the terminal designing an idea) to the front in Orca, where
-    the person answers the agent in its own conversation."""
+    """Bring a task's lead terminal (or the terminal designing an idea) to the front, where the person
+    answers the agent in its own conversation. The terminal is the one the run was opened in; a record
+    from before runs has its handle."""
     if body.get("idea") is not None:
         idea_id = _text(body, "idea")
         idea = next((i for i in planning.read(ctx.store.root).get("ideas") or []
                      if str(i.get("id")).lower() == idea_id.lower()), None)
-        handle = ((idea or {}).get("designing") or {}).get("terminal")
+        holder = (idea or {}).get("designing") or {}
         subject = idea_id
     else:
         subject = design.full_id(_text(body, "task"))
-        record = ctx.store.read_task(subject)
-        handle = tasks.last_attempt(record).get("terminal")
+        holder = tasks.last_attempt(ctx.store.read_task(subject))
+    handle = runs.terminal_ref(ctx.store.root, holder.get("run")) or holder.get("terminal")
     if not handle:
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
     orca.focus_terminal(str(handle))

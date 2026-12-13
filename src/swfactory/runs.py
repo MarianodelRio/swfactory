@@ -93,10 +93,12 @@ def _lock(root: Path, run_id: str) -> Any:
 
 def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
            model: str | None = None, effort: str | None = None, review_id: str | None = None,
-           attempt: int | None = None) -> Run:
-    """A new run in state `created`, with the next free id `<subject>-<role>-<n>`."""
+           attempt: int | None = None, resume_session: str | None = None) -> Run:
+    """A new run in state `created`, with the next free id `<subject>-<role>-<n>`. With
+    `resume_session` its launcher resumes that session at its first start instead of opening a new one."""
     stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject['id']}-{role}")
     with system.exclusive_lock(_dir(root) / ".create.mutex"):
+        sweep_prompts(root)
         taken = {int(m.group(1)) for p in _dir(root).glob(f"{stem}-*.json")
                  if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
         run_id = f"{stem}-{max(taken, default=0) + 1}"
@@ -108,9 +110,61 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
             "last_message": None, "notification": None, "error": None, "terminal": None,
+            "resume_session": resume_session,
         }
         _write(root, run)
     return read(root, run_id) or run
+
+
+def _prompt_path(root: Path, run_id: str) -> Path:
+    return _dir(root) / f"{_path(root, run_id).stem}.prompt"
+
+
+def put_prompt(root: Path, run_id: str, prompt: str) -> None:
+    """Hand the launcher the real prompt in a private side file. The record keeps only a masked copy
+    (for display), and masking can change a prompt that merely looks like a secret."""
+    system.write_atomic(_prompt_path(root, run_id), prompt)
+
+
+def take_prompt(root: Path, run_id: str) -> str | None:
+    """The prompt left by `put_prompt`, which is deleted by reading it; None if there is none."""
+    path = _prompt_path(root, run_id)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    path.unlink(missing_ok=True)
+    return text
+
+
+def drop_prompt(root: Path, run_id: str) -> None:
+    _prompt_path(root, run_id).unlink(missing_ok=True)
+
+
+def sweep_prompts(root: Path) -> None:
+    """Delete the side files nobody will read: older than the grace and of a run that is finished or gone."""
+    cutoff = time.time() - CREATED_GRACE_SECONDS
+    for path in _dir(root).glob("*.prompt"):
+        try:
+            if path.stat().st_mtime > cutoff:
+                continue
+            run = read(root, path.stem)
+            if run is None or liveness(run) == "finished":
+                path.unlink(missing_ok=True)
+        except (OSError, FactoryError):
+            continue
+
+
+def abandon(root: Path, run_id: str) -> None:
+    """A run that never started will not: end it, so a launcher that comes late is refused."""
+
+    def apply(run: Run) -> None:
+        if run["status"] == "created":
+            run.update(status="finished", ended_at=now(), end_reason="launch_failed",
+                       error="abandoned before it started")
+
+    update(root, run_id, apply)
+    drop_prompt(root, run_id)
 
 
 def read(root: Path, run_id: str) -> Run | None:
@@ -164,6 +218,19 @@ def liveness(run: Run, at: datetime | None = None) -> str:
         if age.total_seconds() > CREATED_GRACE_SECONDS:
             return "finished"
     return "unknown"
+
+
+def liveness_of(root: Path, run_id: str | None) -> str:
+    """`liveness` of the run with that id; "unknown" when there is none (a record from before runs)."""
+    run = read(root, run_id) if run_id else None
+    return liveness(run) if run else "unknown"
+
+
+def terminal_ref(root: Path, run_id: str | None) -> str | None:
+    """The handle of the terminal the run was opened in (its opener's own reference), if known."""
+    run = read(root, run_id) if run_id else None
+    ref = ((run or {}).get("terminal") or {}).get("ref")
+    return str(ref) if ref else None
 
 
 # What each hook event says about the agent: the state it puts the agent in.

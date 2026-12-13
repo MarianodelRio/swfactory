@@ -33,7 +33,7 @@ def test_rework_opens_a_new_attempt(finished, capsys):  # noqa: F811
     assert record["attempts"][0]["result"] == "rework" and record["attempts"][0]["ended_at"]
     new = record["attempts"][1]
     assert (new["agent"], new["model"], new["effort"], new["reviewer"]) == ("codex", "m1", "high", "claude")
-    assert new["operation_id"] is None and new["terminal"] is None and new["ended_at"] is None
+    assert new["run"] is None and "operation_id" not in new and new["ended_at"] is None
     entry = record["rework"][0]
     assert entry["round"] == 1 and entry["attempt"] == 2
     assert entry["feedback"] == "Rename the recurrence rule to weekly_rule"
@@ -145,6 +145,6 @@ def test_failed_launch_after_rework_keeps_the_inherited_choice(finished, monkeyp
     def refused(*args, **kwargs):
         raise FactoryError("orca_failed", "refused")
 
-    monkeypatch.setattr("swfactory.orca.launch_agent", refused)
+    monkeypatch.setattr("swfactory.orca.open_terminal", refused)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")[0] != 0
     assert store.read_task(TASK)["attempts"][1] == before

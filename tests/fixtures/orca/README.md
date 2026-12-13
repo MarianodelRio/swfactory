@@ -10,7 +10,7 @@ Real `orca ... --json` outputs from Orca 1.4.229 (recorded 2026-10-17), used by 
 
 Not recorded (could not be produced on this machine; the fake builds them from the envelope
 shape `{"id", "ok": false, "error": {"code", "message"}, "_meta"}` of the real errors):
-a lost `agent launch` reply carrying an `operationId`, a non-local host, and `orca search` with
+`terminal-create.json` (shaped after the verified `result.terminal.handle` of Orca 1.4.305's `terminal create`), a non-local host, and `orca search` with
 results (search is disabled here).
 - `repo-show-not-found.json`: `repo show --repo path:<unregistered>` (exit 1).
 - `terminal-show-stale.json`: `terminal show` with a handle Orca does not know (exit 1).

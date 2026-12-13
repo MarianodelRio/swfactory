@@ -1,6 +1,7 @@
 import pytest
 
 from swfactory import orca
+from swfactory.output import FactoryError
 
 WS = "repo::/w/CHG-0012-01"
 
@@ -74,5 +75,7 @@ def test_orca_warnings_are_passed_on(repo, fake_orca):
 def test_remote_orca_is_never_called(repo, fake_orca, monkeypatch):
     monkeypatch.setenv("ORCA_ENVIRONMENT", "build-server")
     assert orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next")
-    assert orca.session_liveness("term_1") == "unknown"
+    with pytest.raises(FactoryError) as refused:
+        orca.open_terminal("path:/x", "t", ["swfactory"])
+    assert refused.value.code == "orca_not_local"
     assert fake_orca.calls() == []

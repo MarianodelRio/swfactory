@@ -8,7 +8,7 @@ from importlib import resources
 import pytest
 from conftest import TASK
 from review_support import commit_work, deliver_review, prove
-from test_claim_launch import orca_calls
+from test_claim_launch import launched_run
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
@@ -79,8 +79,8 @@ def test_launch_takes_each_providers_models(claimed, fake_orca, capsys):  # noqa
     configure(claimed.root, MODELS)
     code, out = cli(capsys, "task", "launch", TASK)
     assert code == 0, out
-    call = orca_calls(fake_orca, "agent launch")[-1]
-    assert (flag(call, "--agent"), flag(call, "--model"), flag(call, "--effort")) == ("claude", "sonnet", None)
+    run = launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)
+    assert (run["provider"], run["model"], run["effort"]) == ("claude", "sonnet", None)
     attempt = TaskStore(claimed.root / ".factory/state").read_task(TASK)["attempts"][-1]
     assert (attempt["reviewer"], attempt["reviewer_model"], attempt["reviewer_effort"]) == ("codex", "sol-6.1", None)
 
@@ -97,7 +97,7 @@ def test_an_effort_without_a_model_does_not_stop_a_launch(claimed, fake_orca, ca
     configure(claimed.root, '[agents]\nlead = "claude"\n[models.claude]\nlead_effort = "high"\n')
     code, out = cli(capsys, "task", "launch", TASK)
     assert code == 0, out
-    assert "--effort" not in orca_calls(fake_orca, "agent launch")[-1]
+    assert launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)["effort"] is None
     assert any("lead_effort" in w for w in out["warnings"])
 
 
@@ -110,8 +110,8 @@ def test_both_review_types_use_the_reviewer_models(claimed, fake_orca, capsys, t
     capsys.readouterr()
     code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
-    call = orca_calls(fake_orca, "agent launch")[-1]
-    assert (flag(call, "--agent"), flag(call, "--model")) == ("codex", "sol-6.1")
+    run = launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)
+    assert (run["provider"], run["role"], run["model"]) == ("codex", "reviewer", "sol-6.1")
 
 @pytest.mark.parametrize("argv", [
     *[["task", "launch", TASK, name, "x"] for name in

@@ -14,7 +14,19 @@ from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from swfactory import config, design, file_policy, git, limits, models, orca, proof, review_policy, verification
+from swfactory import (
+    config,
+    design,
+    file_policy,
+    git,
+    limits,
+    models,
+    orca,
+    proof,
+    review_policy,
+    spawn,
+    verification,
+)
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, now
@@ -312,7 +324,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     run = {"id": uuid.uuid4().hex, "type": REVIEW, "agent": agent,
            "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
            "base_commit": base_commit, "design_digest": design.digest(text),
-           "status": "reserved", "requested_at": now(), "terminal": None, "operation_id": None,
+           "status": "reserved", "requested_at": now(), "agent_run": None,
            "design_snapshot": snapshot, "requirements": required,
            "task_definition": definition,
            "verification_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
@@ -380,14 +392,22 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         _update(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)
         raise
+    subject = {"kind": "task", "id": task_id}
     try:
-        receipt = orca.launch_agent(record["workspace"]["orca_id"], str(agent), prompt, model, effort)
+        started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
+                              f"{tasks._short_id(task_id)} · review", model, effort,
+                              f"id:{record['workspace']['orca_id']}", review_id=run["id"], attempt=attempt["id"])
     except FactoryError as exc:
         status = "launch_failed" if isinstance(exc, orca.OrcaError) and exc.orca_code else "launch_unknown"
-        _update(task_id, run["id"], {"status": status, "error": exc.message}, ctx)
+        fields: dict[str, Any] = {"status": status, "error": exc.message}
+        if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
+                                                              review_id=run["id"])):
+            fields["agent_run"] = found["id"]  # its launcher may still start
+        _update(task_id, run["id"], fields, ctx)
         _keep_notes(exc, delivered)
         raise
-    _update(task_id, run["id"], {"status": "running", **receipt}, ctx)
+    receipt = {"agent_run": started["id"], "terminal": (started["terminal"] or {}).get("ref")}
+    _update(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
     sent = _find(ctx.store.read_task(task_id) or {}, run["id"])
     return {**data, "launched": True, **receipt, "run": sent}, warnings
 

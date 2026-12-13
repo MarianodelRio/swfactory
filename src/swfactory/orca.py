@@ -9,7 +9,6 @@ Raises FactoryError (all EXIT_UNAVAILABLE) with these codes:
 - orca_not_local: a remote Orca was selected.
 - orca_missing_command: a command or flag the Factory uses is not in `orca agent-context`.
 - orca_repo_not_registered / orca_base_branch_unset: no base branch can be read for the repo.
-- effort_needs_model (EXIT_USAGE): `--effort` was given without `--model`.
 """
 
 from __future__ import annotations
@@ -17,13 +16,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from swfactory import system
-from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 from swfactory.state import iso
 
 TIMEOUT = 120
@@ -40,8 +40,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     "worktree create": ("repo", "name", "base-branch", "no-parent"),
     "worktree show": ("worktree",),
     "worktree set": ("worktree", "display-name", "comment", "workspace-status", "unread", "read"),
-    "agent launch": ("agent", "worktree", "prompt", "model", "effort", "retry-launch"),
-    "terminal show": ("terminal",),
+    "terminal create": ("worktree", "command", "title", "focus"),
 }
 REMOTE_VARIABLES = ("ORCA_PAIRING_CODE", "ORCA_ENVIRONMENT")
 
@@ -331,57 +330,29 @@ def terminal_lines(handle: str, limit: int = 1000) -> list[str]:
     return [str(line) for line in shown["tail"]]
 
 
-def launch_agent(
-    workspace_id: str, agent: str, prompt: str, model: str | None, effort: str | None
-) -> dict[str, str | None]:
-    """Start `agent` in the workspace `workspace_id`; see `launch_agent_in`."""
-    return launch_agent_in(f"id:{workspace_id}", agent, prompt, model, effort)
-
-
-def launch_agent_in(
-    selector: str, agent: str, prompt: str, model: str | None, effort: str | None
-) -> dict[str, str | None]:
-    """Start `agent` in the worktree `selector` (`id:<workspace id>` or `path:<folder>`). If Orca's
-    reply is lost, the same operation is re-issued once with `--retry-launch <operationId>`; it is
-    never launched again as a new agent."""
-    if effort and not model:
-        raise FactoryError("effort_needs_model", "--effort requires --model", EXIT_USAGE)
-    args = ["agent", "launch", "--agent", agent, "--worktree", selector, "--prompt", prompt]
-    if model:
-        args += ["--model", model]
-    if effort:
-        args += ["--effort", effort]
-    operation_id = None
-    try:
-        result = run(args)
-    except OrcaError as exc:
-        operation_id = _operation_id(exc)
-        if operation_id is None:
-            raise
-        result = run([*args, "--retry-launch", operation_id])
-    outcome = result.get("outcome", {})
-    return {
-        "operation_id": result.get("operationId") or operation_id,
-        "terminal": outcome.get("handle") or None,
-        "kind": outcome.get("kind", "terminal"),
-    }
-
-
 def focus_terminal(handle: str) -> None:
     """Bring a terminal to the front in Orca. Not in REQUIRED: an older Orca without the command
     makes this raise orca_failed, which the caller may ignore."""
     run(["terminal", "switch", "--terminal", handle])
 
 
-def _operation_id(exc: OrcaError) -> str | None:
-    """The operationId Orca gives in a lost-launch error, if any. The exact error shape was not
-    recorded in the spike, so the id is looked for in the error fields and in its message."""
-    data = exc.error.get("data") or {}
-    found = exc.error.get("operationId") or (data.get("operationId") if isinstance(data, dict) else None)
-    if found:
-        return str(found)
-    match = re.search(r"--retry-launch\s+(\S+)", str(exc.error.get("message", "")))
-    return match.group(1) if match else None
+def command_line(argv: list[str], windows: bool | None = None) -> str:
+    """`argv` as one command for the shell Orca types it into: POSIX `exec 'prog' 'arg' ...` (the shell
+    is replaced by the program), Windows PowerShell `& 'prog' 'arg' ...` (quotes doubled)."""
+    if system.WINDOWS if windows is None else windows:
+        return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in argv)
+    return "exec " + shlex.join(argv)
+
+
+def open_terminal(selector: str, title: str, argv: list[str]) -> str:
+    """Open a terminal tab in the worktree `selector` (`id:<workspace id>` or `path:<folder>`) that runs
+    `argv`, and bring it to the front. Returns its handle."""
+    result = run(["terminal", "create", "--worktree", selector, "--command", command_line(argv),
+                  "--title", title, "--focus"])
+    try:
+        return str(result["terminal"]["handle"])
+    except (KeyError, TypeError) as exc:
+        raise OrcaError("orca terminal create answered without a terminal handle") from exc
 
 
 def accounts() -> dict[str, Any]:
@@ -413,28 +384,9 @@ def _window(window: Any) -> dict[str, Any] | None:
     return {"used_percent": window["usedPercent"], "resets_at": when}
 
 
-def close_terminal(handle: str) -> None:
-    """Close an agent's terminal and its tab. Not in REQUIRED."""
-    run(["terminal", "close", "--terminal", handle, "--tab"])
-
-
 def send_text(handle: str, text: str) -> None:
     """Type `text` and Enter in a terminal. Not in REQUIRED."""
     run(["terminal", "send", "--terminal", handle, "--text", mask_secrets(text), "--enter"])
-
-
-def session_liveness(terminal: str | None) -> str:
-    """`alive` if the agent's terminal is connected, `finished` if it is closed or gone, `unknown`
-    when Orca cannot say. An agent that exited inside an open terminal looks alive."""
-    if not terminal:
-        return "unknown"
-    try:
-        shown = run(["terminal", "show", "--terminal", terminal])["terminal"]
-    except OrcaError as exc:
-        return "finished" if exc.orca_code == "terminal_handle_stale" else "unknown"
-    except (FactoryError, KeyError, TypeError):
-        return "unknown"
-    return "alive" if shown.get("connected") else "finished"
 
 
 # Task state -> (card status, fixed comment or None to use the detail, unread notice).

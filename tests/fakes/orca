@@ -9,8 +9,11 @@ Controlled through the directory in $FAKE_ORCA_DIR:
   order, one per call; after the last one the default answer comes back.
 `worktree create` really creates a Git worktree of the repo in $FAKE_ORCA_REPO under
 $FAKE_ORCA_DIR/workspaces/<name>, so the code under test sees a real workspace.
-`terminal close` closes a terminal (a later `terminal show` says it is gone) and `terminal send`
-accepts any text. `agent launch --retry-launch <operationId>` answers with that same operationId. `worktree rm`
+`terminal create` opens a terminal (handle `term_<uuid>` for the first, `term_<uuid>-<n>` after) and,
+when $FAKE_ORCA_EXEC is set, really runs its --command in a shell in the worktree (the run's launcher
+and the fake agent, in a test of the whole flow); the command of each call is in calls.jsonl.
+`terminal close` closes a terminal (a later `terminal show` says it is gone), `terminal switch` and
+`terminal send` accept anything. `worktree rm`
 really removes the worktree. A file $FAKE_ORCA_DIR/archive-hook-fails (the hook's output) makes
 the repo's archive hook fail: with --run-hooks the removal is refused, unless
 --allow-failed-archive-hook waives it, which is reported in `result.archiveHookOverride`. Without
@@ -39,7 +42,6 @@ DEFAULTS = {
     "repo show": "repo-show-with-base-ref",
     "repo set-base-ref": "repo-set-base-ref",
     "worktree set": "worktree-set",
-    "agent launch": "agent-launch",
     "terminal show": "terminal-show-alive",
     "agent hooks status": "agent-hooks-status",
     "skills installed": "skills-installed",
@@ -167,19 +169,33 @@ def setup_output():
     return lines
 
 
-def listed_terminals():
-    """`terminal list`: the terminal of each agent launched by this fake, connected."""
-    template = load("terminal-list")["result"]["terminals"][0]
-    handle = load("agent-launch")["result"]["outcome"]["handle"]
+def created_terminals():
+    """(handle, argv) of each `terminal create` this fake answered, in order."""
+    handle = load("terminal-create")["result"]["terminal"]["handle"]
     found = []
     calls = (STATE / "calls.jsonl").read_text().splitlines() if (STATE / "calls.jsonl").exists() else []
     for n, line in enumerate(calls):
         argv = json.loads(line)["argv"]
-        if command_of(argv) == "agent launch" and not flag(argv, "--retry-launch"):
-            worktree = (flag(argv, "--worktree") or "").removeprefix("id:")
-            found.append(dict(template, handle=handle if not found else f"{handle}-{n}", worktreeId=worktree,
-                              worktreePath=worktree.split("::", 1)[-1], leafId=f"leaf-{n}", connected=True,
-                              lastOutputAt=int(time.time() * 1000)))
+        if command_of(argv) == "terminal create":
+            found.append((handle if not found else f"{handle}-{n}", argv))
+    return found
+
+
+def selector_path(selector):
+    """The folder a worktree selector (`id:<repo>::<path>` or `path:<path>`) names."""
+    selector = selector or ""
+    return selector.removeprefix("path:") if selector.startswith("path:") else selector.split("::", 1)[-1]
+
+
+def listed_terminals():
+    """`terminal list`: the terminal of each `terminal create` of this fake, connected."""
+    template = load("terminal-list")["result"]["terminals"][0]
+    found = []
+    for n, (handle, argv) in enumerate(created_terminals()):
+        worktree = (flag(argv, "--worktree") or "").removeprefix("id:")
+        found.append(dict(template, handle=handle, worktreeId=worktree, title=flag(argv, "--title"),
+                          worktreePath=selector_path(worktree), leafId=f"leaf-{n}", connected=True,
+                          lastOutputAt=int(time.time() * 1000)))
     if (STATE / "setup-hook").exists():
         found.append(dict(template, handle=SETUP_TERMINAL, title="Setup", connected=True))
     return {"id": "fake", "ok": True, "result": {"terminals": found}}
@@ -242,9 +258,18 @@ def respond(argv, cwd):
         answer(0, {"id": "fake", "ok": True, "result": {"accepted": True}, "_meta": {}})
     if command == "terminal show" and flag(argv, "--terminal") in gone:
         answer(1, error("terminal_handle_stale", "the terminal is gone"))
-    if command == "agent launch" and gone:  # a new agent's terminal is open, whatever its handle was before
-        handle = load("agent-launch")["result"]["outcome"]["handle"]
-        closed.write_text("\n".join(h for h in gone if h != handle))
+    if command == "terminal switch":
+        answer(0, {"id": "fake", "ok": True, "result": {"switched": True}, "_meta": {}})
+    if command == "terminal create":
+        created = created_terminals()
+        handle, _ = created[-1]
+        worktree = selector_path(flag(argv, "--worktree"))
+        if os.environ.get("FAKE_ORCA_EXEC") and Path(worktree).is_dir():
+            subprocess.Popen(flag(argv, "--command"), shell=True, cwd=worktree, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        body = load("terminal-create")
+        body["result"]["terminal"].update(handle=handle, title=flag(argv, "--title"))
+        answer(0, body)
     if command == "terminal read" and flag(argv, "--terminal") == SETUP_TERMINAL:
         answer(0, {"id": "fake", "ok": True, "result": {"terminal": {"handle": SETUP_TERMINAL,
                                                                      "tail": setup_output()}}})
@@ -254,10 +279,6 @@ def respond(argv, cwd):
         answer(0, listed_terminals())
     if command == "tab create":
         answer(0, {"id": "fake", "ok": True, "result": {"tab": {"url": flag(argv, "--url")}}, "_meta": {}})
-    if command == "agent launch" and flag(argv, "--retry-launch"):
-        body = load("agent-launch")
-        body["result"]["operationId"] = flag(argv, "--retry-launch")
-        answer(0, body)
     if command in ("skills install", "skills update", "repo add"):
         if "--json" in argv and command != "repo add":
             answer(1, error("invalid_argument", "a real install rejects --json"))
