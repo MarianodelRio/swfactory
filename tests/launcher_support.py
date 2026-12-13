@@ -110,3 +110,17 @@ class FakeLauncher:
 
     def __exit__(self, *exc: object) -> None:
         self.server.close()
+
+
+def without_hooks(argv: list[str]) -> list[str]:
+    """`argv` of a fake agent without the hook settings the launcher adds (`--settings <json>` for Claude,
+    `--dangerously-bypass-hook-trust` and `-c hooks.*` for Codex)."""
+    kept, skip = [], False
+    for index, arg in enumerate(argv):
+        if skip:
+            skip = False
+        elif arg == "--settings" or (arg == "-c" and argv[index + 1].startswith("hooks.")):
+            skip = True
+        elif arg != "--dangerously-bypass-hook-trust":
+            kept.append(arg)
+    return kept

@@ -58,3 +58,92 @@ def test_unknown_provider():
 def test_program_comes_from_the_override(monkeypatch):
     monkeypatch.setenv("SWFACTORY_CLAUDE", json.dumps([sys.executable, "fake agent"]))
     assert agents.launch_argv("claude", "go", None, None, "s")[:2] == [sys.executable, "fake agent"]
+
+
+SPACED = ["/opt/my tools/python3", "-m", "swfactory"]
+WINDOWS_PROGRAM = ["C:\\Program Files\\Python\\python.exe", "-m", "swfactory"]
+
+
+def claude_hooks(*args, **kwargs):
+    return json.loads(agents.hook_settings("claude", *args, **kwargs))["hooks"]
+
+
+def test_claude_hooks_cover_the_events_and_skip_pretooluse():
+    hooks = claude_hooks(SPACED, windows=False)
+    assert tuple(hooks) == agents.CLAUDE_EVENTS and "PreToolUse" not in hooks
+    for event in ("SubagentStart", "SubagentStop", "StopFailure", "PermissionRequest", "Notification"):
+        assert event in hooks
+    assert hooks["Stop"] == [{"hooks": [{"type": "command", "command": "'/opt/my tools/python3' -m swfactory "
+                                         "agent-event Stop", "timeout": 10}]}]
+
+
+def test_claude_hook_command_is_one_posix_shell_command_that_round_trips():
+    import shlex
+
+    hostile = ["/tmp/it's here/$HOME `x`/python", "-m", "swfactory"]
+    for event, groups in claude_hooks(hostile, windows=False).items():
+        hook = groups[0]["hooks"][0]
+        assert "shell" not in hook
+        assert shlex.split(hook["command"]) == [*hostile, "agent-event", event]
+
+
+def test_claude_hook_command_on_windows_is_powershell():
+    for event, groups in claude_hooks(WINDOWS_PROGRAM, windows=True).items():
+        hook = groups[0]["hooks"][0]
+        assert hook["shell"] == "powershell"
+        assert hook["command"] == f"& 'C:\\Program Files\\Python\\python.exe' '-m' 'swfactory' 'agent-event' '{event}'"
+    quoted = claude_hooks(["C:\\Users\\O'Neil\\swfactory.exe"], windows=True)["Stop"][0]["hooks"][0]["command"]
+    assert quoted == "& 'C:\\Users\\O''Neil\\swfactory.exe' 'agent-event' 'Stop'"
+
+
+def codex_arguments(*args, **kwargs):
+    arguments = agents.hook_settings("codex", *args, **kwargs)
+    assert arguments[0] == "--dangerously-bypass-hook-trust"
+    pairs = arguments[1:]
+    assert pairs[::2] == ["-c"] * (len(pairs) // 2)
+    return {pair.split("=", 1)[0].removeprefix("hooks."): pair for pair in pairs[1::2]}
+
+
+def parse(pair):
+    import tomllib
+
+    return tomllib.loads(pair)["hooks"]
+
+
+def test_codex_hooks_are_valid_toml_for_every_event():
+    pairs = codex_arguments(SPACED, windows=False)
+    assert tuple(pairs) == agents.CODEX_EVENTS and "PreToolUse" not in pairs and "Notification" not in pairs
+    for event, pair in pairs.items():
+        handler = parse(pair)[event][0]["hooks"][0]
+        assert handler == {"type": "command", "command": f"'/opt/my tools/python3' -m swfactory agent-event {event}",
+                           "timeout": 10}
+
+
+def test_codex_hooks_on_windows_add_the_cmd_command_line():
+    handler = parse(codex_arguments(WINDOWS_PROGRAM, windows=True)["Stop"])["Stop"][0]["hooks"][0]
+    assert handler["commandWindows"] == '"C:\\Program Files\\Python\\python.exe" -m swfactory agent-event Stop'
+    assert "commandWindows" not in parse(codex_arguments(WINDOWS_PROGRAM, windows=False)["Stop"])["Stop"][0]["hooks"][0]
+
+
+def test_codex_hooks_escape_what_toml_needs_escaped():
+    handler = parse(codex_arguments(['/a "b"/\\c'], windows=False)["Stop"])["Stop"][0]["hooks"][0]
+    assert "swfactory" not in handler["command"] and handler["command"].endswith("agent-event Stop")
+
+
+def test_hooks_for_an_unknown_provider_are_refused():
+    with pytest.raises(FactoryError):
+        agents.hook_settings("gemini", SPACED)
+
+
+def test_codex_flags_and_hooks_come_through_launch_and_resume():
+    settings = agents.hook_settings("codex", SPACED, windows=False)
+    launch = agents.launch_argv("codex", "go", None, None, None, settings)
+    assert launch[:2] == ["codex", "--dangerously-bypass-hook-trust"] and launch[-1] == "go"
+    resume = agents.resume_argv("codex", "s", "go", None, None, "/w", settings)
+    assert resume[:5] == ["codex", "resume", "s", "-C", "/w"] and "--dangerously-bypass-hook-trust" in resume
+
+
+def test_the_program_that_runs_hooks_is_this_swfactory(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    monkeypatch.setattr(agents.shutil, "which", lambda name: None)
+    assert agents.swfactory_program() == [sys.executable, "-m", "swfactory"]
