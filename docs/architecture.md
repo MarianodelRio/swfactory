@@ -9,21 +9,25 @@ published to PyPI via GitHub Actions trusted publishing.
 ## Modules
 
 - `cli.py` — argparse subcommands, output and exit codes; no logic lives here.
-- `tasks.py` — task lifecycle (claim, verify, submit, finish, publish, recover).
+- `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
-  locks in `.factory/state/locks/` for shared declared environments.
+  locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
+  `task verify` (one per task, and a shared one with `[verify] exclusive`).
+- `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
+  and `task resume` (same session, or a fresh lead).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
-- `review_policy.py` — one accounting/diagnosis policy for managed and imported review results.
-- `proof.py` — requirement sources, proof plans, structured conformance coverage.
+- `review_policy.py` — one accounting/diagnosis policy for review results.
+- `proof.py` — requirement sources, structured review coverage.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
+- `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `activity.py` — what runs in a task workspace (Orca terminals, agents, subagents), read-only.
-- `improve.py` — `swfactory improve extract`/`audit`: deterministic evidence for improving
+- `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts.
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
   change's `design.md`) with two tabs, Planning (ideas, changes as features, their designs and
@@ -33,18 +37,29 @@ published to PyPI via GitHub Actions trusted publishing.
   category, add/drop/design an idea, focus an agent's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
-  Host/Origin checks.
+  Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
+  the last board and recomputes it in one thread behind a request (the first request, and the one
+  after an action, wait), the periodic jobs (fetch, merges, deploys, accounts) run in that thread,
+  an unchanged board is a 304 (`ETag` of the body without `generated_at`), a task's row is reused
+  until its state, definition, design, config, base or workspace commit change (60 s at most), and
+  parsed YAML and the agents' folder listings are cached. The page re-renders only when what it
+  shows changes; relative times are updated in place.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
 - `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore.
+- `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
+  `orca.yaml` hooks and GitHub settings; read-only and masked.
+- `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
+  holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths).
-- `output.py` — JSON envelope, exit codes, human formatting, `mask_secrets` shared by every command.
+- `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
+  data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
 

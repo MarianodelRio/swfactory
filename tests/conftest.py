@@ -1,18 +1,51 @@
-"""Shared fixtures: temporary Git repositories and the fake `orca` and `gh` executables."""
+"""Shared fixtures: temporary Git repositories and the fake `orca` and `gh`.
+
+Speed: each test copies one repository built once per worker, and the fakes answer inside the test
+process. Tests marked `real_fakes` (and any child `swfactory` process) run them as real executables."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import threading
+import traceback
 from dataclasses import dataclass
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
+from test_design_parse import VALID
 
+from swfactory import git as swgit
+from swfactory import orca as sworca
+from swfactory.cli import main
+from swfactory.state import TaskStore
+
+CHANGE = "CHG-0012"
+TASK = "CHG-0012-01"
+FOLDER = f".factory/changes/{CHANGE}"
+DESIGN = VALID.replace("depends_on: [CHG-0012-01, CHG-0007-03]", "depends_on: [CHG-0012-01]")
 FAKES = Path(__file__).parent / "fakes"
+# The fakes are Python scripts: run them with this Python, which also works on Windows.
+OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES / name)]) for name in ("orca", "gh")}
+
+# Modules whose behaviour depends on the operating system (processes, signals, locks, paths,
+# encodings, the Git and Orca/gh boundaries): pull requests run them on macOS and Windows too.
+PLATFORM_MODULES = {
+    "test_approve", "test_board", "test_checks", "test_config", "test_design_cli",
+    "test_design_parse", "test_doctor", "test_e2e", "test_harness", "test_improve_extract",
+    "test_init", "test_locks", "test_merged_at", "test_orca", "test_orca_workspace", "test_output",
+    "test_paths", "test_publish", "test_report", "test_secrets", "test_shared_verification", "test_snapshot",
+    "test_state", "test_sync", "test_system", "test_telemetry", "test_trial", "test_verify",
+    "test_verify_locks", "test_verify_runs",
+}
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -50,6 +83,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
     gitconfig = tmp_path / "gitconfig"
     gitconfig.write_text(
         "[user]\n\temail = person@example.com\n\tname = Person\n[init]\n\tdefaultBranch = main\n"
@@ -57,9 +91,61 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("PATH", f"{FAKES}{os.pathsep}{os.environ['PATH']}")
-    # The fakes are Python scripts: run them with this Python, which also works on Windows.
-    monkeypatch.setenv("SWFACTORY_ORCA", json.dumps([sys.executable, str(FAKES / "orca")]))
-    monkeypatch.setenv("SWFACTORY_GH", json.dumps([sys.executable, str(FAKES / "gh")]))
+    for variable, command in OVERRIDES.items():
+        monkeypatch.setenv(variable, command)
+
+
+def load_fake(name: str) -> ModuleType:
+    loader = SourceFileLoader(f"fake_{name}_tool", str(FAKES / name))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+FAKE_MODULES = {"SWFACTORY_ORCA": load_fake("orca"), "SWFACTORY_GH": load_fake("gh")}
+FAKE_LOCK = threading.Lock()  # one call at a time: the fakes keep state in files and module globals
+
+
+def run_fake(variable: str, args: list[str], cwd: Path | None) -> subprocess.CompletedProcess[str]:
+    """What `subprocess.run` of the fake would have returned, without starting an interpreter."""
+    argv = [os.fspath(a) for a in args]
+    if cwd is not None and not Path(cwd).is_dir():
+        raise FileNotFoundError(cwd)
+    where = os.path.realpath(cwd or os.getcwd())
+    with FAKE_LOCK:
+        try:
+            code, out, err = FAKE_MODULES[variable].main(argv, where)
+        except Exception:  # a crash in the script is a failed command, not an error in the caller
+            code, out, err = 1, "", traceback.format_exc()
+    return subprocess.CompletedProcess(argv, code, out, err)
+
+
+@pytest.fixture(autouse=True)
+def in_process_fakes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, isolated_env: None) -> None:
+    """Answer `orca` and `gh` calls in this process. Only while the override still points at the
+    fake: a test that points it elsewhere (or removes it) gets the product's real subprocess."""
+    if request.node.get_closest_marker("real_fakes"):
+        return
+    real_orca, real_gh = sworca._exec, swgit._gh_done
+
+    def orca_exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> Any:
+        if os.environ.get("SWFACTORY_ORCA") != OVERRIDES["SWFACTORY_ORCA"]:
+            return real_orca(args, cwd, timeout)
+        return run_fake("SWFACTORY_ORCA", args, cwd)
+
+    def gh_done(args: list[str], cwd: Path, timeout: float | None) -> Any:
+        if os.environ.get("SWFACTORY_GH") != OVERRIDES["SWFACTORY_GH"]:
+            return real_gh(args, cwd, timeout)
+        return run_fake("SWFACTORY_GH", args, cwd)
+
+    monkeypatch.setattr(sworca, "_exec", orca_exec)
+    monkeypatch.setattr(swgit, "_gh_done", gh_done)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if item.path.stem in PLATFORM_MODULES or item.get_closest_marker("real_fakes"):
+            item.add_marker(pytest.mark.platform)
 
 
 def worktree_paths(root: Path) -> set[Path]:
@@ -75,11 +161,11 @@ def set_home(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     monkeypatch.setenv("USERPROFILE", str(path))
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Repo:
-    remote = tmp_path / "remote.git"
-    git("init", "-q", "--bare", "-b", "main", str(remote), cwd=tmp_path)
-    root = tmp_path / "project"
+def build_repo(folder: Path) -> None:
+    """A bare "remote" and a checkout of it with one pushed commit, in `folder`."""
+    remote = folder / "remote.git"
+    git("init", "-q", "--bare", "-b", "main", str(remote), cwd=folder)
+    root = folder / "project"
     root.mkdir()
     git("init", "-q", "-b", "main", cwd=root)
     git("remote", "add", "origin", str(remote), cwd=root)
@@ -87,7 +173,93 @@ def repo(tmp_path: Path) -> Repo:
     created.commit("README.md", "# project\n", "initial commit")
     git("push", "-q", "-u", "origin", "main", cwd=root)
     git("remote", "set-head", "origin", "main", cwd=root)
-    return created
+    # A copy has new inodes and change times: compare only what the copy keeps, or Git would see
+    # every file as touched.
+    git("config", "core.checkStat", "minimal", cwd=root)
+    git("config", "core.trustctime", "false", cwd=root)
+    for sample in [*remote.glob("hooks/*.sample"), *root.glob(".git/hooks/*.sample")]:
+        sample.unlink()
+
+
+@pytest.fixture(scope="session")
+def repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where this worker keeps the repository every test copies; the first `repo` builds it."""
+    return tmp_path_factory.mktemp("repo-template")
+
+
+def config_value(path: Path) -> str:
+    return str(path).replace("\\", "\\\\")
+
+
+@pytest.fixture
+def repo(tmp_path: Path, repo_template: Path) -> Repo:
+    if not (repo_template / "built").exists():
+        build_repo(repo_template)
+        (repo_template / "built").touch()
+    remote, root = tmp_path / "remote.git", tmp_path / "project"
+    shutil.copytree(repo_template / "remote.git", remote)
+    shutil.copytree(repo_template / "project", root)
+    config = root / ".git" / "config"
+    lines = config.read_text(encoding="utf-8").splitlines()
+    url = f"\turl = {config_value(remote)}"
+    config.write_text("\n".join(url if line.strip().startswith("url = ") else line for line in lines) + "\n",
+                      encoding="utf-8")
+    return Repo(root=root, remote=remote)
+
+
+@pytest.fixture(scope="session")
+def snapshots(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where this worker keeps the expensive states (a task ready to finish, a finished one) that
+    the first test needing one builds and the rest copy."""
+    return tmp_path_factory.mktemp("snapshots")
+
+
+def _spellings(path: Path) -> list[str]:
+    """How `path` can appear in a text file: as printed, resolved, with slashes, JSON-escaped."""
+    return [text for item in (path, path.resolve())
+            for text in (str(item), item.as_posix(), str(item).replace("\\", "\\\\"))]
+
+
+def save_snapshot(snapshots: Path, name: str, tmp_path: Path) -> None:
+    """Keep everything the test built under `tmp_path`, to restore it in another test."""
+    target = snapshots / name
+    shutil.copytree(tmp_path, target, ignore=shutil.ignore_patterns("gitconfig"))
+    (snapshots / f"{name}.base").write_text(str(tmp_path), encoding="utf-8")
+
+
+def _writable_then_retry(function, path, _exc) -> None:  # type: ignore[no-untyped-def]
+    """Git makes its objects read-only, which Windows refuses to delete: clear the flag and retry."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
+def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
+    """Put the snapshot in `tmp_path` (False if nobody saved it yet). Copies keep what the first
+    test wrote, with its folder name swapped for this test's in every text file but Git objects."""
+    source = snapshots / name
+    if not source.exists():
+        return False
+    old = Path((snapshots / f"{name}.base").read_text(encoding="utf-8"))
+    for entry in source.iterdir():
+        target = tmp_path / entry.name
+        if target.is_dir():
+            shutil.rmtree(target, **{"onexc" if sys.version_info >= (3, 12) else "onerror": _writable_then_retry})
+        shutil.copytree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
+    swaps = list(zip(_spellings(old), _spellings(tmp_path), strict=True))
+    for folder, dirs, files in os.walk(tmp_path):
+        dirs[:] = [d for d in dirs if d != "objects"]
+        for file in files:
+            path = Path(folder, file)
+            data = path.read_bytes()
+            changed = data
+            for before, after in swaps:
+                changed = changed.replace(before.encode(), after.encode())
+            if changed != data:  # Git leaves some files read-only, and a worktree's `.git` hidden on
+                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)  # Windows, which refuses to recreate it
+                with path.open("r+b") as handle:
+                    handle.write(changed)
+                    handle.truncate()
+    return True
 
 
 class FakeTool:
@@ -164,3 +336,26 @@ def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     state = tmp_path / "fake-gh"
     monkeypatch.setenv("FAKE_GH_DIR", str(state))
     return FakeGh(state)
+
+
+def cli(capsys, *argv):
+    """Run `swfactory <argv> --json` (`--full` too, except for `task review`): (exit code, parsed output)."""
+    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.fixture
+def project(repo, fake_orca, monkeypatch, capsys):
+    """The main checkout with CHANGE's design approved (its tasks are ready)."""
+    monkeypatch.chdir(repo.root)
+    folder = repo.root / FOLDER
+    folder.mkdir(parents=True)
+    (folder / "design.md").write_text(DESIGN)
+    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
+    capsys.readouterr()
+    return repo
+
+
+@pytest.fixture
+def store(project):
+    return TaskStore(project.root / ".factory" / "state")

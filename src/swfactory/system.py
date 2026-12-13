@@ -1,6 +1,6 @@
 """What differs between Linux, macOS and Windows: file locks, atomic replace, finding and running
-external programs, comparing paths and starting a detached process. Everything else is
-platform-neutral."""
+external programs, comparing paths, starting a detached process and stopping a process tree.
+Everything else is platform-neutral."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -57,6 +60,41 @@ def exclusive_lock(path: Path) -> Iterator[None]:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def try_lock(path: Path) -> Iterator[bool]:
+    """`exclusive_lock` without waiting: yields whether the lock on `path` was free, and holds it
+    for the block if it was. The OS releases it when the process dies."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        held = True
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                held = False
+            try:
+                yield held
+            finally:
+                if held:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held = False
+            try:
+                yield held
+            finally:
+                if held:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def replace(source: Path, target: Path) -> None:
     """`os.replace`, retried while Windows reports the target busy (a reader has it open)."""
     for attempt in range(RETRIES):
@@ -67,6 +105,30 @@ def replace(source: Path, target: Path) -> None:
             if not WINDOWS or attempt == RETRIES - 1:
                 raise
             time.sleep(RETRY_SECONDS)
+
+
+def temp_file(directory: Path, text: str) -> Path:
+    """A new hidden file in `directory` holding `text`, flushed to disk."""
+    fd, name = tempfile.mkstemp(dir=directory, prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write `text` to `path` so a reader sees the old file or the new one, never half of it."""
+    tmp = temp_file(path.parent, text)
+    try:
+        replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def tool_command(name: str, override_variable: str) -> list[str]:
@@ -146,6 +208,28 @@ def command_line(command: str) -> list[str] | str:
     return subprocess.list2cmdline([found]) + text[len(tokens[0]):]
 
 
+# Words a shell would act on. Without one they reach the program as plain arguments.
+SHELL_ONLY_OPERATORS = ("&&", "||", ";", "|", ">", ">>", "<", "&")
+# One word of a command as written, quotes and escapes included, so a quoted operator keeps them.
+RAW_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
+RAW_WORD_WINDOWS = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""  # `\` is a path separator there
+
+
+def shell_only(command: str) -> str | None:
+    """Why a check command can never run without a shell (it starts with `cd`, or has an unquoted
+    shell operator as a word of its own), or None. An unparseable command is None: running it
+    reports the problem."""
+    try:
+        shlex.split(command, posix=not WINDOWS)
+    except ValueError:
+        return None
+    words = re.findall(RAW_WORD_WINDOWS if WINDOWS else RAW_WORD, command)
+    found = "cd" if words[:1] == ["cd"] else next((w for w in words if w in SHELL_ONLY_OPERATORS), None)
+    if found is None:
+        return None
+    return f"uses `{found}`: checks run without a shell; move it to a Makefile target or script, or set `cwd`"
+
+
 def program(command: str) -> str:
     """The program a check or acceptance command runs, split as `command_line` splits it."""
     if not WINDOWS:
@@ -169,3 +253,41 @@ def detached() -> dict[str, Any]:
     if sys.platform == "win32":
         return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}
+
+
+def own_group() -> dict[str, Any]:
+    """`subprocess.Popen` options for a child whose whole tree `kill_tree` can stop."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def kill_tree(process: subprocess.Popen[Any]) -> None:
+    """Kill a child started with `own_group` and every process it started."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        process.kill()
+    else:
+        # macOS answers EPERM, not "no such process", for a group left with only dead members.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def exit_on_termination() -> Iterator[None]:
+    """Turn SIGTERM and SIGHUP into SystemExit, so cleanup runs: a child in its own group does
+    not get the signals sent to ours. An ignored signal (`nohup`) stays ignored."""
+    def stop(number: int, frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+                previous[number] = signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)

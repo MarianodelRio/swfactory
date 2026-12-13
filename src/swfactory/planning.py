@@ -18,9 +18,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
@@ -63,18 +61,7 @@ def read(state_dir: Path) -> dict[str, Any]:
 
 
 def _write(state_dir: Path, data: dict[str, Any]) -> None:
-    text = mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n"
-    fd, name = tempfile.mkstemp(dir=state_dir, prefix=".", suffix=".tmp")
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(text)
-            file.flush()
-            os.fsync(file.fileno())
-        system.replace(tmp, _file(state_dir))
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
 def _update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
@@ -124,18 +111,16 @@ def drop_idea(state_dir: Path, idea_id: str) -> tuple[dict[str, Any], list[str]]
     return _update(state_dir, change), []
 
 
-def design_idea(
-    idea_id: str, agent: str | None, model: str | None, effort: str | None, ctx: tasks.Context
-) -> tuple[dict[str, Any], list[str]]:
-    """Start `/factory-design <idea>` with an agent in the main checkout's Orca workspace. The agent,
-    model and effort are chosen like a lead launch does. On an Orca error the idea stays open."""
+def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Start `/factory-design <idea>` with an agent in the main checkout's Orca workspace. The provider
+    and its lead model are chosen like a lead launch does. On an Orca error the idea stays open."""
 
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
         if idea["state"] != "open":
             raise FactoryError("idea_designing", f"{idea['id']} already has a design conversation",
                                EXIT_PRECONDITION)
-        chosen, warnings = tasks.launch_choices(agent, None, model, effort, ctx)
+        chosen, warnings = tasks.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         orca.check(tasks.min_version(ctx))
@@ -230,11 +215,6 @@ def set_todo(task_id: str, remove: bool, ctx: tasks.Context) -> tuple[dict[str, 
     changed = _update(ctx.store.root, apply)
     warnings = [f"{task_id} was not on the to-do list"] if remove and not changed else []
     return {"task": task_id, "todo": not remove}, warnings
-
-
-def todo_ids(state_dir: Path) -> list[str]:
-    """The task ids on the to-do list, in order."""
-    return [str(t) for t in read(state_dir)["todo"]]
 
 
 def prune_todo(state_dir: Path, keep: Callable[[str], bool]) -> None:

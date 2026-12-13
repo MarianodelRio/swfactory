@@ -101,6 +101,22 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path) -> t
     return model["id"], []
 
 
+def for_role(cfg: dict[str, Any], agent: str, role: str, home: Path) -> tuple[str | None, str | None, list[str]]:
+    """The model id and effort `[models.<agent>]` sets for `role`, resolved. Returns (id, effort,
+    warnings); None means the agent's own default. An agent takes no effort without a model."""
+    table = cfg["models"].get(agent, {})
+    wanted, effort = table.get(role) or None, table.get(f"{role}_effort") or None
+    try:
+        model, warnings = resolve(agent, wanted, effort, home)
+    except FactoryError as exc:
+        exc.message = f"{exc.message} (models.{agent}.{role} in .factory/config.toml)"
+        raise
+    if effort and not model:
+        warnings.append(f"models.{agent}.{role}_effort is ignored: set models.{agent}.{role} too")
+        effort = None
+    return model, effort, warnings
+
+
 def _claude_id(wanted: str) -> str | None:
     """What the person said as a full Claude id ("Opus 5.5", "opus-5.5" and "claude-opus-5.5" are
     all `claude-opus-5-5`), or None when it is not a family and a version (an alias such as `opus`,

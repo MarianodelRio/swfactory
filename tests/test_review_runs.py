@@ -4,46 +4,43 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from test_claim_launch import TASK
-from test_review import MAJOR, cli
-from test_review import project as project  # noqa: F401
+from conftest import TASK, cli
+from review_support import commit_work, prove, record_manual, report_data
+from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import reviews, tasks
-from swfactory.cli import main
-from swfactory.output import FactoryError
+from swfactory import design, reviews, tasks
+from swfactory.cli import build_parser, main
+from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
 
 
 @pytest.fixture
 def ctx(working, capsys):
-    assert main(["task", "submit", TASK]) == 0
+    # Reviews of an empty diff are refused, so the task has some work.
+    commit_work(working)
+    prove()
     capsys.readouterr()
     return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
 
 
-def reserve(ctx, kind="quality", agent=None):
-    return reviews.start(TASK, kind, agent, ctx)[0]
+def reserve(ctx, agent=None):
+    return reviews.start(TASK, agent, ctx)[0]
 
 
 def report(tmp_path, run, verdict="pass", findings=()):
     path = tmp_path / f"{run['review_id']}.json"
-    data = {"type": run["type"], "commit": run["run"]["commit"],
-            "verdict": verdict, "findings": list(findings)}
-    if verdict == "fail" or any(f["severity"] in ("major", "blocker") for f in findings):
-        data["diagnosis"] = {"cause": "undetermined", "explanation": "fixture does not establish causality",
-                             "evidence": []}
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(report_data(run["run"], findings, verdict)))
     return path
 
 
-def test_native_reservation_and_direct_delivery(ctx, tmp_path):
+def test_reservation_launch_and_direct_delivery(ctx, tmp_path):
     run = reserve(ctx)
-    assert not run["launched"]
+    assert run["launched"] and run["agent"] == "claude"
     assert run["review_id"] in run["prompt"] and "review-complete" in run["prompt"]
-    assert "git diff " + run["run"]["base_commit"] in run["prompt"]
+    assert "git diff " in run["prompt"]
     assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
-        "quality": "reserved"}
+        "review": "running"}
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["verdict"] == "pass" and not saved["review"]["historical"]
     assert reviews.wait(TASK, run["review_id"], 0, ctx)["pending"] is False
@@ -70,17 +67,6 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
     assert reserve(ctx, agent="codex")["reused"]
 
 
-def test_conformance_waits_for_current_quality_pass(ctx, tmp_path):
-    from review_support import plan
-
-    with pytest.raises(FactoryError, match="quality"):
-        reserve(ctx, "conformance")
-    quality = reserve(ctx)
-    reviews.complete(TASK, quality["review_id"], report(tmp_path, quality), ctx)
-    plan(ctx, TASK, tmp_path / "plan.json")
-    assert reserve(ctx, "conformance")["launched"]
-
-
 def test_delivery_retries_are_idempotent_under_concurrency(ctx, tmp_path):
     run = reserve(ctx)
     path = report(tmp_path, run)
@@ -94,7 +80,7 @@ def test_delivery_retries_are_idempotent_under_concurrency(ctx, tmp_path):
     assert exc.value.code == "review_conflict"
 
 
-@pytest.mark.parametrize("field,value", [("commit", "0" * 40), ("type", "conformance")])
+@pytest.mark.parametrize("field,value", [("commit", "0" * 40)])
 def test_delivery_must_match_reserved_target(ctx, tmp_path, field, value):
     run = reserve(ctx)
     path = report(tmp_path, run)
@@ -121,7 +107,7 @@ def test_old_cancelled_delivery_cannot_replace_new_pass(ctx, tmp_path):
     reviews.complete(TASK, new["review_id"], report(tmp_path, new), ctx)
     reviews.complete(TASK, old["review_id"], report(tmp_path, old, "fail"), ctx)
     assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
-        "quality": "passed"}
+        "review": "passed"}
     assert ctx.store.read_task(TASK)["review_runs"][0]["status"] == "cancelled"
 
 
@@ -131,9 +117,9 @@ def test_changed_code_is_visible_before_finish(ctx, tmp_path, working, capsys):
     cwd = tasks.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/new.py", "x = 1\n", "change after review", cwd=cwd)
     code, shown = cli(capsys, "task", "show", TASK)
-    assert code == 0 and shown["data"]["review_status"] == {"quality": "stale"}
+    assert code == 0 and shown["data"]["review_status"] == {"review": "stale"}
     task = tasks.catalog(ctx)[TASK]
-    assert tasks.pending_reviews(task, ctx.store.read_task(TASK), tasks._config(ctx), ctx) == ["quality"]
+    assert reviews.gates(task, ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "stale"}
 
 
 def test_wait_timeout_and_cancel(ctx):
@@ -161,7 +147,7 @@ def test_no_agent_edit_during_review_can_claim_a_current_pass(ctx, tmp_path, wor
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["historical"]
     assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
-        "quality": "stale"}
+        "review": "stale"}
 
 
 def test_launch_prompt_replaces_terminal_scraping(ctx, fake_orca, tmp_path):
@@ -175,10 +161,210 @@ def test_launch_prompt_replaces_terminal_scraping(ctx, fake_orca, tmp_path):
 def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monkeypatch):
     def launch(*args, **kwargs):
         run = ctx.store.read_task(TASK)["review_runs"][-1]
-        data = {"review_id": run["id"], "type": run["type"], "run": run}
+        data = {"review_id": run["id"], "run": run}
         reviews.complete(TASK, run["id"], report(tmp_path, data), ctx)
         return {"terminal": "term-fast", "operation_id": "op-fast", "kind": "terminal"}
 
     monkeypatch.setattr("swfactory.orca.launch_agent", launch)
     run = reserve(ctx, agent="codex")["run"]
     assert run["status"] == "completed" and run["terminal"] == "term-fast" and run["operation_id"] == "op-fast"
+
+
+def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys):  # noqa: F811
+    assert main(["task", "claim", TASK]) == 0
+    (project.root / ".factory/config.toml").write_text('[models.codex]\nreviewer = "gpt-6.1-sol"\n')
+    assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "codex"]) == 0
+    prove()
+    ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    project.commit("src/new.py", "x = 1\n", "work, so the task does not count as merged", cwd=cwd)
+    ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
+    ctx.store.release_claim(TASK)  # as `task finish` does
+    tasks.rework(TASK, "change it", ctx)
+    prove()
+    capsys.readouterr()
+    run = reserve(ctx)["run"]
+    assert (run["agent"], run["model"]) == ("codex", "gpt-6.1-sol")
+
+
+@pytest.mark.parametrize("agent", ["foo", "claude-subagent", ""])
+def test_agent_unknown_is_refused_before_reserving(ctx, capsys, agent):
+    code, out = cli(capsys, "task", "review", TASK, "--agent", agent)
+    assert code == EXIT_USAGE and out["error"]["code"] == "usage_error", out
+    assert "claude" in out["error"]["message"] and "codex" in out["error"]["message"]
+    assert not ctx.store.read_task(TASK).get("review_runs")
+
+
+@pytest.fixture
+def no_diff(working, capsys):
+    prove()
+    capsys.readouterr()
+    return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+
+
+def test_empty_diff_is_refused_without_reserving(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK)
+    assert code == 3 and out["error"]["code"] == "review_empty_diff"
+    assert "--allow-empty-diff" in out["error"]["message"]
+    assert not no_diff.store.read_task(TASK).get("review_runs")
+
+
+def test_allow_empty_diff_reserves_and_tells_the_reviewer(no_diff, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff", "--full")
+    assert code == 0, out
+    assert out["data"]["run"]["empty_diff"] is True
+    prompt = out["data"]["prompt"]
+    assert "is empty" in prompt and "against the requirements" in prompt and "git diff " not in prompt
+    assert no_diff.store.read_task(TASK)["review_runs"][-1]["empty_diff"] is True
+
+
+def test_allow_empty_diff_flag_does_not_mark_a_real_diff(ctx, capsys):
+    code, out = cli(capsys, "task", "review", TASK, "--allow-empty-diff", "--full")
+    assert code == 0, out
+    assert "empty_diff" not in out["data"]["run"]
+    assert "git diff " + out["data"]["run"]["base_commit"] + ".." in out["data"]["prompt"]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_manual_evidence_stale_refuses_the_review_until_manual_refresh(ctx, working, tmp_path, capsys, recorded):
+    workspace = tasks.workspace_path(ctx.store.read_task(TASK))
+    if not recorded:
+        ctx.store.update_task(TASK, lambda s: {**s, "acceptance": {
+            k: v for k, v in s["acceptance"].items() if k != "AC-02"}}, "test")
+    working.commit("src/bookings/model.py", "RULE = 'monthly'\n", "change behavior", cwd=workspace)
+    prove(manual=False)
+    capsys.readouterr()
+
+    code, out = cli(capsys, "task", "review", TASK, "--full")
+    assert (code, out["error"]["code"]) == (3, "manual_evidence_stale")
+    assert out["error"]["details"] == ["AC-02"] and "AC-02" in out["error"]["message"]
+    assert not ctx.store.read_task(TASK).get("review_runs")
+
+    if not recorded:
+        record_manual(TASK)
+    else:
+        assert main(["task", "verify", TASK, "--manual", "AC-02", "--refresh",
+                     "--reason", "only tests changed"]) == 0
+    capsys.readouterr()
+    assert reserve(ctx)["launched"]
+
+
+def amend_design(ctx, extra):
+    """Add prose to the approved design and approve it again."""
+    path = ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]
+    text = f"{path.read_text(encoding='utf-8')}\n## Background\n\n{extra}\n"
+    path.write_text(text, encoding="utf-8")
+    approval = path.parent / "approval.json"
+    data = json.loads(approval.read_text(encoding="utf-8"))
+    approval.write_text(json.dumps({**data, "design_digest": design.digest(text)}), encoding="utf-8")
+    return text
+
+
+def test_design_snapshot_replaces_the_design_in_the_run(ctx, capsys):
+    text = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).read_text(encoding="utf-8")
+    code, out = cli(capsys, "task", "review", TASK, "--full")
+    assert code == 0, out
+    run = out["data"]["run"]
+    assert "design_text" not in run
+    assert run["design_snapshot"] == f"evidence/{TASK}/design-{run['design_digest'].split(':')[1][:12]}.md"
+    snapshot = ctx.store.root / run["design_snapshot"]
+    assert snapshot.read_text(encoding="utf-8") == text
+    stored = ctx.store.read_task(TASK)["review_runs"][-1]
+    assert "design_text" not in stored and stored["design_snapshot"] == run["design_snapshot"]
+
+    snapshot.write_text("written once", encoding="utf-8")
+    reviews.cancel(TASK, run["id"], "again", ctx)
+    second = reserve(ctx)
+    assert second["review_id"] != run["id"] and second["run"]["design_snapshot"] == run["design_snapshot"]
+    assert snapshot.read_text(encoding="utf-8") == "written once"
+    assert [p.name for p in snapshot.parent.glob("*design-*")] == [snapshot.name]
+
+
+def test_design_snapshot_masks_secrets(ctx):
+    amend_design(ctx, "Connect with password=do-not-store")
+    run = reserve(ctx)
+    written = (ctx.store.root / run["run"]["design_snapshot"]).read_text(encoding="utf-8")
+    assert "do-not-store" not in written and "## Background" in written
+
+
+def test_compact_prompt_names_the_snapshot_instead_of_the_design(ctx, capsys):
+    amend_design(ctx, "A long explanation of the weekly calendar. " * 700)  # about 30 KB
+    assert main(["task", "review", TASK, "--json", "--full"]) == 0
+    printed = capsys.readouterr().out
+    data = json.loads(printed)["data"]
+    snapshot = ctx.store.root.resolve() / data["run"]["design_snapshot"]
+    assert snapshot.stat().st_size > 30_000
+    assert len(data["prompt"].encode()) < 5 * 1024 and len(printed.encode()) < 10 * 1024
+    assert f"Approved design: {snapshot}" in data["prompt"]
+    assert "weekly calendar. A long" not in data["prompt"] and "design_text" not in data["prompt"]
+    assert not list(snapshot.parent.glob("review-*.md"))
+
+
+def test_compact_prompt_moves_a_large_contract_to_a_file(ctx, tmp_path, fake_orca):
+    first = reserve(ctx)
+    finding = {**MAJOR, "problem": "the retry duplicates the booking. " * 900}
+    reviews.complete(TASK, first["review_id"], report(tmp_path, first, "fail", [finding]), ctx)
+    run = reserve(ctx, agent="codex")
+    full = ctx.store.root.resolve() / "evidence" / TASK / f"review-{run['review_id']}.md"
+    assert len(run["prompt"].encode()) < 2 * 1024 and str(full) in run["prompt"]
+    contents = full.read_text(encoding="utf-8")
+    assert len(contents.encode()) > 24 * 1024
+    assert "Open findings" in contents and f"--review {run['review_id']}" in contents
+    launch = [c for c in fake_orca.calls() if c[:2] == ["agent", "launch"]][-1]
+    assert launch[launch.index("--prompt") + 1] == run["prompt"]
+
+
+def waited(capsys, *argv):
+    assert main(["task", "wait", TASK, "--timeout", "0", *argv]) == 0
+    return capsys.readouterr().out
+
+
+def test_wait_takes_the_newest_unfinished_review_and_answers_compact(ctx, tmp_path, capsys):
+    cancelled = reserve(ctx)
+    reviews.cancel(TASK, cancelled["review_id"], "gone", ctx)
+    run = reserve(ctx)
+    again = f"swfactory task wait {TASK} --review {run['review_id']} --json"
+    assert json.loads(waited(capsys, "--json"))["data"] == {"pending": True, "next_step": again}
+    assert waited(capsys) == "review pending\n"
+    full = json.loads(waited(capsys, "--json", "--full"))["data"]
+    assert full["run"]["id"] == run["review_id"] and full["review"] is None
+
+    blocker = {**MAJOR, "severity": "blocker", "problem": "loses data\non retry"}
+    reviews.complete(TASK, run["review_id"], report(tmp_path, run, "fail", [blocker, MINOR]), ctx)
+    data = json.loads(waited(capsys, "--json"))["data"]  # already delivered: the newest of all
+    key = f"{run['review_id']}.F1"
+    assert data == {"verdict": "fail", "round": 1, "findings": {"blocker": 1, "major": 0, "minor": 1},
+                    "open": [{"id": key, "problem": blocker["problem"], "file": "src/x.py", "line": 4}]}
+    assert waited(capsys) == (f"review fail, round 1: 1 blocker, 0 major, 1 minor; "
+                              f"open {key} src/x.py:4: loses data on retry\n")
+    assert "review:" in waited(capsys, "--full")
+
+
+def test_wait_names_a_cancelled_review(ctx, capsys):
+    run = reserve(ctx)
+    reviews.cancel(TASK, run["review_id"], "gone", ctx)
+    answer = json.loads(waited(capsys, "--json", "--review", run["review_id"]))
+    assert answer["data"] == {"pending": False, "status": "cancelled"}
+
+
+def test_wait_without_a_review_says_what_to_do(ctx, capsys):
+    code, out = cli(capsys, "task", "wait", TASK)
+    assert (code, out["error"]["code"]) == (3, "review_not_found")
+    assert out["error"]["next"] == f"swfactory task review {TASK}"
+
+
+@pytest.mark.parametrize("timeout", ["-1", "601"])
+def test_wait_timeout_is_bounded(timeout, capsys):
+    code, out = cli(capsys, "task", "wait", TASK, "--timeout", timeout)
+    assert (code, out["error"]["code"]) == (EXIT_USAGE, "usage_error")
+
+
+def test_wait_waits_up_to_600_seconds_and_300_by_default():
+    parser = build_parser()
+    assert parser.parse_args(["task", "wait", TASK]).timeout == 300
+    assert parser.parse_args(["task", "wait", TASK, "--timeout", "600"]).timeout == 600
+
+
+def test_a_started_review_says_how_to_wait_for_it(ctx):
+    run = reserve(ctx)
+    assert run["next_step"] == f"swfactory task wait {TASK} --review {run['review_id']} --json"

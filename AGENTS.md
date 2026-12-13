@@ -2,26 +2,28 @@
 
 ## Project
 
-swfactory is a method and CLI for building software with coding agents (Claude Code, Codex) on
-Orca: design, approve, implement, review and publish with recorded evidence. This repository is
-swfactory's own source. It is not developed with swfactory itself: changes go through ordinary
+swfactory is a local software factory for coding agents (Claude Code, Codex) on Orca: agent
+skills, a live board in the browser and the `swfactory` CLI underneath, to design, approve,
+implement, review and publish with recorded evidence. This repository is swfactory's own source. It is not developed with swfactory itself: changes go through ordinary
 branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-pull-requests.md`).
 
 ## Repository map
 
-- `src/swfactory/` — the CLI and its logic (one module per concern; see `docs/architecture.md`).
+- `src/swfactory/` — the CLI, the board server (`board.py`) and their logic (one module per
+  concern; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
-  and file templates (`design/`, `docs/`, `board/`) installed into other repos by `/factory-init`.
+  file templates (`design/`, `docs/`) installed into other repos by `/factory-init`, and the board
+  page (`board/board.html`) that `board.py` serves.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
 - `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
   (index in `docs/index.md`).
 - `.github/` — CI, release and pull-request-title workflows, the checks they run
-  (`scripts/pr_checks.py`), issue forms and the pull request template.
+  (`.github/scripts/pr_checks.py`), issue forms and the pull request template.
 
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest` (about 1000 tests, a few minutes)
+- Test: `uv run pytest` (about 1600 tests, a few minutes)
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`

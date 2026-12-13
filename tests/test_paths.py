@@ -68,3 +68,17 @@ def test_git_missing_is_git_unavailable(
         paths.state_dir(repo.root)
     assert caught.value.code == "git_unavailable"
     assert caught.value.exit_code == EXIT_UNAVAILABLE
+
+
+def test_main_checkout_asks_git_once_per_directory(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from swfactory import git
+
+    paths._MAIN.clear()
+    calls: list[Path | None] = []
+    real = git.worktree_paths
+    monkeypatch.setattr(git, "worktree_paths", lambda cwd=None: calls.append(cwd) or real(cwd))
+    worktree = repo.add_worktree("cached")
+    for _ in range(3):
+        assert paths.main_checkout(worktree) == repo.root.resolve()
+        assert paths.state_dir(worktree) == repo.root.resolve() / ".factory" / "state"
+    assert len(calls) == 1

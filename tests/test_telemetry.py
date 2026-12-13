@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,8 @@ def test_inherited_calls_deduplicate_and_external_child_is_included(tmp_path):
     assert sum(c["raw_tool_calls"].values()) == 3
     assert sum(c["tool_calls"].values()) == 2 and c["duplicate_tool_records"] == 1
     assert c["command_outcomes"] == {"success": 0, "failure": 1, "unknown": 1, "pending": 0}
-    assert next(s for s in c["sources"] if s["id"] == "child")["attribution"] == "descendant"
+    child = next(s for s in c["sources"] if s["id"] == "child")
+    assert child["attribution"] == "unknown"  # its parent's, not the provider's `descendant`
 
 
 def test_cumulative_usage_is_not_summed_and_inherited_child_usage_is_separate(tmp_path):
@@ -127,6 +129,23 @@ def test_multi_command_script_is_not_reported_as_one_complete_execution():
     assert telemetry.command({"input": 'await tools.exec_command({cmd: "a"}); '
                                        'await tools.exec_command({cmd: "b"});'}) is None
     assert telemetry.command({"input": 'await tools.exec_command({cmd: "pytest " + selected});'}) is None
+
+
+@pytest.mark.parametrize("script,expected", [
+    (r'tools.exec_command({cmd: "echo \"a\" \\ b"})', r'echo "a" \\ b'),
+    (r"tools.exec_command({cmd: 'echo \'a\' \"b\"', yield_time_ms: 1})", """echo 'a' "b\""""),
+    ('tools.exec_command({cmd: "a\nb"})', "a\nb"),
+])
+def test_js_command_reads_both_quote_styles(script, expected):
+    assert telemetry.command({"input": script}) == expected
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_unterminated_command_with_many_backslashes_is_not_redos(quote):
+    script = "tools.exec_command({cmd: " + quote + "\\" * 5000
+    start = time.perf_counter()
+    assert telemetry.command({"input": script}) is None
+    assert time.perf_counter() - start < 1
 
 
 def test_claude_streamed_message_usage_and_tools_are_deduplicated(tmp_path):

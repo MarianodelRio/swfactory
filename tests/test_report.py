@@ -426,7 +426,7 @@ def test_an_unreadable_template_file_still_exits_zero(project: Any, capsys: pyte
     from swfactory import init
 
     (project.root / ".factory").mkdir()
-    rel = next(iter(init.shipped_template_marks()))
+    rel = next(rel for rel, text in init._skill_files().items() if init.MARK.search(text))
     file = project.root / ".claude/skills" / rel
     file.parent.mkdir(parents=True)
     file.write_text("x")
@@ -458,6 +458,15 @@ def test_doctor_warnings_are_counted_per_category(project: Any, capsys: pytest.C
     assert data["doctor"]["warnings"]["stale_reference"] == 1
 
 
+def test_outdated_skills_are_counted_by_doctor(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    file = project.root / ".claude/skills/factory-build/SKILL.md"
+    file.parent.mkdir(parents=True)
+    file.write_text("<!-- factory-template: skills/factory-build@0 -->\n")
+    data = data_of(capsys)
+    # one warning for the customized file (no recorded hash) and one for the missing ones
+    assert data["doctor"]["warnings"]["skills_outdated"] == 2
+
+
 def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest.MonkeyPatch,
                                                capsys: pytest.CaptureFixture[str]) -> None:
     def boom(_root: Path) -> list[str]:
@@ -466,3 +475,10 @@ def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest
     monkeypatch.setitem(report.init.DOCTOR_FILE_CHECKS, "stale_reference", boom)
     data = leaks(capsys, "planted_failure")
     assert data["doctor"]["warnings"]["stale_reference"] == "unavailable"
+
+
+def test_shell_only_checks_are_counted_under_check_commands(project: Any,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, '[checks]\nbuild = "make a && pnpm b"\ntest = "make test"\n')
+    data = data_of(capsys)
+    assert data["doctor"]["warnings"]["check_commands"] == 1

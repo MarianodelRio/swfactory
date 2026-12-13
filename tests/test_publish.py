@@ -1,21 +1,27 @@
 import json
 
 import pytest
-from conftest import git
-from test_claim_launch import BRANCH, TASK, orca_calls
+from conftest import TASK, git, restore_snapshot, save_snapshot
+from test_claim_launch import BRANCH, orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 
 from swfactory.cli import main
 
-MINOR = {"severity": "minor", "file": "src/bookings/model.py", "line": 1, "problem": "name is vague",
+MINOR = {"severity": "minor", "kind": "quality", "file": "src/bookings/model.py", "line": 1, "problem": "name is vague",
          "fix": "rename RULE"}
 
 
 @pytest.fixture
-def done(ready_to_finish, capsys, tmp_path):  # noqa: F811
-    store = ready_to_finish["store"]
-    store.update_task(TASK, lambda s: {**s, "reviews": [{**s["reviews"][0], "findings": [MINOR]}]}, "x")
-    assert main(["task", "finish", TASK, "--memory", "Added ADR 0003"]) == 0
+def done(ready_to_finish, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
+    """`ready_to_finish`, finished with a minor finding in its review; built once per worker."""
+    monkeypatch.chdir(tmp_path)  # the copy replaces the repository folder
+    if not restore_snapshot(snapshots, "done", tmp_path):
+        monkeypatch.chdir(ready_to_finish["repo"].root)
+        store = ready_to_finish["store"]
+        store.update_task(TASK, lambda s: {**s, "reviews": [{**s["reviews"][0], "findings": [MINOR]}]}, "x")
+        assert main(["task", "finish", TASK, "--memory", "Added ADR 0003"]) == 0
+        save_snapshot(snapshots, "done", tmp_path)
+    monkeypatch.chdir(ready_to_finish["repo"].root)
     capsys.readouterr()
     return ready_to_finish
 
@@ -52,7 +58,7 @@ def test_pr_body_has_every_section(done, fake_gh, capsys):
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
     for text in ("CHG-0012", "## Acceptance criteria", "AC-01", "verified", "AC-02", "evidence",
-                 "## Reviews", "quality", "pass", "name is vague", "## Memory", "Added ADR 0003",
+                 "## Reviews", "- review by", "pass", "name is vague", "## Memory", "Added ADR 0003",
                  "## Pending"):
         assert text in body, text
 
@@ -113,3 +119,29 @@ def test_pr_body_is_masked(done, fake_gh, capsys):
     store.update_task(TASK, lambda s: {**s, "memory": f"rotated {secret}"}, "x")
     publish(capsys)
     assert secret not in fake_gh.prs()[0]["body"]
+
+
+def test_publish_runs_once_at_a_time(done, fake_gh, capsys):
+    from swfactory import system
+
+    with system.try_lock(done["store"].root / "locks" / f"publish-{TASK}.lock") as free:
+        assert free
+        code, out = publish(capsys)
+    assert code == 3 and out["error"]["code"] == "publish_running"
+    assert fake_gh.prs() == []
+
+
+def test_publish_without_origin_says_no_remote(done, fake_gh, capsys):
+    git("remote", "rename", "origin", "upstream", cwd=done["repo"].root)
+    code, out = publish(capsys)
+    assert code == 3 and out["error"]["code"] == "no_remote"
+    assert "git remote add origin" in out["error"]["next"]
+
+
+def test_publish_with_a_gh_that_prints_no_pr_url_leaves_the_pr_to_the_person(done, monkeypatch, capsys):
+    from swfactory import git as swgit
+
+    monkeypatch.setattr(swgit, "_gh", lambda args, cwd, timeout=None: "")
+    code, out = publish(capsys)
+    assert code == 0, out
+    assert any("open the PR" in w for w in out["warnings"])

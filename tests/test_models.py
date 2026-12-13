@@ -3,9 +3,8 @@
 import json
 
 import pytest
-from conftest import set_home
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import TASK, cli, set_home
+from test_claim_launch import orca_calls
 
 from swfactory import models
 from swfactory.cli import main
@@ -28,11 +27,6 @@ def home(tmp_path, monkeypatch):
     (path / ".config/orca/agent-model-catalog.json").write_text(json.dumps(CATALOG))
     set_home(monkeypatch, path)
     return path
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize(("agent", "said", "model_id"), [
@@ -132,23 +126,23 @@ def claimed(project, home, capsys):  # noqa: F811
 
 
 def test_lead_and_reviewer_models_are_recorded_and_used(claimed, fake_orca, capsys, tmp_path):
-    from review_support import plan
-    from test_review import review_file
+    from review_support import commit_work, deliver_review, prove
 
-    from swfactory import tasks
 
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--model", "opus 5.5", "--effort", "high",
-                    "--reviewer", "codex", "--reviewer-model", "sol 6.1")
+    (claimed.root / ".factory/config.toml").write_text(
+        '[models.claude]\nlead = "opus 5.5"\nlead_effort = "high"\n[models.codex]\nreviewer = "sol 6.1"\n')
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
     assert code == 0, out
     launch = orca_calls(fake_orca, "agent launch")[-1]
     assert launch[launch.index("--model") + 1] == "opus"
     assert launch[launch.index("--effort") + 1] == "high"
     attempt = TaskStore(claimed.root / ".factory/state").read_task(TASK)["attempts"][-1]
     assert (attempt["model"], attempt["reviewer"], attempt["reviewer_model"]) == ("opus", "codex", "sol-6.1")
-    TaskStore(claimed.root / ".factory/state").update_task(TASK, lambda s: {**s, "state": "in_review"}, "x")
-    assert cli(capsys, "task", "review", TASK, "--record", review_file(tmp_path))[0] == 0
-    plan(tasks.Context(claimed.root, TaskStore(claimed.root / ".factory/state")), TASK, tmp_path / "plan.json")
-    code, out = cli(capsys, "task", "review", TASK, "--type", "conformance")
+    commit_work(claimed)
+    prove()
+    deliver_review(tmp_path)
+    capsys.readouterr()
+    code, out = cli(capsys, "task", "review", TASK)
     assert code == 0, out
     review = orca_calls(fake_orca, "agent launch")[-1]
     assert (review[review.index("--agent") + 1], review[review.index("--model") + 1]) == ("codex", "sol-6.1")

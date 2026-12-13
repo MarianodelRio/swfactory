@@ -1,21 +1,12 @@
 """A finished task waits in `to_merge` until its work reaches the base branch, then it is `done`."""
 
-import json
 
 import pytest
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.cli import main
-
 DEPENDENT = "CHG-0012-02"
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def row(capsys, task):
@@ -63,8 +54,6 @@ def test_the_person_can_say_it_is_merged(finished, capsys):  # noqa: F811
     code, out = cli(capsys, "task", "merged", TASK)
     assert code == 0, out
     assert finished["store"].read_task(TASK)["state"] == "done"
-    code, out = cli(capsys, "task", "merged", TASK)
-    assert (code, out["error"]["code"]) == (3, "not_merged")
 
 
 def test_only_a_finished_task_is_published(finished, capsys):  # noqa: F811

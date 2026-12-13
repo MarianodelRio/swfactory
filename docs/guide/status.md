@@ -16,6 +16,33 @@ You get:
   waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
   only a warning, never treated as a crash.
 
+## Command output: compact by default, `--full` for everything
+
+The agents read what the CLI prints, so every command prints what is needed to decide the next
+step. `--full` (next to `--json`, on every command) returns everything.
+
+| Command | Compact output |
+|---|---|
+| `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, and for a claimed, unfinished task its models and `behind` (base commits the branch lacks), an open rework, the usage limit that blocks it |
+| `status` | summary counts; each task's id, state, next step and, when there is something, attention |
+| `task list` | id, title and state |
+| `doctor` | problems, warnings, whether the Factory is installed and the check commands |
+| `init --plan` | the plan without diffs (same plan id) |
+| `design show`, `design register` | change, digest, state, tasks (id, title, state) and problems |
+| `check` | each check's status and seconds; for a failure, its last 20 lines and its log |
+
+In any command, a list of several records is shown as `{count, latest}` (unless the list is the
+answer) and a text over 2,000 characters as its first line and its length. An error has its code,
+message, `next` (the command or action that fixes it) and at most five details.
+
+`task show` and `task list` only read swfactory's files: they look for nothing new (merges,
+deploys, usage limits, CI), and `task show --full` does. The one exception is a claimed,
+unfinished task, for which `task show` asks git (and Orca for the base branch), read-only, whether
+its reviews and checks still cover the code. `status` looks for merges, deploys and usage limits at
+most once a minute (`status --full`: every time); `swfactory sync` fetches and records merges and
+deploys now. `task review --full` prints everything (the reviewer's prompt and the reserved run; `task review-complete --full`, the submitted report and the diagnosis); `task review --whole` reviews the whole task
+diff instead of only the change since the last review.
+
 ## Staying in sync with the remote
 
 You merge on GitHub; swfactory notices. `/factory-status` fetches `origin` (at most once a
@@ -30,7 +57,7 @@ remote moved too, it only warns: pull it yourself.
 ## Notes and pauses
 
 - **"leave a note on CHG-1.1: …"** ("deja una nota en CHG-1.1: …"): the agent reads it at its next
-  checkpoint, or before submitting or finishing.
+  checkpoint, or before its first review or finishing.
 - **"pause CHG-1.1"** ("pausa CHG-1.1"): when the agent reads it, the task becomes `blocked`
   (`paused`) and the agent stops. To continue, ask to unblock it.
 - The most direct way is still to open the workspace and talk to the agent.
@@ -38,7 +65,8 @@ remote moved too, it only warns: pull it yourself.
 
 ## Blocked tasks
 
-A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`, or a reason
+A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`,
+[`usage_limit`](#usage-limits), or a reason
 the lead gave (for example `missing dependency: …` when the design missed one). Once you have
 resolved it, unblocking returns the task to where it was. A `design_changed` task returns by itself
 when you approve the design again.
@@ -51,6 +79,28 @@ terminal is still open it asks you to confirm that session is abandoned
 new attempt and the new agent continues from the last checkpoint. Don't just open a new agent in
 the workspace by hand: while the task is blocked its commands are refused (the message says how to
 unblock it).
+
+## Usage limits
+
+On a subscription plan, agents stop when the usage limit is reached, with their terminals still
+open. swfactory reads the end of their Claude Code or Codex transcripts, and whoever looks first
+(the board, `/factory-status`, `swfactory task show --full`, a lead waiting for a review) marks the task
+**blocked** (`usage_limit`) with the provider and when it resets. If you type in the agent's
+terminal and it works again, the task unblocks by itself. Nothing ever resumes on its own.
+
+There are two ways to resume, from the [board](board.md) or the CLI:
+
+- **In the same session**, after the reset (or once Orca reports usage below 100 %):
+  `swfactory task resume <task>`. The task unblocks and the stopped lead and reviewers are told to
+  continue. If the lead's terminal is gone, the task stays blocked: use the second way.
+- **With a fresh lead on another account**: make that account active in Orca (swfactory can't switch
+  it, and a running session keeps its old account), then `swfactory task resume <task> --relaunch`.
+  It closes the task's agent terminals, cancels its unfinished reviews, opens a new attempt and
+  launches the lead with the same providers (models from the config); it continues from the task's state. If a
+  terminal can't be closed, nothing is launched.
+
+While a provider's active account is at 100 %, `task review` does not launch a reviewer of that
+provider (`agent_limited`); a reviewer of another provider is launched as usual.
 
 ## Interrupted tasks and recovery
 
@@ -82,11 +132,23 @@ exact phrase to use.
 
 ## Improving swfactory itself: `/factory-improve`
 
-For a person-named set of past tasks ("/factory-improve", "how to improve the factory", or in Spanish
-"cómo mejorar la factory"), reads their task state and their full Claude Code / Codex session
-transcripts, separates what plain code can count from what needs a judgment call, and proposes
-evidence-cited ways to reduce rework and quota spend — never editing this project's code, skills,
-docs or task state. Each proposal becomes a `design_<slug>.md` only after you confirm it.
+For a period or a set of tasks you name ("/factory-improve", "how to improve the factory", or in
+Spanish "cómo mejorar la factory"), it investigates the whole adoption: a swarm of subagents on the
+`worker` model (see `/factory-swarm`), one per area (main-checkout sessions, task sessions by role,
+errors and verifies, installed skills against the repository's rules, git history and CI, `.factory`
+state), with no cap on transcripts, ending in one merged list of swfactory issues and repository
+fixes, each with its evidence. It never edits this project's code, skills, docs or task state; a
+proposal becomes a `design_<slug>.md` only after you confirm it.
+
+It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
+the window) or `--tasks CHG-N.M,…`. Besides each task's lifecycle, extract gives the `repo` block
+(the Claude and Codex sessions of the main checkout: first prompt, skills used, Factory files
+edited), each task session's `role` and `attribution` (`registered`, `time_window` or `unknown`),
+`continues` for a resumed session, `swfactory_errors` (error codes seen, per command), `verifies`
+and durations. The answer is compact (no file paths); `--full` adds them.
+`swfactory improve audit --installed` checks the skills installed in the repository: `drifted`,
+`customized`, `missing` and `unknown` files, size and duplicate checks, and the `rules` lines
+(must/never/always) of the skills, `AGENTS.md` and `docs/conventions.md`.
 
 `swfactory improve extract`'s evidence is deliberately conservative about what it claims to know:
 a Claude session/subagent file without a `cost-state` entry never gets silently folded into another
@@ -108,8 +170,11 @@ too: "investiga esto en paralelo", "compara estas opciones en paralelo"), decide
 several parallel subagents is actually worth their multiplied cost, gives each one a self-contained
 brief, and synthesizes their reports into one answer that keeps disagreements visible — never for
 splitting implementation work across workspaces, which stays `/factory-build`'s job.
-`/factory-design`, `/factory-improve` and a build's review step call on it when their own research
-or review has independent angles.
+`/factory-init`, `/factory-design`, `/factory-improve` and a build's review step call on it when their
+own research or review has independent angles. Its subagents use the `worker` model of
+[`[models.<provider>]`](configuration.md#models-per-provider), or a lighter one than the one that
+directs them, when the client lets it choose, and are read-only; a calling skill (today
+`/factory-init`) may let one run commands, only in a throwaway workspace.
 
 ## Getting ready to deploy: `/factory-deploy`
 
@@ -118,7 +183,8 @@ or review has independent angles.
 repository declares in `.factory/config.toml` (see [Configuration](configuration.md)), it checks,
 read-only, that the target commit is merged into the base branch, that CI is green for that exact
 commit, that the change's tasks are `done`, and what ships since the last recorded deploy. It never
-deploys anything itself: triggering is not approving. It starts your deploy workflow only when
+deploys anything itself: triggering is not approving. If the environment declares a
+`deploy_command`, it gives you that command to run yourself and starts nothing. Otherwise it starts your deploy workflow only when
 GitHub itself guarantees a human must approve the run (the environment has required reviewers and
 self-review is prevented), and then the run just waits on GitHub for that reviewer. Otherwise it
 gives you the exact `gh workflow run` command or the Actions page to use yourself. It never

@@ -1,21 +1,22 @@
 import pytest
 
-from swfactory.config import environment_agent_may_act_freely, load_config
+from swfactory.config import load_config
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 DEFAULTS = {
     "schema_version": 1,
     "orca": {"min_version": "1.4.229"},
     "checks": {},
-    "review": {"quality": "auto", "conformance": "auto", "max_rounds": 2},
+    "review": {"mode": "auto", "max_failed_rounds": 2},
     "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
-    "agents": {"lead": "", "lead_model": "", "lead_effort": "", "reviewer": "", "reviewer_model": "",
-               "reviewer_effort": ""},
+    "agents": {"lead": "", "reviewer": ""},
+    "models": {},
     "environments": [],
     "approvals": {"categories": {}},
     "docs": {"adr": {}},
+    "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
 }
 
 
@@ -43,7 +44,7 @@ def test_empty_file_returns_defaults(tmp_path):
 
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
-    assert cfg["review"] == {"quality": "always", "conformance": "auto", "max_rounds": 2}
+    assert cfg["review"] == {"mode": "always", "quality": "always", "max_failed_rounds": 2}
     assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"}
 
 
@@ -60,8 +61,7 @@ lint = "ruff check ."
 typecheck = "mypy src"
 
 [review]
-quality = "never"
-conformance = "always"
+mode = "never"
 max_rounds = 3
 
 [git]
@@ -74,24 +74,36 @@ artifacts = "es"
     assert cfg == {
         "schema_version": 1,
         "orca": {"min_version": "1.5.0"},
-        "checks": {"test": "pytest", "lint": "ruff check .", "typecheck": "mypy src"},
-        "review": {"quality": "never", "conformance": "always", "max_rounds": 3},
+        "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
+                   (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
+        "review": {"mode": "never", "max_rounds": 3},
         "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask"},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
-        "agents": {"lead": "", "lead_model": "", "lead_effort": "", "reviewer": "", "reviewer_model": "",
-                   "reviewer_effort": ""},
+        "agents": {"lead": "", "reviewer": ""},
+        "models": {},
         "environments": [],
         "approvals": {"categories": {}},
         "docs": {"adr": {}},
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
     }
 
 
 @pytest.mark.parametrize("value", ["auto", "always", "never"])
 def test_review_values_accepted(tmp_path, value):
-    cfg = load_config(write(tmp_path, f'[review]\nquality = "{value}"\nconformance = "{value}"\n'))
-    assert cfg["review"]["quality"] == value
-    assert cfg["review"]["conformance"] == value
+    assert load_config(write(tmp_path, f'[review]\nmode = "{value}"\n'))["review"]["mode"] == value
+
+
+@pytest.mark.parametrize(("text", "mode"), [
+    ('quality = "always"\nconformance = "never"', "always"),
+    ('quality = "never"\nconformance = "always"', "always"),
+    ('quality = "never"\nconformance = "never"', "never"),
+    ('quality = "never"', "auto"),
+    ('quality = "never"\nconformance = "auto"', "auto"),
+    ('mode = "never"\nquality = "always"', "never"),  # the new key wins
+])
+def test_old_review_keys_are_read_as_one_mode(tmp_path, text, mode):
+    assert load_config(write(tmp_path, f"[review]\n{text}\n"))["review"]["mode"] == mode
 
 
 @pytest.mark.parametrize("value", ["offer", "always", "never"])
@@ -106,7 +118,7 @@ def test_unknown_sections_and_keys_are_kept(tmp_path):
     assert cfg["review"]["extra"] == 5
 
 
-@pytest.mark.parametrize("key", ["quality", "conformance"])
+@pytest.mark.parametrize("key", ["mode", "quality", "conformance"])
 def test_invalid_review_value(tmp_path, key):
     message = invalid(write(tmp_path, f'[review]\n{key} = "sometimes"\n'))
     assert f"review.{key}" in message
@@ -131,6 +143,20 @@ def test_invalid_review_round_limit(tmp_path, value, key):
 def test_invalid_check_command(tmp_path):
     message = invalid(write(tmp_path, "[checks]\ntest = 1\n"))
     assert "checks.test" in message
+
+
+def test_ci_checks_settings_are_read(tmp_path):
+    config = load_config(write(tmp_path, '[checks]\ntest = { command = "make test", ci = true }\n'
+                                         'lint = { command = "make lint", ci = false }\n'
+                                         '[verify]\nci_checks = "local"\n'))
+    assert config["checks"]["test"]["ci"] is True and "ci" not in config["checks"]["lint"]
+    assert config["verify"]["ci_checks"] == "local"
+
+
+@pytest.mark.parametrize("text, key", [('[checks]\ntest = { command = "t", ci = "yes" }\n', "checks.test.ci"),
+                                       ('[verify]\nci_checks = "skip"\n', "verify.ci_checks")])
+def test_ci_checks_settings_are_validated(tmp_path, text, key):
+    assert key in invalid(write(tmp_path, text))
 
 
 def test_invalid_min_version(tmp_path):
@@ -225,20 +251,28 @@ def test_environment_commands_must_be_strings(tmp_path):
     assert "environments[x].deploy_check" in message
 
 
-@pytest.mark.parametrize(
-    ("environment", "expected"),
-    [
-        ({"tier": "production"}, False),
-        ({"tier": "production", "isolated_from_production": True}, False),
-        ({"tier": "development"}, False),  # never inferred from tier alone
-        ({"tier": "development", "isolated_from_production": True}, True),
-        ({"tier": "development", "isolated_from_production": False}, False),
-        ({"tier": "production", "agent_may_act_freely": True}, True),  # explicit override wins
-        ({"agent_may_act_freely": False, "isolated_from_production": True}, False),
-    ],
-)
-def test_agent_may_act_freely_is_never_inferred_from_tier_alone(environment, expected):
-    assert environment_agent_may_act_freely(environment) is expected
+@pytest.mark.parametrize("command", [
+    "make deploy SHA={sha}",
+    "./deploy.sh --ref {ref} --sha {sha}",
+    "make deploy ENV=${ENV} SHA={sha}",  # shell variables are not placeholders
+    "find . -name x -exec rm {} ;",
+])
+def test_environment_deploy_command_accepts_sha_and_ref(tmp_path, command):
+    cfg = load_config(write(tmp_path, f'[[environments]]\nname = "x"\ndeploy_command = "{command}"\n'))
+    assert cfg["environments"][0]["deploy_command"] == command
+
+
+def test_environment_deploy_command_must_be_a_string(tmp_path):
+    message = invalid(write(tmp_path, '[[environments]]\nname = "x"\ndeploy_command = ["make"]\n'))
+    assert "environments[x].deploy_command" in message
+
+
+@pytest.mark.parametrize("placeholder", ["{shaa}", "{environment}", "{SHA}", "{ sha }", "{short-sha}"])
+def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, placeholder):
+    text = f'[[environments]]\nname = "x"\ndeploy_command = "make deploy {placeholder}"\n'
+    message = invalid(write(tmp_path, text))
+    assert "environments[x].deploy_command" in message
+    assert placeholder in message and "{sha}" in message and "{ref}" in message
 
 
 # --- approval categories -----------------------------------------------------------------------
@@ -295,3 +329,98 @@ def test_adr_dir_must_be_relative(tmp_path):
 def test_adr_filename_regex_must_be_valid(tmp_path):
     message = invalid(write(tmp_path, '[docs.adr]\nfilename_regex = "(unclosed"\n'))
     assert "docs.adr.filename_regex" in message
+
+
+def test_check_cwd_table_and_string_forms_are_normalized(tmp_path):
+    config = load_config(write(tmp_path, '[checks]\ntest = "pytest"\n'
+                                         'lint = { command = "ruff check .", cwd = "apps/backend" }\n'
+                                         'build = { command = "make" }\n'))
+    assert config["checks"] == {"test": {"command": "pytest", "cwd": ""},
+                                "lint": {"command": "ruff check .", "cwd": "apps/backend"},
+                                "build": {"command": "make", "cwd": ""}}
+
+
+@pytest.mark.parametrize(("check", "expected"), [
+    ('{ command = "x", cwd = "../x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "a/../../x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "/tmp" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "C:\\\\x" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = "" }', "checks.lint.cwd"),
+    ('{ command = "x", cwd = 1 }', "checks.lint.cwd"),
+    ('{ command = "x", shell = true }', "'shell'"),
+    ('{ command = "" }', "checks.lint.command"),
+    ('{ cwd = "a" }', "checks.lint.command"),
+])
+def test_check_cwd_invalid_forms(tmp_path, check, expected):
+    assert expected in invalid(write(tmp_path, f"[checks]\nlint = {check}\n"))
+
+
+# --- [verify] --------------------------------------------------------------------------------------
+
+
+def test_verify_options_default_to_off(tmp_path):
+    assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30,
+                                                               "ci_checks": "defer"}
+
+
+@pytest.mark.parametrize("ready, expected", [
+    ('"make db-ready"', {"command": "make db-ready", "cwd": ""}),
+    ('{ command = "make db-ready", cwd = "infra" }', {"command": "make db-ready", "cwd": "infra"}),
+])
+def test_verify_ready_is_written_like_a_check(tmp_path, ready, expected):
+    cfg = load_config(write(tmp_path, f"[verify]\nexclusive = true\nready = {ready}\n"))
+    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ci_checks": "defer", "ready": expected}
+
+
+@pytest.mark.parametrize("line, key", [
+    ('exclusive = "yes"', "verify.exclusive"),
+    ("exclusive = 1", "verify.exclusive"),
+    ("ready = 3", "verify.ready"),
+    ('ready = ""', "verify.ready"),
+    ('ready = "  "', "verify.ready"),
+    ('ready = { cwd = "x" }', "verify.ready.command"),
+    ('ready = { command = "make", cwd = "../x" }', "verify.ready.cwd"),
+    ('ready = { command = "make", timeout = 3 }', "verify.ready"),
+])
+def test_invalid_verify_options(tmp_path, line, key):
+    assert key in invalid(write(tmp_path, f"[verify]\n{line}\n"))
+
+
+def test_timeout_minutes_is_read_from_verify_and_from_a_check(tmp_path):
+    cfg = load_config(write(tmp_path, '[verify]\ntimeout_minutes = 5\n[checks]\nlint = "ruff"\n'
+                                      'test = { command = "pytest", timeout_minutes = 60 }\n'))
+    assert cfg["verify"]["timeout_minutes"] == 5
+    assert cfg["checks"] == {"lint": {"command": "ruff", "cwd": ""},
+                             "test": {"command": "pytest", "cwd": "", "timeout_minutes": 60}}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", '"30"', "true"])
+@pytest.mark.parametrize(("text", "key"), [
+    ("[verify]\ntimeout_minutes = {}\n", "verify.timeout_minutes"),
+    ('[checks]\nlint = {{ command = "x", timeout_minutes = {} }}\n', "checks.lint.timeout_minutes"),
+])
+def test_invalid_timeout_minutes(tmp_path, text, key, value):
+    assert key in invalid(write(tmp_path, text.format(value)))
+
+
+def test_review_instructions_are_repository_paths(tmp_path):
+    text = '[review]\ninstructions = ["docs/review.md", "AGENTS.md"]\n'
+    assert load_config(write(tmp_path, text))["review"]["instructions"] == ["docs/review.md", "AGENTS.md"]
+    assert "instructions" not in load_config(write(tmp_path, ""))["review"]
+
+
+@pytest.mark.parametrize("value", ['"docs/review.md"', '["/etc/review.md"]', '["../review.md"]', '[""]',
+                                   '["C:/review.md"]', "[1]"])
+def test_review_instructions_outside_the_repository_are_refused(tmp_path, value):
+    with pytest.raises(FactoryError, match="review.instructions"):
+        load_config(write(tmp_path, f"[review]\ninstructions = {value}\n"))
+
+
+def test_the_older_max_rounds_name_is_still_the_limit(tmp_path):
+    from swfactory import review_policy
+
+    assert load_config(write(tmp_path, ""))["review"]["max_failed_rounds"] == 2
+    old = load_config(write(tmp_path, "[review]\nmax_rounds = 5\n"))
+    assert "max_failed_rounds" not in old["review"] and review_policy.limit(old) == 5
+    both = load_config(write(tmp_path, "[review]\nmax_rounds = 5\nmax_failed_rounds = 3\n"))
+    assert review_policy.limit(both) == 3

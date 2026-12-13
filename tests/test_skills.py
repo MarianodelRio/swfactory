@@ -1,3 +1,4 @@
+import argparse
 import re
 from importlib import resources
 
@@ -8,7 +9,7 @@ SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "f
           "factory-help", "factory-improve", "factory-swarm", "factory-deploy"]
 # Files that `swfactory init` copies into the skills when installing them.
 INSTALLED = {"references/design-template.md", "references/adr-template.md"} | {
-    f"references/roles/{r}.md" for r in ("designer", "design_critic", "lead", "planner", "quality_reviewer")
+    f"references/roles/{r}.md" for r in ("designer", "design_critic", "lead", "planner", "reviewer")
 }
 
 
@@ -54,24 +55,51 @@ def test_references_exist(name):
             assert root.joinpath(path).is_file(), f"{name}: {ref} does not exist"
 
 
-def test_every_cli_command_used_exists():
+# Flags the skills name that belong to git, gh or another program, not to swfactory.
+FOREIGN_FLAGS = {"--porcelain"}
+
+
+def shipped_texts():
+    """Every markdown a skill ships or gets installed: path -> text with line breaks flattened."""
+    from swfactory.init import _skill_files
+
+    return {path: " ".join(text.split()) for path, text in _skill_files().items()}
+
+
+def subcommands(parser):
+    return next((a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction)), {})
+
+
+def parsers(parser):
+    yield parser
+    for child in subcommands(parser).values():
+        yield from parsers(child)
+
+
+def test_every_command_and_flag_a_skill_names_exists():
     from swfactory.cli import build_parser
 
-    commands = set()
-    for name in SKILLS:
-        root = skill_dir(name)
-        texts = [root.joinpath("SKILL.md").read_text()]
-        if root.joinpath("references").is_dir():
-            texts += [f.read_text() for f in root.joinpath("references").iterdir()]
-        for text in texts:
-            pattern = (r"swfactory (doctor|init|status|sync|check|models|design \w+|task [\w-]+|memory \w+|"
-                      r"board \w+|improve \w+)")
-            commands |= set(re.findall(pattern, text))
-    parser = build_parser()
-    for command in commands:
-        with pytest.raises(SystemExit) as exc:
-            parser.parse_args([*command.split(), "--help"])
-        assert exc.value.code == 0, command
+    root = build_parser()
+    every_flag = {flag for parser in parsers(root) for flag in parser._option_string_actions}
+    unknown = []
+    for path, text in shipped_texts().items():
+        for span in re.findall(r"`([^`]+)`", text):
+            words = span.split()
+            if words[0] == "swfactory":
+                parser, rest = root, words[1:]
+                while rest and subcommands(parser):
+                    if rest[0] not in subcommands(parser):
+                        unknown.append(f"{path}: {span} (no command {rest[0]})")
+                        break
+                    parser, rest = subcommands(parser)[rest[0]], rest[1:]
+                allowed = set(parser._option_string_actions)
+            elif words[0].startswith("--"):  # a flag named on its own, after its command
+                allowed = every_flag | FOREIGN_FLAGS
+            else:
+                continue
+            unknown += [f"{path}: {span} (no flag {flag})"
+                        for flag in re.findall(r"(?<![\w-])--[a-z][\w-]*", span) if flag not in allowed]
+    assert not unknown, "\n".join(unknown)
 
 
 def test_memory_rules_keep_adrs_and_agreements_under_the_persons_control():
@@ -85,3 +113,80 @@ def test_design_skill_outlines_before_writing():
     outline, reserve = text.index("**Outline and wait**"), text.index("**Reserve the id**")
     assert outline < reserve
     assert "never an approval" in text
+
+
+def test_help_overview_names_every_shipped_skill():
+    overview = skill_dir("factory-help").joinpath("references/overview.md").read_text()
+    shipped = [d.name for d in resources.files("swfactory").joinpath("templates/skills").iterdir() if d.is_dir()]
+    missing = [name for name in sorted(shipped) if not re.search(rf"`/{name}[` ]", overview)]
+    assert not missing, f"factory-help's overview does not list: {missing}"
+    assert "max_rounds" not in overview
+
+
+DECISIONS = ("Language", "Checks", "What CI proves", "Environment and worktree isolation", "Integration",
+             "PR title and commit conventions", "Providers and models", "Review modes", "Deploy environments",
+             "Approval categories", "Sensitive data", "Decision records",
+             "Quieter, cheaper agent sessions")
+AREAS = ("Stack and commands", "Tests, services and isolation", "CI", "GitHub and integration",
+         "Docs, conventions and rules", "Existing setup")
+
+
+def flat_file(name, path="SKILL.md"):
+    return " ".join(skill_dir(name).joinpath(path).read_text().split())
+
+
+def headings(name, path):
+    text = skill_dir(name).joinpath(path).read_text()
+    return tuple(re.findall(r"^## \d+\. (.+)$", text, re.MULTILINE))
+
+
+def test_init_skill_investigates_through_swarm_and_tries_after_applying():
+    text = flat_file("factory-init")
+    for needle in ("factory-swarm", "`references/areas.md`", "`references/decisions.md`"):
+        assert needle in text
+    order = ("swfactory doctor --json", "**Investigate**", "**Decide**", "swfactory init --plan --json",
+             "swfactory init --apply", "swfactory init --trial --json")
+    positions = [text.index(step) for step in order]
+    assert positions == sorted(positions)
+    assert headings("factory-init", "references/areas.md") == AREAS
+
+
+def test_init_skill_asks_every_decision_with_evidence_and_a_recommendation():
+    assert headings("factory-init", "references/decisions.md") == DECISIONS
+    catalog = skill_dir("factory-init").joinpath("references/decisions.md").read_text()
+    for block in re.split(r"^## \d+\. .+$", catalog, flags=re.MULTILINE)[1:]:
+        for field in ("- Evidence:", "- Recommend:", "- Alternatives:", "- Changes:"):
+            assert field in block
+    text = flat_file("factory-init")
+    assert "every question, always" in text
+    for needle in ("evidence", "recommendation", "alternatives"):
+        assert needle in text
+
+
+def test_swarm_names_the_model_codex_fact_and_throwaway_workspace_rules():
+    text = flat_file("factory-swarm")
+    for needle in ("lighter model than the lead", "`sonnet`", "`haiku`", "Codex", "in plain words",
+                   "`facts`", "`evidence`", "`verified: ran|read|inferred`", "`unknowns`",
+                   "only in a throwaway workspace", "never the main checkout", "never a deploy"):
+        assert needle in text
+
+
+def test_quick_merge_waits_for_the_pr_checks_and_uses_the_repos_merge_method():
+    text = flat_file("factory-quick")
+    assert "gh pr checks <number> --watch" in text and "gh pr merge <number> --merge" not in text
+
+
+def test_agents_template_lists_every_shipped_skill():
+    text = resources.files("swfactory").joinpath("templates/docs/AGENTS.md").read_text()
+    shipped = [d.name for d in resources.files("swfactory").joinpath("templates/skills").iterdir() if d.is_dir()]
+    assert not [name for name in sorted(shipped) if f"`/{name}" not in text]
+
+
+def test_only_skill_files_carry_a_template_mark():
+    """`pr_checks.py` enforces the mark of SKILL.md, which covers its folder: its references carry none."""
+    folder = resources.files("swfactory").joinpath("templates/skills")
+    marked = [f"{skill.name}/{ref.name}" for skill in folder.iterdir()
+              if skill.is_dir() and skill.joinpath("references").is_dir()
+              for ref in skill.joinpath("references").iterdir()
+              if ref.is_file() and "factory-template:" in ref.read_text()]
+    assert not marked

@@ -5,27 +5,159 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | commands | Run by `verify` in the task's workspace; at least one is required to finish a task |
-| `review.quality`, `review.conformance` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force it for every task |
-| `review.max_failed_rounds` | `2` | Applicable failures per review type since the last authorized continuation; `max_rounds` remains a fallback alias |
+| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes, ci }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
+| `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
+| `verify.ready` | unset, or a command or `{ command, cwd }` | Run first by `verify` and `check`; if it fails, the environment is not ready ([verify](#verify)) |
+| `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
+| `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
+| `review.instructions` | none | Repository file paths (for example `["docs/review-checklist.md"]`) that every review reads and applies; a violation is a `rule` finding |
+| `review.max_failed_rounds` | `2` | Applicable failures of the review since the last authorized continuation; `max_rounds` is the older name and is read when this one is absent |
 | `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
 | `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
-| `agents.lead`, `agents.reviewer` | `""`, `claude`, `codex` | Default lead agent and conformance reviewer; empty means it asks |
-| `agents.lead_model`, `agents.reviewer_model` | `""` or a model ("opus 5.5" or its id) | Default model, only used with the agent configured next to it |
-| `agents.lead_effort`, `agents.reviewer_effort` | `""` or an effort (`low`, `high`, …) | Default reasoning effort (needs a model) |
+| `agents.lead` | `""`, `claude`, `codex` | Provider that implements by default; empty means it asks |
+| `agents.reviewer` | `""`, `claude`, `codex` | Provider that reviews by default; empty means the lead's |
+| `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |
 | `orca.min_version` | `1.4.229` | Oldest Orca swfactory accepts |
-| `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
+| `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `deploy_command`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
 | `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
-| `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them, read by `memory check`; defaults to `docs/decisions/` when unset |
+| `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions |
+| `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them; defaults to `docs/decisions/` when unset. Read by `memory check`, reported by `task show --full` as `adr` (agents write new records there, following the existing ones), and followed by `/factory-init`, which then plans no `docs/decisions/index.md` and never deletes the records |
+| `init.swfactory_version` | a version | Written by `/factory-init`: the swfactory that last applied; don't edit |
+| `init.agent_settings` | `propose` (default), `applied`, `declined` | The answer to [quieter agent sessions](init.md): `declined` stops `/factory-init` proposing them |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
 
 For how `memory.paths` and `memory.behavior_paths` affect freshness, see [Memory paths and final
 review order](../internals/verification.md#memory-paths-and-final-review-order).
+
+## Models per provider
+
+Which model each role runs is decided once per repository (`/factory-init` asks), one table per
+provider you use. Launching a task only picks the providers.
+
+```toml
+[agents]
+lead = "claude"
+reviewer = "codex"
+
+[models.claude]
+lead = "sonnet 5.5"
+lead_effort = "medium"
+reviewer = "sonnet 5.5"
+advisor = "opus 5.5"
+advisor_effort = "high"
+worker = "haiku 5.5"
+worker_effort = "low"
+
+[models.codex]
+reviewer = "sol 6.1"
+```
+
+- `lead`: the agent that implements a task (and the one that designs an idea from the board).
+- `reviewer`: the review, when that provider runs it. Never the lead's model.
+- `advisor`: a stronger model the lead consults after planning, when a problem has failed twice and
+  before asking for the review.
+- `worker`: subagents for wide reading (`/factory-swarm`).
+
+Every key is optional: empty means the agent's own default, and an effort only counts next to its
+model. `task show` reports the lead's `advisor` and `worker` in `models`. The `agents.lead_model`,
+`lead_effort`, `reviewer_model` and `reviewer_effort` keys of 3.x are still read, as the models of
+the agent set next to them; `/factory-init` moves them here and `doctor` warns until then.
+
+`task launch` and `task review` no longer take `--model`, `--effort`, `--reviewer-model` or
+`--reviewer-effort`, and `idea design` no longer takes `--model` or `--effort`: set the models here.
+`task verify` reuses the executions already proven for the code as it is; `--force` runs them all
+again.
+
+## Your own deploy command
+
+If the repository deploys with its own command, declare it per environment:
+
+```toml
+[[environments]]
+name = "production"
+tier = "production"
+deploy_command = "make deploy SHA={sha}"
+```
+
+After the readiness checks, `/factory-deploy` gives you that command to run yourself, instead of
+building a `gh workflow run` line or queuing a workflow. Nothing in swfactory ever runs it.
+`{sha}` (the commit) and `{ref}` (the base branch) are the only placeholders; any other `{name}`
+makes the config invalid, while shell variables such as `${NAME}` are left as written.
+`swfactory task check-deploy <task>` also reports it, filled in, under `deploy_commands`.
+
+## Checks
+
+A check is a command, or a table that also says which folder to run it in and how long it may take:
+
+```toml
+[checks]
+test = "uv run pytest"
+lint = { command = "uv run ruff check .", cwd = "apps/backend" }
+e2e = { command = "make e2e", timeout_minutes = 60 }
+```
+
+`cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
+or contain `..`. A folder that doesn't exist leaves the check `not_run`. The table takes no other
+keys than `command`, `cwd`, `timeout_minutes` and `ci`.
+
+Every command has a time limit, a positive number of minutes: the check's own `timeout_minutes`,
+otherwise `[verify] timeout_minutes` (default 30), which also applies to acceptance commands. See
+[Following a run](build.md#following-a-run).
+
+Checks run **without a shell**. A command that starts with `cd`, or has `&&`, `||`, `;`, `|`, `>`,
+`>>`, `<` or `&` as an unquoted word of its own, is not run: it is `not_run`, and `swfactory doctor`
+warns about it. Move it to a Makefile target or a script, or use `cwd`. Quoted text
+(`pytest -k "a or b"`, `grep "a|b" file`) is an ordinary argument.
+
+### Checks proven by CI
+
+A check your pull requests' CI already runs, such as a slow suite or one that needs a service, can
+be left to it:
+
+```toml
+[checks]
+lint = "make lint"
+test-full = { command = "make test", ci = true }
+
+[verify]
+ci_checks = "defer"   # the default; "local" runs them here too
+```
+
+With `defer`, `task verify` and `swfactory check` do not run `ci = true` checks (see
+[Checks left to CI](build.md#checks-left-to-ci)). A task still runs them when it sets
+`ci_checks: local` in the design, or when its branch touches a category of
+`[approvals.categories]`. Declare `ci = true` only for what the CI really runs on every pull
+request: swfactory does not read the workflows. With `integrate = "merge"`, a task that left checks to CI
+is not merged while its PR has no checks at all.
+
+## Verify
+
+```toml
+[verify]
+exclusive = true
+ready = "make db-ready"
+```
+
+A task's `verify` never overlaps itself: while one runs, a second one of the same task is refused
+with `verify_running`. The operating system releases that lock when the process ends, so a killed
+verify blocks nothing.
+
+With `exclusive = true` the verifies of different tasks also run one at a time, for tests that
+share a database server or slow each other down. A waiting `verify` says on stderr which task it
+waits for and since when (then every minute), and gives up after 60 minutes with `verify_busy`.
+`swfactory check` does not wait.
+
+`ready` says whether the environment your checks need is up. It follows the [rules of a
+check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)
+and `check` run it before anything else (`verify` only when something has to run); if it exits non-zero, times out or can't run, they fail
+with `environment_not_ready`, run no check and record nothing. `verify` saves its output as
+evidence and gives the path. swfactory never starts the environment itself.
 
 ## Shared environments
 

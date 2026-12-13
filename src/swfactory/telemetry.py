@@ -7,7 +7,9 @@ import re
 import shlex
 import sqlite3
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +18,29 @@ from swfactory.output import mask_secrets
 TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
                 "output_tokens", "reasoning_output_tokens", "total_tokens")
 EXEC_NAMES = {"exec", "shell", "exec_command", "functions.exec", "functions.exec_command"}
+# One branch per quote, with disjoint alternatives inside: overlapping ones backtrack exponentially.
 JS_COMMAND = re.compile(
-    r"tools\.exec_command\(\s*\{\s*cmd\s*:\s*(['\"])(?P<cmd>(?:\\.|(?!\1).)*)\1(?=\s*[,}])", re.DOTALL)
+    r"""tools\.exec_command\(\s*\{\s*cmd\s*:\s*(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>(?:[^'\\]|\\.)*)')(?=\s*[,}])""",
+    re.DOTALL)
+
+
+BAD: Any = object()  # what `jsonl` yields for a line that is not JSON
+
+
+def jsonl(path: Path) -> Iterator[Any]:
+    """The values of a JSON-lines file, one line at a time (BAD for a malformed one). The file is opened
+    now, so an unreadable one raises OSError here; undecodable bytes are replaced."""
+    handle = path.open(encoding="utf-8", errors="replace")
+
+    def lines() -> Iterator[Any]:
+        with handle:
+            for line in handle:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    yield BAD
+
+    return lines()
 
 
 def command(payload: dict[str, Any]) -> str | None:
@@ -38,7 +61,8 @@ def command(payload: dict[str, Any]) -> str | None:
         if isinstance(script, str):
             matches = list(JS_COMMAND.finditer(script))
             if len(matches) == 1 and script.count("tools.exec_command(") == 1:
-                return mask_secrets(matches[0].group("cmd").replace('\\"', '"').replace("\\'", "'"))
+                quoted = matches[0]["dq"] if matches[0]["dq"] is not None else matches[0]["sq"]
+                return mask_secrets(quoted.replace('\\"', '"').replace("\\'", "'"))
     return None
 
 
@@ -122,16 +146,14 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
     missing_ids = 0
     for row in rows:
         family = root(row["id"])
+        latest_usage: dict[str, float] = {}
         try:
-            lines = row["path"].read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeError):
+            stream = jsonl(row["path"])
+        except OSError:
             gaps.append(f"cannot read Codex session {row['id']}")
             continue
-        latest_usage: dict[str, float] = {}
-        for number, line in enumerate(lines[1:], start=2):
-            try:
-                event = json.loads(line)
-            except ValueError:
+        for number, event in enumerate(islice(stream, 1, None), start=2):
+            if event is BAD:
                 broken += 1
                 continue
             payload = event.get("payload") if isinstance(event, dict) else None
@@ -175,8 +197,9 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
             usage[row["id"]] = latest_usage
 
     sqlite_usage = _sqlite_usage(home, {r["id"] for r in rows})
+    by_id = list({r["id"]: r for r in rows}.values())
     session_usage = []
-    for row in {r["id"]: r for r in rows}.values():
+    for row in by_id:
         sid = row["id"]
         totals = sqlite_usage.get(sid) or usage.get(sid)
         source = "sqlite" if sid in sqlite_usage else "rollout"
@@ -235,13 +258,13 @@ def codex(rows: list[dict[str, Any]], home: Path, gaps: list[str]) -> dict[str, 
                 item["unknown"] = unknown[cmd]
             repeated.append(item)
     known = outcomes["success"] + outcomes["failure"]
-    return {"sessions": len({r["id"] for r in rows}), "tool_calls": dict(unique),
+    return {"sessions": len(by_id), "tool_calls": dict(unique),
             "raw_tool_calls": dict(raw), "duplicate_tool_records": sum(raw.values()) - sum(unique.values()),
             "unsupported_calls": dict(unsupported), "repeated_failing_commands": repeated[:20],
             "command_outcomes": {s: outcomes[s] for s in ("success", "failure", "unknown", "pending")},
             "tokens": tokens, "usage_by_session": session_usage,
             "token_scope": "reported root-session totals; child totals listed separately; not billed cost",
-            "subagents": sum(bool(r["parent"]) for r in {r["id"]: r for r in rows}.values()),
+            "subagents": sum(bool(r["parent"]) for r in by_id),
             "sources": [{**r, "path": str(r["path"])} for r in rows],
             "coverage": {"calls": {"status": "partial" if broken or missing_ids else "observed",
                                     "raw": sum(raw.values()), "unique": sum(unique.values())},

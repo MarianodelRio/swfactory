@@ -18,7 +18,6 @@ import contextlib
 import copy
 import json
 import os
-import tempfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,8 +33,20 @@ State = dict[str, Any]
 TASK_STATES = ("pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done")
 
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # how every stored and shown time is written (UTC)
+
+
 def now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime(STAMP)
+
+
+def iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime(STAMP)
+
+
+def parse(timestamp: str) -> datetime:
+    """The reverse of `iso`; ValueError for text written any other way."""
+    return datetime.strptime(timestamp, STAMP).replace(tzinfo=UTC)
 
 
 def empty_state(task_id: str) -> State:
@@ -45,6 +56,10 @@ def empty_state(task_id: str) -> State:
         "state": None,
         "blocked_reason": None,
         "blocked_from": None,
+        # {"provider", "window", "resets_at", "account", "seen_at"} while blocked by a usage limit,
+        # and the last such limit the task came back from. Older records lack both.
+        "limit": None,
+        "limit_ack": None,
         "workspace": None,
         "attempts": [],
         "last_checkpoint": None,
@@ -88,17 +103,18 @@ class TaskStore:
     def read_task(self, task_id: str) -> State | None:
         """The current state, rebuilt from the events if the JSON is missing or corrupted; None if
         the task has no state at all."""
-        events = self._events(task_id)
-        if not self._json(task_id).exists() and (not events.exists() or events.stat().st_size == 0):
-            return None
         try:
             state: State = json.loads(self._json(task_id).read_text(encoding="utf-8"))
             return state
-        except (FileNotFoundError, json.JSONDecodeError):
-            with self._locked(task_id):
-                state = self.rebuild_from_events(task_id)
-                self._write_json(task_id, state)
-            return state
+        except FileNotFoundError:
+            if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
+                return None
+        except json.JSONDecodeError:
+            pass
+        with self._locked(task_id):
+            state = self.rebuild_from_events(task_id)
+            self._write_json(task_id, state)
+        return state
 
     def update_task(self, task_id: str, fn: Callable[[State], State], event: str) -> State:
         """Lock, read, apply `fn`, log `event` and write atomically. If `fn` raises, nothing changes.
@@ -106,11 +122,21 @@ class TaskStore:
         with self._locked(task_id) as log:
             current = self._load(task_id)
             updated = fn(copy.deepcopy(current))
+            if not self._ends_with_newline(self._events(task_id)):
+                log.write("\n")  # a crash left half a line: keep it apart from this event
             log.write(mask_secrets(json.dumps({"at": now(), "event": event, "state": updated})) + "\n")
             log.flush()
             os.fsync(log.fileno())
             self._write_json(task_id, updated)
         return updated
+
+    @staticmethod
+    def _ends_with_newline(path: Path) -> bool:
+        with path.open("rb") as file:
+            if file.seek(0, os.SEEK_END) == 0:
+                return True
+            file.seek(-1, os.SEEK_END)
+            return file.read(1) == b"\n"
 
     def rebuild_from_events(self, task_id: str) -> State:
         path = self._events(task_id)
@@ -127,7 +153,7 @@ class TaskStore:
     def create_claim(self, task_id: str, attempt: int) -> None:
         """Create the claim with its content in one step: a hard link fails if the claim exists."""
         self.root.mkdir(parents=True, exist_ok=True)
-        tmp = self._temp_file(json.dumps({"attempt": attempt, "at": now()}))
+        tmp = system.temp_file(self.root, json.dumps({"attempt": attempt, "at": now()}))
         try:
             os.link(tmp, self._claim(task_id))
         except FileExistsError as exc:
@@ -150,8 +176,9 @@ class TaskStore:
         """Give an existing claim to a new attempt (only `recover` does this)."""
         with self._locked(task_id):
             if not self._claim(task_id).exists():
-                raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION)
-            self._atomic_write(self._claim(task_id), json.dumps({"attempt": attempt, "at": now()}))
+                raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
+                                   next=f"swfactory task show {task_id}")
+            system.write_atomic(self._claim(task_id), json.dumps({"attempt": attempt, "at": now()}))
 
     def _load(self, task_id: str) -> State:
         try:
@@ -165,27 +192,7 @@ class TaskStore:
             return self.rebuild_from_events(task_id)
 
     def _write_json(self, task_id: str, state: State) -> None:
-        self._atomic_write(self._json(task_id), mask_secrets(json.dumps(state, indent=2, ensure_ascii=False)) + "\n")
-
-    def _atomic_write(self, path: Path, text: str) -> None:
-        tmp = self._temp_file(text)
-        try:
-            system.replace(tmp, path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-
-    def _temp_file(self, text: str) -> Path:
-        fd, name = tempfile.mkstemp(dir=self.root, prefix=".", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
-                file.write(text)
-                file.flush()
-                os.fsync(file.fileno())
-        except BaseException:
-            Path(name).unlink(missing_ok=True)
-            raise
-        return Path(name)
+        system.write_atomic(self._json(task_id), mask_secrets(json.dumps(state, indent=2, ensure_ascii=False)) + "\n")
 
     @contextlib.contextmanager
     def _locked(self, task_id: str) -> Iterator[Any]:

@@ -1,8 +1,8 @@
-<!-- factory-template: docs/conventions.md@2 -->
+<!-- factory-template: docs/conventions.md@3 -->
 # Conventions
 
 <!-- How we write code and tests in this repository. Read when implementing and reviewing. Only what a
-     linter does not already enforce. English only. -->
+     linter does not already enforce. -->
 
 ## Code
 

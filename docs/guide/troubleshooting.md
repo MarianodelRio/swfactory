@@ -1,23 +1,58 @@
 # When something goes wrong
 
-Common errors and situations, what they mean and what to do.
+Common errors and situations, what they mean and what to do. An error prints a `next` line (the
+command or action that fixes it) and at most five details; `--full` prints all of them.
 
 | You see | What it means | What to do |
 |---|---|---|
-| The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`) |
+| Exit code other than 0 | The [exit codes](#exit-codes) | See below |
+| `unrecognized arguments: --json` | `--json` and `--full` go before the command group or at the end, not between (`swfactory task show X --json`, not `swfactory task --json show X`) | Move the flag |
+| The approval is refused with `not_on_base_branch` | Approvals are committed on the base branch | Switch your main checkout to the base branch (usually `main`). From a task workspace, approve or reject yourself in the main checkout (the message gives its path): agents there only block the task and tell you |
 | The approval is refused with `commit_failed` | A Git hook or similar rejected the commit | Fix what the hook reports; nothing was approved |
 | `git_identity_missing` | Git has no `user.email` | `git config user.email you@example.com` |
 | A task stays `pending` although its dependency is finished | The dependency is `to_merge`: not merged yet | Merge its PR (or branch); if it is merged and swfactory can't see it, `swfactory task merged <task>` |
+| A check is `not_run`: "checks run without a shell" | It starts with `cd` or uses a shell operator (`&&`, `;`, …), and checks run without a shell | Move it to a Makefile target or a script, or set its folder with [`cwd`](configuration.md#checks) |
+| `verify_running` | That task's `verify` (or a `task update` of it) is already running (the message gives its pid and start time) | Wait for it to finish; if it is stuck, stop that process |
+| `git_timeout`, `gh_timeout`, `publish_running`, `no_remote` | A fetch, push or `gh pr` command did not answer in two minutes (git and `gh` never wait for a password); another `publish` of that task is running; the repository has no `origin` | Check the network and `gh auth status`, then retry; wait for the other publish; `git remote add origin <url>` |
+| `verify_busy` | With [`[verify] exclusive`](configuration.md#verify), another task's `verify` was still running after 60 minutes | Verify again when it has finished; if it is stuck, stop it |
+| `environment_not_ready` | The [`[verify] ready`](configuration.md#verify) command failed: no check ran and nothing was recorded | Start the environment (shared services from the main checkout), then verify again; the evidence file shows why it failed |
+| A published task stays `to_merge` and `publish` warns that CI failed or is still running | With `integrate = "merge"`, swfactory never merges on red or pending CI | Failed: the agent fixes the task (`rework`) and publishes again. Still running: publish again, or wait with `swfactory task publish <task> --wait-ci <minutes>` |
+| `review_empty_diff` at review | The task's branch changes nothing against the base: the work is already there (for example merged outside swfactory) or nothing was committed | Commit the work; if it is already on the base and you still want it reviewed, `task review <task> --allow-empty-diff` |
+| `environment_locked` | Another task holds that environment's lock (`swfactory env lock`) | Retry later with growing waits (up to 30 minutes); `swfactory env status <environment>` says who holds it; then block the task |
+| `task wait` answers `pending` | The review has not delivered yet | Run `swfactory task wait <task>` again (`--timeout` 0 to 600 s, default 300); never read the reviewer's terminal |
+| `review_in_flight` | A review of an older commit or design is still running, or a delta is reserved and you asked for `--whole` | `swfactory task review-cancel <task> --review <id> --reason "…"`, then review again |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
+| A review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
 | `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | Orca is closed, missing or too old | Tasks can't be claimed or launched | Open or update Orca; state and designs can still be viewed |
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
+| `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
-| `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know that model or effort | Pick one of the listed ones (`swfactory models`) |
+| `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know a model or effort of `[models.<provider>]` | Set one of the listed ones (`swfactory models`) |
+| A usage error at `task review --agent` | The agent is not `claude` or `codex` | Pass one of them, or leave `--agent` out for the task's reviewer |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
+| A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or make another account active in Orca and add `--relaunch` ([usage limits](status.md#usage-limits)) |
+| `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch the account in Orca and `resume --relaunch`, or review with another agent |
+| `terminal_still_open` at `resume --relaunch` | An old agent terminal could not be closed, so nothing was launched | Close it in Orca and run it again; if the lead has no recorded terminal, use `recover <task>` |
 | A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
+| `archive_hook_failed` at cleanup | The repo's `orca.yaml` archive hook failed or timed out, so Orca kept the workspace | Fix what the message shows and run `swfactory task cleanup <task>` again, or remove it anyway with `--ignore-hook-failure` |
 | A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
+| The [board](board.md#where-the-information-comes-from) shows an agent source as *unavailable* | That source's internal files (Orca, its hooks, `~/.claude/projects`, `~/.codex/sessions`) weren't found or couldn't be read; the rest of the board keeps working | Open Orca, or start that agent once so its folder exists, then `swfactory doctor` |
+| A model name is not completed to an id | [Orca's model catalog](limits.md) (`agent-model-catalog.json` in its settings folder) couldn't be read; Claude and GPT names still complete to their provider's id scheme, any other name is passed as written | `swfactory models` lists what Orca knows |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done (`doctor` also answers 0 with `ok: true` when it finds problems: read its `problems`) |
+| 1 | The command failed (an error with its `code`, `message` and `next`) |
+| 2 | Usage error: a wrong flag or value; `next` points to the command's `--help` |
+| 3 | A precondition is not met (not a Git repository, the wrong branch, a gate not passed) |
+| 4 | A conflict: another process holds a lock, or the state moved |
+| 5 | Something outside swfactory is unavailable or failed (`git`, `gh`, Orca, a busy board port) |
+
+With `--json` the error is the same envelope on stdout.
 
 ## Reporting a bug
 

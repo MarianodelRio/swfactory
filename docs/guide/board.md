@@ -16,7 +16,7 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
   add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
   checkout; designing is a conversation, so it continues in that agent's terminal (**Open
   terminal**). When the agent reserves the change, the idea leaves the list and becomes that feature
-  (*in design*, with its agent). **Dismiss** removes the idea.
+  (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
@@ -24,14 +24,25 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
   second click confirms; rejecting needs your own words, in chat with `/factory-design`).
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
-  Development's *To do* and starts nothing.
+  Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
+
+## Usage
+
+The header shows each signed-in provider's usage of the account active in Orca, for example
+`Claude 41 % · resets 13:50 · week 32 %` (amber from 80 %, red at 100 %), read at most once a
+minute. Starting a task whose lead's provider is at 90 % or more warns you; it does not block.
+
+A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
+**Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
+account** appears when a fresh lead can take over. With several such tasks, *Needs you* offers
+**Resume all** and **Relaunch all**.
 
 ## Development
 
 **Development** is a kanban of the tasks you sent:
 - **Needs you**, on top: a blocked task (its question), a closed lead terminal, a changed design, a
   workspace deleted, a PR closed without merging, and work ready to merge.
-- **To do**: **Start** (or drag the card to *In progress*) asks the agent, model and effort and does
+- **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
@@ -47,17 +58,35 @@ machine: it is `http://127.0.0.1:8765/` by default (another port if that one is 
   For a blocked task, **Open terminal** brings its agent's terminal to the front in Orca, to answer
   it there.
 
+## On a phone
+
+On a screen up to 600 px wide (a phone, for example through Orca mobile) the board keeps its names,
+tabs, colours and actions, and only moves and trims: the columns stack into one list, a task or
+design opens as a sheet from the bottom with its main action pinned, and the buttons and fields are
+large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
+running, what is next, and their actions, plus approving designs and ideas in Planning). Search,
+groups, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
+copying a command, technical details and keyboard shortcuts are on the desktop only.
+
 ## Running, closing and snapshots
 
-The board refreshes itself every 5 seconds while it is visible, in light or dark like your system.
-It is a small local server (`127.0.0.1` only) that runs in the background. It does nothing while
-nobody is looking, and it stops by itself after 30 minutes without visits. Close it with **"close
+The board refreshes itself while it is visible: every 3 seconds while an agent works or a review
+runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. It
+shows light or dark like your system.
+It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
+last read and reads again behind that answer, so a change made outside the board shows one refresh
+later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
-with `swfactory board status`. `swfactory board snapshot board.html` writes a single file with the
+with `swfactory board status`. `swfactory board start` (or `open`) takes `--port` instead of
+`board.port`, and `swfactory board serve` runs it in the foreground. `swfactory board snapshot board.html` writes a single file with the
 current board, to keep or share (without actions).
+The page and what it reads are protected only by the loopback bind and the `Host` check, so any
+process or user on the same machine can read the board and act on it: it is meant for a
+single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
-minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`). Each
+minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
+marks the tasks whose agents stopped at a usage limit. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 Merging stays on GitHub, deploying with `/factory-deploy`, and cancelling an agent, notes, pauses
 and recovering an interrupted task with `/factory-status`. Ideas, groups and the To do list live in

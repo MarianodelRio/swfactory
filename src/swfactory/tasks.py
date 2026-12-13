@@ -13,15 +13,21 @@ Raises FactoryError with these codes:
 - approval_not_valid (EXIT_PRECONDITION): unblock while the change's approval is not valid.
 - evidence_not_found / ac_not_in_task / ac_not_manual / secret_file_refused (EXIT_PRECONDITION): bad
   `verify --manual`.
+- verification_unknown_id (EXIT_USAGE): `verify --only` names no execution; `details` lists the ids.
+- manual_evidence_stale (EXIT_PRECONDITION): a review while a `manual` AC's evidence is
+  missing or stale; `details` lists the ids (from swfactory.reviews).
 - review_invalid (EXIT_PRECONDITION): the reviewer JSON does not follow the reviewer JSON contract.
 - agent_missing (EXIT_USAGE): `task launch` without `--agent` and without `agents.lead` in the config.
-- review_agent_missing (EXIT_USAGE): a conformance review without `--agent` or a recorded reviewer.
+- review_agent_missing (EXIT_USAGE): a review without `--agent`, a recorded reviewer or lead.
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
-- workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files.
+- workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files, or `task update`
+  with uncommitted changes (or a merge in progress).
+- archive_hook_failed (EXIT_PRECONDITION): `task cleanup` refused because the repo's archive hook failed.
 - checks_missing (EXIT_PRECONDITION): `swfactory check` without any check configured.
-- not_merged (EXIT_PRECONDITION): `task merged` for a task that is not waiting to be merged.
+- not_merged (EXIT_PRECONDITION): `task merged` for a task that is neither waiting to be merged nor done.
 - session_alive (EXIT_PRECONDITION): `recover --confirm` while Orca says the agent is alive.
-- workspace_missing (EXIT_PRECONDITION): `recover --confirm` when the workspace no longer exists.
+- workspace_missing (EXIT_PRECONDITION): `recover --confirm` or `task update` when the workspace no longer
+  exists.
 - feedback_missing (EXIT_USAGE): `task rework` without feedback.
 - already_merged (EXIT_PRECONDITION): `task rework` of a task whose work was already merged.
 - category_unknown (EXIT_PRECONDITION): `task approve-category` names no category in `approvals.categories`.
@@ -30,6 +36,7 @@ Plus the codes of factory.orca (Orca unavailable, not local, ...) and factory.mo
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime
 import fnmatch
@@ -37,38 +44,45 @@ import json
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
-
-import yaml
 
 from swfactory import (
     config,
     design,
     file_policy,
     git,
+    limits,
+    locks,
     models,
     orca,
-    proof,
+    planning,
     review_policy,
     reviews,
+    runner,
     sync,
     system,
     verification,
 )
+from swfactory import memory as project_memory
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_PRECONDITION,
     EXIT_UNAVAILABLE,
     EXIT_USAGE,
+    FAILURE_LINES,
     FactoryError,
     is_secret_file,
     mask_secrets,
 )
-from swfactory.state import State, TaskStore, now
+from swfactory.state import State, TaskStore, now, parse
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
+TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 PAUSED = "paused"
 DESIGN_CHANGED = "design_changed"
 REVIEW_NOT_CONVERGING = "review_not_converging"
@@ -80,9 +94,9 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("ready", "claim"): "in_progress",  # swfactory task claim
     ("interrupted", "recover"): "in_progress",  # swfactory task recover --confirm
     ("in_progress", "recover"): "in_progress",  # only when liveness is unknown
-    ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead submits again
+    ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead reviews again
     ("blocked", "recover"): "in_progress",  # a new agent takes over (not for design_changed)
-    ("in_progress", "submit"): "in_review",  # swfactory task submit
+    ("in_progress", "submit"): "in_review",  # swfactory task review
     ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
     ("in_review", "finish"): "to_merge",
     ("to_merge", "merged"): "done",  # sync saw it in the base branch, or the person said so
@@ -104,6 +118,10 @@ def transition(task: State, action: str, current: str | None = None, reason: str
     `ready`) of a task that has no stored state yet; a stored state always wins."""
     state: str = task["state"] or current or ""
     result = copy.deepcopy(task)
+
+    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == limits.REASON:
+        # The limit it comes back from is not applied again; only a later one is.
+        result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
 
     if action in RETURNS and state == "blocked":
         if action == "reapprove" and task["blocked_reason"] != DESIGN_CHANGED:
@@ -131,7 +149,10 @@ def _reject(task: State, action: str, why: str) -> NoReturn:
     if task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block"):
         message += (f" (blocked: {task.get('blocked_reason')}). If the person resumed the work, they unblock it "
                     f"first: swfactory task unblock {task['task']}")
-    raise FactoryError("invalid_transition", message, EXIT_PRECONDITION)
+    blocked = task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block")
+    command = "unblock" if blocked else "show"
+    raise FactoryError("invalid_transition", message, EXIT_PRECONDITION,
+                       next=f"swfactory task {command} {task['task']}")
 
 
 def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore) -> None:
@@ -147,6 +168,11 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore) -> N
             store.update_task(task_id, block, "design_changed")
         elif approved and stored["state"] == "blocked" and stored["blocked_reason"] == DESIGN_CHANGED:
             store.update_task(task_id, _if_state(("blocked",), "reapprove", None), "reapproved")
+
+
+def _require(task: State, states: tuple[str, ...], action: str) -> None:
+    if task["state"] not in states:
+        _reject(task, action, f"it is {task['state']}")
 
 
 def _if_state(states: tuple[str, ...], action: str, reason: str | None) -> Callable[[State], State]:
@@ -172,6 +198,19 @@ class Context:
         self.store = store
         self._base: str | None = None
         self._base_error: str | None = None
+        self._accounts: dict[str, Any] | None = None
+
+    def accounts(self) -> dict[str, Any]:
+        """Orca's accounts and their usage, read once; {} when Orca cannot say."""
+        if self._accounts is None:
+            self._accounts = orca.accounts()
+        return self._accounts
+
+    def use_accounts(self, accounts: dict[str, Any]) -> None:
+        self._accounts = accounts
+
+    def use_base(self, base: str) -> None:
+        self._base = base
 
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
@@ -179,6 +218,10 @@ class Context:
                 self._base = orca.base_branch(self.main_checkout)
             except FactoryError as exc:
                 self._base_error = exc.message
+        return self._base
+
+    def known_base(self) -> str | None:
+        """The base branch if it was already read; never asks Orca."""
         return self._base
 
     def base_error(self) -> str:
@@ -194,22 +237,29 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         tasks_file = folder / "tasks.yaml"
         if not tasks_file.exists() or (folder / "rejection.json").exists():
             continue
-        if sync:
-            design.sync_with_main(change_id, ctx.changes_dir, ctx.store)
         approval = design.approval_of(folder)
         current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
         approved = approval is not None and approval.get("design_digest") == current
-        data = yaml.safe_load(tasks_file.read_text(encoding="utf-8")) or {}
+        data = design.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
+        if sync and approval is not None:
+            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store)
         for task in data.get("tasks", []):
             tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
-                                      "design": f".factory/changes/{folder.name}/design.md"}
+                                      "design": f".factory/changes/{folder.name}/design.md",
+                                      "design_path": str(folder / "design.md")}
     return tasks
 
 
-def view(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
-    """The task with its state and the reason it is not ready."""
+def _base_name(ctx: Context, ask: bool) -> str:
+    """The base branch for a message; without `ask`, only if Orca was already asked."""
+    return (ctx.base() if ask else ctx.known_base()) or "the base branch"
+
+
+def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]:
+    """The task with its state and the reason it is not ready. Without `ask`, Orca is not asked
+    for the base branch's name."""
     record = ctx.store.read_task(task["id"])
-    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx)
+    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
     workspace = (record or {}).get("workspace") or {}
     return {
         "id": task["id"],
@@ -223,7 +273,7 @@ def view(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
     }
 
 
-def _computed(task: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
+def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str, str | None]:
     """`pending` or `ready` for a task without a state file: approval valid and every dependency
     `done` (merged into the base branch)."""
     if not task["approved"]:
@@ -231,37 +281,50 @@ def _computed(task: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
     for dep in task.get("depends_on", []):
         record = ctx.store.read_task(dep)
         if record is not None and record["state"] == "to_merge":
-            return "pending", f"waiting for {dep} to be merged into {ctx.base() or 'the base branch'}"
+            return "pending", f"waiting for {dep} to be merged into {_base_name(ctx, ask)}"
         if record is None or record["state"] != "done":
             return "pending", f"waiting for {dep} to be done"
     return "ready", None
 
 
-def _merged(record: State, base: str, cwd: Path) -> bool:
-    """The task's last commit is in the base branch (local or remote). A squashed or rebased merge
-    is not: the pull request's state tells those."""
+def _merged(record: State, base: str, cwd: Path) -> str | None:
+    """When the task's last commit reached the base branch (local or remote), or None if it has not
+    (a squashed or rebased merge has not: the pull request's state tells those). Now if git cannot
+    tell, or for a task without commits of its own, which has no merge to date."""
     branch = (record.get("workspace") or {}).get("branch")
     tip = branch if branch and git.ref_exists(branch, cwd) else (record.get("commits") or [None])[-1]
     if not tip:
-        return False
+        return None
     targets = [ref for ref in (f"origin/{base}", base) if git.ref_exists(ref, cwd)]
-    return any(git.is_ancestor(tip, ref, cwd) for ref in targets)
+    found = next((ref for ref in targets if git.is_ancestor(tip, ref, cwd)), None)
+    if not found:
+        return None
+    return (git.merged_at(tip, found, cwd) if record.get("commits") else None) or now()
+
+
+def _pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, Any] | None:
+    """What GitHub says of the task's pull request; None without one or without a usable `gh`."""
+    pull_request = record.get("pull_request")
+    if not pull_request:
+        return None
+    try:
+        return call(int(pull_request["number"]))
+    except FactoryError:
+        return None
+
+
+def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
+    return _pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
 
 
 def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
     """(merged, when, pull request closed without merging) for a finished task: merged if its pull
     request is (GitHub knows about squash and rebase merges) or if its commits are in the base."""
-    pull_request = record.get("pull_request")
-    state = None
-    if pull_request:
-        try:
-            state = git.pr_state(int(pull_request["number"]), ctx.main_checkout)
-        except FactoryError:
-            state = None  # no usable gh: the commits tell
+    state = _pull_request_state(record, ctx)
     if state and state.get("state") == "MERGED":
         return True, state.get("mergedAt") or now(), False
-    if base and _merged(record, base, ctx.main_checkout):
-        return True, now(), False
+    if base and (when := _merged(record, base, ctx.main_checkout)):
+        return True, when, False
     return False, None, bool(state and state.get("state") == "CLOSED")
 
 
@@ -390,6 +453,8 @@ def _base_head(ctx: Context) -> str | None:
 def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any] | None:
     """Run one environment's `deploy_check` with `{sha}` and `{environment}` filled in. It must
     exit 0 and print `{"status", "sha", "checked_at"}`; anything else is None (no fact)."""
+    if system.shell_only(env["deploy_check"]):
+        return None  # `a && b` would run `a` with literal arguments
     try:
         command = system.command_line(env["deploy_check"])
         if isinstance(command, list):
@@ -415,18 +480,38 @@ def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any
 
 
 def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`task check-deploy`: run every environment's deploy check for one merged task now."""
+    """`task check-deploy`: run every environment's deploy check for one merged task now, and
+    report each environment's `deploy_command` (never run) for the commit checked."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
-    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
-    if not environments:
-        return ({"task": task_id, "checked": [], "deploy": record.get("deploy") or {}},
-                ["no environment in .factory/config.toml has a deploy_check"])
-    checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
-    updated = ctx.store.read_task(task_id) or record
-    return {"task": task_id, "checked": checked, "deploy": updated.get("deploy") or {}}, warnings
+    declared = _config(ctx)["environments"]
+    environments = [env for env in declared if env.get("deploy_check")]
+    checked: list[str] = []
+    warnings: list[str] = []
+    if environments:
+        checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
+        record = ctx.store.read_task(task_id) or record
+    else:
+        warnings.append("no environment in .factory/config.toml has a deploy_check")
+    data = {"task": task_id, "checked": checked, "deploy": record.get("deploy") or {}}
+    commands = _deploy_commands(record, declared, ctx)
+    if commands:
+        data["deploy_commands"] = commands
+    return data, warnings
+
+
+def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Context) -> dict[str, str]:
+    """Each environment's `deploy_command` for a merged task: `{sha}` is the commit its deploy was
+    checked for (or the base head), `{ref}` the base branch. Unknown values stay as written."""
+    declared = [env for env in environments if env.get("deploy_command")]
+    if not declared:
+        return {}
+    head, ref = _base_head(ctx), ctx.base()
+    return {env["name"]: config.fill_deploy_command(
+        env["deploy_command"], ((record.get("deploy") or {}).get(env["name"]) or {}).get("checked_sha") or head, ref)
+        for env in declared}
 
 
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
@@ -447,9 +532,25 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     return warnings
 
 
-def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, Any], list[str]]:
+def _remove_workspace(task_id: str, workspace_id: str, ignore_hook_failure: bool) -> dict[str, Any] | None:
+    try:
+        return orca.remove_workspace(workspace_id, ignore_hook_failure)
+    except orca.OrcaError as exc:
+        if exc.orca_code != "worktree_archive_hook_failed":
+            raise
+        message = (
+            f"the archive hook failed, so Orca kept the workspace of {task_id}. Fix the cause and run "
+            f"`swfactory task cleanup {task_id}` again, or add --ignore-hook-failure to remove it anyway. "
+            f"{mask_secrets(exc.message)}"
+        )
+        raise FactoryError("archive_hook_failed", message, EXIT_PRECONDITION) from exc
+
+
+def cleanup(task_id: str, ctx: Context, keep: bool = False,
+            ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Remove a merged task's Orca workspace and its local branch (or, with `keep`, record that the
-    person keeps them). Refused while the workspace has uncommitted or untracked files."""
+    person keeps them). Refused while the workspace has uncommitted or untracked files, and when the
+    repo's archive hook fails (unless `ignore_hook_failure`)."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         _reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
@@ -463,8 +564,14 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, A
         if leftovers:
             raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted files",
                                EXIT_PRECONDITION, leftovers[:20])
-        orca.remove_workspace(workspace["orca_id"])
+        waived = _remove_workspace(task_id, workspace["orca_id"], ignore_hook_failure)
+    else:
+        waived = None
     warnings: list[str] = []
+    if waived:
+        output = mask_secrets(str(waived.get("output") or "")).strip()
+        warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
+                        f"may be left behind{f' ({output})' if output else ''}")
     branch = workspace.get("branch")
     if branch and git.ref_exists(f"refs/heads/{branch}", ctx.main_checkout):
         try:
@@ -473,7 +580,10 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False) -> tuple[dict[str, A
             warnings.append(f"the local branch {branch} was kept: {exc.message}")
 
     ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "done"}, "cleanup")
-    return {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}, warnings
+    data = {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}
+    if waived:
+        data["archive_hook_failed"] = True
+    return data, warnings
 
 
 def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
@@ -483,25 +593,35 @@ def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
 
 
 def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person says a `to_merge` task is merged (for example squashed without `gh`)."""
+    """The person says a `to_merge` task is merged (for example squashed without `gh`). On a task
+    already `done` it changes nothing."""
     task, record = _started(task_id, ctx)
+    if record["state"] == "done":
+        return {"task": task_id, "state": "done", "already": True}, []
     if record["state"] != "to_merge":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}, not waiting to be merged",
                            EXIT_PRECONDITION)
-    return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, now(), False, ctx)
+    when = (_pull_request_state(record, ctx) or {}).get("mergedAt")
+    if not when:
+        base = ctx.base()
+        when = (_merged(record, base, ctx.main_checkout) if base else None) or now()
+    return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, when, False, ctx)
 
 
-def list_tasks(ctx: Context) -> dict[str, Any]:
-    record_merges(ctx)
-    record_deploys(ctx)
+def list_tasks(ctx: Context, observe: bool = True) -> dict[str, Any]:
+    """Without `observe`, only what is on disk: no git, `gh` or Orca."""
+    if observe:
+        record_merges(ctx)
+        record_deploys(ctx)
     all_tasks = catalog(ctx)
-    return {"tasks": [view(task, ctx) for task in all_tasks.values()]}
+    return {"tasks": [view(task, ctx, ask=observe) for task in all_tasks.values()]}
 
 
 def _task(task_id: str, ctx: Context) -> dict[str, Any]:
     all_tasks = catalog(ctx)
     if task_id not in all_tasks:
-        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION)
+        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION,
+                           next="swfactory task list")
     return all_tasks[task_id]
 
 
@@ -509,11 +629,245 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
     task = _task(task_id, ctx)
+    limits.refresh(task_id, ctx)
     shown = view(task, ctx)
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
-    return {**definition, **shown, "record": record,
-            "review_status": reviews.gates(task, record, _config(ctx), ctx) if record else {}}
+    cfg = _config(ctx)
+    attempts = (record or {}).get("attempts") or []
+    if attempts and attempts[-1].get("relaunched_after"):
+        shown["previous_limit"] = attempts[-2].get("limit")
+    try:
+        mode, why = ci_mode(task, record, cfg, ctx)
+    except FactoryError as exc:  # showing a task never fails for this
+        mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
+    return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
+            "models": _helper_models(attempts, cfg),
+            "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
+            "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
+            "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
+            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
+
+
+def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
+    """`task show` without `--full`: what the lead needs to decide its next step, from the files.
+    Nothing is observed or recorded. Only a claimed, unfinished task asks git (and Orca for the base
+    branch), read-only, because whether its reviews and checks still cover the code depends on it."""
+    task = _task(task_id, ctx)
+    record = ctx.store.read_task(task_id)
+    stored: State = record or {}
+    cfg = _config(ctx)
+    row = view(task, ctx, ask=False)
+    state = row["state"]
+    unfinished = state in ACTIVE
+    statuses = reviews.gates(task, stored, cfg, ctx) if record and unfinished else {}
+    pending = _unverified(task, stored)
+    workspace = stored.get("workspace")
+    pull_request = stored.get("pull_request")
+    data: dict[str, Any] = {
+        "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
+        "workspace_path": str(workspace_path(stored)) if workspace else None,
+        "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
+        "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
+                       "pending": pending},
+        "review_status": statuses,
+        "checks": _brief_checks(stored, cfg, ctx, unfinished),
+        "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
+               "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
+               else "open"} if pull_request else None,
+        "last_checkpoint": stored.get("last_checkpoint"),
+    }
+    if record and unfinished:
+        data["models"] = _helper_models(stored.get("attempts") or [], cfg)
+        data["behind"] = _behind(record, ctx)
+    if unfinished and (rework_round := _open_rework(stored)):
+        data["rework"] = rework_round
+    if limits.limited(record):
+        data["limit"] = stored.get("limit")
+    return data
+
+
+def last_attempt(record: State | None) -> dict[str, Any]:
+    """The task's current attempt; {} before the first one."""
+    attempts = (record or {}).get("attempts") or [{}]
+    return dict(attempts[-1])
+
+
+def _open_rework(record: State) -> dict[str, Any] | None:
+    """The rework round the current attempt was opened for, if any."""
+    rounds = record.get("rework") or []
+    return rounds[-1] if rounds and rounds[-1]["attempt"] == last_attempt(record).get("id") else None
+
+
+def _unverified(task: dict[str, Any], record: State) -> list[str]:
+    acceptance = record.get("acceptance") or {}
+    return [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
+
+
+def _verified_count(record: State | None) -> int:
+    return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
+
+
+def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: bool) -> str | None:
+    """`pass`, `fail`, `not_run` or `stale` (code was committed after they ran)."""
+    checks = record.get("checks")
+    if not checks:
+        return None
+    if unfinished and record.get("workspace") and checks.get("commit"):
+        cwd = workspace_path(record)
+        base = ctx.base() if cwd.is_dir() else None
+        try:
+            last = git.last_code_commit(base, cwd, cfg) if base else None
+            if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
+                return "stale"
+        except FactoryError:
+            return "stale"  # the commit they ran on cannot be placed
+    status = str(checks.get("status", "not_run"))
+    return {"passed": "pass", "failed": "fail"}.get(status, status)
+
+
+def _helper_models(attempts: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, dict[str, str | None]]:
+    """The advisor and worker of the lead's provider, so the lead need not read the config. A model
+    the catalog refuses is shown as written: showing a task never fails for this."""
+    agent = (attempts[-1].get("agent") if attempts else None) or cfg["agents"]["lead"]
+    found: dict[str, dict[str, str | None]] = {}
+    for role in ("advisor", "worker"):
+        try:
+            model, effort, _ = models.for_role(cfg, agent, role, Path.home())
+        except FactoryError:
+            table = cfg["models"][agent]
+            model, effort = table.get(role) or None, table.get(f"{role}_effort") or None
+        found[role] = {"model": model, "effort": effort}
+    return found
+
+
+def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
+    """Whether the task's `ci = true` checks are left to the PR's CI (`defer`) or must pass here too
+    (`local`, with why): the repo's choice, the task's, or a sensitive category the branch touches."""
+    if cfg["verify"]["ci_checks"] == "local":
+        return "local", '[verify] ci_checks = "local" in the config'
+    if task.get("ci_checks") == "local":
+        return "local", "the task sets ci_checks: local"
+    if cfg["approvals"]["categories"] and record and record.get("workspace"):
+        cwd = workspace_path(record)
+        if cwd.is_dir():
+            base = ctx.base()
+            if base is None:
+                return "local", f"sensitive categories cannot be checked: {ctx.base_error()}"
+            if touched := _touched_categories(git.changed_files(base, cwd), base, cwd, cfg):
+                return "local", f"the branch touches the sensitive category {', '.join(map(repr, touched))}"
+    return "defer", None
+
+
+def deferred_to_ci(record: State) -> tuple[list[str], list[str]]:
+    """The checks and ACs the last verification left to the PR's CI."""
+    runs = [run for run in record.get("verification_runs", []) if run["status"] == "ci"]
+    return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
+
+
+def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
+    return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
+
+
+CI_TIMEOUT_SHOW = 10.0
+CI_TIMEOUT_PUBLISH = 30.0
+CI_POLL_SECONDS = 30
+# Right after a push GitHub may not have registered the PR's checks yet: "no checks" this soon is
+# treated as still pending, so a fresh push is never merged before its CI starts.
+CI_GRACE_SECONDS = 90
+
+
+def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
+    """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
+    return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
+
+
+def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tuple[dict[str, Any] | None, str]:
+    """The PR's CI, polled while it is pending (or unreadable) for up to `minutes`. Returns the last
+    answer, or None and why it could not be read. `pushed` is when the branch was pushed
+    (`time.monotonic()`): no checks within `CI_GRACE_SECONDS` of it counts as pending."""
+    deadline = time.monotonic() + minutes * 60
+    while True:
+        ci, error = None, ""
+        try:
+            ci = git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_PUBLISH)
+        except FactoryError as exc:
+            error = exc.message
+        if ci and ci["status"] == "none" and time.monotonic() - pushed < CI_GRACE_SECONDS:
+            ci = {**ci, "status": "pending", "pending": ["(no checks registered yet)"]}
+        remaining = deadline - time.monotonic()
+        if (ci and ci["status"] != "pending") or remaining <= 0:
+            return ci, error
+        time.sleep(min(CI_POLL_SECONDS, remaining))
+
+
+def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str, deferred: str = "") -> str | None:
+    """Why the PR must not be merged given its CI, or None when it may. `deferred` names what the
+    task left to CI: then a PR without checks is not merged, since nothing proved it."""
+    again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
+    if ci is None:
+        return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
+    if ci["status"] == "failed":
+        return (f"PR #{number} was not merged: CI failed ({', '.join(ci['failed'])}); fix the task, "
+                "do not merge it by hand")
+    if ci["status"] == "pending":
+        return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
+    if ci["status"] == "none" and deferred:
+        return (f"PR #{number} was not merged: it has no CI checks, but this task left {deferred} to CI; "
+                "check the repository's CI, then publish again")
+    return None
+
+
+def _behind(record: State | None, ctx: Context) -> int | None:
+    """Base commits the task's branch lacks, as last fetched; None without a workspace to ask."""
+    base = ctx.base()
+    if base is None or not record or not record.get("workspace"):
+        return None
+    cwd = workspace_path(record)
+    if not cwd.is_dir():
+        return None
+    try:
+        return git.behind(base, cwd)
+    except FactoryError:
+        return None  # showing a task never fails for this
+
+
+def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
+    in progress for the person or the lead; approvals and task state are not touched."""
+    _, record = _started(task_id, ctx)
+    cwd = workspace_path(record) if record.get("workspace") else None
+    if cwd is None or not cwd.is_dir():
+        raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
+    with locks.task_verify(ctx.store.root, task_id):  # not while a verify runs in this worktree
+        return _update(task_id, record, cwd, ctx)
+
+
+def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    base = orca.base_branch(ctx.main_checkout)
+    changed, _untracked = git.uncommitted(cwd)
+    if changed or git.ref_exists("MERGE_HEAD", cwd):
+        raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted changes: commit or "
+                           "discard them (or finish the merge) before updating", EXIT_PRECONDITION, changed[:20])
+    warnings = sync.fetch(ctx.main_checkout, ctx.store.root, force=True)
+    ref = git.base_ref(base, cwd)
+    before = git.run(["rev-parse", "HEAD"], cwd)
+    conflicts = git.merge(ref, cwd)
+    head = git.run(["rev-parse", "HEAD"], cwd)
+    if head != before and record["state"] in ("in_review", "to_merge"):
+        warnings.append(f"{task_id} is {record['state']} and its branch moved: the checks and reviews recorded "
+                        "so far ran on the previous commit")
+    data: dict[str, Any] = {"task": task_id, "base": ref, "conflicts": conflicts,
+                            "commit": None if conflicts else head,
+                            "behind": git.behind(base, cwd)}
+    if conflicts:
+        data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
+                        f"then run swfactory task verify {task_id} again")
+    return data, warnings
+
+
+# What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
+AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
 
 
 def new_attempt(number: int) -> dict[str, Any]:
@@ -533,18 +887,29 @@ def new_attempt(number: int) -> dict[str, Any]:
     }
 
 
+def _off_todo(task_id: str, ctx: Context) -> list[str]:
+    """Take a started task off the to-do list. The claim is already made: a failure only warns."""
+    try:
+        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)
+    except (FactoryError, OSError) as exc:
+        return [f"{task_id} was not taken off the to-do list: {exc}"]
+    return []
+
+
 def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Claim a ready task and create its Orca workspace from the latest base branch (fetched first,
     so the work starts from what is on the remote)."""
     task = _task(task_id, ctx)
     if ctx.store.read_claim(task_id) is not None:
-        raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT)
-    orca.check(_min_version(ctx))
+        raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
+                           next=f"swfactory task show {task_id}")
+    orca.check(min_version(ctx))
     base = orca.base_branch(ctx.main_checkout)
     synced = sync_repo(ctx)
     shown = view(task, ctx)
     if shown["state"] != "ready":
-        raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION)
+        raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
+                           next=f"swfactory task show {task_id}")
     start_ref = _approved_start(task["change"], base, ctx)
 
     ctx.store.create_claim(task_id, 1)
@@ -556,14 +921,13 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
             state = transition(state, "claim", current="ready")
             state["workspace"] = {"orca_id": workspace["id"], "branch": workspace["branch"]}
             state["attempts"] = [new_attempt(1)]
-            state["proof_required"] = task.get("complexity") != "trivial"
             return state
 
         ctx.store.update_task(task_id, start, "claim")
-    except Exception:
+    except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
-    synced += _push_quietly(workspace["branch"], ctx)
+    synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
     warnings = synced + orca.update_card(workspace["id"], task_id, task["title"], "in_progress", next_action)
     data = {"task": task_id, "state": "in_progress", "workspace": workspace["id"], "path": workspace["path"],
@@ -571,71 +935,58 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return data, warnings
 
 
-def agent_choice(role: str, agent: str | None, model: str | None, effort: str | None,
-                 cfg: dict[str, Any]) -> tuple[str | None, str | None, str | None]:
-    """The agent, model and effort of the lead or the reviewer: what the person asked, else
-    `[agents]` in the config. A configured model only applies to its configured agent."""
-    defaults = cfg["agents"]
-    chosen = agent or defaults[role] or None
-    if chosen and chosen == defaults[role]:
-        model = model or defaults[f"{role}_model"] or None
-        effort = effort or defaults[f"{role}_effort"] or None
-    return chosen, model, effort
-
-
-def launch_choices(
-    agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None,
-) -> tuple[dict[str, str | None], list[str]]:
-    """The lead's and reviewer's agent, model id and effort `launch` would use, or the usage error it
-    would give; the board checks this before claiming, so a bad choice claims nothing."""
+def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tuple[dict[str, str | None], list[str]]:
+    """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
+    each; a provider not given comes from `[agents]`, and the reviewer's else is the lead's. Raises the
+    usage error `launch` would give; the board checks this before claiming, so a bad choice claims
+    nothing."""
     cfg = _config(ctx)
-    agent, model, effort = agent_choice("lead", agent, model, effort, cfg)
+    agent = agent or cfg["agents"]["lead"] or None
     if not agent:
         raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
                            EXIT_USAGE)
-    reviewer, reviewer_model, reviewer_effort = agent_choice("reviewer", reviewer, reviewer_model, reviewer_effort, cfg)
-    model, warnings = models.resolve(agent, model, effort, Path.home())
-    if effort and not model:
-        raise FactoryError("effort_needs_model", "--effort requires --model", EXIT_USAGE)
-    if reviewer:
-        reviewer_model, more = models.resolve(reviewer, reviewer_model, reviewer_effort, Path.home())
-        warnings += more
+    reviewer = reviewer or cfg["agents"]["reviewer"] or agent
+    model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home())
+    reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home())
     return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
-            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings
+            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
 
 
-def launch(
-    task_id: str, agent: str | None, reviewer: str | None, model: str | None, effort: str | None, ctx: Context,
-    reviewer_model: str | None = None, reviewer_effort: str | None = None,
-) -> tuple[dict[str, Any], list[str]]:
-    """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Agents,
-    models and efforts not given come from `[agents]` in the config; a model may be named as the
-    person says it ("opus 5.5"): Orca's model catalog gives its id."""
+def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
+           note: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
+    given are those of the previous attempt, else `[agents]`; their models come from the config."""
     task = _task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
-    chosen, warnings = launch_choices(agent, reviewer, model, effort, ctx, reviewer_model, reviewer_effort)
-    agent, reviewer, model, effort = chosen["agent"], chosen["reviewer"], chosen["model"], chosen["effort"]
+    attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
+    previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
+    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer or previous.get("reviewer"), ctx)
+    agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
+    model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
-    assert agent is not None  # launch_choices refuses a missing lead
-    orca.check(_min_version(ctx))
+    orca.check(min_version(ctx))
+
+    before: dict[str, Any] = {}
 
     def mark(state: State) -> State:
         """Take the attempt for this launch inside the task lock, so two launches never both start."""
         if state["state"] != "in_progress":
             _reject(state, "launch", f"it is {state['state']}; claim it first")
         attempt = state["attempts"][-1]
-        if attempt["agent"] is not None:
+        if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
             raise FactoryError("already_launched", message, EXIT_CONFLICT)
+        before.update({key: attempt.get(key) for key in (*AGENT_CHOICES, "inherited") if key in attempt})
+        attempt.pop("inherited", None)
         attempt.update(agent=agent, reviewer=reviewer, model=model, effort=effort,
-                       reviewer_model=reviewer_model if reviewer else None,
-                       reviewer_effort=reviewer_effort if reviewer else None)
+                       reviewer_model=reviewer_model, reviewer_effort=reviewer_effort)
         return state
 
     record = ctx.store.update_task(task_id, mark, "launch")
-    prompt = f"/{_build_skill(ctx)} {task_id}" + (f" --reviewer {reviewer}" if reviewer else "")
+    prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
+    if note:
+        prompt += f"\n{note}"
     workspace_id = record["workspace"]["orca_id"]
     try:
         launched = orca.launch_agent(workspace_id, agent, prompt, model, effort)
@@ -644,16 +995,16 @@ def launch(
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace in Orca; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        _set_attempt(ctx, task_id, {"agent": None, "reviewer": None, "model": None}, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed")
         raise
     except FactoryError:
-        _set_attempt(ctx, task_id, {"agent": None, "reviewer": None, "model": None}, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed")
         raise
     _set_attempt(ctx, task_id, {"operation_id": launched["operation_id"], "terminal": launched["terminal"]},
                  "launched")
     warnings += orca.update_card(workspace_id, task_id, task["title"], "in_progress", f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
-            "reviewer_model": reviewer_model if reviewer else None,
+            "reviewer_model": reviewer_model,
             "operation_id": launched["operation_id"], "terminal": launched["terminal"],
             "message": f"{task_id} launched; open it from the Orca sidebar"}
     return data, warnings
@@ -689,13 +1040,9 @@ def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str)
     ctx.store.update_task(task_id, apply, event)
 
 
-def _min_version(ctx: Context) -> str:
-    return str(_config(ctx)["orca"]["min_version"])
-
-
 def min_version(ctx: Context) -> str:
     """The Orca version the config requires."""
-    return _min_version(ctx)
+    return str(_config(ctx)["orca"]["min_version"])
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
@@ -716,49 +1063,37 @@ def _started(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task = _task(task_id, ctx)
     record = ctx.store.read_task(task_id)
     if record is None:
-        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION)
+        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION,
+                           next=f"swfactory task claim {task_id}")
     return task, record
 
 
-def pending_reviews(task: dict[str, Any], record: State, cfg: dict[str, Any],
-                    ctx: Context | None = None) -> list[str]:
-    """Required review types whose latest verdict is not `pass`."""
-    if ctx is not None:
-        return [kind for kind, status in reviews.gates(task, record, cfg, ctx).items() if status != "passed"]
-    pending = []
-    for kind in effective_reviews(task, cfg):
-        latest = [r for r in record.get("reviews", []) if r["type"] == kind]
-        if not latest or latest[-1]["verdict"] != "pass":
-            pending.append(kind)
-    return pending
-
-
-def card_detail(record: State, pending: list[str] | None = None) -> str | None:
+def card_detail(record: State, pending: bool = False) -> str | None:
     """The card comment for the task's state."""
     state = record["state"]
     if state == "in_progress":
         checkpoint = record.get("last_checkpoint") or {}
-        rounds = record.get("rework") or []
-        attempts = record.get("attempts") or []
-        if (rounds and attempts and rounds[-1]["attempt"] == attempts[-1]["id"]
-                and (checkpoint.get("at") or "") <= (attempts[-1].get("started_at") or "")):
-            return "changes requested: " + str(rounds[-1]["feedback"])[:80]
+        asked = _open_rework(record)
+        if asked and (checkpoint.get("at") or "") <= (last_attempt(record).get("started_at") or ""):
+            return "changes requested: " + str(asked["feedback"])[:80]
         return checkpoint.get("next") or "lead agent working"
     if state == "in_review":
-        return ("pending reviews: " + ", ".join(pending)) if pending else "reviews passed: finish"
+        return "review pending" if pending else "review passed: finish"
     if state == "blocked":
+        if record["blocked_reason"] == limits.REASON:
+            return limits.describe(record.get("limit"))
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
-        acceptance = record.get("acceptance") or {}
-        verified = sum(1 for ac in acceptance.values() if ac.get("status") == "verified")
         pr = (record.get("pull_request") or {}).get("number")
-        return orca.done_comment(verified, len(acceptance), pr, merged=state == "done")
+        total = len(record.get("acceptance") or {})
+        return orca.done_comment(_verified_count(record), total, pr, merged=state == "done")
     return None
 
 
 def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
     workspace = record["workspace"]["orca_id"]
-    pending = pending_reviews(task, record, _config(ctx), ctx) if record["state"] == "in_review" else None
+    pending = record["state"] == "in_review" and any(
+        status != "passed" for status in reviews.gates(task, record, _config(ctx), ctx).values())
     return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
 
 
@@ -769,8 +1104,7 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     delivered: list[dict[str, Any]] = []
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "checkpoint", f"it is {state['state']}")
+        _require(state, WORKING, "checkpoint")
         state["last_checkpoint"] = {"at": now(), "done": [done], "next": next_step}
         return _deliver_notes(state, delivered)
 
@@ -795,7 +1129,7 @@ def _deliver_notes(state: State, delivered: list[dict[str, Any]]) -> State:
 
 def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Leave a note (or a pause) for the lead agent; it reads it at its next checkpoint or before
-    `submit`."""
+    its first review."""
     _started(task_id, ctx)
 
     def apply(state: State) -> State:
@@ -834,92 +1168,243 @@ def workspace_path(record: State) -> Path:
     return Path(str(record["workspace"]["orca_id"]).split("::", 1)[1])
 
 
-def proof_plan(task_id: str, path: Path, evidence: list[Path], ctx: Context) -> dict[str, Any]:
-    task, _ = _started(task_id, ctx)
-    text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
+def verify(task_id: str, ctx: Context, only: list[str] | None = None,
+           force: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Run, in the task's workspace, the project checks and AC commands that are not proven for the
+    code as it is; the others are reused. `force` runs all of them. An AC is `verified`
+    only on exit code 0; a command that cannot run is `not_run`, never passed. In `ci_mode`
+    `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`, unless `only`
+    names it.
+
+    `only` (execution ids or check names) runs just those and keeps the other results with the
+    commit they ran on, so one that no longer covers the code is `stale`."""
+    task, _ = _verifiable(task_id, ctx)
     cfg = _config(ctx)
-    plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
-    data = proof.validate_plan(proof.read_json(path), proof.requirements(text, task),
-                               proof.execution_ids(task, cfg["checks"]))
-    paths = []
-    for source in evidence:
-        if is_secret_file(str(source)):
-            raise FactoryError("secret_file_refused", "a secret file cannot be proof evidence", EXIT_PRECONDITION)
-        try:
-            contents = source.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
-            raise proof.invalid(f"proof evidence must be readable UTF-8 text: {source}") from exc
-        target = _evidence_dir(task_id, ctx) / "proof.txt"
-        target.write_text(mask_secrets(contents), encoding="utf-8")
-        paths.append(target.relative_to(ctx.store.root).as_posix())
-
-    def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "record proof plan", f"it is {state['state']}")
-        previous = state.get("proof_plan") or {}
-        retained = previous.get("evidence", []) if previous.get("design_digest") == design.digest(text) else []
-        state["proof_plan"] = {"requirements": data, "design_digest": design.digest(text),
-                               "plan_digest": plan_digest, "evidence": [*retained, *paths], "at": now()}
-        return state
-
-    return ctx.store.update_task(task_id, apply, "proof_plan")["proof_plan"]  # type: ignore[no-any-return]
+    entries = verification.plan(task, cfg["checks"])
+    if only is not None:
+        _selected(only, entries)  # an unknown id is refused before waiting for any lock
+    shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
+              else contextlib.nullcontext())
+    with locks.task_verify(ctx.store.root, task_id), shared:
+        return _run_verify(task_id, ctx, only, force)
 
 
-def verify(task_id: str, ctx: Context, plan_only: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """Run the project checks and each AC command in the task's workspace. An AC is
-    `verified` only on exit code 0; a command that cannot run is `not_run`, never passed."""
+def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = _started(task_id, ctx)
-    if record["state"] not in ("in_progress", "in_review"):
-        _reject(record, "verify", f"it is {record['state']}")
+    _require(record, WORKING, "verify")
+    return task, record
+
+
+def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
+                force: bool) -> tuple[dict[str, Any], list[str]]:
+    """`verify` once its locks are held: everything is read again, as the wait may have been long."""
+    started = time.monotonic()
+    task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     cwd = workspace_path(record)
     entries = verification.plan(task, cfg["checks"])
     plan_digest = verification.digest(entries)
-    if plan_only:
-        return {"task": task_id, "plan": entries, "plan_digest": plan_digest}, []
-    evidence_dir = _evidence_dir(task_id, ctx)
+
+    def evidence_of_ready(report: str) -> list[str]:
+        output = _evidence_dir(task_id, ctx) / "ready.txt"
+        output.write_text(mask_secrets(report), encoding="utf-8")
+        return [f"evidence: {output}"]
+
+    selected = None if only is None else _selected(only, entries)
+    partial = not force
+    policy_digest = file_policy.digest(cfg)
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    results: dict[str, str] = {}
-    check_evidence: dict[str, str] = {}
-    acceptance: dict[str, dict[str, Any]] = {}
-    executions = []
-    for number, entry in enumerate(entries, start=1):
-        outcome, evidence = _run_evidence(entry["command"], cwd, evidence_dir / f"execution-{number}.txt", ctx)
-        executions.append({**entry, "status": outcome, "evidence": evidence, "commit": commit})
-        for name in entry["checks"]:
-            results[name], check_evidence[name] = outcome, evidence
-        for ac in entry["acceptance"]:
-            acceptance[ac] = {"status": "verified" if outcome == "passed" else outcome,
-                              "evidence": evidence, "execution": entry["id"], "commit": commit}
-    if not results or "not_run" in results.values():
-        checks_status = "not_run"
-    else:
-        checks_status = "failed" if "failed" in results.values() else "passed"
+    deferrable = {entry["id"] for entry in entries if entry.get("ci")}
+    if deferrable and ci_mode(task, record, cfg, ctx)[0] == "local":
+        deferrable = set()
+    base = ctx.base()
+    code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
+
+    seen: dict[tuple[Any, Any], bool] = {}
+
+    def current(run: dict[str, Any]) -> bool:
+        """Whether a result still speaks for the branch: taken on `HEAD`, or on committed code of
+        this branch with only memory or docs committed since."""
+        key = (run["commit"], run.get("dirty"))
+        if key not in seen:
+            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd)
+                                                    and git.is_ancestor(run["commit"], commit, cwd))
+        return seen[key]
+
+    kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
+    if selected is None and not force:
+        # Nothing is proven for code that is edited and not committed.
+        edited = any(file_policy.behavioral(path, cfg) for path in changed)
+        proven = {key for key, run in kept_before.items()
+                  if not edited and run["status"] == "passed" and not run["dirty"] and current(run)}
+        # A deferred check runs again only when it was run here and did not pass.
+        selected = {entry["id"] for entry in entries
+                    if (kept_before.get(entry["id"], {}).get("status") in ("failed", "not_run")
+                        if entry["id"] in deferrable else entry["id"] not in proven)}
+    numbered = list(enumerate(entries, start=1))
+    to_run = [(number, entry) for number, entry in numbered
+              if (entry["id"] not in deferrable if selected is None else entry["id"] in selected)]
+    running = {entry["id"] for _, entry in to_run}
+    to_defer = [(number, entry) for number, entry in numbered
+                if entry["id"] in deferrable - running
+                and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
+    if to_run:
+        _require_ready(cfg, cwd, evidence_of_ready)
+    reasons: dict[str, str] = {}  # why each execution run now did not pass
+    ran: dict[str, dict[str, Any]] = {}
+    deferred: dict[str, dict[str, Any]] = {}
+    evidence_dir = _evidence_dir(task_id, ctx) if to_run or to_defer else None
+    for number, entry in to_defer:
+        assert evidence_dir is not None
+        output = evidence_dir / f"execution-{number}.txt"
+        output.write_text(mask_secrets(f"command: {entry['command']}\nnot run: left to the PR's CI (ci = true)\n"),
+                          encoding="utf-8")
+        deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
+                                 "evidence": output.relative_to(ctx.store.root).as_posix()}
+    for number, entry in to_run:
+        assert evidence_dir is not None
+        output = evidence_dir / f"execution-{number}.txt"
+        _announce(f"verify: running {entry['id']} (output: {output})")
+        began = time.monotonic()
+        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
+        ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
+                            "evidence": output.relative_to(ctx.store.root).as_posix(),
+                            "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
+                            "timed_out": done.timed_out}
+        if done.status != "passed":
+            reasons[entry["id"]] = ("not run" if done.status == "not_run" else
+                                    "timed out" if done.timed_out else f"exit {done.exit_code}")
+            tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+            _announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
     after_changed, after_untracked = git.uncommitted(cwd)
     changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
     dirty = dirty or bool(after_changed) or changed_during_run
+    for execution in [*ran.values(), *deferred.values()]:
+        execution["dirty"] = dirty
     untracked = sorted(set(untracked) | set(after_untracked))
+    executions: list[dict[str, Any]] = []
+    discarded = False
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
+        nonlocal executions, discarded
+        if state["state"] not in WORKING:
             _reject(state, "verify", f"it became {state['state']} while verifying")
-        state["checks"] = {"status": checks_status, "at": now(), "commit": commit, "dirty": dirty,
-                           "results": results, "evidence": check_evidence,
-                           "plan_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
-                           "changed_during_run": changed_during_run}
-        for ac in task["acceptance"]:
+        kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
+        discarded = partial and not kept and bool(state.get("verification_runs"))
+        # A result left to CI does not count once the task needs it here.
+        kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in deferrable}
+        merged = {**kept, **deferred, **ran}
+        executions = [merged[entry["id"]] for entry in entries if entry["id"] in merged]
+        up_to_date = {key for key, run in merged.items() if current(run)}
+        results: dict[str, str] = {}
+        check_evidence: dict[str, str] = {}
+        for ac, how in task["acceptance"].items():
             state["acceptance"].setdefault(ac, {"status": "pending", "evidence": None})
-        state["acceptance"].update(acceptance)
+            if how != "manual":  # without a result in this plan, an earlier one no longer counts
+                state["acceptance"][ac] = {"status": "pending", "evidence": None}
+        for execution in executions:
+            for name in execution["checks"]:
+                results[name], check_evidence[name] = execution["status"], execution["evidence"]
+            outcome = execution["status"] if execution["id"] in up_to_date else "stale"
+            for ac in execution["acceptance"]:
+                state["acceptance"][ac] = {
+                    "status": {"passed": "verified", "ci": "deferred"}.get(outcome, outcome),
+                    "evidence": execution["evidence"],
+                    "execution": execution["id"], "commit": execution["commit"]}
+        state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
+                           "dirty": dirty or any(e.get("dirty") for e in executions),
+                           "results": results, "evidence": check_evidence,
+                           "plan_digest": plan_digest, "policy_digest": policy_digest,
+                           "changed_during_run": changed_during_run}
         state["verification_runs"] = executions
         return state
 
     updated = ctx.store.update_task(task_id, apply, "verify")
-    warnings = [UNCOMMITTED_VERIFY] if dirty else []
+    warnings = [UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
     warnings += _untracked_warning(untracked)
-    return {"task": task_id, "checks": updated["checks"], "acceptance": updated["acceptance"],
-            "executions": executions}, warnings
+    by_id = {execution["id"]: execution for execution in executions}
+    passed = {key for key, run in by_id.items() if run["status"] in ("passed", "ci") and current(run)}
+    if partial:
+        warnings += _partial_warnings(entries, executions, {k for k, run in by_id.items() if current(run)},
+                                      discarded)
+    failures = []
+    for entry in entries:
+        key = entry["id"]
+        if key in passed:
+            continue
+        run = by_id.get(key)
+        reason = reasons.get(key) or ("no result" if run is None else "stale" if not current(run) else "failed")
+        evidence = str(ctx.store.root / run["evidence"]) if run else None
+        failures.append({"id": key, "evidence": evidence, "reason": reason})
+    return {"task": task_id, "status": "fail" if failures else "pass",
+            "ran": list(ran), "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
+            "failed": failures, "seconds": round(time.monotonic() - started),
+            "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
+
+
+READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
+
+
+def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
+    """The execution ids `--only` names; a check may be named without its `check:` prefix."""
+    valid = [entry["id"] for entry in entries]
+    selected = set()
+    for name in only:
+        found = name if name in valid else f"check:{name}"
+        if found not in valid:
+            raise FactoryError("verification_unknown_id", f"unknown --only id '{name}'; valid ids: "
+                               f"{', '.join(valid)}", EXIT_USAGE, valid)
+        selected.add(found)
+    return selected
+
+
+def _kept_runs(record: State, plan_digest: str, policy_digest: str, ctx: Context) -> dict[str, dict[str, Any]]:
+    """The recorded executions a partial run can keep: none after the plan or the file policy
+    changed, and never one whose evidence is gone."""
+    checks = record.get("checks") or {}
+    if checks.get("plan_digest") != plan_digest or checks.get("policy_digest") != policy_digest:
+        return {}
+    return {run["id"]: {"dirty": checks.get("dirty", False), **run}
+            for run in record.get("verification_runs", []) if _evidence_exists(run.get("evidence"), ctx)}
+
+
+def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], current: set[str]) -> str:
+    """`not_run`, `failed`, `stale` (a result that no longer covers the code) or `passed` (counting
+    those left to CI, `ci`)."""
+    project = [entry["id"] for entry in entries if entry["checks"]]
+    status = {key: run["status"] for key, run in runs.items() if key in current}
+    if not project or any(key not in runs or status.get(key) == "not_run" for key in project):
+        return "not_run"
+    if any(status.get(key) == "failed" for key in project):
+        return "failed"
+    return "stale" if len(status) < len(runs) else "passed"
+
+
+def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], current: set[str],
+                      discarded: bool) -> list[str]:
+    recorded = {e["id"] for e in executions}
+    missing = [entry["id"] for entry in entries if entry["id"] not in recorded]
+    warnings = []
+    if discarded and missing:
+        warnings.append("the verification plan or file policy changed: earlier results were discarded")
+    if stale := [e["id"] for e in executions if e["id"] not in current]:
+        warnings.append(f"results of older code ({', '.join(stale)}): run task verify again before finishing")
+    if missing:
+        warnings.append(f"no result yet ({', '.join(missing)}): run task verify before finishing")
+    return warnings
+
+
+def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
+    """A project check may set its own limit; AC commands use `verify.timeout_minutes`."""
+    own = [cfg["checks"][name].get("timeout_minutes") for name in entry["checks"]]
+    return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
+
+
+def _announce(line: str) -> None:
+    """Tell whoever is waiting where to follow the output; stdout is left to the result."""
+    print(mask_secrets(line), file=sys.stderr, flush=True)
 
 
 UNCOMMITTED_VERIFY = "the workspace has uncommitted changes: commit them and verify again before finishing"
@@ -949,71 +1434,130 @@ def _evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def _run_evidence(command: str, cwd: Path, output: Path, ctx: Context) -> tuple[str, str]:
-    """Run one check or AC command (an argument list, never a shell) and save its evidence.
-    Returns (`passed` | `failed` | `not_run`, evidence path relative to the state dir)."""
-    try:
-        done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace")
-    except (ValueError, OSError) as exc:
-        output.write_text(f"command: {command}\nnot run: {exc}\n", encoding="utf-8")
-        return "not_run", output.relative_to(ctx.store.root).as_posix()
-    output.write_text(
-        mask_secrets(
-            f"command: {command}\nexit code: {done.returncode}\n\n"
-            f"--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
-        ),
-        encoding="utf-8",
-    )
-    return ("passed" if done.returncode == 0 else "failed"), output.relative_to(ctx.store.root).as_posix()
+def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
+    """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
+    what `details` makes of its output."""
+    ready = cfg["verify"].get("ready")
+    if not ready:
+        return
+    command, subdir = ready["command"], ready["cwd"]
+    reason = system.shell_only(command)  # why it cannot run, as text
+    if reason is None and subdir and not (root / subdir).is_dir():
+        reason = f"cwd `{subdir}` is not a folder in {root}"
+    if reason is None:
+        try:
+            done = subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=READY_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            reason = f"timed out after {READY_TIMEOUT_SECONDS:g} s"
+        except (ValueError, OSError) as exc:
+            reason = str(exc)
+        else:
+            if done.returncode == 0:
+                return
+            outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
+    if reason is not None:
+        outcome = f"not run: {reason}"
+    message = f"the environment is not ready (`{command}` failed): start it, then verify again"
+    raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
+                       details(f"command: {command}\n{outcome}\n"),
+                       next="tell the person, with this output; never start shared services from the task's worktree")
 
 
 def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
-    Nothing is recorded; a failed check's output (its end) is returned."""
-    checks = _config(ctx)["checks"]
+    `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded: the
+    output can be followed in a temporary file, kept only for a check that did not pass, whose
+    output (its end) is also returned."""
+    cfg = _config(ctx)
+    checks = cfg["checks"]
     if not checks:
-        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION)
-    results: dict[str, dict[str, str]] = {}
-    for name, command in checks.items():
-        try:
-            done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace")
-        except (ValueError, OSError) as exc:
-            results[name] = {"command": command, "status": "not_run", "output": str(exc)}
-            continue
-        failed = done.returncode != 0
-        results[name] = {"command": command, "status": "failed" if failed else "passed",
-                         "output": mask_secrets((done.stdout + done.stderr)[-3000:]) if failed else ""}
-    return {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results}, []
+        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
+                           next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
+    # Nothing is recorded here, so the end of the output goes in the error itself.
+    _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+    results: dict[str, dict[str, Any]] = {}
+    defer = cfg["verify"]["ci_checks"] == "defer"
+    skipped = [name for name, check in checks.items() if defer and check.get("ci")]
+    folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
+    keep = False
+    try:
+        for number, (name, check) in enumerate(checks.items(), start=1):
+            if name in skipped:
+                continue
+            log = folder / f"check-{number}.txt"
+            _announce(f"check: running {name} (output: {log})")
+            started = time.monotonic()
+            done = runner.run(check["command"], cwd, check["cwd"], log,
+                              _timeout_minutes({"checks": [name]}, cfg))
+            kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+            results[name] = {"command": check["command"], "status": done.status, "output": kept,
+                             "seconds": round(time.monotonic() - started, 1)}
+            if done.status != "passed":
+                results[name]["log"], keep = str(log), True
+    finally:
+        if not keep:
+            shutil.rmtree(folder, ignore_errors=True)
+    warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
+    data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
+    return data, warnings
 
 
-def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Record a `manual` AC with the person's or agent's evidence file."""
-    task, record = _started(task_id, ctx)
-    if record["state"] not in ("in_progress", "in_review"):
-        _reject(record, "verify", f"it is {record['state']}")
+def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
+    """The record of a started task whose `ac` is a `manual` one that can be recorded now."""
+    task, record = _verifiable(task_id, ctx)
     if ac not in task["acceptance"]:
         raise FactoryError("ac_not_in_task", f"{task_id} has no {ac}", EXIT_PRECONDITION)
     if task["acceptance"][ac] != "manual":
         message = f"{ac} is verified by its command; run swfactory task verify"
         raise FactoryError("ac_not_manual", message, EXIT_PRECONDITION)
+    return record
+
+
+def covers_behavior(entry: State, code_commit: str, cwd: Path) -> bool:
+    """Whether an AC's evidence was taken on committed code at or after the last behavioral change."""
+    commit = str(entry.get("commit") or "")
+    return (bool(commit) and not entry.get("dirty")
+            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd)))
+
+
+def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
+                             ctx: Context) -> list[str]:
+    """The task's `manual` ACs whose evidence is missing or stale."""
+    outdated = []
+    for ac, how in task["acceptance"].items():
+        entry = record["acceptance"].get(ac) or {}
+        if how == "manual" and not (entry.get("status") == "verified" and _evidence_exists(entry.get("evidence"), ctx)
+                                    and covers_behavior(entry, code_commit, cwd)):
+            outdated.append(ac)
+    return outdated
+
+
+def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
+                  by: str = "agent") -> tuple[dict[str, Any], list[str]]:
+    """Record a `manual` AC with the person's or agent's evidence file."""
+    record = _manual_ac(task_id, ac, ctx)
     if not evidence.is_file():
         raise FactoryError("evidence_not_found", f"{evidence} does not exist", EXIT_PRECONDITION)
+    suffix = evidence.suffix
+    evidence = evidence.resolve()  # a link named notes.txt can point at a key
     if is_secret_file(str(evidence)):
         message = f"{evidence.name} looks like a secret (key or .env file) and cannot be evidence"
         raise FactoryError("secret_file_refused", message, EXIT_PRECONDITION)
-    target = _evidence_dir(task_id, ctx) / f"{ac}{evidence.suffix}"
+    target = _evidence_dir(task_id, ctx) / f"{ac}{suffix}"
     cwd = workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
-    shutil.copyfile(evidence, target)
+    if suffix.lower() in TEXT_EVIDENCE:
+        target.write_text(mask_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    else:
+        shutil.copyfile(evidence, target)
     relative = target.relative_to(ctx.store.root).as_posix()
     changed, _ = git.uncommitted(cwd)
 
     def apply(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
+        if state["state"] not in WORKING:
             _reject(state, "verify", "the task changed while attaching evidence")
-        state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit,
+        state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit, "by": by,
                                    "dirty": bool(changed) or git.run(["rev-parse", "HEAD"], cwd) != commit}
         return state
 
@@ -1021,100 +1565,44 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context) -> tuple[
     return {"task": task_id, "acceptance": {ac: {"status": "verified", "evidence": relative}}}, []
 
 
-REVIEW_TYPES = ("quality", "conformance")
+def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Bind a `manual` AC's existing evidence to the current `HEAD`, recording why it still holds."""
+    cwd = workspace_path(_manual_ac(task_id, ac, ctx))
+    commit = git.run(["rev-parse", "HEAD"], cwd)
+    changed, _ = git.uncommitted(cwd)
+    dirty = bool(changed)
+    refreshed: State = {}
+
+    def apply(state: State) -> State:
+        if state["state"] not in WORKING:
+            _reject(state, "verify", "the task changed while refreshing evidence")
+        entry = state["acceptance"].get(ac) or {}
+        if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):
+            message = f"{ac} has no earlier evidence to refresh: record it with --evidence"
+            raise FactoryError("evidence_not_found", message, EXIT_PRECONDITION)
+        entry.update(commit=commit, dirty=dirty, previous_commit=entry["commit"], reason=reason, refreshed_at=now())
+        refreshed.update(entry)
+        return state
+
+    ctx.store.update_task(task_id, apply, "refresh_manual")
+    data = {"task": task_id, "acceptance": {ac: json.loads(mask_secrets(json.dumps(refreshed)))}}
+    return data, [UNCOMMITTED_VERIFY] if dirty else []
+
+
 SEVERITIES = ("blocker", "major", "minor")
+FINDING_KINDS = ("quality", "conformance", "rule")
 VERDICTS = ("pass", "fail")
 
 
-def effective_reviews(task: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
-    """The task's `review` field, with the config's `always` / `never` applied."""
-    chosen = set(task.get("review") or [])
-    for kind in REVIEW_TYPES:
-        if cfg["review"][kind] == "always":
-            chosen.add(kind)
-        elif cfg["review"][kind] == "never":
-            chosen.discard(kind)
-    return [kind for kind in REVIEW_TYPES if kind in chosen]
+def needs_review(task: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    """The task's `review` field (true, or a non-empty list in older designs), with the config's
+    `always` / `never` applied."""
+    mode = cfg["review"]["mode"]
+    return mode == "always" or (mode == "auto" and bool(task.get("review")))
 
 
 def _config(ctx: Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
-
-
-def submit(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Read the person's pending notes and move the task to `in_review`; a pause note blocks it
-    instead."""
-    task, _ = _started(task_id, ctx)
-    delivered: list[dict[str, Any]] = []
-
-    def apply(state: State) -> State:
-        if state["state"] != "in_progress":
-            _reject(state, "submit", f"it is {state['state']}")
-        state = _deliver_notes(state, delivered)
-        return state if state["state"] == "blocked" else transition(state, "submit")
-
-    record = ctx.store.update_task(task_id, apply, "submit")
-    reviews = effective_reviews(task, _config(ctx))
-    paused = record["state"] == "blocked"
-    data = {"task": task_id, "state": record["state"], "notes": delivered, "paused": paused, "reviews": reviews}
-    return data, _card(task, record, ctx)
-
-
-def review(task_id: str, kind: str, agent: str | None, ctx: Context, model: str | None = None,
-           effort: str | None = None) -> tuple[dict[str, Any], list[str]]:
-    return reviews.start(task_id, kind, agent, ctx, model, effort)
-
-
-def record_review(task_id: str, path: Path, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Store a reviewer's JSON with its round and the reviewed commit. `pass` only when the
-    reviewer says `pass` and there is no `blocker` or `major` finding; a type that is not `pass`
-    after `max_rounds` blocks the task with the findings kept."""
-    task, record = _started(task_id, ctx)
-    report = _review_report(path)
-    kind = report["type"]
-    reviewer = agent or (record["attempts"][-1].get("reviewer") if kind == "conformance" else None)
-    reviewer = reviewer or f"{record['attempts'][-1].get('agent') or 'lead'}-subagent"
-    serious = any(f["severity"] in ("blocker", "major") for f in report["findings"])
-    verdict = "fail" if serious or report["verdict"] == "fail" else "pass"
-    warnings = []
-    if serious and report["verdict"] == "pass":
-        warnings.append("the reviewer said pass but reported blocker or major findings: recorded as fail")
-    elif not serious and report["verdict"] == "fail":
-        warnings.append("the reviewer said fail without blocker or major findings: ask it what must change, "
-                        "or fix its minor findings, before repeating the review")
-    cwd = workspace_path(record)
-    if not git.ref_exists(report["commit"], cwd) or not git.is_ancestor(report["commit"], "HEAD", cwd):
-        message = f"the reviewed commit {report['commit']} is not on the branch of {task_id}"
-        raise FactoryError("review_invalid", message, EXIT_PRECONDITION)
-    commit = git.run(["rev-parse", report["commit"]], cwd)
-    report = json.loads(mask_secrets(json.dumps(report)))
-    report["commit"] = commit
-    import_digest = design.digest(json.dumps(report, sort_keys=True))
-
-    def apply(state: State) -> State:
-        previous = next((r for r in state["reviews"] if r.get("import_digest") == import_digest), None)
-        if previous:
-            return state
-        if state["state"] != "in_review":
-            _reject(state, "record a review", f"it is {state['state']}")
-        if any(r["type"] == kind for r in state.get("review_runs", [])):
-            raise proof.invalid("deliver managed reports with review-complete; legacy imports cannot replace them")
-        current = commit == git.run(["rev-parse", "HEAD"], cwd) and git.is_clean(cwd)
-        # Legacy quality/manual reviews remain usable; bare conformance cannot prove coverage.
-        if kind == "conformance" and verdict == "pass" and current:
-            raise proof.invalid("a conformance pass requires a reserved review with requirement coverage")
-        number = 1 + sum(r["type"] == kind for r in state["reviews"])
-        prepared = review_policy.prepare({**report, "verdict": verdict}, f"legacy-{kind}-{number}", state, False,
-                                         {} if not current else None)
-        saved = {**prepared, "type": kind, "reviewer": reviewer, "round": number, "commit": commit,
-                 "historical": not current, "period": state.get("review_period", 0), "at": now(),
-                 "import_digest": import_digest}
-        return review_policy.append(state, saved, _config(ctx))
-
-    updated = ctx.store.update_task(task_id, apply, "review")
-    saved = next(r for r in updated["reviews"] if r.get("import_digest") == import_digest)
-    data = {"task": task_id, "state": updated["state"], "review": saved}
-    return data, warnings + _card(task, updated, ctx)
 
 
 def _review_report(path: Path) -> dict[str, Any]:
@@ -1126,8 +1614,6 @@ def _review_report(path: Path) -> dict[str, Any]:
     if not isinstance(report, dict):
         problems.append("the review must be a JSON object")
         report = {}
-    if report.get("type") not in REVIEW_TYPES:
-        problems.append(f"type must be one of {', '.join(REVIEW_TYPES)}")
     if not isinstance(report.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{7,40}", report["commit"]):
         problems.append("commit must be the reviewed commit (git rev-parse HEAD)")
     if report.get("verdict") not in VERDICTS:
@@ -1142,12 +1628,14 @@ def _review_report(path: Path) -> dict[str, Any]:
             continue
         if finding.get("severity") not in SEVERITIES:
             problems.append(f"finding {number}: severity must be one of {', '.join(SEVERITIES)}")
+        if finding.get("kind") not in FINDING_KINDS:
+            problems.append(f"finding {number}: kind must be one of {', '.join(FINDING_KINDS)}")
         if not isinstance(finding.get("problem"), str) or not finding["problem"].strip():
             problems.append(f"finding {number}: problem is required")
     if problems:
         raise FactoryError("review_invalid", f"{path} is not a valid review", EXIT_PRECONDITION, problems)
-    return {key: report[key] for key in ("type", "commit", "verdict", "findings", "coverage", "deviations",
-                                        "finding_status", "diagnosis") if key in report}
+    return {key: report[key] for key in ("commit", "verdict", "findings", "coverage", "finding_status", "diagnosis")
+            if key in report}
 
 
 def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1157,9 +1645,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     delivered: list[dict[str, Any]] = []
 
     def read_notes(state: State) -> State:
-        """Like `submit`, `finish` hands over unread notes first; a pause blocks the task."""
-        if state["state"] not in ("in_progress", "in_review"):
-            _reject(state, "finish", f"it is {state['state']}")
+        """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
+        _require(state, WORKING, "finish")
         return _deliver_notes(state, delivered)
 
     record = ctx.store.update_task(task_id, read_notes, "finish_notes")
@@ -1170,63 +1657,50 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     base = orca.base_branch(ctx.main_checkout)
     cwd = workspace_path(record)
     problems: list[str] = []
-    code_commit = git.last_code_commit(base, cwd, _config(ctx))
-    if record.get("proof_required"):
-        plan = record.get("proof_plan") or {}
-        if (plan.get("design_digest") != reviews.digest(task, ctx)
-                or plan.get("plan_digest") != verification.digest(verification.plan(task, _config(ctx)["checks"]))):
-            problems.append("record a current task proof-plan before finishing this nontrivial task")
-
+    cfg = _config(ctx)
+    code_commit = git.last_code_commit(base, cwd, cfg)
+    mode, why = ci_mode(task, record, cfg, ctx)
+    left_checks, left_acceptance = deferred_to_ci(record)
+    if mode == "local" and left_checks:
+        problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
+                        f"({why}): run swfactory task verify {task_id} again")
     for ac in task["acceptance"]:
         entry = record["acceptance"].get(ac) or {}
         status = entry.get("status", "pending")
-        if status != "verified":
+        if status != "verified" and not (status == "deferred" and mode == "defer"):
             problems.append(f"{ac} is {status}, not verified")
         elif not _evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
-        elif (not entry.get("commit") or entry.get("dirty")
-              or not git.is_ancestor(code_commit, entry["commit"], cwd)):
-            problems.append(f"the evidence of {ac} does not cover current committed behavior: verify it again")
+        elif not covers_behavior(entry, code_commit, cwd):
+            if task["acceptance"][ac] == "manual":
+                problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
+                                "behavior; renew it with task verify --manual (--refresh --reason, or new "
+                                "--evidence)")
+            else:
+                problems.append(f"the evidence of {ac} does not cover current committed behavior: verify it again")
     changed, untracked = git.uncommitted(cwd)
     if changed:
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
-    checks = record.get("checks") or {}
-    if checks.get("policy_digest", file_policy.digest(_config(ctx))) != file_policy.digest(_config(ctx)):
-        problems.append("memory/freshness policy changed: verify again")
-    if checks.get("status", "not_run") != "passed":
-        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
-    elif checks.get("dirty"):
-        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
-    elif not git.is_ancestor(code_commit, checks["commit"], cwd):
-        problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    else:
-        problems += [f"the evidence of the {name} check is missing: verify again"
-                     for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
-    if checks.get("plan_digest"):
-        try:
-            current_plan = verification.digest(verification.plan(task, _config(ctx)["checks"]))
-        except FactoryError as exc:
-            problems.append(exc.message)
-        else:
-            if checks["plan_digest"] != current_plan:
-                problems.append("verification commands or acceptance bindings changed: verify again")
-    for kind, status in reviews.gates(task, record, _config(ctx), ctx).items():
-        if status == "stale":
-            problems.append(f"the {kind} review does not cover the last commit with code or current design")
-        elif status != "passed":
-            problems.append(f"the {kind} review has no current pass verdict ({status})")
+    problems += check_problems(task, record, code_commit, cwd, cfg, ctx)
+    status = reviews.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
+    if status == "stale":
+        problems.append("the review does not cover the last commit with code or current design")
+    elif status != "passed":
+        problems.append(f"the review has no current pass verdict ({status})")
     if not memory.strip():
         problems.append("memory was not evaluated: pass --memory '<summary>' or --memory none")
     if not task["approved"]:
         problems.append(f"the approval of {task['change']} is no longer valid")
     changed_files = git.changed_files(base, cwd)
-    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, _config(ctx))
+    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, cfg)
     if problems:
-        raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems)
+        raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
+                           next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
 
-    out_of_scope = _outside_scope(task, changed_files, _config(ctx))
+    out_of_scope = _outside_scope(task, changed_files, cfg)
     commits = git.branch_commits(base, cwd)
+    behind = git.behind(base, cwd)
 
     def apply(state: State) -> State:
         state = transition(state, "finish")
@@ -1238,12 +1712,46 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     updated = ctx.store.update_task(task_id, apply, "finish")
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
+    if left_checks:
+        warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
+                        "do not merge on red")
     warnings += _untracked_warning(untracked)
+    if behind:
+        warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
+                        "run `swfactory task update` and verify again")
     warnings += _card(task, updated, ctx)
     warnings += _push_quietly(updated["workspace"]["branch"], ctx)
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
             "notes": delivered}
     return data, warnings
+
+
+def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: Path, cfg: dict[str, Any],
+                   ctx: Context) -> list[str]:
+    """Why the task's checks do not prove the current code; empty when they do. `finish` and every
+    review require it."""
+    problems: list[str] = []
+    checks = record.get("checks") or {}
+    if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
+        problems.append("memory/freshness policy changed: verify again")
+    if checks.get("status", "not_run") != "passed":
+        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
+    elif checks.get("dirty"):
+        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
+    elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
+        problems.append("the project checks passed on an older commit: run swfactory task verify again")
+    else:
+        problems += [f"the evidence of the {name} check is missing: verify again"
+                     for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
+    if checks.get("plan_digest"):
+        try:
+            current_plan = verification.digest(verification.plan(task, cfg["checks"]))
+        except FactoryError as exc:
+            problems.append(exc.message)
+        else:
+            if checks["plan_digest"] != current_plan:
+                problems.append("verification commands or acceptance bindings changed: verify again")
+    return problems
 
 
 def _evidence_exists(relative: str | None, ctx: Context) -> bool:
@@ -1252,24 +1760,34 @@ def _evidence_exists(relative: str | None, ctx: Context) -> bool:
 
 def _unapproved_categories(task_id: str, record: State, files: list[str], base: str, cwd: Path,
                            cfg: dict[str, Any]) -> list[str]:
-    """A `finish` problem for each sensitive category (`approvals.categories`) the branch touches
-    without its explicit approval: a changed file matches its `paths` and, when it has
-    `content_patterns`, an added or removed line of those files matches one of them."""
+    """A `finish` problem for each sensitive category the branch touches without its explicit
+    approval."""
     approved = {entry.get("category") for entry in record.get("category_approvals") or []}
     problems = []
-    for name, category in cfg["approvals"]["categories"].items():
+    for name in _touched_categories(files, base, cwd, cfg):
         if name in approved:
             continue
+        category = cfg["approvals"]["categories"][name]
+        about = f" ({category['description']})" if category.get("description") else ""
+        problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
+                        f"with swfactory task approve-category {task_id} {name} --note '<why>'")
+    return problems
+
+
+def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any]) -> list[str]:
+    """The sensitive categories (`approvals.categories`) the branch touches: a changed file matches
+    its `paths` and, when it has `content_patterns`, an added or removed line of those files matches
+    one of them."""
+    touched = []
+    for name, category in cfg["approvals"]["categories"].items():
         matched = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in category["paths"])]
         patterns = category.get("content_patterns") or []
         if matched and patterns:
             lines = git.changed_lines(base, matched, cwd)
             matched = matched if any(re.search(p, line) for p in patterns for line in lines) else []
         if matched:
-            about = f" ({category['description']})" if category.get("description") else ""
-            problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
-                            f"with swfactory task approve-category {task_id} {name} --note '<why>'")
-    return problems
+            touched.append(name)
+    return touched
 
 
 def approve_category(task_id: str, category: str, note_text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1284,8 +1802,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     entry = {"category": category, "approved_at": now(), "note": note_text}
 
     def apply(state: State) -> State:
-        if state["state"] not in ACTIVE:
-            _reject(state, "approve a category for", f"it is {state['state']}")
+        _require(state, ACTIVE, "approve a category for")
         state["category_approvals"] = [*(state.get("category_approvals") or []), entry]
         return state
 
@@ -1293,28 +1810,40 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     return {"task": task_id, "approval": entry, "category_approvals": record["category_approvals"]}, []
 
 
-def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any] | None = None) -> list[str]:
+def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:
     """Files outside the task's `scope` globs, ignoring `docs/` and `.factory/`."""
     scope = task.get("scope")
     if not scope:
         return []
     return [
         path for path in files
-        if not path.startswith(".factory/") and not file_policy.memory(path, cfg or {})
+        if not path.startswith(".factory/") and not file_policy.memory(path, cfg)
         and not any(fnmatch.fnmatch(path, g) for g in scope)
     ]
 
 
-def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
-    reuse the open one; a task that integrates by `merge` has its PR merged right away. Without a
-    usable `gh` the PR (and the merge) is left to the person."""
+    reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
+    CI failed or is still running after `wait_ci` minutes. Without a usable `gh` the PR (and the
+    merge) is left to the person."""
+    if wait_ci < 0:
+        raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
+    with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
+        if not free:
+            raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
+                               next=f"once it ends, read the result: swfactory task show {task_id}")
+        return _publish(task_id, ctx, wait_ci)
+
+
+def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
         _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
     base = orca.base_branch(ctx.main_checkout)
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
+    pushed = time.monotonic()
 
     warnings: list[str] = []
     pull_request = None
@@ -1324,14 +1853,17 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
             base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record)), ctx.main_checkout
         )
     except FactoryError as exc:
-        if exc.code not in ("gh_unavailable", "gh_failed"):
+        if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = integration(task, _config(ctx))
+    mode = str(task.get("integrate") or _config(ctx)["git"]["integrate"])  # `pr` (the person merges) or `merge`
     merged, merged_at = False, None
+    ci: dict[str, Any] | None = None
+    blocker: str | None = None
 
     def apply(state: State) -> State:
+        _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = pull_request or state.get("pull_request")
         state["published_at"] = now()
         return state
@@ -1341,12 +1873,19 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     if pull_request:
         warnings += orca.link_pull_request(record["workspace"]["orca_id"], pull_request["number"])
         if mode == "merge":
-            try:
-                git.pr_merge(pull_request["number"], ctx.main_checkout)
-                merged = True
-            except FactoryError as exc:
-                warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
-                                "it stays open for the person")
+            ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
+            left_checks, left_acceptance = deferred_to_ci(record)
+            deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
+            blocker = _ci_blocker(pull_request["number"], ci, error, deferred)
+            if blocker:
+                warnings.append(blocker)
+            else:
+                try:
+                    git.pr_merge(pull_request["number"], ctx.main_checkout)
+                    merged = True
+                except FactoryError as exc:
+                    warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
+                                    "it stays open for the person")
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -1359,13 +1898,10 @@ def publish(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
-            "merged": merged, "state": "done" if merged else "to_merge"}
+            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if blocker:
+        data["next_step"] = blocker
     return data, warnings
-
-
-def integration(task: dict[str, Any], cfg: dict[str, Any]) -> str:
-    """How the task's work reaches the base branch: `pr` (the person merges) or `merge`."""
-    return str(task.get("integrate") or cfg["git"]["integrate"])
 
 
 def pr_body(task: dict[str, Any], record: State) -> str:
@@ -1378,7 +1914,12 @@ def pr_body(task: dict[str, Any], record: State) -> str:
         evidence = Path(entry["evidence"]).name if entry.get("evidence") else "no evidence"
         lines.append(f"- {ac} ({verification.describe(how)}): {entry.get('status', 'pending')} — evidence `{evidence}`")
     checks = record.get("checks") or {}
-    lines += ["", f"Project checks: {checks.get('status', 'not run')}.", "", "## Reviews", ""]
+    lines += ["", f"Project checks: {checks.get('status', 'not run')}."]
+    left_checks, left_acceptance = deferred_to_ci(record)
+    if left_checks:
+        lines += ["", f"**Proven by this PR's CI** ({_named_deferred(left_checks, left_acceptance)}), not run "
+                      "locally: do not merge it on red."]
+    lines += ["", "## Reviews", ""]
     if not record["reviews"]:
         lines.append("- none required")
     for review in record["reviews"]:
@@ -1430,8 +1971,7 @@ def _broken_link(record: State | None) -> bool | None:
 def _minutes_since(timestamp: str | None) -> int | None:
     if not timestamp:
         return None
-    then = datetime.datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.UTC)
-    return int((datetime.datetime.now(datetime.UTC) - then).total_seconds() // 60)
+    return int((datetime.datetime.now(datetime.UTC) - parse(timestamp)).total_seconds() // 60)
 
 
 def sync_repo(ctx: Context, force: bool = True) -> list[str]:
@@ -1451,10 +1991,13 @@ def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return data, warnings
 
 
-def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Summary, every task and what needs attention, with liveness from Orca. Fetches first (at
-    most once a minute) so merges done on the remote are seen."""
-    synced = sync_repo(ctx, force=False)
+def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Summary, every task and what needs attention, with liveness from Orca. Fetches and looks
+    for merges, deploys and usage limits first, at most once a minute (`full`: looks always)."""
+    synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
+    observe = sync.observation_due(ctx.store.root) or full
+    if observe:
+        synced += record_merges(ctx) + record_deploys(ctx)
     all_tasks = catalog(ctx)
     cfg = _config(ctx)
     rows: list[dict[str, Any]] = []
@@ -1464,6 +2007,8 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     for task in all_tasks.values():
         liveness, record = _liveness_and_interrupt(task, ctx)
+        if observe:
+            record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
         rows.append(row)
         attention += _attention(row)
@@ -1476,15 +2021,13 @@ def status(ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
-             cfg: dict[str, Any], ctx: Context, next_step: str | None = None,
-             review_status: bool = True) -> dict[str, Any]:
-    """One task as `status` shows it, from its record and what Orca said about it. `next_step`
-    skips computing it (the board reuses a done task's, which costs git calls); `review_status`
-    False skips the review gates (git calls too) for a task whose reviews no longer matter."""
+             cfg: dict[str, Any], ctx: Context, review_status: bool = True) -> dict[str, Any]:
+    """One task as `status` shows it, from its record and what Orca said about it. `review_status`
+    False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = view(task, ctx)
-    attempt = record["attempts"][-1] if record and record["attempts"] else {}
+    statuses = reviews.gates(task, record, cfg, ctx) if record and review_status else None
+    attempt = last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
-    acceptance = (record or {}).get("acceptance") or {}
     row.update(
         agent=attempt.get("agent"),
         model=attempt.get("model"),
@@ -1493,20 +2036,18 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
-        acceptance={"verified": sum(1 for a in acceptance.values() if a.get("status") == "verified"),
-                    "total": len(task["acceptance"])},
+        acceptance={"verified": _verified_count(record), "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
-        review_status=reviews.gates(task, record, cfg, ctx) if record and review_status else {},
+        review_status=statuses or {},
         review_runs=(record or {}).get("review_runs", []),
         review_diagnosis=(record or {}).get("review_diagnosis"),
         finding_status=review_policy.findings(record or {}),
-        proof_plan=(record or {}).get("proof_plan"),
-        proof_required=(record or {}).get("proof_required", False),
         memory_policy=file_policy.settings(cfg),
         pull_request=(record or {}).get("pull_request"),
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
-        next_step=next_step or _next_step(row, record, task, cfg, ctx),
+        limit=(record or {}).get("limit"),
+        next_step=_next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
     return row
 
@@ -1516,9 +2057,7 @@ def awaiting_approval(ctx: Context) -> list[str]:
     for change_id, folder in design.change_folders(ctx.changes_dir):
         if not (folder / "design.md").exists() or (folder / "rejection.json").exists():
             continue
-        approval = design.approval_of(folder)
-        current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
-        if approval is None or approval.get("design_digest") != current:
+        if not design.is_current(folder):
             waiting.append(change_id)
     return waiting
 
@@ -1528,7 +2067,9 @@ def _attention(row: dict[str, Any]) -> list[str]:
     notes = []
     if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
         notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
-    if state == "blocked":
+    if state == "blocked" and reason == limits.REASON:
+        notes.append(f"{task}: {limits.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+    elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted":
         notes.append(f"{task} is interrupted: recover it with /factory-status")
@@ -1544,7 +2085,8 @@ def _attention(row: dict[str, Any]) -> list[str]:
 
 
 def _next_step(
-    row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context
+    row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context,
+    ask: bool = True, statuses: dict[str, str] | None = None,
 ) -> str:
     state = row["state"]
     if state == "ready":
@@ -1554,24 +2096,28 @@ def _next_step(
     if state == "in_progress":
         return (card_detail(record) or "") if record else ""
     if state == "in_review":
-        statuses = reviews.gates(task, record, cfg, ctx) if record else {}
-        return "reviews: " + (", ".join(f"{k} {v}" for k, v in statuses.items()) or "none required") + ", then finish"
+        if statuses is None:
+            statuses = reviews.gates(task, record, cfg, ctx) if record else {}
+        return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
+    if state == "blocked" and row["reason"] == limits.REASON:
+        return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
+                "--relaunch)")
     if state == "blocked":
         return f"resolve '{row['reason']}', then swfactory task unblock {task['id']}"
     if state == "interrupted":
         return f"swfactory task recover {task['id']}"
     if state == "to_merge" and record:
-        return _after_finish(record, task, ctx)
+        return _after_finish(record, task, ctx, ask)
     if state == "done":
         if cleanup_pending(record, cfg):
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
-        return f"nothing: merged into {ctx.base() or 'the base branch'}"
+        return f"nothing: merged into {_base_name(ctx, ask)}"
     return "nothing"
 
 
-def _after_finish(record: State, task: dict[str, Any], ctx: Context) -> str:
+def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
     """Next step of a finished task: publish it, then the person merges it (or its PR)."""
-    base = ctx.base()
+    base = _base_name(ctx, ask)
     branch = record["workspace"]["branch"]
     pull_request = record.get("pull_request")
     if pull_request and pull_request.get("closed"):
@@ -1580,7 +2126,7 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context) -> str:
     if pull_request:
         return f"merge PR #{pull_request['number']} when ready (the person decides)"
     if record.get("published_at"):
-        return f"{branch} is pushed: open its PR or merge it into {base or 'the base branch'} (the person decides)"
+        return f"{branch} is pushed: open its PR or merge it into {base} (the person decides)"
     return f"swfactory task publish {task['id']}"
 
 
@@ -1606,8 +2152,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     if record["state"] == "done":
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
                            EXIT_PRECONDITION)
-    if record["state"] != "to_merge":
-        _reject(record, "request changes on", f"it is {record['state']}")
+    _require(record, ("to_merge",), "request changes on")
     if not orca.workspace_exists(record["workspace"]["orca_id"]):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
                            EXIT_PRECONDITION)
@@ -1615,10 +2160,11 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     ctx.store.create_claim(task_id, number)
 
     def apply(state: State) -> State:
-        if state["state"] != "to_merge":
-            _reject(state, "request changes on", f"it is {state['state']}")
-        state["attempts"][-1].update(ended_at=now(), result="rework")
-        state["attempts"].append(new_attempt(number))
+        _require(state, ("to_merge",), "request changes on")
+        last = state["attempts"][-1]
+        last.update(ended_at=now(), result="rework")
+        inherited = {key: last.get(key) for key in AGENT_CHOICES}
+        state["attempts"].append({**new_attempt(number), **inherited, "inherited": True})
         rounds = state.get("rework") or []
         commits = state.get("commits") or []
         rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
@@ -1650,8 +2196,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     liveness, current = _liveness_and_interrupt(task, ctx)
     assert current is not None
     record = current
-    if record["state"] not in RECOVERABLE:
-        _reject(record, "recover", f"it is {record['state']}")
+    _require(record, RECOVERABLE, "recover")
     if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
         _reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
@@ -1669,11 +2214,11 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                            EXIT_PRECONDITION)
 
     if ctx.store.read_claim(task_id) is None:
-        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION)
+        raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
+                           next=f"swfactory task show {task_id}")
 
     def apply(state: State) -> State:
-        if state["state"] not in RECOVERABLE:
-            _reject(state, "recover", f"it is {state['state']}")
+        _require(state, RECOVERABLE, "recover")
         if state["state"] == "blocked" and state["blocked_reason"] == REVIEW_NOT_CONVERGING:
             state["review_period"] = state.get("review_period", 0) + 1
             state["review_diagnosis"] = None
@@ -1706,8 +2251,7 @@ def _recovery_report(
         "branch": record["workspace"]["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
-        "missing_acceptance": [ac for ac in task["acceptance"]
-                               if (record["acceptance"].get(ac) or {}).get("status") != "verified"],
+        "missing_acceptance": _unverified(task, record),
         "reviews": [{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in record.get("reviews", [])],
         "git_status": None,
         "commits": None,

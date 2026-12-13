@@ -36,9 +36,10 @@ The **Tasks** section is a YAML block. Each task has:
 | `title` | What the task delivers |
 | `depends_on` | Tasks that must be **done** (merged into the base branch) before this one can start. Without it, tasks are independent and can run in parallel: the design must say every real dependency here, not only in the text |
 | `complexity` | `trivial`, `normal` or `complex`: decides how the lead works ([Building a task](build.md#what-the-lead-agent-does)) |
-| `review` | `[]`, `[quality]` or `[quality, conformance]` |
+| `review` | `true` or `false`: whether the task needs the review (the 3.x lists of `quality` and `conformance` still mean `true` when not empty) |
 | `scope` | Optional globs of the files the task should touch; changes outside it are flagged at finish |
 | `integrate` | Optional: `pr` (you merge its PR) or `merge` (merged as soon as it is finished); default `git.integrate` |
+| `ci_checks` | Optional: `local`, to run the [checks proven by CI](configuration.md#checks-proven-by-ci) locally too (high-risk changes) |
 | `acceptance` | Each AC of this task, with its command or `manual` |
 
 An AC command is one program with its arguments, run in the task's workspace **without a shell**.
@@ -46,20 +47,15 @@ An AC command is one program with its arguments, run in the task's workspace **w
 (wrap them as `bash -c '...'`), and warns when the program is not found, such as a sentence written
 where a command goes. What only a person or a screenshot can prove is `manual`.
 
-How `review` is usually chosen:
-
-| Task | `review` |
-|---|---|
-| Trivial | `[]` |
-| Normal, no new visible behavior | `[quality]` |
-| Changes visible behavior, or has several AC | `[quality, conformance]` |
-| Complex or risky (security, data, public interfaces) | `[quality, conformance]` |
+`review` is `false` for trivial tasks and `true` otherwise.
 
 ## Approving and rejecting
 
 - **Approve** with an explicit message that names the change: `approve CHG-1` (Spanish works too:
-  `apruebo CHG-1`). "OK", "vale", "me gusta", "adelante" or a thumbs up are **not** approvals;
-  the agent will ask "do you approve CHG-1?" ("¿apruebas CHG-1?").
+  `apruebo CHG-1`). The id can be written loosely: `CHG 1`, `CHG1`, `chg-1`, `CHG_1` or `CHG-01`
+  name the same change; `CHG-1.1` is a task, so it does not approve `CHG-1`. "OK", "vale",
+  "me gusta", "adelante" or a thumbs up are **not** approvals; the agent will ask
+  "do you approve CHG-1?" ("¿apruebas CHG-1?").
 - The agent shows what you are approving (criteria, tasks, risks and the first characters of the
   design's digest). Then **your client asks you for permission** to run the approval: in Claude
   Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`. If you

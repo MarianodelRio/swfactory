@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import __version__, config, git, init, orca, paths, system
+from swfactory import config, git, init, orca, paths, system
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -43,11 +43,12 @@ VERSION_FLOOR = re.compile(r"\d+(\.\d+)*")
 # swfactory's config schema: section -> the key names it knows. Anything else is only counted.
 KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "orca": ("min_version",),
-    "review": ("quality", "conformance", "max_rounds", "max_failed_rounds"),
+    "review": ("mode", *config.OLD_REVIEW_KEYS, "max_rounds", "max_failed_rounds", "instructions"),
     "git": ("pr_on_done", "integrate", "cleanup"),
     "language": ("artifacts",),
     "board": ("port", "idle_minutes"),
-    "agents": ("lead", "lead_model", "lead_effort", "reviewer", "reviewer_model", "reviewer_effort"),
+    "agents": ("lead", "reviewer", *config.OLD_MODEL_KEYS),
+    "models": config.AGENT_NAMES,
     "memory": ("paths", "behavior_paths"),
     "docs": ("adr",),
 }
@@ -140,6 +141,8 @@ def _gh(cwd: Path) -> dict[str, Any]:
 
 
 def _swfactory() -> dict[str, Any]:
+    from swfactory import __version__
+
     return {
         "version": __version__,
         "install": _install_method(),
@@ -207,9 +210,9 @@ def _config_keys(raw: dict[str, Any]) -> dict[str, Any]:
         if section == "schema_version":
             continue
         if section in FREE_FORM:
-            size = len(value.get("categories", {})) if section == "approvals" and isinstance(value, dict) \
-                and isinstance(value.get("categories"), dict) else len(value) if isinstance(value, (dict, list)) else 0
-            found[section] = f"{size} entries"
+            members = value.get("categories") if section == "approvals" and isinstance(value, dict) else None
+            members = members if isinstance(members, dict) else value
+            found[section] = f"{len(members) if isinstance(members, dict | list) else 0} entries"
             if section == "approvals" and isinstance(value, dict):
                 custom += len([key for key in value if key != "categories"])
         elif section in KNOWN_KEYS and isinstance(value, dict):
@@ -249,26 +252,18 @@ def _template_drift(root: Path) -> dict[str, Any]:
     outdated: list[str] = []
     counts = {"checked": 0, "current": 0, "outdated": 0, "missing": 0, "unreadable": 0}
     installed_any = any((root / base).is_dir() for base in init.SKILL_BASES)
-    for rel, shipped in init.shipped_template_marks().items():
-        if not installed_any:
-            continue
-        for base in init.SKILL_BASES:
-            path = f"{base}/{rel}"
-            counts["checked"] += 1
-            file = root / path
-            try:
-                if not file.is_file():
-                    counts["missing"] += 1
-                    continue
-                found = init.installed_template_mark(file.read_text(encoding="utf-8", errors="ignore"))
-            except (OSError, ValueError):
-                counts["unreadable"] += 1
-                continue
-            if found is not None and found >= shipped:
-                counts["current"] += 1
-            else:
-                counts["outdated"] += 1
-                outdated.append(f"{path}@{found if found is not None else 'none'} (shipped @{shipped})")
+    for file in init.skill_files_status(root) if installed_any else []:
+        counts["checked"] += 1
+        if file.missing:
+            counts["missing"] += 1
+        elif file.unreadable:
+            counts["unreadable"] += 1
+        elif file.installed is not None and file.installed >= file.shipped:
+            counts["current"] += 1
+        else:
+            counts["outdated"] += 1
+            found = file.installed if file.installed is not None else "none"
+            outdated.append(f"{file.path}@{found} (shipped @{file.shipped})")
     return {**counts, "outdated_files": outdated[:MAX_LISTED]}
 
 
@@ -287,10 +282,7 @@ def _doctor(root: Path, orca_problems: list[str]) -> dict[str, Any]:
 
 
 def _count_warnings(check: Callable[[Path], list[str]], root: Path) -> Any:
-    def count() -> int:
-        return len(check(root))
-
-    return _guard(count)
+    return _guard(lambda: len(check(root)))
 
 
 # --- redaction ---------------------------------------------------------------------------------
@@ -300,7 +292,7 @@ class Redactor:
     """Replaces the repo root, the home folder and the user/host names in free-text values, then
     masks secrets, counting each kind. Keys and fixed labels are never touched."""
 
-    def __init__(self, root: Path | None, labels: frozenset[str] = LABEL_WORDS) -> None:
+    def __init__(self, root: Path | None, labels: frozenset[str]) -> None:
         self.counts = {"home_paths": 0, "repo_paths": 0, "names": 0, "secrets": 0}
         windows = os.name == "nt"
         found: list[tuple[str, str, str]] = []  # (spelling, replacement, count key)

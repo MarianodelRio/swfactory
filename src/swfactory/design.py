@@ -15,15 +15,16 @@ Plus the codes of factory.git (commit_failed, ...) and factory.orca (base branch
 
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import json
 import re
 import shlex
 import shutil
+from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
-
-import yaml
 
 from swfactory import config, git, orca, sync, system, tasks, verification
 from swfactory.output import EXIT_PRECONDITION, FactoryError
@@ -36,14 +37,53 @@ CHANGE_FOLDER = re.compile(r"^(CHG-(\d+))(?:-([a-z][a-z0-9-]*))?$")
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
 TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
 AC_ID = re.compile(r"^AC-\d{2,}$")
-AC_LINE = re.compile(r"^\s*-\s*(AC-\d{2,})\s*:")
+
+
+def requirement_line(prefix: str) -> re.Pattern[str]:
+    """`- AC-01: text` (or `C-01`): group 1 is the id, group 2 the text, possibly empty. The one pattern
+    the design check and the review requirements share, so what is approved is what a review finds."""
+    return re.compile(rf"^[ \t]*-[ \t]*({prefix}-\d{{2,}}):[ \t]*(.*?)[ \t]*$")
+
+
+AC_LINE = requirement_line("AC")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
-OPTIONAL = ("scope", "integrate", "verification")
-INTEGRATE_MODES = ("pr", "merge")
+OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
 COMPLEXITIES = ("trivial", "normal", "complex")
-REVIEW_TYPES = ("quality", "conformance")
+# `review` is true or false; designs written before 4.0 list these types instead.
+OLD_REVIEW_TYPES = ("quality", "conformance")
+
+
+@functools.cache
+def _loader() -> type:
+    """The safe YAML loader, built on first use: importing `yaml` costs about 50 ms. The C loader parses
+    several times faster; PyYAML built without libyaml has only the Python one."""
+    import yaml
+
+    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
+        """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
+
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            seen: set[Any] = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=True)
+                if isinstance(key, Hashable) and key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, f"found duplicate key {key!r}", key_node.start_mark)
+                seen.add(key)
+            return super().construct_mapping(node, deep)
+
+    return UniqueKeyLoader
+
+
+@functools.lru_cache(maxsize=256)
+def load_yaml(text: str) -> Any:
+    """The parsed YAML of `text`, once per content: the board reads the same files every few seconds.
+    The result is shared between callers: read it, never change it."""
+    import yaml
+
+    return yaml.load(text, Loader=_loader())  # noqa: S506 - a safe loader
 
 
 def normalize(text: str) -> str:
@@ -69,11 +109,6 @@ def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
 def change_folder(changes_dir: Path, change_id: str) -> Path | None:
     """The folder of `change_id` (with or without its slug), or None."""
     return next((folder for found, folder in change_folders(changes_dir) if found == change_id), None)
-
-
-def short_id(task_or_change_id: str) -> str:
-    """`CHG-12.1` -> `12.1`: how ids are shown where space is short."""
-    return task_or_change_id.removeprefix("CHG-")
 
 
 def full_id(text: str) -> str:
@@ -115,7 +150,7 @@ def section(text: str, title: str) -> str | None:
 
 
 def parse_design(design_md: str, change_id: str, known_tasks: set[str],
-                 checks: dict[str, str] | None = None) -> dict[str, Any]:
+                 checks: dict[str, config.Check] | None = None) -> dict[str, Any]:
     """Validate the acceptance criteria and the task block of a change and return both.
 
     `known_tasks` are task ids of other changes that `depends_on` may refer to.
@@ -128,7 +163,12 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
     if criteria_body is None:
         errors.append("missing section '## Acceptance criteria'")
     else:
-        criteria = [m.group(1) for line in criteria_body.splitlines() if (m := AC_LINE.match(line))]
+        criteria = []
+        for line in criteria_body.splitlines():
+            if m := AC_LINE.match(line):
+                criteria.append(m.group(1))
+                if not m.group(2):
+                    errors.append(f"{m.group(1)} has no text")
         if len(set(criteria)) != len(criteria):
             errors.append("acceptance criterion ids must be unique")
     constraints = section(text, "Constraints") or ""
@@ -148,6 +188,8 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
 
 
 def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
+    import yaml
+
     body = section(text, "Tasks")
     if body is None:
         errors.append("missing section '## Tasks'")
@@ -157,7 +199,7 @@ def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
         errors.append("the '## Tasks' section has no ```yaml block")
         return None
     try:
-        tasks = yaml.safe_load(fence.group(1))
+        tasks = copy.deepcopy(load_yaml(fence.group(1)))
     except yaml.YAMLError as exc:
         errors.append(f"the task block is not valid YAML: {exc}")
         return None
@@ -167,13 +209,28 @@ def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
     return tasks
 
 
+# (field, valid when, what is wrong), checked in this order on the fields a task has.
+FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ...] = (
+    ("title", lambda v: isinstance(v, str) and v.strip(), lambda _: "title must be a non-empty text"),
+    ("complexity", lambda v: v in COMPLEXITIES,
+     lambda v: f"complexity '{v}' must be one of {', '.join(COMPLEXITIES)}"),
+    ("review", lambda v: isinstance(v, bool) or (isinstance(v, list) and all(r in OLD_REVIEW_TYPES for r in v)),
+     lambda v: f"review {v!r} must be true or false"),
+    ("scope", lambda v: isinstance(v, list) and all(isinstance(g, str) and g for g in v),
+     lambda _: "scope must be a list of path globs"),
+    ("integrate", lambda v: v in config.INTEGRATE_MODES,
+     lambda v: f"integrate {v!r} must be one of {', '.join(config.INTEGRATE_MODES)}"),
+    ("ci_checks", lambda v: v == "local", lambda v: f"ci_checks {v!r} must be 'local' (leave it out otherwise)"),
+)
+
+
 def _validate_tasks(
     tasks: list[dict[str, Any]],
     change_id: str,
     known_tasks: set[str],
     criteria: list[str],
     errors: list[str],
-    checks: dict[str, str],
+    checks: dict[str, config.Check],
 ) -> None:
     id_pattern = re.compile(rf"^{re.escape(change_id)}(?:\.[1-9]\d*|-\d{{2,}})$")
     ids = [str(t.get("id")) for t in tasks]
@@ -193,25 +250,9 @@ def _validate_tasks(
             errors.append(f"{name}: id must be {change_id}.N (for example {change_id}.1)")
         if "id" in task and ids.count(str(task["id"])) > 1:
             errors.append(f"{name}: duplicated task id")
-        if "title" in task and (not isinstance(task["title"], str) or not task["title"].strip()):
-            errors.append(f"{name}: title must be a non-empty text")
-        if "complexity" in task and task["complexity"] not in COMPLEXITIES:
-            allowed = ", ".join(COMPLEXITIES)
-            errors.append(f"{name}: complexity '{task['complexity']}' must be one of {allowed}")
-
-        review = task.get("review")
-        if "review" in task:
-            if not isinstance(review, list) or any(r not in REVIEW_TYPES for r in review):
-                errors.append(f"{name}: review {review!r} must be a list of {', '.join(REVIEW_TYPES)}")
-            elif len(set(review)) != len(review):
-                errors.append(f"{name}: review {review!r} has a duplicated type")
-
-        if "scope" in task and (
-            not isinstance(task["scope"], list) or not all(isinstance(g, str) and g for g in task["scope"])
-        ):
-            errors.append(f"{name}: scope must be a list of path globs")
-        if "integrate" in task and task["integrate"] not in INTEGRATE_MODES:
-            errors.append(f"{name}: integrate {task['integrate']!r} must be one of {', '.join(INTEGRATE_MODES)}")
+        for field, valid, describe in FIELD_RULES:
+            if field in task and not valid(task[field]):
+                errors.append(f"{name}: {describe(task[field])}")
 
         depends = task.get("depends_on")
         if "depends_on" in task:
@@ -280,7 +321,10 @@ def command_problem(command: str) -> str | None:
         if escaped:
             escaped = False
         elif quote:
-            quote = None if char == quote else quote
+            if char == "\\" and quote == '"' and not system.WINDOWS:  # `\"` stays inside the quotes
+                escaped = True
+            elif char == quote:
+                quote = None
         elif char == "\\" and not system.WINDOWS:  # `\|` is a literal `|` (Windows paths use `\`)
             escaped = True
         elif char in "'\"":
@@ -296,31 +340,40 @@ def command_problem(command: str) -> str | None:
     return None
 
 
-def command_warnings(tasks: list[dict[str, Any]], root: Path) -> list[str]:
+def definition(task: dict[str, Any]) -> dict[str, Any]:
+    """The part of a task that the approved design defines (what `tasks.yaml` keeps)."""
+    return {key: task[key] for key in REQUIRED + OPTIONAL if key in task}
+
+
+def command_warnings(tasks: list[dict[str, Any]], root: Path, checks: dict[str, Any] | None = None) -> list[str]:
     """AC commands whose program is not found here: a sentence instead of a command, or a tool
-    that `task verify` will not find either. A warning, since the workspace may differ."""
+    that `task verify` will not find either. A warning, since the workspace may differ. `checks`
+    are the project's, when the caller already loaded them."""
     warnings = []
-    checks = config.load_config(root / ".factory/config.toml")["checks"]
+    if checks is None:
+        checks = config.load_config(root / ".factory/config.toml")["checks"]
     for task in tasks:
-        commands: dict[str, list[str]] = {}
-        for name, cmd in checks.items():
-            commands.setdefault(cmd, []).append(f"check:{name}")
+        commands: dict[tuple[str, str], list[str]] = {}  # (command, cwd) -> what runs it
+        for name, check in checks.items():
+            commands.setdefault((check["command"], check["cwd"]), []).append(f"check:{name}")
         named = task.get("verification") or {}
         for ac, how in (task.get("acceptance") or {}).items():
             if how == "manual":
                 continue
+            cwd = ""
             if isinstance(how, dict):
                 ref = verification.reference(how)
-                if ref is None:
+                if ref is None or ref[1] not in (checks if ref[0] == "check" else named):
                     continue
-                command = (checks if ref[0] == "check" else named).get(ref[1])
-                if command is None:
-                    continue
+                if ref[0] == "check":
+                    command, cwd = checks[ref[1]]["command"], checks[ref[1]]["cwd"]
+                else:
+                    command = named[ref[1]]
             else:
                 command = how
-                commands.setdefault(command, []).append(ac)
+                commands.setdefault((command, ""), []).append(ac)
             program = system.program(command)
-            if not (shutil.which(program) or (root / program).is_file()):
+            if not (shutil.which(program) or (root / cwd / program).is_file()):
                 warnings.append(f"{task['id']}: {ac} runs '{program}', which is not found here: "
                                 "check it is a command, or make the AC manual")
         for obligations in commands.values():
@@ -418,9 +471,9 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id),
-                              config.load_config(changes_dir.parent / "config.toml")["checks"])
-    warnings = scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent)
+    checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
+    parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
+    warnings = scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     return {"change": change_id, "digest": digest(text), **parsed}, warnings
 
 
@@ -472,11 +525,16 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
 def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> None:
     """Block or restore the change's tasks from the main checkout's design and approval."""
     folder = change_folder(main_changes_dir, change_id)
-    approval = _read_json(folder / "approval.json") if folder else None
-    if folder is None or approval is None or not (folder / "design.md").exists():
+    if folder is None or approval_of(folder) is None or not (folder / "design.md").exists():
         return
-    approved = approval.get("design_digest") == digest((folder / "design.md").read_text(encoding="utf-8"))
-    tasks.sync_with_design(approved_task_ids(folder), approved, store)
+    tasks.sync_with_design(approved_task_ids(folder), is_current(folder), store)
+
+
+def is_current(folder: Path) -> bool:
+    """Whether the change is approved for the design it has now."""
+    approval = approval_of(folder)
+    return approval is not None and approval.get("design_digest") == digest(
+        (folder / "design.md").read_text(encoding="utf-8"))
 
 
 def approval_of(folder: Path) -> dict[str, Any] | None:
@@ -488,7 +546,7 @@ def approved_task_ids(folder: Path) -> list[str]:
     path = folder / "tasks.yaml"
     if not path.exists():
         return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = load_yaml(path.read_text(encoding="utf-8")) or {}
     return [str(t["id"]) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t]
 
 
@@ -532,9 +590,9 @@ def approve(
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
     removed = _removed_tasks(text, folder)
+    checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
     try:
-        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id),
-                              config.load_config(changes_dir.parent / "config.toml")["checks"])
+        parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
     except FactoryError as exc:
         exc.details += removed
         raise
@@ -548,10 +606,10 @@ def approve(
     if method == "terminal" and message.strip() != change_id:
         message = f"typed '{message.strip()}', expected {change_id}: not approved"
         raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-    if method in ("chat", "board") and not re.search(rf"\b{re.escape(change_id)}\b", message, re.IGNORECASE):
+    if method in ("chat", "board") and not _names_change(message, change_id):
         message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
         raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
-    email, base = _ready_to_commit(folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, store.root, base)
 
     approval = {
@@ -562,6 +620,8 @@ def approve(
         "method": method,
         "message": message,
     }
+    import yaml
+
     tasks_yaml = {"change": change_id, "design_digest": current, "tasks": parsed["tasks"]}
     files = {
         "approval.json": json.dumps(approval, indent=2, ensure_ascii=False) + "\n",
@@ -570,7 +630,7 @@ def approve(
     commit = _write_and_commit(folder, files, f"Approve {change_id}")
     tasks.sync_with_design(approved_task_ids(folder), True, store)
     warnings += sync.push_approvals(main_checkout, base)
-    warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent)
+    warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     return {"change": change_id, "digest": current, "commit": commit, "tasks": parsed["tasks"]}, warnings
 
 
@@ -580,7 +640,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
-    email, base = _ready_to_commit(folder, main_checkout)
+    email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, state_dir, base)
     rejection = {
         "change": change_id,
@@ -594,6 +654,13 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     commit = _write_and_commit(folder, files, f"Reject {change_id}")
     warnings += sync.push_approvals(main_checkout, base)
     return {"change": change_id, "commit": commit}, warnings
+
+
+def _names_change(message: str, change_id: str) -> bool:
+    """Whether `message` names the change, however loosely the id is written (`CHG 1`, `chg1`,
+    `CHG_01`). `CHG-1.1` is a task, not the change."""
+    number = int(change_id.rsplit("-", 1)[1])
+    return re.search(rf"\bCHG[-_ ]?0*{number}(?!\w|\.\d)", message, re.IGNORECASE) is not None
 
 
 def _removed_tasks(text: str, folder: Path) -> list[str]:
@@ -610,13 +677,18 @@ def _refuse_rejected(change_id: str, folder: Path) -> None:
         raise FactoryError("change_rejected", message, EXIT_PRECONDITION)
 
 
-def _ready_to_commit(folder: Path, main_checkout: Path) -> tuple[str, str]:
+def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple[str, str]:
     """The session is on the base branch and has a Git identity; return its email and the base."""
     base = orca.base_branch(main_checkout)
     branch = git.current_branch(folder)
     if branch != base:
         where = branch or "a detached HEAD"
         message = f"this session is on '{where}', not on the base branch '{base}'; run `git switch {base}`"
+        if git.toplevel(folder) != main_checkout.resolve():
+            message = (f"this session is on '{where}' in a worktree: approvals and rejections are made by "
+                       f"the person from the main checkout `{main_checkout}` on '{base}' (`swfactory design "
+                       f"approve {change_id}` or `design reject` there); a lead agent should block its "
+                       "task and tell the person")
         raise FactoryError("not_on_base_branch", message, EXIT_PRECONDITION)
     email = git.config_value("user.email", folder)
     if not email:

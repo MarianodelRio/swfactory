@@ -1,14 +1,12 @@
-import json
 from pathlib import Path
 
 import pytest
-from conftest import load_fixture
-from test_approve import FOLDER
-from test_claim_launch import TASK, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import FOLDER, TASK, cli, load_fixture
+from test_claim_launch import orca_calls
 
 from swfactory.cli import main
 from swfactory.state import TaskStore
+from swfactory.tasks import transition
 
 TERMINAL = load_fixture("agent-launch")["result"]["outcome"]["handle"]
 
@@ -24,11 +22,6 @@ def working(project, capsys):  # noqa: F811
 @pytest.fixture
 def store(working):
     return TaskStore(working.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def status(capsys):
@@ -66,7 +59,7 @@ def test_finished_session_without_submit_is_interrupted(working, store, fake_orc
 
 
 def test_session_finished_during_review_is_interrupted(working, store, fake_orca, capsys):
-    cli(capsys, "task", "submit", TASK)
+    store.update_task(TASK, lambda s: transition(s, "submit"), "submit")
     assert task_in(status(capsys))["liveness"] == "alive"
     fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
     data = status(capsys)
@@ -226,7 +219,7 @@ def test_recover_with_a_broken_link(working, fake_orca, capsys):
 
 
 def test_recover_after_an_interrupted_review_keeps_the_reviews(working, store, fake_orca, capsys):
-    cli(capsys, "task", "submit", TASK)
+    store.update_task(TASK, lambda s: transition(s, "submit"), "submit")
     review = {"type": "quality", "reviewer": "claude-subagent", "round": 1, "commit": "abc1234",
               "verdict": "pass", "findings": [], "at": "2026-01-01T00:00:00Z"}
     store.update_task(TASK, lambda s: {**s, "reviews": [review]}, "review")
@@ -237,12 +230,12 @@ def test_recover_after_an_interrupted_review_keeps_the_reviews(working, store, f
     code, _ = cli(capsys, "task", "recover", TASK, "--confirm")
     assert code == 0
     record = store.read_task(TASK)
-    assert record["state"] == "in_progress"  # the new lead verifies and submits again
+    assert record["state"] == "in_progress"  # the new lead verifies and reviews again
     assert record["reviews"] == [review]
 
 
 def test_recover_during_review_with_unknown_liveness(working, store, fake_orca, capsys):
-    cli(capsys, "task", "submit", TASK)
+    store.update_task(TASK, lambda s: transition(s, "submit"), "submit")
     fake_orca.fail("terminal show", code="runtime_unavailable")
     assert task_in(status(capsys))["state"] == "in_review"
     code, _ = cli(capsys, "task", "recover", TASK, "--confirm")

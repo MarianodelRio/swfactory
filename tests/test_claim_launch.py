@@ -1,36 +1,12 @@
-import json
 from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, worktree_paths
-from test_approve import CHANGE, DESIGN, FOLDER
+from conftest import TASK, cli, git, load_fixture, worktree_paths
 
+from swfactory import planning
 from swfactory.cli import main
-from swfactory.state import TaskStore
 
-TASK = "CHG-0012-01"
 BRANCH = "user/chg-0012-01-add-recurrence-model-validation"  # Orca names it after the task and its title
-
-
-@pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
-    capsys.readouterr()
-    return repo
-
-
-@pytest.fixture
-def store(project):
-    return TaskStore(project.root / ".factory" / "state")
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def orca_calls(fake_orca, command):
@@ -53,6 +29,24 @@ def test_claim_creates_workspace_state_claim_and_card(project, store, fake_orca,
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert card[card.index("--workspace-status") + 1] == "in-progress"
     assert Path(out["data"]["path"]).resolve() in worktree_paths(project.root)
+
+
+def test_todo_pruned_on_claim(project, store, capsys):
+    other = "CHG-0012-02"
+    assert cli(capsys, "task", "todo", TASK)[0] == 0
+    assert cli(capsys, "task", "todo", other)[0] == 0
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert planning.read(store.root)["todo"] == [other]
+
+
+def test_todo_pruned_on_claim_never_fails_the_claim(project, store, capsys):
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / "planning.json").write_text("not json")
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress"
+    assert any("to-do list" in warning for warning in out["warnings"])
 
 
 def test_second_claim_is_a_conflict(project, capsys):
@@ -113,8 +107,8 @@ def test_card_failure_does_not_fail_the_claim(project, store, fake_orca, capsys)
 
 def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex", "--reviewer", "claude",
-                    "--model", "gpt-x", "--effort", "high")
+    (project.root / ".factory/config.toml").write_text('[models.codex]\nlead = "gpt-x"\nlead_effort = "high"\n')
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "codex", "--reviewer", "claude")
     assert code == 0, out
     attempt = store.read_task(TASK)["attempts"][0]
     body = load_fixture("agent-launch")["result"]
@@ -129,11 +123,11 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     assert out["data"]["message"].startswith(f"{TASK} launched")
 
 
-def test_launch_without_reviewer_and_model(project, store, fake_orca, capsys):
+def test_launch_without_a_configured_reviewer_or_model(project, store, fake_orca, capsys):
     cli(capsys, "task", "claim", TASK)
     cli(capsys, "task", "launch", TASK, "--agent", "claude")
     launch = orca_calls(fake_orca, "agent launch")[0]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK}"
+    assert launch[launch.index("--prompt") + 1] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
     assert "--model" not in launch
     assert store.read_task(TASK)["attempts"][0]["model"] is None
 
@@ -188,13 +182,6 @@ def test_launch_without_an_answer_is_not_repeated(project, store, fake_orca, cap
     assert len(orca_calls(fake_orca, "agent launch")) == 1
 
 
-def test_effort_without_model_is_a_usage_error(project, fake_orca, capsys):
-    cli(capsys, "task", "claim", TASK)
-    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--effort", "high")
-    assert code == 2
-    assert orca_calls(fake_orca, "agent launch") == []
-
-
 def _launch(root, results):
     import os
     os.chdir(root)
@@ -204,8 +191,9 @@ def _launch(root, results):
 def test_concurrent_launches_start_one_agent(project, store, fake_orca, capsys):
     import multiprocessing
     cli(capsys, "task", "claim", TASK)
-    results = multiprocessing.Queue()
-    procs = [multiprocessing.Process(target=_launch, args=(str(project.root), results)) for _ in range(4)]
+    spawn = multiprocessing.get_context("spawn")  # as on macOS and Windows; fork with threads may hang
+    results = spawn.Queue()
+    procs = [spawn.Process(target=_launch, args=(str(project.root), results)) for _ in range(4)]
     for p in procs:
         p.start()
     for p in procs:
@@ -220,4 +208,4 @@ def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, fa
     cli(capsys, "task", "claim", TASK)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
     launch = orca_calls(fake_orca, "agent launch")[-1]
-    assert launch[launch.index("--prompt") + 1] == f"/factory-implement {TASK}"
+    assert launch[launch.index("--prompt") + 1] == f"/factory-implement {TASK} --reviewer claude"

@@ -1,10 +1,13 @@
+import contextlib
 import json
 import tomllib
+from pathlib import Path
 
 import pytest
-from conftest import git, load_fixture, set_home
+from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
+from swfactory import __version__, config, init
 from swfactory.cli import main
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
@@ -16,11 +19,6 @@ def project(repo, fake_orca, fake_gh, monkeypatch):
     monkeypatch.chdir(repo.root)
     (repo.root / "pyproject.toml").write_text('[project]\nname = "x"\n[tool.pytest.ini_options]\n[tool.ruff]\n')
     return repo
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def plan(capsys, *extra):
@@ -333,8 +331,12 @@ def test_install_skill_for_the_user(tmp_path, monkeypatch, capsys):
     data = ok_cli(capsys, "install-skill")
     for base in (".claude/skills", ".agents/skills"):
         assert (tmp_path / base / "factory-init/SKILL.md").read_text().startswith("---\nname: factory-init")
+        for name in ("areas", "decisions", "plan"):
+            assert (tmp_path / base / f"factory-init/references/{name}.md").is_file()
+        assert (tmp_path / base / "factory-swarm/SKILL.md").read_text().startswith("---\nname: factory-swarm")
         assert not (tmp_path / base / "factory-design").exists()
-    assert len(data["written"]) == 2
+    assert len(data["written"]) == 10  # factory-init (SKILL.md and three references) and factory-swarm, per client
+    assert len(data["installed"]) == 4
     assert ok_cli(capsys, "install-skill")["written"] == []  # idempotent
 
 
@@ -514,3 +516,273 @@ def test_no_adr_candidate_without_records_outside_the_default(project, capsys, f
     (project.root / "docs/notes/2024-meeting.md").write_text("# Meeting\n\nWe talked.\n")  # numbered, no markers
     (project.root / "docs/notes/2025-meeting.md").write_text("# Meeting\n\nAgain.\n")
     assert plan(capsys)["detected_adr_location"] == []
+
+
+def big_repo(project):
+    for n in range(30):
+        project.commit(f"src/m{n}.py", "x = 1\n", f"m{n}")
+
+
+def configure_adr(project, folder):
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(f'[docs.adr]\ndir = "{folder}"\n')
+
+
+def test_configured_adr_dir_gets_no_default_decisions_index(project, capsys):
+    big_repo(project)
+    configure_adr(project, "docs/arquitectura/adr")
+    data = plan(capsys)
+    assert "docs/decisions/index.md" not in paths(data["create"])
+    assert "docs/conventions.md" in paths(data["create"])
+    agents = project.root / "AGENTS.md"
+    apply(capsys, data["plan_id"])
+    assert not (project.root / "docs/decisions").exists()
+    assert "`docs/arquitectura/adr/`" in agents.read_text() and "docs/decisions" not in agents.read_text()
+
+
+def test_adr_dir_set_to_the_default_keeps_the_index(project, capsys):
+    big_repo(project)
+    configure_adr(project, "docs/decisions")
+    assert "docs/decisions/index.md" in paths(plan(capsys)["create"])
+
+
+def test_the_configured_adr_dir_is_protected_instead_of_docs_decisions(project, capsys):
+    configure_adr(project, "docs/adr")
+    write_adrs(project.root, "docs/adr", ["0001-foo.md"])
+    write_adrs(project.root, "docs/decisions", ["0001-old.md"])
+    code, out = cli(capsys, "init", "--plan", "--delete", "docs/adr/0001-foo.md", "--reason", "x")
+    assert (code, out["error"]["code"]) == (3, "delete_not_allowed")
+    assert "docs/decisions/0001-old.md" in paths(
+        plan(capsys, "--delete", "docs/decisions/0001-old.md", "--reason", "x")["delete"])
+
+
+def test_adr_records_directly_in_docs_protect_only_the_records(project, capsys):
+    configure_adr(project, "docs")
+    write_adrs(project.root, "docs", ["0001-foo.md"])
+    (project.root / "docs/old.md").write_text("old\n")
+    code, out = cli(capsys, "init", "--plan", "--delete", "docs/0001-foo.md", "--reason", "x")
+    assert (code, out["error"]["code"]) == (3, "delete_not_allowed")
+    assert "docs/old.md" in paths(plan(capsys, "--delete", "docs/old.md", "--reason", "x")["delete"])
+
+
+def test_accepted_adr_candidate_gets_no_default_decisions_index(project, capsys):
+    big_repo(project)
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"])
+    data = plan(capsys)
+    assert "docs/decisions/index.md" not in paths(data["create"])
+    apply(capsys, data["plan_id"])
+    assert not (project.root / "docs/decisions").exists()
+
+
+def test_excluded_adr_candidate_gets_the_default_decisions_index(project, capsys):
+    big_repo(project)
+    write_adrs(project.root, "docs/adr", ["0001-foo.md", "0002-bar.md"])
+    result = apply(capsys, plan(capsys)["plan_id"], "--exclude", "docs.adr")
+    assert "docs/decisions/index.md" in result["created"]
+    assert "`docs/decisions/`" in (project.root / "AGENTS.md").read_text()
+
+
+def test_the_agents_section_names_the_configured_language(project, capsys):
+    apply(capsys, plan(capsys)["plan_id"])
+    agents, cfg = project.root / "AGENTS.md", project.root / ".factory/config.toml"
+    assert "configured language (English)" in agents.read_text()
+    cfg.write_text(cfg.read_text().replace('artifacts = "en"', 'artifacts = "es"'))
+    data = plan(capsys)
+    assert "AGENTS.md" in paths(data["modify"])  # an untouched section follows the language
+    apply(capsys, data["plan_id"])
+    assert "configured language (Spanish)" in agents.read_text()
+    assert "is in English" not in agents.read_text()
+    assert plan(capsys)["customized"] == []
+
+
+# --- re-running reconciles the config ---------------------------------------------
+
+OLD_CONFIG = """schema_version = 1
+
+[checks]
+test = "pytest"
+
+[review]
+max_rounds = 5
+
+[git]
+integrate = "merge"  # ours
+
+[language]
+artifacts = "es"
+"""
+
+MISSING_KEYS = {
+    "orca.min_version", "review.mode", "git.pr_on_done", "git.cleanup",
+    "board.port", "board.idle_minutes", "agents.lead", "agents.reviewer", "verify.exclusive",
+    "verify.timeout_minutes", "verify.ci_checks",
+}
+
+
+def write_config(project, text):
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(text)
+    return project.root / ".factory/config.toml"
+
+
+def flat(data):
+    return {f"{table}.{key}": value for table, values in data.items() if isinstance(values, dict)
+            for key, value in values.items()}
+
+
+def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
+    cfg = write_config(project, OLD_CONFIG)
+    before = flat(tomllib.loads(OLD_CONFIG))
+    data = plan(capsys)
+    assert {item["key"] for item in data["config"]} == MISSING_KEYS
+    assert {"key": "board.port", "action": "add", "value": 8765} in data["config"]
+    assert cfg.read_text() == OLD_CONFIG
+    apply(capsys, data["plan_id"])
+    text = cfg.read_text()
+    after = tomllib.loads(text)
+    after.pop("templates")
+    assert after.pop("init") == {"swfactory_version": __version__, "agent_settings": "applied"}
+    values = flat(after)
+    assert {k: v for k, v in values.items() if k in before} == before
+    assert set(values) - set(before) == MISSING_KEYS
+    for item in data["config"]:
+        section, key = item["key"].split(".")
+        assert values[item["key"]] == config.DEFAULTS[section][key] == item["value"]
+    marker = f"# added by swfactory {__version__}: default"
+    assert text.count(marker) == len(MISSING_KEYS)
+    assert 'integrate = "merge"  # ours' in text
+    again = plan(capsys)
+    assert again["config"] == [] and again["modify"] == []
+
+
+def test_a_fresh_config_is_complete_and_records_the_version(project, capsys):
+    data = plan(capsys)
+    assert data["config"] == [] and data["obsolete"] == []
+    apply(capsys, data["plan_id"])
+    cfg = tomllib.loads((project.root / ".factory/config.toml").read_text())
+    assert cfg["init"] == {"swfactory_version": __version__, "agent_settings": "applied"}
+    assert cfg["verify"] == config.DEFAULTS["verify"]
+    assert plan(capsys)["config"] == []
+
+
+def test_an_older_recorded_version_is_replaced(project, capsys):
+    cfg = write_config(project, '[init]\nswfactory_version = "1.0.0"\nnote = "kept"\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": __version__, "agent_settings": "applied",
+                                                  "note": "kept"}
+
+
+def test_the_version_is_not_recorded_when_a_write_fails(project, capsys, monkeypatch):
+    cfg = write_config(project, OLD_CONFIG)
+    data = plan(capsys)
+    write = Path.write_text
+
+    def failing(self, *args, **kwargs):
+        if self.name == ".gitignore":
+            raise OSError("disk full")
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing)
+    with contextlib.suppress(OSError):
+        main(["init", "--apply", data["plan_id"], "--json"])
+    assert cfg.read_text() == OLD_CONFIG
+
+
+def test_an_excluded_config_is_left_alone(project, capsys):
+    cfg = write_config(project, OLD_CONFIG)
+    apply(capsys, plan(capsys)["plan_id"], "--exclude", ".factory/config.toml")
+    assert cfg.read_text() == OLD_CONFIG
+
+
+@pytest.mark.parametrize("text", [
+    'git.integrate = "merge"\n[checks]\ntest = "pytest"\n',
+    '[verify.ready]\ncommand = "make db-ready"\n',
+])
+def test_missing_keys_are_added_whatever_way_the_table_is_written(project, capsys, text):
+    cfg = write_config(project, text)
+    apply(capsys, plan(capsys)["plan_id"])
+    after = tomllib.loads(cfg.read_text())
+    assert after["git"]["cleanup"] == "ask" and after["verify"]["timeout_minutes"] == 30
+    assert after["review"]["max_failed_rounds"] == 2 and "max_rounds" not in after["review"]
+    assert plan(capsys)["config"] == []
+
+
+def test_an_inline_table_is_left_to_the_person(project, capsys):
+    cfg = write_config(project, 'git = { integrate = "merge" }\n')
+    data = plan(capsys)
+    assert not any(item["key"].startswith("git.") for item in data["config"])
+    assert any("git.cleanup" in w and "by hand" in w for w in data["warnings"])
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["git"] == {"integrate": "merge"}
+
+
+def test_checks_wrapped_in_a_shell_are_listed_as_obsolete(project, capsys):
+    cfg = write_config(project, '[checks]\ntest = "bash -c \'cd api && pytest\'"\n'
+                                'lint = { command = "/bin/sh -ec \'ruff check .\'", cwd = "api" }\n'
+                                'build = "bash scripts/build.sh -c release"\n')
+    data = plan(capsys)
+    [item] = data["obsolete"]
+    assert item["id"] == "shell-wrapped-check" and item["since"]
+    assert "checks.test" in item["evidence"] and "cd api && pytest" in item["evidence"]
+    assert "checks.lint" in item["evidence"] and "checks.build" not in item["evidence"]
+    assert "cwd" in item["advice"] and "Makefile" in item["advice"]
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["checks"]["test"] == "bash -c 'cd api && pytest'"
+
+
+def test_an_inline_init_table_does_not_break_the_config(project, capsys):
+    cfg = write_config(project, 'init = { swfactory_version = "1.0.0" }\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert tomllib.loads(cfg.read_text())["init"] == {"swfactory_version": "1.0.0"}
+
+
+@pytest.mark.parametrize(("old", "mode"), [
+    ('quality = "always"\nconformance = "never"\n', "always"),
+    ('quality = "never"\nconformance = "never"  # both\n', "never"),
+    ('conformance = "auto"\n', "auto"),
+    ('quality = "never"\nmode = "always"\n', "always"),
+])
+def test_old_review_keys_are_moved_to_the_mode(project, capsys, old, mode):
+    cfg = write_config(project, f"[review]\n{old}max_failed_rounds = 3\n")
+    data = plan(capsys)
+    moves = [item for item in data["config"] if item["action"] == "move"]
+    assert moves and {item["to"] for item in moves} == {"review.mode"}
+    apply(capsys, data["plan_id"])
+    assert tomllib.loads(cfg.read_text())["review"] == {"mode": mode, "max_failed_rounds": 3}
+    assert plan(capsys)["config"] == []
+
+
+def test_dotted_old_review_keys_are_moved_and_mode_is_not_invented(project, capsys):
+    cfg = write_config(project, 'review.quality = "always"\nreview.conformance = "never"\n[git]\nintegrate = "merge"\n')
+    data = plan(capsys)
+    assert {"key": "review.quality", "action": "move", "to": "review.mode", "value": "always"} in data["config"]
+    apply(capsys, data["plan_id"])
+    review = tomllib.loads(cfg.read_text())["review"]
+    assert review["mode"] == "always" and "quality" not in review and "conformance" not in review
+
+
+def test_mode_is_not_added_while_old_review_keys_remain():
+    body, added, _ = init._add_missing_keys('[review]\nquality = "always"\n')
+    assert "review.mode" not in {item["key"] for item in added} and "mode" not in tomllib.loads(body)["review"]
+
+
+def test_doctor_warns_about_old_review_keys(project, capsys):
+    write_config(project, '[review]\nquality = "never"\nconformance = "never"\n')
+    warnings = plan(capsys)["warnings"]
+    assert any("review.quality, review.conformance" in w for w in warnings), warnings
+
+
+def test_settings_keep_non_ascii_text_readable(project, capsys):
+    (project.root / ".claude").mkdir()
+    (project.root / ".claude/settings.json").write_text(json.dumps({"note": "año"}, ensure_ascii=False))
+    apply(capsys, plan(capsys)["plan_id"])
+    assert "año" in (project.root / ".claude/settings.json").read_text(encoding="utf-8")
+
+
+def test_apply_reports_warnings_of_what_is_left_not_of_what_it_fixed(project, capsys):
+    write_config(project, '[review]\nquality = "never"\nconformance = "never"\n')
+    data = plan(capsys)
+    assert any("review.quality" in w for w in data["warnings"])
+    code, out = cli(capsys, "init", "--apply", data["plan_id"])
+    assert code == 0, out
+    assert not any("review.quality" in w for w in out["warnings"]), out["warnings"]

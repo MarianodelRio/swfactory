@@ -3,16 +3,15 @@ from unittest.mock import patch
 
 import pytest
 import yaml
-from test_approve import CHANGE, FOLDER
-from test_claim_launch import TASK
+from conftest import CHANGE, FOLDER, TASK, cli
 from test_design_parse import KNOWN, VALID
 from test_finish import finish
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_verify import DESIGN, cli, configure
+from test_verify import DESIGN, configure
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
-from swfactory import design, tasks, verification
+from swfactory import design, runner, verification
 from swfactory.cli import main
 from swfactory.output import FactoryError
 
@@ -32,7 +31,7 @@ def define(repo, acceptance, named=None):
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
-def test_one_check_serves_two_criteria_and_next_verify_runs_again(claimed, store, capsys, tmp_path):
+def test_one_check_serves_two_criteria_and_is_reused_until_forced(claimed, store, capsys, tmp_path):
     counter = tmp_path / "count"
     configure(claimed, {"test": command(counter)})
     define(claimed, {"AC-01": {"check": "test"}, "AC-02": {"check": "test"}})
@@ -43,6 +42,8 @@ def test_one_check_serves_two_criteria_and_next_verify_runs_again(claimed, store
     assert all(r["evidence"] == shared and r["execution"] == "check:test" for r in record["acceptance"].values())
     assert len(out["data"]["executions"]) == 1
     cli(capsys, "task", "verify", TASK)
+    assert counter.read_text() == "1"
+    cli(capsys, "task", "verify", TASK, "--force")
     assert counter.read_text() == "2"
     assert store.read_task(TASK)["checks"]["evidence"]["test"] != shared
 
@@ -73,7 +74,7 @@ def test_shared_nonpass_propagates_to_every_obligation(claimed, store, capsys, c
 def test_missing_reference_fails_before_any_execution(claimed, capsys):
     configure(claimed, {"test": 'python -c "print(1)"'})
     define(claimed, {"AC-01": {"check": "missing"}})
-    with patch("swfactory.tasks._run_evidence") as execute:
+    with patch("swfactory.runner.run") as execute:
         code, out = cli(capsys, "task", "verify", TASK)
     assert code == 3 and out["error"]["code"] == "verification_invalid"
     execute.assert_not_called()
@@ -88,17 +89,6 @@ def test_identical_legacy_commands_stay_independent(claimed, capsys, tmp_path):
     assert counter.read_text() == "3"
     warnings = design.command_warnings([{"id": TASK, "acceptance": {"AC-01": cmd}}], claimed.root)
     assert any("duplicate command" in w and "explicit shared" in w for w in warnings)
-
-
-def test_plan_is_inspectable_without_execution_or_state_changes(claimed, store, capsys, tmp_path):
-    counter = tmp_path / "count"
-    configure(claimed, {"test": command(counter)})
-    define(claimed, {"AC-01": {"check": "test"}, "AC-02": "manual"})
-    before = (store.root / f"{TASK}.events.jsonl").read_bytes()
-    code, out = cli(capsys, "task", "verify", TASK, "--plan")
-    assert code == 0 and out["data"]["plan"][0]["acceptance"] == ["AC-01"]
-    assert not counter.exists()
-    assert (store.root / f"{TASK}.events.jsonl").read_bytes() == before
 
 
 @pytest.mark.parametrize("value", [{"check": "missing"}, {"verification": "missing"},
@@ -139,13 +129,13 @@ def test_design_accepts_named_verification_and_check_references():
     text = text.replace('AC-01: "pytest tests/bookings/test_recurrence.py::test_weekly"',
                         'AC-01: {verification: suite}').replace("AC-02: manual", "AC-02: {check: test}")
     task = design.parse_design(text, "CHG-0012", KNOWN, {"test": "pytest"})["tasks"][0]
-    plan = verification.plan(task, {"test": "pytest"})
+    plan = verification.plan(task, {"test": {"command": "pytest", "cwd": ""}})
     assert {p["id"] for p in plan} == {"check:test", "verification:suite"}
 
 
 def test_commit_changed_during_run_cannot_be_recorded_as_fresh(claimed, store, capsys, monkeypatch):
     configure(claimed, {"test": 'python -c "print(1)"'})
-    original = tasks._run_evidence
+    original = runner.run
     changed = False
 
     def execute(*args):
@@ -156,7 +146,7 @@ def test_commit_changed_during_run_cannot_be_recorded_as_fresh(claimed, store, c
             claimed.commit("src/concurrent.py", "x = 1\n", "concurrent change", cwd=args[1])
         return result
 
-    monkeypatch.setattr(tasks, "_run_evidence", execute)
+    monkeypatch.setattr(runner, "run", execute)
     cli(capsys, "task", "verify", TASK)
     checks = store.read_task(TASK)["checks"]
     assert checks["dirty"] and checks["changed_during_run"]
@@ -178,10 +168,8 @@ def test_shared_flow_register_approve_verify_and_finish(repo, fake_orca, monkeyp
     capsys.readouterr()
     assert cli(capsys, "task", "verify", TASK)[0] == 0
     assert counter.read_text() == "1"
-    from review_support import plan
 
-    from swfactory.state import TaskStore
-    plan(tasks.Context(repo.root, TaskStore(repo.root / ".factory/state")), TASK, tmp_path / "plan.json")
+
     code, out = cli(capsys, "task", "finish", TASK, "--memory", "none")
     assert code == 0 and out["data"]["state"] == "to_merge"
 

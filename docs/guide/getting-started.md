@@ -2,8 +2,8 @@
 
 What you need, how to install and upgrade swfactory, and the commands for your first change.
 
-You can talk to the agents in English or Spanish; everything written to the repository is in
-English.
+You can talk to the agents in English or Spanish; what they write to the repository is in the
+language set by [`language.artifacts`](configuration.md) (English by default).
 
 ## Requirements
 
@@ -25,7 +25,7 @@ Once per machine:
 
 ```bash
 uv tool install swfactory   # the `swfactory` command, in ~/.local/bin
-swfactory install-skill     # copies /factory-init to ~/.claude/skills/ and ~/.agents/skills/
+swfactory install-skill     # copies /factory-init and factory-swarm to ~/.claude/skills/ and ~/.agents/skills/
 ```
 
 It is a regular Python package, so `pipx install swfactory` or `pip install swfactory` (inside a
@@ -43,7 +43,7 @@ Once per machine:
 
 ```bash
 uv tool upgrade swfactory      # or: pipx upgrade swfactory
-swfactory install-skill        # updates /factory-init in ~/.claude/skills and ~/.agents/skills
+swfactory install-skill        # updates /factory-init and factory-swarm in ~/.claude/skills and ~/.agents/skills
 swfactory --version
 ```
 
@@ -65,11 +65,49 @@ warns about docs that still name an old skill or command (`/factory-implement`),
 - `/factory-init` renames `docs/decisions/README.md` to `index.md`, offers to migrate leftovers of
   other workflows and creates a root `README.md` if there is none.
 
+**From 3.x to 4.0** (4.0 is a major release: reviews, models and the CLI's output changed):
+
+1. Upgrade the command and the machine's skills (`uv tool upgrade swfactory`, then
+   `swfactory install-skill`), as above.
+2. Run `/factory-init` in each repository. It updates the skills and role prompts (the old ones
+   do not know `--full` or `task wait`), moves `review.quality` / `review.conformance` to
+   `[review] mode` and `agents.*_model` / `*_effort` to `[models.<provider>]`, adds the keys your
+   file lacks, and proposes quieter agent settings. `swfactory doctor` warns about what is left.
+3. `[language] artifacts` must be a non-empty language code or name: agents now write in it
+   (it was always English before).
+4. A `[checks]` command that starts with `cd`, or has an unquoted shell operator as a word of its own,
+   is no longer run. Use `cwd = "…"` or a script, then run `swfactory check`.
+5. Tasks in flight: the 3.x `quality` and `conformance` reviews stay as history and do not count, so
+   each needs one new `task review`, and its checks must be proven first (`task verify`).
+6. Scripts: `task review-wait` is now `task wait`; `--type`, `--model`, `--effort`,
+   `--reviewer-model`, `--reviewer-effort`, `task verify --failed` and `--plan`, `task submit`,
+   `task proof-plan` and `task review --record` are gone. Output is compact by default: add `--full`
+   where you parse more than that, and re-check parsers of `task verify --json`.
+7. Reviews and publish refuse more. Each refusal says what to do; the codes and the way out:
+   - `review_empty_diff`: the branch changes nothing against the base. Commit the work, or
+     `task review --allow-empty-diff`.
+   - `verify_needed`: the checks are not proven for the current code. Run `task verify`, then review
+     (a review on an in-progress task also moves it to `in_review` and hands over the person's notes).
+   - `manual_evidence_stale`: a `manual` criterion has no evidence or the code changed after it.
+     Renew it with `task verify --manual AC-NN --refresh --reason "…"`, or take it again.
+   - `agent_limited`: the reviewer's provider is at its usage limit. Wait for the reset, or review
+     with another `--agent`.
+   - `task publish` never merges a PR whose CI failed, is running or cannot be read: the task stays
+     `to_merge`; fix it, or `--wait-ci <minutes>`.
+   - `task show` and `task list` no longer look for merges, CI or limits: use `swfactory sync`,
+     `status` or `task show --full`.
+   - `task review --full` only prints more; `--whole` reviews the whole task diff.
+   - `task verify` reuses what is already proven; `--force` runs everything again.
+   - Review reports: each finding has a `kind` (no `type` or `deviations`), and runs name the
+     approved design in `design_snapshot` instead of storing it.
+8. Nothing in `.factory/` is migrated: the schema is unchanged and old records still load.
+
 ## Your first change
 
 In an agent terminal at the root of your repository:
 
-1. **Prepare the repository** with `/factory-init`, review the plan, confirm it once and commit
+1. **Prepare the repository** with `/factory-init`: answer its questions, review the plan, confirm
+   it once and commit
    what it writes on the base branch ([Preparing a repository](init.md)).
 2. **Design a change** in your own words:
 

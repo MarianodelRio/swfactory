@@ -1,18 +1,21 @@
+import http.client
 import json
 import os
+import re
 import socket
 import threading
 import time
 import urllib.request
 
 import pytest
-from conftest import set_home
-from test_claim_launch import TASK, cli, orca_calls
-from test_claim_launch import project as project  # noqa: F401
+from conftest import TASK, cli, set_home
+from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, design, planning, tasks
+from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
 
@@ -66,7 +69,9 @@ def test_board_shows_columns_and_agents(working, home):
     assert change["criteria_count"] == 3 and change["path"].endswith("/design.md")
     assert data["counts"] == {"planning": 0, "development": 0}
     assert (data["ideas"], data["groups"]) == ([], [])
-    assert data["lead_defaults"] == {"agent": None, "model": None, "effort": None}  # the page asks
+    providers = data["providers"]  # nothing configured: the page offers the installed ones
+    assert (providers["agent"], providers["reviewer"]) == (None, None)
+    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex"}
     assert "activity" not in data
     assert data["sources"]["orca"] == "ok"
 
@@ -184,6 +189,37 @@ def test_an_agent_source_is_ok_once_its_folder_exists(working, empty_home, sourc
     assert all(sources[other] == "unavailable" for other in SOURCE_FOLDERS if other != source)  # only its own
 
 
+def test_page_has_a_phone_layout_with_the_desktop_names_and_routes(working, home):
+    page = board.page()
+    assert 'matchMedia("(max-width: 600px)")' in page and "body.phone" in page
+    # same names on the phone: no renamed tabs, no new routes
+    assert "Now" not in page.split("<nav")[1].split("</nav>")[0] and "api/phone" not in page
+    # what does not fit a phone is marked to hide
+    assert "body.phone .desk" in page and 'class: "pin"' in page
+
+
+def phone_rule(css, selector):
+    """The declarations of the `body.phone` rule that lists `selector` (as written in the page)."""
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        if selector in [part.strip() for part in match.group(1).split(",")]:
+            return match.group(2)
+    raise AssertionError(f"no rule for {selector}")
+
+
+def test_phone_layout_rules(working, home):
+    page = board.page()
+    css = page.split("<style>")[1].split("</style>")[0]
+    assert 'matchMedia("(max-width: 600px)")' in page  # the 600 px breakpoint that sets body.phone
+    sheet = phone_rule(css, "body.phone .drawer")  # the drawer becomes a bottom sheet
+    assert "top: auto" in sheet and "bottom: 0" in sheet and "width: 100%" in sheet
+    assert "translateY(100%)" in sheet and "transform: none" in phone_rule(css, "body.phone.drawer-open .drawer")
+    for selector in ("body.phone .tab", "body.phone .btn", "body.phone .link"):  # 44 px touch targets
+        assert "min-height: 44px" in phone_rule(css, selector), selector
+    inputs = phone_rule(css, "body.phone input")  # 16 px keeps iOS from zooming on focus
+    assert "font-size: 16px" in inputs and "min-height: 44px" in inputs
+    assert "grid-template-columns: minmax(0, 1fr)" in phone_rule(css, "body.phone .columns")  # one column
+
+
 def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_path, capsys):
     page = board.page()
     assert "const EMBEDDED = null;" in page
@@ -217,7 +253,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
 
     def serve():
         try:
-            board.serve(working.root, state, 0, 0.1, home)
+            board.serve(working.root, state, 0, 0.05, home)
         except Exception as exc:  # shown in the assertion below
             errors.append(repr(exc))
 
@@ -244,7 +280,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(other_site, timeout=5)
     assert refused.value.code == 403
-    server.join(timeout=20)  # about 6 s without requests
+    server.join(timeout=20)  # about 3 s without requests
     assert not server.is_alive()
     assert not (state / "board.json").exists()
 
@@ -388,6 +424,53 @@ def test_finished_tasks_wait_in_review_to_be_merged_and_a_closed_pr_needs_you(wo
 # --- The person's actions from the page -----------------------------------------------------------
 
 
+@pytest.mark.parametrize("error", [BrokenPipeError, ConnectionResetError, ValueError])
+def test_broken_pipe_leaves_no_traceback_in_the_board_log(working, home, monkeypatch, capsys, error):
+    original_server = board._Server
+    failed = threading.Event()
+
+    def server_with_failing_writes(address, handler):
+        setup = handler.setup
+
+        def failing_setup(self):
+            setup(self)
+            write = self.wfile.write
+
+            def failing_write(data):
+                if self.path == "/api/board":
+                    failed.set()
+                    raise error("simulated")
+                return write(data)
+
+            self.wfile.write = failing_write
+
+        handler.setup = failing_setup
+        return original_server(address, handler)
+
+    monkeypatch.setattr(board, "_Server", server_with_failing_writes)
+    state = working.root / ".factory/state"
+    thread = threading.Thread(target=board.serve, args=(working.root, state, 0, 60, home), daemon=True)
+    thread.start()
+    info = {}
+    try:
+        deadline = time.monotonic() + 10
+        while not info and time.monotonic() < deadline:
+            info = board._read_info(state)
+            time.sleep(0.02)
+        assert info, "board did not start"
+        with pytest.raises(http.client.RemoteDisconnected):  # not a timeout: a loaded machine is slow here
+            urllib.request.urlopen(info["url"] + "api/board", timeout=60)
+        assert failed.is_set()
+        assert get(info["url"] + "health")[0] == 200  # the server keeps serving
+    finally:
+        if info:
+            board.stop(working.root, state)
+        thread.join(timeout=10)
+    logged = capsys.readouterr().err
+    # a client that went away is not an error; anything else is still logged as before
+    assert ("Traceback" in logged) is (error is ValueError), logged
+
+
 @pytest.fixture
 def live(project, home):  # noqa: F811
     """A board serving `project` in this process: (url, the page's action token, state dir)."""
@@ -480,8 +563,8 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"
-    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex", "effort": "high"}, token)
-    assert (status, answer["error"]["code"]) == (400, "effort_needs_model")
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "gemini"}, token)
+    assert (status, answer["error"]["code"]) == (400, "usage_error")
     assert TaskStore(state).read_task(TASK) is None and orca_calls(fake_orca, "worktree create") == []
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "codex"}, token)
     assert status == 200, answer
@@ -530,7 +613,7 @@ def test_plan_tasks_and_keep_ideas_from_the_board(live, project, fake_orca):  # 
     assert board_task(url)["column"] == "todo"
     assert post(url + "api/tasks/todo", {"task": TASK, "remove": "yes"}, token)[0] == 400
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
-    assert planning.todo_ids(state) == []  # started: no longer on the to-do list
+    assert planning.read(state)["todo"] == []  # started: no longer on the to-do list
     assert board_task(url)["column"] == "in_progress"
     status, answer = post(url + "api/ideas/add", {"text": "  Import\nfrom a calendar "}, token)
     assert (status, answer["data"]["text"]) == (200, "Import from a calendar")
@@ -589,8 +672,8 @@ def test_a_bad_launch_choice_does_not_move_a_finished_task(finished, fake_orca):
     store = finished["store"]
     ctx = tasks.Context(finished["repo"].root, store)
     with pytest.raises(board.FactoryError) as refused:
-        board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "codex", "effort": "high"}, ctx)
-    assert refused.value.code == "effort_needs_model"
+        board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "gemini"}, ctx)
+    assert refused.value.code == "usage_error"
     assert store.read_task(TASK)["state"] == "to_merge" and store.read_claim(TASK) is None
 
 
@@ -646,3 +729,76 @@ def test_a_snapshot_carries_each_design_masked(working, home, tmp_path, capsys):
     assert '"designs": {' in html and "CHG-0012" in html.split('"designs": {')[1]
     assert "const EMBEDDED = null;" not in html
 
+
+
+def test_usage_and_limits_on_the_board(working, home, fake_orca):
+    resets = ahead(hours=2).replace(microsecond=0)
+    accounts(fake_orca, resets=resets)
+    limited_lead(home, working)
+    data = collect(working, home)
+    [usage] = data["usage"]
+    assert (usage["provider"], usage["session"]["used_percent"]) == ("claude", 100)
+    assert usage["weekly"]["used_percent"] == 10
+    task = task_in(data)
+    assert (task["state"], task["column"], task["attention"]["kind"]) == ("blocked", "in_progress", "usage_limit")
+    assert task["attention"]["text"].startswith("⏸ Claude limit until ")
+    assert task["limit"]["resets_at"] == resets.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert (task["can_resume"], task["can_relaunch"]) == (False, False)
+    accounts(fake_orca, active="acc-2", used=5)  # another account: only a fresh lead can use it
+    task = task_in(collect(working, home))
+    assert (task["can_resume"], task["can_relaunch"]) == (False, True)
+    accounts(fake_orca, used=5)  # the same account below its limit: the session itself can go on
+    task = task_in(collect(working, home))
+    assert (task["can_resume"], task["can_relaunch"]) == (True, False)
+
+
+def test_usage_is_not_shown_without_account_list(working, home):
+    data = collect(working, home)
+    assert data["usage"] == [] and task_in(data)["state"] == "in_progress"
+    assert (task_in(data)["limit"], task_in(data)["can_resume"]) == (None, False)
+
+
+@pytest.mark.parametrize("relaunch", [False, True])
+def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
+    seen = []
+    monkeypatch.setattr(board.limits, "resume",
+                        lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
+    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    data, _ = board.act(board.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)
+    assert (data, seen) == ({"task": TASK}, [(TASK, relaunch)])
+    assert board.RESUME_TASK in board.ACTIONS and "api/tasks/resume" in board.page()
+    with pytest.raises(FactoryError):
+        board.act(board.RESUME_TASK, {"task": TASK, "relaunch": "yes"}, ctx)
+
+
+def test_a_board_that_dies_while_answering_its_health_check_is_not_running():
+    """`board stop` waits for the board to stop answering: one that closes mid-answer has stopped."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def half_answer():
+        conn, _ = listener.accept()
+        conn.recv(1024)
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 129\r\n\r\n")
+        conn.close()
+
+    thread = threading.Thread(target=half_answer)
+    thread.start()
+    try:
+        assert board._health({"port": listener.getsockname()[1]}) is None
+    finally:
+        thread.join(timeout=5)
+        listener.close()
+
+
+def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(live):
+    url, _, _ = live
+    request = urllib.request.Request(url + "stop", data=b"", method="POST", headers={board.TOKEN_HEADER: "café"})
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=5)
+    assert refused.value.code == 403
+    with urllib.request.urlopen(url, timeout=5) as reply:
+        assert reply.headers["X-Frame-Options"] == "DENY"
+        assert reply.headers["X-Content-Type-Options"] == "nosniff"
+        assert reply.headers["Content-Security-Policy"] == "frame-ancestors 'none'"

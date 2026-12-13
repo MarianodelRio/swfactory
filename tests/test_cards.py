@@ -17,7 +17,7 @@ def value(call, flag):
 # One row per line of the card table (orca.CARDS): state, detail, status, comment, unread.
 ROWS = [
     ("in_progress", "Write the migration", "in-progress", "Write the migration", False),
-    ("in_review", "Pending reviews: conformance", "in-review", "Pending reviews: conformance", False),
+    ("in_review", "Review pending", "in-review", "Review pending", False),
     ("to_merge", orca.done_comment(3, 3, 123), "in-review", "3/3 AC verified · PR #123 · to merge", False),
     ("done", orca.done_comment(3, 3, 123, merged=True), "completed", "3/3 AC verified · PR #123 · merged", False),
     ("blocked", "paused", "in-progress", "paused", True),

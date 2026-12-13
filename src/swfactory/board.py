@@ -8,11 +8,13 @@ runs in the background and stops by itself when nobody looks at it."""
 
 from __future__ import annotations
 
-import datetime
+import hashlib
+import http.client
 import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import socketserver
@@ -23,12 +25,14 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, design, orca, planning, sync, system, tasks, verification
+from swfactory import activity, config, design, git, limits, orca, planning, sync, system, tasks, verification
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -40,13 +44,17 @@ from swfactory.output import (
     mask_secrets,
     ok_envelope,
 )
-from swfactory.state import TaskStore, now
+from swfactory.state import TaskStore, iso, now
+from swfactory.state import parse as parse_stamp
 
-CACHE_SECONDS = 2.0
+CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
-DONE_STEP_SECONDS = 60.0  # a finished task's next step (pushed? PR?) costs git calls: reuse it this long
+ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
+USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
+CI_SECONDS = 60.0  # how long a PR's CI answer is reused
 INFO_FILE = "board.json"
 LOCK_FILE = "board.lock"
 TOKEN_HEADER = "X-Swfactory-Token"
@@ -54,21 +62,20 @@ TOKEN_HEADER = "X-Swfactory-Token"
 # launcher, so the server's pid is not the pid `start` sees).
 LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
-# Where a task appears: in Planning (not planned yet) or in one of Development's columns.
-COLUMNS = ("planning", "todo", "in_progress", "in_review", "done")
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
 SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
 REWORK_TASK = "/api/tasks/rework"
+RESUME_TASK = "/api/tasks/resume"
 APPROVE_CATEGORY = "/api/tasks/approve-category"
 FOCUS_TERMINAL = "/api/terminal"
 ADD_IDEA = "/api/ideas/add"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
-ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, APPROVE_CATEGORY, FOCUS_TERMINAL,
-           ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+           FOCUS_TERMINAL, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -78,10 +85,11 @@ TITLE_CHARS = 120
 
 
 def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
-    """The whole board as JSON. Reads only: it never changes a task's state, not even to mark it
-    interrupted (`/factory-status` does that). The server records merges separately."""
+    """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
+    one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
+    base = ctx.base()
     try:
         plan = planning.read(ctx.store.root)
     except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
@@ -89,29 +97,41 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     view = activity.orca_view()
     hooks = activity.orca_hooks(home)
+    accounts = ctx.accounts()
+    transcripts = activity.claude_roots(home, accounts)
     rows = []
-    for task in tasks.catalog(ctx, sync=False).values():
-        record = ctx.store.read_task(task["id"])
+    catalog = tasks.catalog(ctx, sync=False)
+    stamps, records = {}, {}
+    for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
+        stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
+        records[task_id] = limits.refresh(task_id, ctx, home)
+    _prune(ctx, catalog)
+    _fetch_ci(ctx, records)
+    shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
+              git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
+              if base and any(records.values()) else "")
+    for task in catalog.values():
+        record = records[task["id"]]
+        stamp = stamps[task["id"]]
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, view) if working and record else None
         missing = activity.workspace_missing(record, view) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
-        done_step = _cached_done_step(ctx, task["id"]) if finished else None
-        merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
-        row = tasks.task_row(task, record, live, missing, cfg, ctx, next_step=done_step, review_status=not merged)
-        if finished and done_step is None:
-            _remember_done_step(ctx, task["id"], row["next_step"])
-        row.update(_details(task, record))
+        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
+        row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home)
+        row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
+                                     roots=transcripts)
                        if record and record.get("workspace") else [])
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
+        row["can_resume"] = record is not None and limits.can_resume(record, accounts)
+        row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["attention"] = _attention(row)
-        row["lead_terminal"] = (record["attempts"][-1].get("terminal")
-                                if record and record["attempts"] and record["state"] in tasks.ACTIVE else None)
-        row["updated_at"] = _iso(_state_mtime(ctx, task["id"])) if record else None
+        row["lead_terminal"] = (tasks.last_attempt(record).get("terminal")
+                                if record and record["state"] in tasks.ACTIVE else None)
+        row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in (record or {}).get("category_approvals") or []]
@@ -133,9 +153,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "generated_at": now(),
         "sources": {"orca": "ok" if view["ok"] else "unavailable",
                     "hooks": "ok" if hooks["ok"] else "unavailable",
-                    "claude": "ok" if (home / ".claude" / "projects").is_dir() else "unavailable",
+                    "claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
                     "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
         "orca_error": view["error"],
+        "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
+                  for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
@@ -143,15 +165,97 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
-        "tasks": rows,
+        "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
-        "lead_defaults": {k: cfg["agents"][f"lead{suffix}"] or None
-                          for k, suffix in (("agent", ""), ("model", "_model"), ("effort", "_effort"))},
+        "providers": {"installed": [a for a in config.AGENT_NAMES if shutil.which(a)] or list(config.AGENT_NAMES),
+                      "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
     }
 
 
-_done_steps: dict[str, tuple[float, float, str]] = {}
+# What the board reuses between collects: all of it bounded by the repository's tasks.
+_rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
+_ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+
+
+# What the page never reads of a task row (`status --json` keeps them) and of its runs.
+UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
+UNREAD_RUN = {"started", "detail"}
+
+
+def _shown(row: dict[str, Any]) -> dict[str, Any]:
+    shown = {k: v for k, v in row.items() if k not in UNREAD_ROW}
+    shown["runs"] = [{k: v for k, v in run.items() if k not in UNREAD_RUN} for run in row["runs"]]
+    return shown
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
+         cfg: dict[str, Any], ctx: tasks.Context, stamps: tuple[Any, ...]) -> dict[str, Any]:
+    """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
+    (for an active task) workspace commit stay the same: the review gates cost several git calls.
+    What Orca says and what depends on the clock is set every time."""
+    merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
+
+    def compute() -> dict[str, Any]:
+        row = tasks.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
+        row.update(_details(task, record))
+        return row
+
+    if record is None:  # no git calls, and it depends on other tasks
+        return compute()
+    workspace = tasks.workspace_path(record) if record.get("workspace") else None
+    exists = workspace is not None and workspace.is_dir()
+    head = git.head(workspace) if workspace and exists and record["state"] in tasks.ACTIVE else None
+    key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
+    cache_key = (str(ctx.store.root), task["id"])
+    cached = _rows.get(cache_key)
+    if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
+        row = compute()
+        _rows[cache_key] = (key, time.monotonic(), row)
+        return dict(row)
+    attempt = tasks.last_attempt(record)
+    checkpoint = record.get("last_checkpoint") or {}
+    return {**cached[2], "liveness": live, "broken_link": missing,
+            "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
+
+
+def _prune(ctx: tasks.Context, task_ids: Any) -> None:
+    """Forget the tasks this repository no longer has."""
+    root = str(ctx.store.root)
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache] if k[0] == root and k[1] not in task_ids}
+    for key in stale:
+        _rows.pop(key, None)
+        _ci_cache.pop(key, None)
+
+
+def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
+    unless the task changed."""
+    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+        return None
+    key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
+    cached = _ci_cache.get(key)
+    if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
+        return cached[2]
+    ci = tasks.ci_status(record, ctx)
+    _ci_cache[key] = (changed, time.monotonic(), ci)
+    return ci
+
+
+def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
+    """Ask the CI answers that are due a few at a time, so `_ci` then finds them."""
+    due = [(task_id, record) for task_id, record in records.items() if record and record["state"] == "to_merge"]
+    if len(due) > 1:
+        with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
+            list(pool.map(lambda item: _ci(ctx, *item), due))
 
 
 def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
@@ -159,20 +263,6 @@ def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
         return (ctx.store.root / f"{task_id}.json").stat().st_mtime
     except OSError:
         return 0.0
-
-
-def _cached_done_step(ctx: tasks.Context, task_id: str) -> str | None:
-    cached = _done_steps.get(task_id)
-    fresh = cached and cached[0] == _state_mtime(ctx, task_id) and time.monotonic() - cached[1] < DONE_STEP_SECONDS
-    return cached[2] if cached and fresh else None
-
-
-def _remember_done_step(ctx: tasks.Context, task_id: str, step: str) -> None:
-    _done_steps[task_id] = (_state_mtime(ctx, task_id), time.monotonic(), step)
-
-
-def _iso(timestamp: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
 
 
 def _number(task_id: str) -> tuple[int, ...]:
@@ -191,8 +281,7 @@ def _order(row: dict[str, Any]) -> tuple[Any, ...]:
 def _epoch(timestamp: str | None) -> float:
     """Seconds of an ISO timestamp; 0 (oldest) when there is none."""
     try:
-        return datetime.datetime.strptime(str(timestamp), "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=datetime.UTC).timestamp()
+        return parse_stamp(str(timestamp)).timestamp()
     except ValueError:
         return 0.0
 
@@ -217,6 +306,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if row["broken_link"]:
         return {"kind": "workspace_missing", "text": "Its Orca workspace was deleted: recover it with /factory-status"}
     if state == "blocked":
+        if reason == limits.REASON:
+            return {"kind": reason, "text": limits.describe(row.get("limit"))}
         if reason == tasks.DESIGN_CHANGED:
             return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
         if reason == tasks.PAUSED:
@@ -234,6 +325,11 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
+        status = (row.get("ci") or {}).get("status")
+        if status == "failed":
+            return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
+        if status == "pending":
+            return {"kind": "ci_pending", "text": f"PR #{pull_request.get('number')}: CI is still running"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
@@ -243,7 +339,7 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
     record = record or {}
     stored = record.get("acceptance") or {}
-    attempt = record["attempts"][-1] if record.get("attempts") else {}
+    attempt = tasks.last_attempt(record)
     notes = record.get("notes") or []
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
@@ -257,7 +353,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                                           "problem": mask_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
                            for r in record.get("reviews", [])],
-        "required_reviews": task.get("review", []),
+        "required_reviews": ["review"] if task.get("review") else [],
         "complexity": task.get("complexity"),
         "model": attempt.get("model"),
         "reviewer_model": attempt.get("reviewer_model"),
@@ -409,41 +505,36 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
         task_id = design.full_id(_text(body, "task"))
         agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
-        model, effort = _optional(body, "model"), _optional(body, "effort")
-        tasks.launch_choices(agent, reviewer, model, effort, ctx)  # a bad choice claims nothing
+        tasks.launch_choices(agent, reviewer, ctx)  # a bad choice claims nothing
         _, warnings = tasks.claim(task_id, ctx)
-        planning.prune_todo(ctx.store.root, lambda planned: planned != task_id)  # started: no longer To do
         try:
-            data, more = tasks.launch(task_id, agent, reviewer, model, effort, ctx)
+            data, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
-            if exc.code != "launch_unconfirmed":  # that one says itself: check Orca, never launch again
-                exc.message = (f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
-                               f"Launch it with /factory-build {task_id} or recover it with /factory-status")
+            _unless_unconfirmed(exc, f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
+                                     f"Launch it with /factory-build {task_id} or recover it with /factory-status")
             raise
         return data, warnings + more
     if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""
-        agent = _agent(body, "agent")
-        model, effort = _optional(body, "model"), _optional(body, "effort")
         record = ctx.store.read_task(task_id)
-        previous = (record["attempts"][-1] if record and record["attempts"] else {})
-        if agent is None or agent == previous.get("agent"):  # the same agent keeps its model unless told
-            agent = previous.get("agent")
-            model, effort = model or previous.get("model"), effort or previous.get("effort")
+        previous = tasks.last_attempt(record)
+        agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
         # a bad choice must fail before the task moves back to In progress
-        tasks.launch_choices(agent, previous.get("reviewer"), model, effort, ctx,
-                             previous.get("reviewer_model"), previous.get("reviewer_effort"))
+        tasks.launch_choices(agent, reviewer, ctx)
         data, warnings = tasks.rework(task_id, feedback, ctx)
         try:
-            launched, more = tasks.launch(task_id, agent, previous.get("reviewer"), model, effort, ctx,
-                                          previous.get("reviewer_model"), previous.get("reviewer_effort"))
+            launched, more = tasks.launch(task_id, agent, reviewer, ctx)
         except FactoryError as exc:
-            if exc.code != "launch_unconfirmed":
-                exc.message = (f"changes were requested on {task_id} but its lead agent did not start: {exc.message}. "
-                               f"Launch it with /factory-build {task_id}")
+            _unless_unconfirmed(exc, f"changes were requested on {task_id} but its lead agent did not start: "
+                                     f"{exc.message}. Launch it with /factory-build {task_id}")
             raise
         return {**data, "launch": launched}, warnings + more
+    if route == RESUME_TASK:
+        relaunch = body.get("relaunch", False)
+        if not isinstance(relaunch, bool):
+            raise FactoryError("usage_error", "'relaunch' must be true or false", EXIT_USAGE)
+        return limits.resume(design.full_id(_text(body, "task")), ctx, relaunch)
     if route == APPROVE_CATEGORY:
         task_id = design.full_id(_text(body, "task"))
         return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
@@ -454,9 +545,15 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DROP_IDEA:
         return planning.drop_idea(ctx.store.root, _text(body, "idea"))
     if route == DESIGN_IDEA:
-        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), _optional(body, "model"),
-                                    _optional(body, "effort"), ctx)
+        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
+    """A failed launch says what happened, except `launch_unconfirmed`, which says itself: check
+    Orca, never launch again."""
+    if exc.code != "launch_unconfirmed":
+        exc.message = message
 
 
 def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
@@ -471,7 +568,7 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     else:
         subject = design.full_id(_text(body, "task"))
         record = ctx.store.read_task(subject)
-        handle = record["attempts"][-1].get("terminal") if record and record["attempts"] else None
+        handle = tasks.last_attempt(record).get("terminal")
     if not handle:
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
     orca.focus_terminal(str(handle))
@@ -512,6 +609,98 @@ def _http_status(error: FactoryError) -> int:
 # --- The server -----------------------------------------------------------------------------------
 
 
+UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active"}  # the page never prints them
+
+
+def _without(value: Any, keys: set[str]) -> Any:
+    """`value` without those keys at any depth: what the ETag is made of, so a clock or a terminal
+    write alone does not make the page download and parse the board again."""
+    if isinstance(value, dict):
+        return {k: _without(v, keys) for k, v in value.items() if k not in keys}
+    return [_without(v, keys) for v in value] if isinstance(value, list) else value
+
+
+class Snapshot:
+    """The last board computed, served at once and recomputed behind a request when it is old: one
+    computation at a time, and none without a request. Only the first request, and the one after an
+    action (`invalidate`), wait for one."""
+
+    def __init__(self, compute: Callable[[bool], dict[str, Any]], interval: float = CACHE_SECONDS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._compute = compute  # its argument: whether the periodic jobs may run too
+        self._interval, self._clock = interval, clock
+        self._done = threading.Condition()
+        self._data: dict[str, Any] | None = None
+        self._body, self._etag, self._at = b"", "", 0.0
+        self._wanted, self._built = 0, 0  # actions so far, and how many the body has seen
+        self._running = False
+        self._thread: threading.Thread | None = None
+
+    def get(self) -> tuple[bytes, str]:
+        """(JSON body, its ETag). Raises only while there is no board at all."""
+        with self._done:
+            while self._data is None or self._built < self._wanted:
+                if self._running:
+                    self._done.wait()
+                elif self._data is None:
+                    self._first()
+                else:
+                    self._start()
+            if not self._running and self._clock() - self._at > self._interval:
+                self._start()
+            return self._body, self._etag
+
+    def invalidate(self) -> None:
+        with self._done:
+            self._wanted += 1
+
+    def close(self) -> None:
+        if self._thread:
+            self._thread.join(timeout=10)
+
+    def _first(self) -> None:
+        self._running, seen = True, self._wanted
+        self._done.release()
+        try:
+            data = self._compute(False)
+        except BaseException:
+            self._done.acquire()
+            self._running = False
+            self._done.notify_all()
+            raise
+        self._done.acquire()
+        self._store(data, data, seen)
+
+    def _start(self) -> None:
+        self._running = True
+        self._thread = threading.Thread(target=self._refresh, args=(self._wanted,), daemon=True)
+        self._thread.start()
+
+    def _refresh(self, seen: int) -> None:
+        try:
+            try:
+                data = self._compute(True)
+                shown = data
+            except Exception as exc:  # keep the last good board and say why it is old
+                data = self._data or {}
+                shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
+            with self._done:
+                self._store(data, shown, seen)
+        finally:  # whatever happened, `get()` must not wait for a refresh that is gone
+            with self._done:
+                if self._running:
+                    self._running, self._built = False, seen  # the old board stays; no retry loop
+                    self._done.notify_all()
+
+    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
+        """Called holding the condition."""
+        stable = json.dumps(_without(shown, UNSHOWN))
+        self._data, self._body = data, json.dumps(shown).encode("utf-8")
+        self._etag = f'"{hashlib.sha256(stable.encode("utf-8")).hexdigest()[:32]}"'
+        self._at, self._built, self._running = self._clock(), seen, False
+        self._done.notify_all()
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -528,8 +717,6 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     other = running(main_checkout, state_dir)
     if other:
         raise FactoryError("board_running", f"a board is already running at {other['url']}", EXIT_CONFLICT)
-    lock = threading.Lock()
-    cache: dict[str, Any] = {"at": 0.0, "body": b"", "merges_at": 0.0}
     last_seen = [time.monotonic()]
     token = secrets.token_urlsafe(24)
     # The page's own token for its actions: only in the page this process serves (read same-origin
@@ -537,23 +724,30 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     action_token = secrets.token_urlsafe(24)
     acting = threading.Lock()
     stopping = threading.Event()
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None}
+    merges_at = [float("-inf")]
 
-    def board_body() -> bytes:
-        with lock:
-            if time.monotonic() - cache["at"] > CACHE_SECONDS:
-                ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
-                if time.monotonic() - cache["merges_at"] > MERGES_SECONDS:
-                    # Recording a merge is a fact, not a decision: the one change the board makes
-                    # on its own (the person's clicks go through `act`).
-                    sync.fetch(main_checkout, state_dir, force=False)
-                    tasks.record_merges(ctx)
-                    tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
-                    cache["merges_at"] = time.monotonic()
-                cache["body"] = json.dumps(collect(ctx, home)).encode("utf-8")
-                cache["at"] = time.monotonic()
-            return bytes(cache["body"])
+    def compute(jobs: bool) -> dict[str, Any]:
+        ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
+        if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
+            # Recording a merge is a fact, not a decision: the one change the board makes on its
+            # own (the person's clicks go through `act`).
+            sync.fetch(main_checkout, state_dir, force=False)
+            tasks.record_merges(ctx)
+            tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
+            merges_at[0] = time.monotonic()
+        if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
+            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base())
+        ctx.use_accounts(usage["accounts"])
+        if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
+            ctx.use_base(usage["base"])
+        return collect(ctx, home)
+
+    snapshot_cache = Snapshot(compute)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # an idle connection must not hold a thread forever
+
         def _allowed(self) -> bool:
             bound = self.server.server_port  # type: ignore[attr-defined]
             if self.headers.get("Host") in (f"127.0.0.1:{bound}", f"localhost:{bound}"):
@@ -574,9 +768,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "text/html; charset=utf-8", page(token=action_token).encode("utf-8"))
             if path == "/api/board":
                 try:
-                    return self._send(200, "application/json", board_body())
+                    body, etag = snapshot_cache.get()
+                    headers = {"Cache-Control": "no-cache", "ETag": etag}
+                    if self.headers.get("If-None-Match") == etag:
+                        return self._send(304, "application/json", b"", headers)
+                    return self._send(200, "application/json", body, headers)
                 except Exception as exc:  # the page shows it and keeps polling
-                    error = {"error": f"{type(exc).__name__}: {exc}"}
+                    error = {"error": mask_secrets(f"{type(exc).__name__}: {exc}")}
                     return self._send(500, "application/json", json.dumps(error).encode("utf-8"))
             if path == "/api/design":
                 change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
@@ -604,7 +802,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # `/stop` takes the token in board.json (the CLI's); the page's actions take the action
             # token embedded in the live page. Neither one opens the other's door.
             expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
-            if expected is None or not secrets.compare_digest(self.headers.get(TOKEN_HEADER, ""), expected):
+            sent = self.headers.get(TOKEN_HEADER, "")
+            if expected is None or not sent.isascii() or not secrets.compare_digest(sent, expected):
                 self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             if self.path in ACTIONS:
@@ -632,8 +831,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             except Exception as exc:  # noqa: BLE001 - still answer with the contract
                 error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
                 status, envelope = 500, error_envelope(error)
-            with lock:
-                cache["at"] = 0.0  # the next poll shows what the action changed
+            snapshot_cache.invalidate()  # the next poll shows what the action changed
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
 
         def _json_body(self) -> dict[str, Any]:
@@ -653,13 +851,20 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 raise FactoryError("usage_error", "the action body must be a JSON object", EXIT_USAGE)
             return body
 
-        def _send(self, status: int, kind: str, body: bytes) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+                for name, value in (headers or {"Cache-Control": "no-store"}).items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True  # the client went away: nobody to answer, nothing to report
 
         def log_message(self, format: str, *args: Any) -> None:
             pass
@@ -692,6 +897,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     finally:
         stopping.set()
         server.server_close()
+        snapshot_cache.close()
         if _read_info(state_dir).get("token") == token:
             info_path.unlink(missing_ok=True)
 
@@ -713,7 +919,7 @@ def _health(info: dict[str, Any]) -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{int(info['port'])}/health", timeout=2) as reply:
             health = json.loads(reply.read())
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):  # also one dying mid-answer
         return None
     return health if isinstance(health, dict) and health.get("factory_board") else None
 

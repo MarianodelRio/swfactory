@@ -27,6 +27,13 @@ jobs:
         # version across all three OS catches that cheaply. `pyproject.toml` still requires
         # >=3.11; bump this if a version-specific bug ever shows up.
         python: ["3.13"]
+        # macOS and Windows runners are slow and costly: on a pull request they run only the tests
+        # that depend on the operating system (`platform`); Linux, `main` and releases run everything.
+        include:
+          - os: macos-latest
+            pytest_options: ${{ github.event_name == 'pull_request' && '-m platform' || '' }}
+          - os: windows-latest
+            pytest_options: ${{ github.event_name == 'pull_request' && '-m platform' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -40,6 +47,7 @@ jobs:
           # The tests themselves write files without naming an encoding; the code under test
           # always names UTF-8, so this only affects the test fixtures on Windows.
           PYTHONUTF8: "1"
+          PYTEST_ADDOPTS: ${{ matrix.pytest_options }}
 
   template-marks:
     name: template marks

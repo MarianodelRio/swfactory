@@ -1,11 +1,9 @@
 import json
 
-import pytest
 import yaml
-from test_approve import CHANGE, DESIGN, FOLDER
+from conftest import CHANGE, FOLDER
 
 from swfactory.cli import main
-from swfactory.state import TaskStore
 from swfactory.tasks import DESIGN_CHANGED, PAUSED, transition
 
 NEW_TASK = """- id: CHG-0012-03
@@ -18,28 +16,12 @@ NEW_TASK = """- id: CHG-0012-03
 ```"""
 
 
-@pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
-    capsys.readouterr()
-    return repo
-
-
-@pytest.fixture
-def store(project):
-    return TaskStore(project.root / ".factory" / "state")
-
-
 def set_state(store, task, state, **fields):
     store.update_task(task, lambda s: {**s, "state": state, **fields}, "test")
 
 
 def show(capsys):
-    assert main(["design", "show", CHANGE, "--json"]) == 0
+    assert main(["design", "show", CHANGE, "--json", "--full"]) == 0
     return json.loads(capsys.readouterr().out)["data"]
 
 
@@ -133,3 +115,13 @@ def test_show_from_a_worktree_does_not_lift_a_design_change(project, store, caps
     monkeypatch.chdir(worktree)
     show(capsys)
     assert store.read_task("CHG-0012-01")["state"] == "blocked"
+
+
+def test_task_show_gives_the_design_path_in_the_main_checkout(project, capsys, monkeypatch):
+    expected = project.root.resolve() / FOLDER / "design.md"
+    for where in (project.root, project.add_worktree("task")):
+        monkeypatch.chdir(where)
+        assert main(["task", "show", "CHG-0012-01", "--json", "--full"]) == 0
+        data = json.loads(capsys.readouterr().out)["data"]
+        assert data["design_path"] == str(expected)
+        assert data["design"] == f"{FOLDER}/design.md"

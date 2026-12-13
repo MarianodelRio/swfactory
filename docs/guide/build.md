@@ -9,22 +9,18 @@ From your main session (the repository's main checkout):
 /factory-build CHG-1.1 with claude, review claude
 ```
 
-"with" names the **lead agent** and "review" names the **conformance reviewer** (`claude` or
-`codex`); the Spanish "con" and "revisa" work too. Each can have its model and effort, said the way
-you know them:
+"with" names the provider of the **lead agent** and "review" the provider that **reviews**
+(`claude` or `codex`); the Spanish "con" and "revisa" work too. What you leave out comes from
+`[agents]` in `.factory/config.toml` (the reviewer is the lead's provider when unset); if no lead is
+set there either, it asks once and suggests your last choice.
 
-```
-/factory-build CHG-1.1 with claude opus 5.5, review codex sol 6.1
-```
-
-swfactory turns "opus 5.5" into the model's id with Orca's model catalog (`swfactory models`
-lists them) and refuses a model or effort it doesn't know, showing the ones it does. Without the
-catalog, what you say is completed to the provider's id scheme when it follows it: Claude's
-("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such as `Opus` become `opus`) and
-OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is passed as written. What you
-leave out comes from `[agents]` in `.factory/config.toml`; if no lead is set there either, it asks
-once and suggests your last choice. The quality review runs as a subagent of the lead, with its
-model.
+Models and efforts are not chosen at launch: they are the repository's, in
+[`[models.<provider>]`](configuration.md#models-per-provider). swfactory turns "opus 5.5" into the
+model's id with Orca's model catalog (`swfactory models` lists them) and refuses a model or effort it
+doesn't know, showing the ones it does. Without the catalog, a name is completed to the provider's id
+scheme when it follows it: Claude's ("opus 5.5" and "opus-5.5" are `claude-opus-5-5`; aliases such
+as `Opus` become `opus`) and OpenAI's for Codex ("GPT 6.1 Sol" is `gpt-6.1-sol`); any other name is
+passed as written.
 
 **Several at once.** `/factory-build 1.1 1.2`, `/factory-build CHG-1` (its ready tasks) or "launch
 all the ready ones" (Spanish: "lanza todas las ready"): it lists which tasks will start and which
@@ -65,31 +61,130 @@ Along the way it:
 `swfactory task verify` runs the project checks and each AC command **in the task's workspace**,
 and saves the output as evidence, in a new folder for each run (`evidence/<task>/<time>/`), so the
 output of an earlier run is never overwritten. Commit before verifying: checks run while the
-workspace had uncommitted changes do not count for finishing. For a `manual` criterion, the agent
-produces real evidence (a note, a screenshot, a page snapshot) and records it. Secret files are
-never accepted as evidence.
+workspace had uncommitted changes do not count for finishing.
 
-For proof plans and shared verifications, see
+It answers with one line, and the end of a failing command's output (20 lines) goes to stderr:
+
+```
+CHG-1.1 verify: PASS — ran 1, reused 3 checks; AC 5/5 verified; 142 s
+CHG-1.1 verify: FAIL test (exit 1) — evidence: <path>; AC 3/5 verified (pending: AC-04, AC-05)
+```
+
+With `--json` it is `{status, ran, reused, failed, acceptance: {verified, total, pending}, seconds}`;
+`--full` returns the previous data too: every execution, the checks and the criteria.
+
+### Following a run
+
+Before each execution `verify` prints one line to stderr,
+`verify: running <execution id> (output: <evidence path>)`. The output (stdout and stderr together)
+is written to that file as it arrives, so `tail -f <path>` shows whether a slow command is still
+working. A program that buffers its own output when piped shows it later. A command that runs
+longer than its [time limit](configuration.md#checks) is killed, with everything it started: it is
+`failed` and its evidence ends with `timed out after N minutes`. That includes a command that exits 0
+but leaves a background process holding its output: `verify` waits for that output until the limit,
+so start such processes detached from the command's output.
+
+`swfactory check` does the same, except that the file is temporary and removed at the end.
+
+### What runs again
+
+`verify` runs only what is not already proven for the code as it is. An execution is reused when it
+`passed` on committed code, the checks, acceptance commands and memory paths are unchanged, its
+evidence still exists, and only memory or docs have been committed since. After a code change, a
+failure or a run with uncommitted changes, it runs again; so does everything while code is edited
+and not committed.
+
+- `swfactory task verify <task> --force` runs everything again.
+- `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named
+  `check:<name>`, `verification:<name>`, `ac:AC-NN` or by check name.
+
+With `--only`, the other results are kept with the commit they ran on. One that no longer covers
+the code makes the checks (and its criterion) `stale`, so `task finish` still requires every
+execution to pass.
+
+### Checks left to CI
+
+A check with [`ci = true`](configuration.md#checks-proven-by-ci) is proven by the PR's CI. `verify`
+does not run it: its execution is `ci`, the criteria it verifies are `deferred`, and the checks are
+`passed` when everything run locally passed. `--only <check>` still runs one on request and records
+the result. `task finish` accepts them with a warning naming them, the reviewer is told
+which criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on
+red.**
+
+`swfactory task show --full` reports `ci_checks`: `defer`, or `local` with `ci_checks_reason` when the
+repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
+the branch touches requires them to run and pass locally.
+
+### Manual criteria
+
+For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
+and records the evidence. When it needs you (a UI to look at, a message on your phone, a production
+check), the agent tells you what to look at and how, and records your answer. Each entry says whose
+observation it is (`--by person` or `--by agent`, the default). Secret files are never accepted as
+evidence.
+
+Manual evidence belongs to the commit it was taken on: a later change in behavior makes it stale,
+and the review does not start until it is renewed. When the later commits cannot affect
+what was checked, the agent renews it with `swfactory task verify <task> --manual AC-NN --refresh
+--reason "<why it still holds>"`, which records the reason and the previous commit. Otherwise the
+check is done again.
+
+For review coverage and shared verifications, see
 [Verification internals](../internals/verification.md).
+
+## Keeping a task up to date
+
+Other tasks and quick changes keep merging while a task runs. `swfactory task show --full` reports
+`behind`: the number of commits of the base branch that the task's branch does not contain, as of
+the last fetch. The base is `origin/<base>`, or your local `<base>` when it already contains it
+(local ahead, or no remote); the task's commits, scope warnings and reviews are compared with the
+same one, so merging it never counts other tasks' work as this task's.
+
+`swfactory task update <task>` fetches and merges the base into the task branch (never a rebase,
+never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
+leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
+neither the task's state nor the design's approval. Code that arrives with the merge makes the
+evidence and the review stale, so verify and review again.
+
+The lead agent does this before verifying and before finishing. If the task is still behind at
+`finish`, it finishes anyway with a warning.
 
 ## Reviews
 
-After verifying, the agent re-reads its own diff and **submits** the task (`in_review`).
-Quality runs first; conformance starts after a current quality pass when both are required:
+After verifying, the agent re-reads its own diff and asks for the review, which delivers your
+pending notes (a pause stops it) and moves the task to `in_review`. It does not start unless the
+checks are proven for the current code and the manual evidence is current.
 
-- **Quality**: a read-only subagent reviews the diff for readability, structure, duplication,
-  error handling, conventions and meaningful tests.
-- **Conformance**: Orca launches the reviewer agent you chose in the same workspace. It checks each
-  criterion against the code and the evidence, and checks that the change stays in scope and
-  respects existing decisions.
+There is **one review**, of conformance and quality together. Orca launches the reviewer agent you
+chose (the lead's provider when you chose none), with the `reviewer` model of that provider, in the
+task's workspace. It judges:
 
-Each reviewer delivers its verdict and findings (`blocker`, `major`, `minor`) directly to
-swfactory under its reserved review id, and never edits product files. A review passes only when
-the reviewer says `pass` and there are no `blocker` or `major` findings: a reviewer's `fail` is
-kept even without findings. Otherwise the agent fixes them, verifies again and repeats that review.
-**After two rounds without a pass, the task is blocked** (`review_not_converging`), the findings
-are kept, and it is your call. `minor` findings don't block anything; they go in the PR
-description.
+- **conformance**: every criterion and constraint is implemented and proven by its evidence, nothing
+  is out of scope, and the design and decision records are respected;
+- **quality**: correctness, failure paths, meaningful tests and maintainability;
+- the repository's rules (`AGENTS.md`, `docs/conventions.md` and the rule files they point to), and
+  that stored data, configuration and deployed clients keep working.
+
+It reads the evidence of this commit instead of running the checks again, and never edits product
+files. It delivers its verdict, findings (`blocker`, `major`, `minor`) and a line per criterion
+directly to swfactory under its reserved review id. The review passes only when the reviewer says
+`pass`, there are no `blocker` or `major` findings and every criterion is satisfied. Otherwise the
+agent fixes them, verifies again and reviews again. Each finding has a `kind`: `quality`,
+`conformance` or `rule` (a repository rule was broken).
+
+The lead never reads the reviewer's terminal: it waits with `swfactory task wait <task> [--review ID]
+[--timeout SECONDS]` (up to 600, default 300), which answers `pending` (run it again) or the verdict
+with the finding counts and the blocker and major ones still open. The first `task review` can come
+straight from `in_progress`. Whether a task is reviewed at all follows `[review] mode =
+"auto" | "always" | "never"`, and `[review] instructions` lists repository files (a checklist,
+security rules) that every review reads and applies; see [Configuration](configuration.md).
+
+The repeated review is a **delta** (same design and base): it looks at the change since the last
+one, at its open findings and at what the change could break, instead of the whole task again.
+After three deltas in a row the next one covers the whole task, as does one after a binary file
+changed or requested with `task review --whole`.
+**After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
+and it is your call. `minor` findings don't block anything; they go in the PR description.
 
 For how reviews are delivered and counted, see [Review internals](../internals/reviews.md).
 
@@ -99,7 +194,7 @@ Before finishing, the agent asks itself what the project should remember:
 
 | Question | Where it goes |
 |---|---|
-| Was a lasting decision made? | A new ADR in `docs/decisions/`, or one that supersedes an old one |
+| Was a lasting decision made? | A new ADR in the decisions folder (`[docs.adr].dir`, default `docs/decisions/`), or one that supersedes an old one |
 | Did you or a reviewer correct something that will come up again? | A working agreement, **only if you accept it** |
 | Did a pitfall of the repo appear? | "Known pitfalls" in `docs/conventions.md` |
 | Did the structure, a flow or an integration change? | `docs/architecture.md` |
@@ -119,12 +214,12 @@ what is missing:
 - the workspace has no uncommitted changes to tracked files (untracked files are only a warning:
   they are not part of the branch);
 - the project checks passed, on the last commit and without uncommitted changes;
-- every required review passed, on the last commit that changed code;
+- the review, if the task needs one, passed on the last commit that changed code;
 - memory was evaluated (even if the answer is "nothing to add");
 - the change's approval is still valid.
 
-Files changed outside the task's `scope` produce a warning, and the conformance review decides if
-it is a deviation.
+Files changed outside the task's `scope` produce a warning, and the review decides if it is a
+deviation.
 
 ## Publishing and integrating
 
@@ -135,11 +230,15 @@ Each task says how its work reaches the base branch, `integrate` in the design (
 the agent shows the outline; without it, `git.integrate` applies, `pr` by default):
 
 - **`pr`**: the agent offers to **push the branch and open the PR**. You review and merge it.
-- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it right
-  away with a merge commit, so the history and the evidence stay on GitHub. If GitHub refuses
-  (required checks, conflicts), the PR stays open for you.
+- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it with a
+  merge commit, so the history and the evidence stay on GitHub. It first reads the PR's CI: with a
+  failed or still running check it does not merge, and the task stays `to_merge`.
+  `swfactory task publish <task> --wait-ci <minutes>` waits for pending checks (the agent uses 30).
+  A PR with no checks is merged right away. If GitHub refuses (conflicts, branch protection), the
+  PR stays open for you.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
+`swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
 The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
 the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.
@@ -147,6 +246,12 @@ Without a usable `gh`, the branch is pushed and the PR (and the merge) is left t
 When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
 remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
 a workspace with uncommitted files.
+
+Removing a workspace runs the repo's `orca.yaml` archive hooks (for example, dropping a per-task test
+database). If a hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
+`swfactory task cleanup <task>` again (with `cleanup = "always"` it is not retried on its own), or
+add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by hand, use
+`orca worktree rm --worktree <selector> --run-hooks`: without that flag Orca skips the hooks.
 
 ## Quick changes: `/factory-quick`
 

@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import FAKES, git, orca_error
+import pytest
+from conftest import FAKES, git, orca_error, run_fake
 
 
 def run(tool, *argv, cwd):
@@ -18,6 +19,28 @@ def test_repo_has_remote_and_worktrees(repo):
     listing = git("worktree", "list", "--porcelain", cwd=worktree)
     assert Path(listing.splitlines()[0].removeprefix("worktree ")).resolve() == repo.root.resolve()
     assert git("rev-parse", "origin/main", cwd=repo.root) == git("rev-parse", "HEAD", cwd=repo.root)
+
+
+def test_each_test_gets_its_own_copy_of_the_template_repo(repo):
+    assert git("remote", "get-url", "origin", cwd=repo.root) == str(repo.remote)
+    assert git("status", "--porcelain", cwd=repo.root) == ""
+    assert git("diff-index", "HEAD", cwd=repo.root) == ""  # does not refresh the index first
+    head = repo.commit("more.txt", "more\n", "second commit")
+    git("push", "-q", cwd=repo.root)
+    assert git("rev-parse", "main", cwd=repo.remote) == head
+
+
+@pytest.mark.parametrize(("variable", "tool", "argv"), [
+    ("SWFACTORY_ORCA", "orca", ["status", "--json"]),
+    ("SWFACTORY_ORCA", "orca", ["nonsense", "--json"]),
+    ("SWFACTORY_GH", "gh", ["--version"]),
+    ("SWFACTORY_GH", "gh", ["pr", "view", "9"]),
+])
+def test_in_process_fakes_answer_as_the_real_processes_do(repo, fake_orca, fake_gh, variable, tool, argv):
+    in_process = run_fake(variable, argv, repo.root)
+    spawned = run(tool, *argv, cwd=repo.root)
+    assert (in_process.returncode, in_process.stdout, in_process.stderr) == (
+        spawned.returncode, spawned.stdout, spawned.stderr)
 
 
 def test_fake_orca_unknown_command(repo, fake_orca):

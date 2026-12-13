@@ -104,3 +104,13 @@ def test_a_configured_adr_location_ignores_files_its_regex_does_not_match(custom
     (custom_adrs.root / "docs/arquitectura/adr/index.md").write_text("# ADRs\n\n**Estado:** sustituido\n")
     (custom_adrs.root / "docs/guide.md").write_text("See [the index](arquitectura/adr/index.md).\n")
     assert check(capsys) == []
+
+
+def test_valid_link_forms_are_not_missing(docs, capsys):
+    (docs.root / "docs/a.md").write_text(
+        "[root](/docs/conventions.md) [upper](HTTP://example.com/x) [query](conventions.md?plain=1) "
+        "[both](conventions.md?plain=1#top)\n")
+    assert check(capsys) == []
+    (docs.root / "docs/a.md").write_text("[root](/docs/nope.md) [query](nope.md?plain=1)\n")
+    assert [f["detail"] for f in check(capsys)] == [
+        "links to /docs/nope.md, which does not exist", "links to nope.md, which does not exist"]

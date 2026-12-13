@@ -7,7 +7,8 @@ Raises FactoryError with these codes:
 - commit_failed (EXIT_PRECONDITION): `git commit` was refused (e.g. by a hook); nothing is committed.
 - push_rejected (EXIT_UNAVAILABLE): the remote refused the push; the local branch is intact.
 - gh_unavailable / gh_failed (EXIT_UNAVAILABLE): `gh` is not installed, or it failed.
-- git_timeout / gh_timeout (EXIT_UNAVAILABLE): only when a caller passed a `timeout` and it ran out.
+- no_remote (EXIT_PRECONDITION): pushing a branch when the repository has no `origin` remote.
+- git_timeout / gh_timeout (EXIT_UNAVAILABLE): a `timeout` ran out (network commands have NETWORK_TIMEOUT).
 """
 
 from __future__ import annotations
@@ -21,21 +22,28 @@ from typing import Any
 
 from swfactory import system
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.state import iso
+
+# Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
+NETWORK_TIMEOUT = 120
 
 
 def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
     """Run `git <args>` in `cwd` and return its stripped stdout. With `timeout` (seconds), a git that
-    does not answer in time raises git_timeout (EXIT_UNAVAILABLE)."""
+    does not answer in time raises git_timeout (EXIT_UNAVAILABLE). Git never waits for input."""
     command = ["git", *args]
     # Untranslated messages so failures can be classified by their text; no optional locks, so read
-    # commands such as `status` never rewrite the index.
-    env = {**os.environ, "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
+    # commands such as `status` never rewrite the index; never a credential prompt.
+    env = {**os.environ, "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     try:
-        result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+        # quotepath=false: file names come back as they are, not C-quoted ("caf\303\251.txt")
+        result = subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=cwd, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise FactoryError("git_timeout", f"git {args[0] if args else ''} did not answer in {timeout}s",
-                           EXIT_UNAVAILABLE) from error
+                           EXIT_UNAVAILABLE, next="check the network and the remote's credentials, then retry"
+                           ) from error
     except FileNotFoundError as error:
         if cwd is not None and not cwd.is_dir():
             raise FactoryError("git_failed", f"directory does not exist: {cwd}", EXIT_ERROR) from error
@@ -66,6 +74,11 @@ def worktree_paths(cwd: Path | None = None) -> list[Path]:
     output = run(["worktree", "list", "--porcelain"], cwd)
     prefix = "worktree "
     return [Path(line[len(prefix) :]).resolve() for line in output.splitlines() if line.startswith(prefix)]
+
+
+def tracked_files(cwd: Path) -> list[str]:
+    """Every file git tracks, relative to `cwd`'s root, with `/` separators."""
+    return [path for path in run(["ls-files", "-z"], cwd).split("\0") if path]
 
 
 def _try(args: list[str], cwd: Path | None) -> str | None:
@@ -108,13 +121,58 @@ def commit_paths(paths: list[str], message: str, cwd: Path) -> str:
     return run(["rev-parse", "HEAD"], cwd)
 
 
+def commit_date(ref: str, cwd: Path | None = None) -> str:
+    """The committer date of `ref` (ISO 8601)."""
+    return run(["show", "-s", "--format=%cI", ref], cwd)
+
+
 def is_ancestor(commit: str, ref: str, cwd: Path | None = None) -> bool:
-    """True if `commit` is already contained in `ref`; False if not, or if either is unknown."""
+    """True if `commit` is already contained in `ref`; False if not, or if either is unknown. A
+    commit is its own ancestor, so the same name twice needs no git call."""
+    if commit == ref:
+        return True
     return _try(["merge-base", "--is-ancestor", commit, ref], cwd) is not None
 
 
+def merged_at(tip: str, ref: str, cwd: Path) -> str | None:
+    """When `tip` reached `ref`: the committer date (ISO, UTC) of the first commit on `ref`'s
+    first-parent history that contains it, or of `tip` itself when `ref` fast-forwarded to it.
+    None if `ref` does not contain `tip` or git cannot tell."""
+    commit = _try(["rev-parse", "--verify", "-q", f"{tip}^{{commit}}"], cwd)
+    if commit is None or not is_ancestor(commit, ref, cwd):
+        return None
+    containing = _try(["rev-list", "--ancestry-path", f"{commit}..{ref}"], cwd)
+    chain = _try(["rev-list", "--first-parent", "--parents", f"{commit}..{ref}"], cwd)
+    if containing is None or chain is None:
+        return None
+    # Two lists: with `--first-parent`, git 2.34's `--ancestry-path` misses a `tip` that arrived
+    # through another branch.
+    descendants = set(containing.splitlines())
+    entries = [line.split() for line in chain.splitlines() if line.split()[0] in descendants]
+    # The oldest entry: a commit whose first parent is `tip` means `tip` is on the history itself.
+    if entries and entries[-1][1] != commit:
+        commit = entries[-1][0]
+    seconds = _try(["log", "-1", "--format=%ct", commit], cwd)
+    return iso(int(seconds)) if seconds else None
+
+
+def head(cwd: Path) -> str | None:
+    """The commit checked out in `cwd`; None when git cannot tell."""
+    return _try(["rev-parse", "HEAD"], cwd)
+
+
+def ref_tips(refs: list[str], cwd: Path) -> str:
+    """Each of the full ref names `refs` that exists, with its commit, in one call."""
+    return _try(["for-each-ref", "--format=%(refname) %(objectname)", *refs], cwd) or ""
+
+
+def commit_of(ref: str, cwd: Path | None = None) -> str | None:
+    """The commit `ref` names; None when there is no such commit."""
+    return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd)
+
+
 def ref_exists(ref: str, cwd: Path | None = None) -> bool:
-    return _try(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd) is not None
+    return commit_of(ref, cwd) is not None
 
 
 def has_remote(name: str, cwd: Path) -> bool:
@@ -123,7 +181,7 @@ def has_remote(name: str, cwd: Path) -> bool:
 
 def fetch(cwd: Path) -> None:
     """Update the `origin/*` refs (and drop those deleted on the remote); the branches are not touched."""
-    run(["fetch", "-q", "--prune", "origin"], cwd)
+    run(["fetch", "-q", "--prune", "origin"], cwd, NETWORK_TIMEOUT)
 
 
 def commits_in(revision_range: str, cwd: Path) -> list[str]:
@@ -145,26 +203,84 @@ def is_clean(cwd: Path) -> bool:
 LOCAL_FILES = (".claude/settings.local.json",)
 
 
+def _status(cwd: Path) -> list[tuple[str, list[str]]]:
+    """`git status` as (kind, paths): kind is porcelain v2's (`?`, `1`, `2`, `u`) and a rename (`2`)
+    has two paths, the new one first."""
+    entries = iter(run(["status", "--porcelain=v2", "-z", "--untracked-files=all"], cwd).split("\0"))
+    found: list[tuple[str, list[str]]] = []
+    for entry in entries:
+        kind = entry[:1]
+        if kind == "?":
+            found.append((kind, [entry[2:]]))
+        elif kind in ("1", "2", "u"):
+            fields = {"1": 8, "2": 9, "u": 10}[kind]
+            paths = [entry.split(" ", fields)[fields]]
+            if kind == "2":
+                paths.append(next(entries, ""))
+            found.append((kind, paths))
+    return found
+
+
 def uncommitted(cwd: Path) -> tuple[list[str], list[str]]:
     """(changed tracked files, untracked files that are not ignored), leaving out the Factory's own
     (`.factory/`) and the agent clients' local settings."""
-    entries = iter(run(["status", "--porcelain=v2", "-z", "--untracked-files=all"], cwd).split("\0"))
-    changed: list[str] = []
-    untracked: list[str] = []
-    for entry in entries:
-        kind = entry[:2]
-        if kind == "? ":
-            untracked.append(entry[2:])
-        elif kind in ("1 ", "2 ", "u "):
-            fields = {"1 ": 8, "2 ": 9, "u ": 10}[kind]
-            changed.append(entry.split(" ", fields)[fields])
-            if kind == "2 ":
-                next(entries, None)  # a rename's original path
+    status = _status(cwd)
 
     def work(path: str) -> bool:
         return not path.startswith(".factory/") and path not in LOCAL_FILES
 
-    return [p for p in changed if work(p)], [p for p in untracked if work(p)]
+    return ([paths[0] for kind, paths in status if kind != "?" and work(paths[0])],
+            [paths[0] for kind, paths in status if kind == "?" and work(paths[0])])
+
+
+def pending_paths(cwd: Path) -> list[str]:
+    """Every path with a change not committed yet: modified, deleted, both sides of a rename and
+    untracked files that are not ignored."""
+    return sorted({path for _, paths in _status(cwd) for path in paths if path})
+
+
+def git_path(name: str, cwd: Path) -> Path:
+    """Where `name` is in the Git folder of the checkout at `cwd` (`git rev-parse --git-path`)."""
+    return cwd / run(["rev-parse", "--git-path", name], cwd)
+
+
+def delete_branch(branch: str, cwd: Path) -> None:
+    """Delete the local `branch`, merged or not."""
+    run(["branch", "-q", "-D", branch], cwd)
+
+
+def base_ref(base: str, cwd: Path) -> str:
+    """The ref a task is compared with: `origin/<base>`, unless there is none or the local `<base>`
+    already contains it (local ahead, or no remote); then `<base>`."""
+    upstream = f"origin/{base}"
+    if not ref_exists(upstream, cwd) or is_ancestor(upstream, base, cwd):
+        return base
+    return upstream
+
+
+def merge_base(base: str, cwd: Path) -> str:
+    """Where the checked-out branch left the base branch (see `base_ref`)."""
+    return run(["merge-base", base_ref(base, cwd), "HEAD"], cwd)
+
+
+def behind(base: str, cwd: Path) -> int:
+    """Commits of the base branch (see `base_ref`) that `HEAD` does not contain, as last fetched."""
+    return int(run(["rev-list", "--count", f"HEAD..{base_ref(base, cwd)}"], cwd))
+
+
+def merge(ref: str, cwd: Path) -> list[str]:
+    """`git merge --no-edit <ref>`. Returns the conflicting files, with the merge left in progress;
+    empty when it merged. Any other failure raises."""
+    try:
+        run(["merge", "-q", "--no-edit", ref], cwd)
+    except FactoryError as exc:
+        if exc.code != "git_failed":
+            raise
+        conflicts = run(["diff", "--name-only", "--diff-filter=U"], cwd).splitlines()
+        if not conflicts:
+            raise
+        return conflicts
+    return []
 
 
 def show_file(ref: str, path: str, cwd: Path | None = None) -> str | None:
@@ -177,35 +293,57 @@ def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any] | None = None) ->
     from swfactory import config, file_policy
 
     cfg = cfg if cfg is not None else config.load_config(cwd / ".factory/config.toml")
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
+    start = merge_base(base, cwd)
     # One Git call for the whole range, including merge parents and rename sources.
-    history = run(["log", "-m", "--format=%x00%H", "--name-only", "--no-renames", f"{merge_base}..HEAD"], cwd)
+    history = run(["log", "-m", "--format=%x00%H", "--name-only", "--no-renames", f"{start}..HEAD"], cwd)
     for entry in history.split("\0"):
         lines = [line for line in entry.splitlines() if line]
         if lines and any(file_policy.behavioral(p, cfg) for p in lines[1:]):
             return lines[0]
-    return merge_base
+    return start
+
+
+def has_diff(old: str, new: str, cwd: Path) -> bool:
+    """True if the trees of `old` and `new` differ."""
+    return bool(run(["diff", "--name-only", old, new], cwd))
+
+
+def has_binary(old: str, new: str, cwd: Path) -> bool:
+    return any(line.startswith("-\t") for line in
+               run(["diff", "--numstat", "--no-ext-diff", "--no-textconv", old, new], cwd).splitlines())
+
+
+# Left out of a review's `--stat`: marked generated in git attributes, or a lockfile or build output by name.
+GENERATED_PATHS = (":(exclude,attr:linguist-generated)", *(f":(exclude,glob)**/{name}" for name in (
+    "*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.map")))
+
+
+def diff_stat(old: str, new: str, cwd: Path) -> str:
+    return run(["diff", "--stat=100", "--no-ext-diff", "--no-textconv", old, new, "--", ".", *GENERATED_PATHS], cwd)
 
 
 def changed_files(base: str, cwd: Path) -> list[str]:
     """Files changed on the branch since it left `base`."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    return run(["diff", "--name-only", merge_base, "HEAD"], cwd).splitlines()
+    start = merge_base(base, cwd)
+    return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
 
 
 def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
     """Added and removed lines (no context, no file headers) of `paths` on the branch since it
     left `base`."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    diff = run(["diff", "--unified=0", "--no-color", merge_base, "HEAD", "--", *paths], cwd)
+    start = merge_base(base, cwd)
+    diff = run(["diff", "--unified=0", "--no-color", start, "HEAD", "--", *paths], cwd)
     return [line[1:] for line in diff.splitlines()
             if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))]
 
 
 def push_branch(branch: str, cwd: Path) -> None:
     """Push only `branch` to origin, never forced."""
+    if not has_remote("origin", cwd):
+        raise FactoryError("no_remote", f"the repository has no `origin` remote to push {branch} to",
+                           EXIT_PRECONDITION, next="git remote add origin <url>, then run swfactory task publish again")
     try:
-        run(["push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"], cwd)
+        run(["push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"], cwd, NETWORK_TIMEOUT)
     except FactoryError as exc:
         if exc.code != "git_failed":
             raise
@@ -215,22 +353,32 @@ def push_branch(branch: str, cwd: Path) -> None:
 
 def delete_remote_branch(branch: str, cwd: Path) -> None:
     """Delete `branch` on origin (after its work was merged)."""
-    run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd)
+    run(["push", "-q", "origin", "--delete", f"refs/heads/{branch}"], cwd, NETWORK_TIMEOUT)
 
 
-def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
+def _gh_done(args: list[str], cwd: Path, timeout: float | None) -> subprocess.CompletedProcess[str]:
     command = system.tool_command("gh", "SWFACTORY_GH")
     system.check_batch_arguments(command, args)
     try:
-        done = subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout)
+        done = subprocess.run([*command, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout,
+                              env={**os.environ, "GH_PROMPT_DISABLED": "1"})
     except subprocess.TimeoutExpired as exc:
         raise FactoryError("gh_timeout", f"gh {' '.join(args[:2])} did not answer in {timeout}s",
-                           EXIT_UNAVAILABLE) from exc
+                           EXIT_UNAVAILABLE, next="check the network and `gh auth status`, then retry") from exc
     except FileNotFoundError as exc:
         raise FactoryError("gh_unavailable", "gh is not installed", EXIT_UNAVAILABLE) from exc
+    return done
+
+
+def _gh_failure(args: list[str], done: subprocess.CompletedProcess[str]) -> FactoryError:
+    return FactoryError("gh_failed", f"gh {' '.join(args[:2])} failed: {done.stderr.strip()}", EXIT_UNAVAILABLE)
+
+
+def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
+    done = _gh_done(args, cwd, timeout)
     if done.returncode != 0:
-        raise FactoryError("gh_failed", f"gh {' '.join(args[:2])} failed: {done.stderr.strip()}", EXIT_UNAVAILABLE)
+        raise _gh_failure(args, done)
     return done.stdout.strip()
 
 
@@ -238,38 +386,87 @@ def gh_version(cwd: Path, timeout: float | None = None) -> str:
     return _gh(["--version"], cwd, timeout)
 
 
+def repo_settings(cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """Visibility, default branch and merge settings of the checkout's GitHub repository."""
+    fields = ("nameWithOwner,visibility,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,"
+              "rebaseMergeAllowed,deleteBranchOnMerge")
+    found: dict[str, Any] = json.loads(_gh(["repo", "view", "--json", fields], cwd, timeout))
+    return found
+
+
+def branch_rules(repo: str, branch: str, cwd: Path, timeout: float | None = None) -> list[dict[str, Any]]:
+    """The rules active on `branch` (URL-encoded) of `repo` (`owner/name`); readable without admin."""
+    path = f"repos/{repo}/rules/branches/{branch}?per_page=100"
+    found: list[dict[str, Any]] = json.loads(_gh(["api", path], cwd, timeout))
+    return found
+
+
 def pr_for_branch(branch: str, cwd: Path) -> dict[str, Any] | None:
     """The open pull request whose head is `branch`, if any."""
-    found = json.loads(_gh(["pr", "list", "--head", branch, "--json", "number,url"], cwd) or "[]")
+    found = json.loads(_gh(["pr", "list", "--head", branch, "--json", "number,url"], cwd,
+                         NETWORK_TIMEOUT) or "[]")
     return {"number": int(found[0]["number"]), "url": found[0]["url"]} if found else None
 
 
 def pr_state(number: int, cwd: Path) -> dict[str, Any]:
     """`state` (OPEN, CLOSED or MERGED) and `mergedAt` of a pull request."""
-    found: dict[str, Any] = json.loads(_gh(["pr", "view", str(number), "--json", "state,mergedAt"], cwd))
+    found: dict[str, Any] = json.loads(_gh(["pr", "view", str(number), "--json", "state,mergedAt"], cwd,
+                                  NETWORK_TIMEOUT))
     return found
+
+
+def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
+    "pending": [names]}. A failed check wins over a pending one."""
+    args = ["pr", "checks", str(number), "--json", "name,bucket"]
+    done = _gh_done(args, cwd, timeout)
+    # gh also exits non-zero to report the outcome (8: pending), with the answer still on stdout.
+    if done.returncode != 0 and not done.stdout.strip():
+        if "no checks reported" in done.stderr:
+            return {"status": "none", "failed": [], "pending": []}
+        raise _gh_failure(args, done)
+    checks = json.loads(done.stdout.strip() or "[]")
+    failed = [str(c["name"]) for c in checks if c["bucket"] in ("fail", "cancel")]
+    # A bucket this code does not know is not proof of success.
+    pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
+    status = "failed" if failed else "pending" if pending else "passed" if checks else "none"
+    return {"status": status, "failed": failed, "pending": pending}
 
 
 def pr_merge(number: int, cwd: Path) -> None:
     """Merge a pull request with a merge commit (its commits stay in the base branch's history)."""
-    _gh(["pr", "merge", str(number), "--merge"], cwd)
+    _gh(["pr", "merge", str(number), "--merge"], cwd, NETWORK_TIMEOUT)
 
 
 def pr_create(base: str, head: str, title: str, body: str, cwd: Path) -> dict[str, Any]:
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as file:
         file.write(body)
     try:
-        url = _gh(["pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", file.name],
-                  cwd).splitlines()[-1]
+        output = _gh(["pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", file.name],
+                     cwd, NETWORK_TIMEOUT)
     finally:
         os.unlink(file.name)
-    return {"number": int(url.rstrip("/").rsplit("/", 1)[1]), "url": url}
+    try:
+        url = output.splitlines()[-1]
+        return {"number": int(url.rstrip("/").rsplit("/", 1)[1]), "url": url}
+    except (IndexError, ValueError) as exc:
+        raise FactoryError("gh_failed", f"gh pr create answered no pull request URL: {output[:200]!r}",
+                           EXIT_UNAVAILABLE) from exc
 
 
 def branch_commits(base: str, cwd: Path) -> list[str]:
     """Commits of the branch since it left `base`, oldest first."""
-    merge_base = run(["merge-base", base, "HEAD"], cwd)
-    return run(["log", "--reverse", "--format=%H", f"{merge_base}..HEAD"], cwd).splitlines()
+    start = merge_base(base, cwd)
+    return run(["log", "--reverse", "--format=%H", f"{start}..HEAD"], cwd).splitlines()
+
+
+def gh_state(cwd: Path) -> dict[str, bool]:
+    """Whether gh is installed and logged in, from one `gh auth status`."""
+    try:
+        _gh(["auth", "status"], cwd)
+    except FactoryError as exc:
+        return {"installed": exc.code != "gh_unavailable", "authenticated": False}
+    return {"installed": True, "authenticated": True}
 
 
 def gh_authenticated(cwd: Path, timeout: float | None = None) -> bool:

@@ -4,8 +4,7 @@ import json
 import sys
 
 import pytest
-from conftest import git
-from test_claim_launch import TASK
+from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
@@ -17,11 +16,6 @@ pathlib.Path(sys.argv[3]).open("a").write(env + " " + sha + "\\n")
 print({output!r} if {raw!r} else json.dumps({{"status": {status!r}, "sha": sha, "checked_at": "2026-12-05T10:00:00Z"}}))
 sys.exit({code})
 """
-
-
-def cli(capsys, *argv):
-    code = main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 def environment(repo, tmp_path, name, status="succeeded", code=0, output=None):
@@ -130,3 +124,47 @@ def test_without_deploy_checks_nothing_runs(merged, capsys):
     assert code == 0, out
     assert out["data"] == {"task": TASK, "checked": [], "deploy": {}}
     assert "no environment in .factory/config.toml has a deploy_check" in out["warnings"]
+
+
+def declare(repo, text):
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text() + text)
+
+
+def test_deploy_command_is_reported_with_the_checked_sha_and_ref(merged, tmp_path, capsys):
+    repo = merged["repo"]
+    log = environment(repo, tmp_path, "production")
+    declare(repo, 'deploy_command = "make deploy SHA={sha} REF={ref}"\n')
+    head = git("rev-parse", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["deploy_commands"] == {"production": f"make deploy SHA={head} REF=main"}
+    git("commit", "-q", "--allow-empty", "-m", "later work", cwd=repo.root)
+    code, out = cli(capsys, "task", "check-deploy", TASK)  # the commit already checked for this task
+    assert out["data"]["deploy_commands"] == {"production": f"make deploy SHA={head} REF=main"}
+    assert len(calls(log)) == 2
+
+
+def test_deploy_command_is_reported_without_a_deploy_check_and_never_run(merged, tmp_path, capsys):
+    repo, store = merged["repo"], merged["store"]
+    ran = tmp_path / "ran"
+    command = f"touch {ran} {{sha}}"
+    declare(repo, f'\n[[environments]]\nname = "production"\ndeploy_command = {json.dumps(command)}\n'
+                  '[[environments]]\nname = "local"\n')
+    head = git("rev-parse", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["deploy_commands"] == {"production": f"touch {ran} {head}"}
+    assert out["data"]["checked"] == []
+    assert not ran.exists()
+    assert store.read_task(TASK)["deploy"] == {}
+
+
+def test_a_shell_only_deploy_check_is_a_gap_not_run_with_literal_arguments(merged, tmp_path, capsys):
+    repo = merged["repo"]
+    log = environment(repo, tmp_path, "staging")
+    config_path = repo.root / ".factory/config.toml"
+    config_path.write_text(config_path.read_text().replace('.log"\n', '.log && true"\n'))  # `&&` reaches no shell
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["checked"] == [] and calls(log) == []

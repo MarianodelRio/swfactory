@@ -4,8 +4,8 @@ What swfactory is, its key ideas, who does what, the life of a change and the ta
 
 ## What it is
 
-swfactory is a method for building software with coding agents (Claude Code, Codex), plus
-the tools that enforce it. Every change goes through the same steps:
+swfactory is a local software factory for coding agents (Claude Code, Codex): a method plus the
+tools that enforce it, steered from a live board. Every change goes through the same steps:
 
 **design → approve → implement in an isolated workspace → verify with evidence → review →
 publish → remember what was learned**
@@ -15,6 +15,9 @@ It is made of:
 - **Ten skills** you call in plain language from an agent terminal: `/factory-init`,
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
   `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
+- **The board**, a live page in Orca or any local browser: the control room. You turn ideas into
+  designs, approve them, start tasks with the agents you choose, answer agents that need
+  you and request changes. See [the board](board.md).
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
   claims, state and evidence. You don't need to use it, but you can.
 - **Readable files** in your repository (`.factory/`, `AGENTS.md`, `docs/`) that hold the designs,
@@ -24,8 +27,8 @@ swfactory does not run agents or manage worktrees itself. **Orca** does: it crea
 (a Git worktree with its own branch) for each task, launches the agents in it and shows each task
 as a card in its sidebar. swfactory brings the method and keeps the record.
 
-You can talk to the agents in English or Spanish; everything written to the repository is in
-English.
+You can talk to the agents in English or Spanish; what they write to the repository is in the
+language set by [`language.artifacts`](configuration.md) (English by default).
 
 ### What it is good for
 
@@ -56,7 +59,7 @@ overwrites your files without showing you first and keeping a backup.
 | **Acceptance criterion** (`AC-01`) | A verifiable statement ("Given …, when …, then …") and how it is checked: a command, or `manual` with an evidence file. |
 | **Evidence** | The recorded output of each check and criterion, saved under `.factory/state/evidence/`. |
 | **Checks** | The project's own test, lint, typecheck and build commands, configured once in `.factory/config.toml`. |
-| **Reviews** | Independent reviews of the finished code. *Quality* covers maintainability; *conformance* checks that it does what the approved design says. |
+| **Review** | One independent review of the finished code: that it does what the approved design says (*conformance*) and that it is well built (*quality*). |
 | **Lead agent** | The agent that implements a task, inside the task's workspace. |
 | **Memory** | What the project learns, kept in `AGENTS.md` and `docs/`: decisions (ADRs), working agreements, known pitfalls, architecture and product notes. |
 
@@ -82,8 +85,8 @@ overwrites your files without showing you first and keeping a backup.
  Orca workspace + branch, lead agent launched ── in_progress
       │  tests first, code, commits, checkpoints, verify (checks + every AC)
       ▼
- submit ── in_review
-      │  quality and/or conformance reviews; fix and repeat if needed
+ first review ── in_review
+      │  one review (conformance and quality); fix and repeat if needed
       ▼
  memory updated on the task branch, finish ── to_merge
       │  publish: push the branch and open the PR, or merge it right away (the task's integrate)
@@ -98,7 +101,7 @@ overwrites your files without showing you first and keeping a backup.
 | `pending` | Approved, but a dependency is not `done` yet | Finish and merge the dependency |
 | `ready` | Can start | `/factory-build <task>` |
 | `in_progress` | The lead agent is working | Watch, leave notes, or wait |
-| `in_review` | Implemented; reviews running | Wait for the reviews and `finish` |
+| `in_review` | Implemented; the review is running | Wait for its result (`task wait`), fix and re-review if needed, then `finish` |
 | `blocked` | Paused, design changed, review not converging, or a decision is needed | Resolve the reason, then unblock |
 | `interrupted` | The lead stopped before finishing | `recover <task>` (Spanish: `recupera <task>`) |
 | `to_merge` | All closing criteria met; its work is not in the base branch yet | Publish, then review and merge the PR |

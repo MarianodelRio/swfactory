@@ -117,7 +117,7 @@ def test_unsafe_environment_names_are_refused(tmp_path, name):
 
 
 def run(capsys, argv):
-    code = main([*argv, "--json"])
+    code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -137,6 +137,7 @@ def test_cli_lock_unlock_status(repo, monkeypatch, capsys):
     code, out = run(capsys, ["env", "lock", "dev-stack", "--task", "CHG-2.1"])
     assert code == 4
     assert out["error"]["code"] == "environment_locked"
+    assert "swfactory env status" in out["error"]["next"]
     assert "CHG-1.1" in out["error"]["message"]
 
     code, out = run(capsys, ["env", "heartbeat", "dev-stack", "--task", "CHG-1.1"])
@@ -174,3 +175,13 @@ def test_env_commands_have_help(action):
     with pytest.raises(SystemExit) as exc:
         main(["env", action, "--help"])
     assert exc.value.code == 0
+
+
+@pytest.mark.parametrize("lock", [{"holder_task_id": "CHG-1.1", "ttl_seconds": 900},
+                                  {"holder_task_id": "CHG-1.1", "heartbeat_at": "2026-01-01T00:00:00Z"}])
+def test_a_lock_missing_its_heartbeat_or_ttl_is_stale_and_can_be_taken(tmp_path, clock, lock):
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / "dev-stack.json").write_text(json.dumps(lock))
+    assert locks.status(tmp_path, "dev-stack")["stale"] is True
+    assert locks.acquire(tmp_path, "dev-stack", "CHG-2.1")
+    assert locks.status(tmp_path, "dev-stack")["holder_task_id"] == "CHG-2.1"

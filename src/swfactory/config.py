@@ -6,68 +6,102 @@ schema_version or a known key with a bad value. Unknown sections and keys are ke
 
 from __future__ import annotations
 
-import copy
 import re
 import tomllib
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, NotRequired, TypedDict
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 SCHEMA_VERSION = 1
 
-DEFAULTS: dict[str, Any] = {
-    "schema_version": SCHEMA_VERSION,
-    "orca": {"min_version": "1.4.229"},
-    "checks": {},
-    "review": {"quality": "auto", "conformance": "auto", "max_rounds": 2},
-    "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
-    "language": {"artifacts": "en"},
-    "board": {"port": 8765, "idle_minutes": 30},
-    # Default agents for /factory-build; empty means "ask". Models are named as the person
-    # says them ("opus 5.5") or by id, and only apply to the agent next to them.
-    "agents": {"lead": "", "lead_model": "", "lead_effort": "",
-               "reviewer": "", "reviewer_model": "", "reviewer_effort": ""},
-    # Named environments this repo actually has (0..N; absent means none declared). Each is a
-    # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
-    # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
-    # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
-    # `stop_command`/`reset_command` (free-form commands this repo provides).
-    "environments": [],
-    # Repo-declared change categories that always need an explicit extra approval at
-    # `task finish`, independent of and in addition to the task's design approval.
-    "approvals": {"categories": {}},
-    # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
-    # swfactory should read instead of assuming `docs/decisions/`.
-    "docs": {"adr": {}},
-}
+
+def _defaults() -> dict[str, Any]:
+    """A fresh copy of the defaults, so a load can fill them in without copying."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "orca": {"min_version": "1.4.229"},
+        "checks": {},
+        "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
+        "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
+        "language": {"artifacts": "en"},
+        "board": {"port": 8765, "idle_minutes": 30},
+        # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
+        # means the lead's own provider.
+        "agents": {"lead": "", "reviewer": ""},
+        # `[models.<provider>]`: the model and effort of each role (`MODEL_ROLES`), named as the person
+        # says them ("opus 5.5") or by id. Empty or absent means the agent's own default.
+        "models": {},
+        # Named environments this repo actually has (0..N; absent means none declared). Each is a
+        # `[[environments]]` table: `name` (free), `tier` (one of ENVIRONMENT_TIERS, a suggestion
+        # only), `isolated_from_production` (explicitly confirmed, never inferred), optional
+        # `agent_may_act_freely` override, and optional `deploy_check`/`start_command`/
+        # `stop_command`/`reset_command` (free-form commands this repo provides) and
+        # `deploy_command` (how the person deploys; handed to them, never run).
+        "environments": [],
+        # Repo-declared change categories that always need an explicit extra approval at
+        # `task finish`, independent of and in addition to the task's design approval.
+        "approvals": {"categories": {}},
+        # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
+        # swfactory should read instead of assuming `docs/decisions/`.
+        "docs": {"adr": {}},
+        # `task verify`: `exclusive` runs one task's verify at a time (for a shared service), the
+        # optional `ready` command (written like a check) says whether the environment is up,
+        # `timeout_minutes` is how long one check or acceptance command may run before it is killed, and
+        # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too.
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
+    }
+
+
+DEFAULTS = _defaults()  # for readers; `load_config` starts from its own copy
 
 # The coding agents swfactory can drive. Adding one starts here.
 AGENT_NAMES = ("claude", "codex")
 AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
+MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
+# Replaced by `[models.<provider>]` in 4.0; still read, and moved by `init`.
+OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effort")
 
 REVIEW_MODES = ("auto", "always", "never")
+# The two review types of 3.x, one `[review] mode` since 4.0; still read, and moved by `init`.
+OLD_REVIEW_KEYS = ("quality", "conformance")
 PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
+CI_CHECK_MODES = ("defer", "local")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
+DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
+_PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
+
+
+class Check(TypedDict):
+    """One `[checks]` entry (or `[verify] ready`) as `load_config` returns it, however it was written."""
+
+    command: str
+    cwd: str  # relative to the checkout the check runs in; "" is its root
+    timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
+    ci: NotRequired[bool]  # only when true: the PR's CI proves this check
 
 
 def load_config(path: Path) -> dict[str, Any]:
     """Return the config at `path` merged over the defaults; a missing file gives the defaults."""
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raw = {}
+    except (UnicodeDecodeError, OSError) as exc:
+        raise _invalid(f"{path} cannot be read as UTF-8 text: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise _invalid(f"{path} is not valid TOML: {exc}") from exc
 
-    config = copy.deepcopy(DEFAULTS)
+    config = _defaults()
     for key, value in raw.items():
         if isinstance(DEFAULTS.get(key), dict):
             if not isinstance(value, dict):
                 raise _invalid(f"{key} must be a table, got {value!r}")
             config[key].update(value)
+            if key == "review" and "max_rounds" in value and "max_failed_rounds" not in value:
+                del config[key]["max_failed_rounds"]  # the older name, read when the new one is absent
         else:
             config[key] = value
 
@@ -81,42 +115,117 @@ def load_config(path: Path) -> dict[str, Any]:
             raise _invalid(f"memory.{name} must contain relative repository path globs")
 
     _validate(config)
+    _read_old_models(config)
+    if "mode" not in raw.get("review", {}):
+        config["review"]["mode"] = review_mode(config["review"])
     return config
+
+
+def review_mode(old: dict[str, Any]) -> str:
+    """The `mode` the old `quality` / `conformance` keys mean."""
+    values = [old.get(key) for key in OLD_REVIEW_KEYS]
+    if "always" in values:
+        return "always"
+    return "never" if values == ["never", "never"] else "auto"
+
+
+def old_model_keys(config: dict[str, Any]) -> list[str]:
+    """The `agents.*_model` / `*_effort` keys a loaded config still has."""
+    return [f"agents.{key}" for key in OLD_MODEL_KEYS if config["agents"].get(key)]
+
+
+def _read_old_models(config: dict[str, Any]) -> None:
+    """An old key is the model (or effort) of the agent configured next to it; the new one wins."""
+    for key in OLD_MODEL_KEYS:
+        role, _, kind = key.partition("_")
+        agent, value = config["agents"][role], config["agents"].get(key)
+        if agent and value:
+            config["models"].setdefault(agent, {}).setdefault(role if kind == "model" else f"{role}_effort", value)
 
 
 def _validate(config: dict[str, Any]) -> None:
     version = config["schema_version"]
     if type(version) is not int or version != SCHEMA_VERSION:
         raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
-    if not isinstance(config["orca"]["min_version"], str):
-        raise _invalid(f"orca.min_version must be a string, got {config['orca']['min_version']!r}")
-    for name, command in config["checks"].items():
-        if not isinstance(command, str):
-            raise _invalid(f"checks.{name} must be a string command, got {command!r}")
-    for key in ("quality", "conformance"):
-        _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
+    _str("orca.min_version", config["orca"]["min_version"])
+    config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
+    _bool("verify.exclusive", config["verify"]["exclusive"])
+    if "ready" in config["verify"]:
+        ready = _check("verify.ready", config["verify"]["ready"])
+        if "timeout_minutes" in ready:
+            raise _invalid("verify.ready has a fixed limit of 2 minutes: remove its timeout_minutes")
+        if ready.get("ci"):
+            raise _invalid("verify.ready always runs here: remove its ci")
+        if not ready["command"].strip():
+            raise _invalid("verify.ready must be a non-empty command")
+        config["verify"]["ready"] = ready
+    for key in ("mode", *OLD_REVIEW_KEYS):
+        if key in config["review"]:
+            _choice(f"review.{key}", config["review"][key], REVIEW_MODES)
     # Validate the explicit limit and its legacy alias through the same rule.
     for key in ("max_rounds", "max_failed_rounds"):
         if key in config["review"]:
-            rounds = config["review"][key]
-            if type(rounds) is not int or rounds < 1:
-                raise _invalid(f"review.{key} must be a positive integer, got {rounds!r}")
+            _positive(f"review.{key}", config["review"][key])
+    instructions = config["review"].get("instructions", [])
+    if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
+        raise _invalid("review.instructions must be a list of repository-relative file paths, "
+                       f"got {instructions!r}")
     _choice("git.pr_on_done", config["git"]["pr_on_done"], PR_MODES)
     _choice("git.integrate", config["git"]["integrate"], INTEGRATE_MODES)
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
-        for key in (f"{role}_model", f"{role}_effort"):
-            if not isinstance(config["agents"][key], str):
-                raise _invalid(f"agents.{key} must be a string, got {config['agents'][key]!r}")
-    port, idle = config["board"]["port"], config["board"]["idle_minutes"]
+    for key in OLD_MODEL_KEYS:
+        _str(f"agents.{key}", config["agents"].get(key, ""))
+    _validate_models(config["models"])
+    port = config["board"]["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
-    if type(idle) is not int or idle < 1:
-        raise _invalid(f"board.idle_minutes must be a positive integer, got {idle!r}")
+    _positive("board.idle_minutes", config["board"]["idle_minutes"])
+    _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
+    _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
+    language = config["language"].get("artifacts")
+    if not isinstance(language, str) or not language.strip() or not language.isprintable():
+        raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")
+
+
+def _check(key: str, value: Any) -> Check:
+    """A check written as a command string or as a table with `command` and, optionally, `cwd`,
+    `timeout_minutes` and `ci`."""
+    if isinstance(value, str):
+        return {"command": value, "cwd": ""}
+    if not isinstance(value, dict):
+        raise _invalid(f"{key} must be a string command or a table with command and cwd, got {value!r}")
+    if unknown := sorted(set(value) - set(Check.__annotations__)):
+        raise _invalid(f"{key} has unknown keys {', '.join(map(repr, unknown))}; "
+                       "use command, cwd, timeout_minutes and ci")
+    command = value.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise _invalid(f"{key}.command must be a non-empty string, got {command!r}")
+    check: Check = {"command": command, "cwd": ""}
+    if "cwd" in value:
+        cwd = value["cwd"]
+        if (not isinstance(cwd, str) or not cwd.strip() or PurePosixPath(cwd).is_absolute()
+                or PureWindowsPath(cwd).anchor or ".." in PureWindowsPath(cwd).parts):
+            raise _invalid(f"{key}.cwd must be a relative path inside the repository, without '..', "
+                           f"got {cwd!r}")
+        check["cwd"] = cwd
+    if "timeout_minutes" in value:
+        check["timeout_minutes"] = _positive(f"{key}.timeout_minutes", value["timeout_minutes"])
+    if "ci" in value:
+        _bool(f"{key}.ci", value["ci"])
+        if value["ci"]:
+            check["ci"] = True
+    return check
+
+
+def _relative_path(value: Any) -> bool:
+    """A non-empty path inside the repository: not absolute, no `..`."""
+    return (isinstance(value, str) and bool(value.strip()) and not value.startswith(("/", "\\"))
+            and ":" not in value and ".." not in value.replace("\\", "/").split("/"))
 
 
 def _validate_environments(environments: Any) -> None:
@@ -134,11 +243,25 @@ def _validate_environments(environments: Any) -> None:
         seen.add(name)
         _choice(f"environments[{name}].tier", env.get("tier", "other"), ENVIRONMENT_TIERS)
         for flag in ("isolated_from_production", "agent_may_act_freely"):
-            if flag in env and not isinstance(env[flag], bool):
-                raise _invalid(f"environments[{name}].{flag} must be true or false, got {env[flag]!r}")
-        for command in ("deploy_check", "start_command", "stop_command", "reset_command"):
-            if command in env and not isinstance(env[command], str):
-                raise _invalid(f"environments[{name}].{command} must be a string command, got {env[command]!r}")
+            if flag in env:
+                _bool(f"environments[{name}].{flag}", env[flag])
+        for command in ("deploy_check", "deploy_command", "start_command", "stop_command", "reset_command"):
+            if command in env:
+                _str(f"environments[{name}].{command}", env[command], "a string command")
+        for placeholder in _PLACEHOLDER.findall(env.get("deploy_command", "")):
+            if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
+                raise _invalid(f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
+                               f"allowed: {', '.join(DEPLOY_COMMAND_PLACEHOLDERS)}")
+
+
+def _validate_models(models: dict[str, Any]) -> None:
+    for agent, table in models.items():
+        _choice("a [models] table", agent, AGENT_NAMES)
+        if not isinstance(table, dict):
+            raise _invalid(f"models.{agent} must be a table, got {table!r}")
+        for role in MODEL_ROLES:
+            for key in (role, f"{role}_effort"):
+                _str(f"models.{agent}.{key}", table.get(key, ""))
 
 
 def _validate_approval_categories(categories: Any) -> None:
@@ -163,8 +286,8 @@ def _validate_adr_config(adr: Any) -> None:
     if not isinstance(adr, dict):
         raise _invalid(f"docs.adr must be a table, got {adr!r}")
     for field in ("dir", "filename_regex", "superseded_marker"):
-        if field in adr and not isinstance(adr[field], str):
-            raise _invalid(f"docs.adr.{field} must be a string, got {adr[field]!r}")
+        if field in adr:
+            _str(f"docs.adr.{field}", adr[field])
     if "dir" in adr and (adr["dir"].startswith("/") or ".." in adr["dir"].split("/")):
         raise _invalid(f"docs.adr.dir must be a relative repository path, got {adr['dir']!r}")
     for field in ("filename_regex", "superseded_marker"):
@@ -179,18 +302,28 @@ def _regex(key: str, pattern: str) -> None:
         raise _invalid(f"{key} has an invalid regular expression {pattern!r}: {exc}") from exc
 
 
-def environment_agent_may_act_freely(environment: dict[str, Any]) -> bool:
-    """Whether a repo-declared environment's resources are safe for an agent to touch
-    unattended. Never inferred from `tier` alone: a name/tier can claim to be a safe
-    "development" environment while secretly sharing a database or credentials with
-    production (two documented real incidents). Defaults to the safe `False` unless the repo
-    explicitly set `agent_may_act_freely`, or explicitly confirmed `isolated_from_production`
-    on a non-`production` environment."""
-    if "agent_may_act_freely" in environment:
-        return bool(environment["agent_may_act_freely"])
-    if environment.get("tier") == "production":
-        return False
-    return environment.get("isolated_from_production") is True
+def _str(key: str, value: Any, what: str = "a string") -> None:
+    if not isinstance(value, str):
+        raise _invalid(f"{key} must be {what}, got {value!r}")
+
+
+def _bool(key: str, value: Any) -> None:
+    if not isinstance(value, bool):
+        raise _invalid(f"{key} must be true or false, got {value!r}")
+
+
+def _positive(key: str, value: Any) -> int:
+    if type(value) is not int or value < 1:
+        raise _invalid(f"{key} must be a positive integer, got {value!r}")
+    return value
+
+
+def fill_deploy_command(command: str, sha: str | None, ref: str | None) -> str:
+    """The environment's `deploy_command` with the placeholders whose value is known filled in."""
+    for placeholder, value in zip(DEPLOY_COMMAND_PLACEHOLDERS, (sha, ref), strict=True):
+        if value:
+            command = command.replace(placeholder, value)
+    return command
 
 
 def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:
@@ -199,4 +332,5 @@ def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:
 
 
 def _invalid(message: str) -> FactoryError:
-    return FactoryError("config_invalid", message, EXIT_PRECONDITION)
+    return FactoryError("config_invalid", message, EXIT_PRECONDITION,
+                        next="fix .factory/config.toml as the message says, then run the command again")

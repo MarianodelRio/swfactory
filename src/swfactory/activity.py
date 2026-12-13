@@ -9,19 +9,20 @@ import json
 import os
 import re
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import orca, system
 from swfactory.output import FactoryError, mask_secrets
-from swfactory.state import State
+from swfactory.state import State, iso
 
 ACTIVE_SECONDS = 30  # a terminal that wrote less than this ago is "active"
 TEXT_LIMIT = 160
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 TERMINAL_LIMIT = "1000"
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
+LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
+CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
 HOOK_DIRS = (".config/orca/agent-hooks", "Library/Application Support/orca/agent-hooks",
              "AppData/Roaming/orca/agent-hooks")
 SUBAGENT_EVENTS = ("SubagentStart", "SubagentStop")
@@ -33,11 +34,7 @@ def iso_ms(value: Any) -> str | None:
     """A millisecond epoch (Orca's timestamps) as the state's ISO format."""
     if not isinstance(value, int | float) or value <= 0:
         return None
-    return datetime.fromtimestamp(value / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _iso_s(value: float) -> str:
-    return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(value / 1000)
 
 
 def _text(value: Any) -> str | None:
@@ -45,6 +42,59 @@ def _text(value: Any) -> str | None:
         return None
     text = " ".join(mask_secrets(value).split())
     return text if len(text) <= TEXT_LIMIT else text[: TEXT_LIMIT - 1] + "…"
+
+
+# --- The agents' folders, listed once while they do not change ------------------------------------
+
+_listings: dict[Path, tuple[int, float, list[Path], list[Path]]] = {}
+_metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
+
+
+def listing(folder: Path) -> tuple[list[Path], list[Path]]:
+    """(folders, files) in `folder`; empty when it cannot be read."""
+    try:
+        changed = folder.stat().st_mtime_ns
+        cached = _listings.get(folder)
+        if cached and cached[0] == changed and time.monotonic() - cached[1] < LIST_SECONDS:
+            return cached[2], cached[3]
+        folders: list[Path] = []
+        files: list[Path] = []
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                (folders if entry.is_dir() else files).append(folder / entry.name)
+    except OSError:
+        _listings.pop(folder, None)
+        return [], []
+    if len(_listings) > CACHED_PATHS:
+        _listings.clear()
+    _listings[folder] = (changed, time.monotonic(), folders, files)
+    return folders, files
+
+
+def codex_rollouts(root: Path) -> list[Path]:
+    """Every `<year>/<month>/<day>/rollout-*.jsonl` under a Codex sessions folder."""
+    days = [root]
+    for _ in range(3):
+        days = [child for folder in days for child in listing(folder)[0]]
+    return [p for day in days for p in listing(day)[1]
+            if p.name.startswith("rollout-") and p.name.endswith(".jsonl")]
+
+
+def codex_meta(path: Path) -> dict[str, Any] | None:
+    """The `payload` of a Codex rollout's first line, read again only when the file changes."""
+    try:
+        stat = path.stat()
+        cached = _metas.get(path)
+        if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+            return cached[2]
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            meta = json.loads(handle.readline()).get("payload", {})
+    except (OSError, ValueError, AttributeError):
+        return None
+    if len(_metas) > CACHED_PATHS:
+        _metas.clear()
+    _metas[path] = (stat.st_mtime_ns, stat.st_size, meta if isinstance(meta, dict) else None)
+    return _metas[path][2]
 
 
 # --- Orca: workspaces and terminals (documented CLI) ---------------------------------------------
@@ -167,11 +217,27 @@ def claude_project_dir(home: Path, workspace: Path) -> Path:
     return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
 
 
-def claude_subagents(home: Path, workspace: Path) -> list[dict[str, Any]]:
+def claude_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+    """Every folder Claude Code may keep transcripts in: the default one, each Orca-managed
+    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `orca.accounts()` if already read."""
+    listed = (orca.accounts() if accounts is None else accounts).get("claude") or {}
+    bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    return list(dict.fromkeys(base / "projects" for base in bases))
+
+
+def claude_project_dirs(roots: list[Path], workspace: Path) -> list[Path]:
+    name = claude_project_dir(Path(), workspace).name
+    return [root / name for root in roots]
+
+
+def claude_subagents(home: Path, workspace: Path, roots: list[Path] | None = None) -> list[dict[str, Any]]:
     """Subagents Claude Code recorded for sessions run in `workspace`."""
-    project = claude_project_dir(home, workspace)
+    projects = claude_project_dirs(claude_roots(home) if roots is None else roots, workspace)
     found = []
-    for meta_path in sorted(project.glob("*/subagents/*.meta.json")):
+    for meta_path in sorted(p for project in projects for session in listing(project)[0]
+                            for p in listing(session / "subagents")[1] if p.name.endswith(".meta.json")):
         sub = _claude_subagent(meta_path)
         if sub:
             found.append(sub)
@@ -198,7 +264,9 @@ def _claude_subagent(meta_path: Path) -> dict[str, Any] | None:
         sub = {"id": meta_path.name.removesuffix(".meta.json").removeprefix("agent-"),
                "provider": "claude", "type": meta.get("agentType"),
                "label": _text(meta.get("description")), "running": not meta.get("finished", False),
-               "started": _first_timestamp(transcript), "last_activity": _iso_s(last)}
+               "started": _first_timestamp(transcript), "last_activity": iso(last)}
+    if len(_claude_cache) > CACHED_PATHS:
+        _claude_cache.clear()
     _claude_cache[meta_path] = (meta_time, last, sub)
     return sub
 
@@ -234,22 +302,21 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
         return {}
     since = time.time() - CODEX_DAYS * 86400
     by_cwd: dict[str, list[dict[str, Any]]] = {}
-    for path in sorted(root.glob("*/*/*/rollout-*.jsonl")):
+    for path in sorted(codex_rollouts(root)):
         try:
             modified = path.stat().st_mtime
-            if modified < since:
-                continue
-            with path.open(encoding="utf-8") as handle:
-                meta = json.loads(handle.readline()).get("payload", {})
-        except (OSError, ValueError, AttributeError):
+        except OSError:
             continue
-        if not isinstance(meta, dict) or not isinstance(meta.get("cwd"), str):
+        if modified < since:
+            continue
+        meta = codex_meta(path)
+        if meta is None or not isinstance(meta.get("cwd"), str):
             continue
         by_cwd.setdefault(system.path_key(meta["cwd"]), []).append({
             "id": meta.get("id") or path.stem, "provider": "codex",
             "subagent": "subagent" in json.dumps(meta.get("source", "")).lower(),
             "label": _text(meta.get("agent_nickname") or meta.get("agent_role")),
-            "started": meta.get("timestamp"), "last_activity": _iso_s(modified),
+            "started": meta.get("timestamp"), "last_activity": iso(modified),
             "running": time.time() - modified < 2 * ACTIVE_SECONDS})
     return by_cwd
 
@@ -258,7 +325,7 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, Any], home: Path,
-         now: float | None = None) -> list[dict[str, Any]]:
+         now: float | None = None, roots: list[Path] | None = None) -> list[dict[str, Any]]:
     """Terminals (with the agent in each), then subagents, for one task workspace."""
     now = time.time() if now is None else now
     lead = record["attempts"][-1].get("terminal") if record["attempts"] else None
@@ -279,11 +346,12 @@ def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, 
                       "role": "lead" if terminal.get("handle") == lead else None,
                       "label": _text(terminal.get("title")), "state": state, "active": bool(recent),
                       "last_activity": iso_ms(last), "detail": (pane or {}).get("prompt")})
-    found += _subagents(workspace, hooks, home)
+    found += _subagents(workspace, hooks, home, roots)
     return found
 
 
-def _subagents(workspace: Path, hooks: dict[str, Any], home: Path) -> list[dict[str, Any]]:
+def _subagents(workspace: Path, hooks: dict[str, Any], home: Path,
+               roots: list[Path] | None) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for event in hooks["subagents"]:
         if not system.same_path(event["cwd"], workspace) or not event["id"]:
@@ -298,7 +366,7 @@ def _subagents(workspace: Path, hooks: dict[str, Any], home: Path) -> list[dict[
         for task in event["tasks"] if isinstance(event["tasks"], list) else []:
             if isinstance(task, dict) and task.get("id") == event["id"]:
                 item["label"] = item["label"] or _text(task.get("description"))
-    for sub in claude_subagents(home, workspace):
+    for sub in claude_subagents(home, workspace, roots):
         item = merged.setdefault(sub["id"], {"kind": "subagent", "provider": "claude", "type": sub["type"],
                                              "label": None, "state": "running", "started": None,
                                              "last_activity": None, "detail": None})

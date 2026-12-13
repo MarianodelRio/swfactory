@@ -24,8 +24,12 @@ from typing import Any
 
 from swfactory import system
 from swfactory.output import EXIT_UNAVAILABLE, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.state import iso
 
 TIMEOUT = 120
+# `worktree rm --run-hooks`: Orca gives the archive hook 120s and the removal another 180s.
+REMOVE_TIMEOUT = 300
+ACCOUNTS_TIMEOUT = 10.0
 
 # Commands and flags the CLI uses; `check` verifies them against `orca agent-context`.
 REQUIRED: dict[str, tuple[str, ...]] = {
@@ -72,6 +76,8 @@ def _exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> su
     except FileNotFoundError as exc:
         message = "Orca is not installed or `orca` is not on PATH (or set SWFACTORY_ORCA)"
         raise unavailable("orca_unavailable", message) from exc
+    except OSError as exc:  # e.g. the arguments are too long for the system
+        raise OrcaError(f"orca {' '.join(args[:2])} could not be started: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         if timeout is not None:
             raise OrcaTimeout(f"orca {' '.join(args)} did not answer in {timeout:g}s") from exc
@@ -234,10 +240,11 @@ def require_local() -> None:
             raise unavailable("orca_not_local", f"{variable} is set: the Factory only works with local Orca")
 
 
-def base_branch(main_checkout: Path) -> str:
-    """The repo's base branch in Orca (`worktreeBaseRef`, set by `/factory-init`)."""
+def base_branch(main_checkout: Path, repo: dict[str, Any] | None = None) -> str:
+    """The repo's base branch in Orca (`worktreeBaseRef`, set by `/factory-init`); `repo` is the answer
+    of `orca repo show` when the caller already has it."""
     try:
-        repo = run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
+        repo = repo if repo is not None else run(["repo", "show", "--repo", f"path:{main_checkout}"])["repo"]
     except OrcaError as exc:
         if exc.orca_code == "repo_not_found":
             message = f"{main_checkout} is not registered in Orca; run /factory-init"
@@ -278,9 +285,20 @@ def link_pull_request(workspace_id: str, number: int) -> list[str]:
     return []
 
 
-def remove_workspace(workspace_id: str) -> None:
-    """Remove a workspace (its worktree folder) from Orca; never forced."""
-    run(["worktree", "rm", "--worktree", f"id:{workspace_id}"])
+def remove_workspace(workspace_id: str, allow_failed_hook: bool = False,
+                     force: bool = False) -> dict[str, Any] | None:
+    """Remove a workspace (its worktree folder) from Orca, running the repo's archive hooks. It is
+    never forced, except with `force`, for a throwaway workspace with uncommitted files. A failing
+    hook refuses the removal unless `allow_failed_hook`; the waived failure is returned (Orca's
+    `archiveHookOverride`), else None."""
+    args = ["worktree", "rm", "--worktree", f"id:{workspace_id}", "--run-hooks"]
+    if allow_failed_hook:
+        args.append("--allow-failed-archive-hook")
+    if force:
+        args.append("--force")
+    result = run(args, timeout=REMOVE_TIMEOUT)
+    override = result.get("archiveHookOverride") if isinstance(result, dict) else None
+    return override if isinstance(override, dict) else None
 
 
 def workspace_exists(workspace_id: str) -> bool:
@@ -291,6 +309,23 @@ def workspace_exists(workspace_id: str) -> bool:
             return False
         raise
     return True
+
+
+def workspace_id_at(path: Path) -> str:
+    """The id of the workspace whose worktree is `path`."""
+    return str(run(["worktree", "show", "--worktree", f"path:{path}"])["worktree"]["id"])
+
+
+def terminals(workspace_id: str) -> list[str]:
+    """The handles of the workspace's terminals. Not in REQUIRED."""
+    listed = run(["terminal", "list", "--worktree", f"id:{workspace_id}"])["terminals"]
+    return [str(terminal["handle"]) for terminal in listed]
+
+
+def terminal_lines(handle: str, limit: int = 1000) -> list[str]:
+    """The last lines a terminal printed. Not in REQUIRED."""
+    shown = run(["terminal", "read", "--terminal", handle, "--limit", str(limit)])["terminal"]
+    return [str(line) for line in shown["tail"]]
 
 
 def launch_agent(
@@ -344,6 +379,45 @@ def _operation_id(exc: OrcaError) -> str | None:
         return str(found)
     match = re.search(r"--retry-launch\s+(\S+)", str(exc.error.get("message", "")))
     return match.group(1) if match else None
+
+
+def accounts() -> dict[str, Any]:
+    """Orca's Claude and Codex accounts and the active one's usage, per provider:
+    `{"accounts": [{id, home, active}], "session": {used_percent, resets_at}|None, "weekly": ...}`.
+    Optional: {} when this Orca has no `account list` or cannot answer. Not in REQUIRED."""
+    try:
+        result = run(["account", "list"], timeout=ACCOUNTS_TIMEOUT)
+        usage = result.get("rateLimits") or {}
+        found = {}
+        for provider in ("claude", "codex"):
+            block = result.get(provider) or {}
+            active = block.get("activeAccountId")
+            listed = [{"id": str(a["id"]), "home": a.get("home"), "active": a["id"] == active}
+                      for a in block.get("accounts") or []]
+            windows = usage.get(provider) or {}
+            found[provider] = {"accounts": listed,
+                               **{name: _window(windows.get(name)) for name in ("session", "weekly")}}
+        return found
+    except (FactoryError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _window(window: Any) -> dict[str, Any] | None:
+    if not isinstance(window, dict) or not isinstance(window.get("usedPercent"), int | float):
+        return None
+    resets = window.get("resetsAt")
+    when = iso(resets / 1000) if isinstance(resets, int | float) and resets > 0 else None
+    return {"used_percent": window["usedPercent"], "resets_at": when}
+
+
+def close_terminal(handle: str) -> None:
+    """Close an agent's terminal and its tab. Not in REQUIRED."""
+    run(["terminal", "close", "--terminal", handle, "--tab"])
+
+
+def send_text(handle: str, text: str) -> None:
+    """Type `text` and Enter in a terminal. Not in REQUIRED."""
+    run(["terminal", "send", "--terminal", handle, "--text", mask_secrets(text), "--enter"])
 
 
 def session_liveness(terminal: str | None) -> str:
