@@ -81,6 +81,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No real Orca session variables, a Git identity that does not depend on the machine, and the
     fake `orca` and `gh` first on PATH, so no test can reach the real tools (the fakes refuse to
     run unless their fixture is used)."""
+    sworca.reset_ready()  # one answer of "is Orca running" per test
     for name in list(os.environ):
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)

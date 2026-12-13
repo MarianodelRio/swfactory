@@ -441,6 +441,18 @@ def test_open_falls_back_to_the_browser(working, home, fake_orca, monkeypatch, c
         cli(capsys, "board", "stop")
 
 
+def test_open_without_orca_uses_the_browser_without_a_warning(working, home, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("SWFACTORY_ORCA", json.dumps([str(tmp_path / "no-such-orca")]))
+    opened_urls = []
+    monkeypatch.setattr(board.webbrowser, "open", lambda url: opened_urls.append(url) or True)
+    _, out = cli(capsys, "board", "open", "--port", str(free_port()))
+    try:
+        assert out["data"]["opened_in"] == "browser" and opened_urls == [out["data"]["url"]]
+        assert out["warnings"] == []
+    finally:
+        cli(capsys, "board", "stop")
+
+
 def test_a_stale_info_file_is_not_a_running_board(working, home, capsys):
     state = working.root / ".factory" / "state"
     (state / "board.json").write_text(json.dumps({"pid": 999999, "port": free_port(), "url": "x"}))
@@ -687,6 +699,34 @@ def test_open_an_agent_terminal_from_the_board(live, project, fake_orca, capsys)
     assert status == 200, answer
     [switch] = orca_calls(fake_orca, "terminal switch")
     assert answer["data"]["terminal"] in switch
+
+
+def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, monkeypatch):  # noqa: F811
+    from swfactory import runs, terminals
+
+    url, token, _ = live
+    (project.root / ".factory/config.toml").write_text('[terminal]\nopen = "manual"\n')
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
+    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    assert status == 200, answer
+    assert answer["data"]["focused"] is False and answer["data"]["opener"] == "manual"
+    assert "agent run --run" in answer["data"]["command"] and "not opened by swfactory" in answer["data"]["message"]
+    root = project.root / ".factory/state"
+    run = runs.list_runs(root)[-1]
+
+    class Term:
+        name = "fake-term"
+        seen: list[str] = []
+
+        def focus(self, ref):
+            self.seen.append(ref)
+            return True
+
+    term = Term()
+    monkeypatch.setattr(terminals, "detect", lambda preferred=None: term)
+    runs.update(root, run["id"], lambda r: r.update(terminal={"opener": "fake-term", "ref": "w:1"}))
+    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    assert status == 200 and answer["data"]["focused"] is True and term.seen == ["w:1"]
 
 
 def test_read_a_design_from_the_board(live, project):  # noqa: F811

@@ -52,9 +52,10 @@ def test_orca_failure_is_only_a_warning(repo, fake_orca):
     assert "Orca is closed" in warnings[0]
 
 
-def test_orca_missing_is_only_a_warning(repo, monkeypatch, tmp_path):
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert len(orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next")) == 1
+def test_orca_missing_means_no_card_and_no_warning(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("SWFACTORY_ORCA", "/nonexistent/orca")
+    assert orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next") == []
+    assert orca.link_pull_request(WS, 7) == []
 
 
 def test_unsupported_values_fall_back_to_the_comment(repo, fake_orca):
@@ -76,7 +77,7 @@ def test_orca_warnings_are_passed_on(repo, fake_orca):
 
 def test_remote_orca_is_never_called(repo, fake_orca, monkeypatch):
     monkeypatch.setenv("ORCA_ENVIRONMENT", "build-server")
-    assert orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next")
+    assert orca.update_card(WS, "CHG-0012-01", "T", "in_progress", "next") == []  # remote: no card
     with pytest.raises(FactoryError) as refused:
         orca.open_terminal("path:/x", "t", ["swfactory"])
     assert refused.value.code == "orca_not_local"

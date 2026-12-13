@@ -281,7 +281,7 @@ def test_claim_works_without_orca_installed_or_running(project, store, capsys, m
     code, out = cli(capsys, "task", "claim", TASK)
     assert code == 0, out
     assert store.read_task(TASK)["state"] == "in_progress" and Path(out["data"]["path"]).is_dir()
-    assert out["warnings"]  # Orca could not be told: only a warning
+    assert out["warnings"] == []  # Orca is optional: nothing to tell
 
 
 def test_claim_works_with_orca_not_running(project, store, capsys, fake_orca):
