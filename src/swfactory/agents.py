@@ -9,12 +9,28 @@ its id is not known (Codex tells it only once it started).
 
 from __future__ import annotations
 
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
 from swfactory import system
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 
-# Hook settings, filled in when the hooks are wired: Claude takes a JSON string for `--settings`,
-# Codex a list of `key=value` pairs for `-c`. None adds nothing.
+# Hook settings: Claude takes a JSON string for `--settings`, Codex a list of command-line arguments
+# (`-c key=value` pairs and flags). None adds nothing.
 Settings = str | list[str] | None
+
+HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small file
+
+# The events whose hooks we install (what `runs.record_event` understands). PreToolUse is left out on
+# purpose: it would cost a process per tool call, and PostToolUse already says "working again".
+CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "PermissionRequest", "Stop",
+                 "StopFailure", "SubagentStart", "SubagentStop", "Interrupt", "SessionEnd")
+CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart",
+                "SubagentStop", "Interrupt", "SessionEnd")
 
 
 def program(provider: str) -> list[str]:
@@ -34,9 +50,7 @@ def _claude_options(model: str | None, effort: str | None, settings: Settings) -
 def _codex_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
     options = ["-m", model] if model else []
     options += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
-    for pair in settings if isinstance(settings, list) else []:
-        options += ["-c", pair]
-    return options
+    return options + (settings if isinstance(settings, list) else [])
 
 
 def launch_argv(provider: str, prompt: str, model: str | None, effort: str | None, session_id: str | None,
@@ -60,3 +74,79 @@ def resume_argv(provider: str, session_id: str | None, prompt: str, model: str |
     if provider == "claude":
         return [*command, "--resume", session_id, *_claude_options(model, effort, settings), prompt]
     return [*command, "resume", session_id, "-C", cwd, *_codex_options(model, effort, settings), prompt]
+
+
+# ---- hooks
+
+def swfactory_program() -> list[str]:
+    """The command that runs this `swfactory`: the one that is running now, else the one on PATH, else
+    this Python's module."""
+    name = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
+    if name is not None and name.stem.lower() == "swfactory" and name.is_file():
+        return [str(name.resolve())]
+    if name is not None and name.stem == "__main__":  # `python -m swfactory`: PATH may hold another copy
+        return [sys.executable, "-m", "swfactory"]
+    if found := shutil.which("swfactory"):
+        return [found]
+    return [sys.executable, "-m", "swfactory"]
+
+
+def _powershell(argv: list[str]) -> str:
+    """One PowerShell command: `& 'program' 'arg' ...` (single quotes, doubled inside)."""
+    return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in argv)
+
+
+def _claude_hook(program: list[str], event: str, windows: bool) -> dict[str, object]:
+    argv = [*program, "agent-event", event]
+    # Claude runs a hook command through `sh -c` (macOS, Linux) and, on Windows, through Git Bash
+    # when it is installed and PowerShell when not: ask for PowerShell, whose quoting we know.
+    hook: dict[str, object] = {"type": "command", "command": _powershell(argv) if windows else shlex.join(argv),
+                               "timeout": HOOK_TIMEOUT}
+    if windows:
+        hook["shell"] = "powershell"
+    return hook
+
+
+def _toml(value: object) -> str:
+    """A TOML value for the Codex `-c` flag: strings, numbers, arrays and inline tables of those."""
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)  # a JSON string is a valid TOML basic string
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key} = {_toml(item)}" for key, item in value.items()) + "}"
+    raise TypeError(f"no TOML form for {type(value).__name__}")
+
+
+def _codex_hook(program: list[str], event: str, windows: bool) -> dict[str, object]:
+    argv = [*program, "agent-event", event]
+    # Codex runs `command` through `$SHELL -lc` (`/bin/sh`), and `commandWindows` through `%COMSPEC% /C`
+    # (cmd.exe) on Windows; the argument list is quoted for each.
+    hook: dict[str, object] = {"type": "command", "command": shlex.join(argv), "timeout": HOOK_TIMEOUT}
+    if windows:
+        hook["commandWindows"] = subprocess.list2cmdline(argv)
+    return hook
+
+
+def hook_settings(provider: str, program: list[str] | None = None, windows: bool | None = None) -> Settings:
+    """What an agent needs to call `swfactory agent-event <Event>` on its hooks, for one launch.
+
+    `program` is the `swfactory` command (default `swfactory_program()`); `windows` forces or forbids
+    the Windows quoting (default: this system). Claude: the JSON for `--settings`. Codex: the arguments
+    for the hooks (`-c hooks.<Event>=...`) and the flag that skips its hook trust prompt, which a hook
+    passed on the command line would otherwise trigger."""
+    if provider not in ("claude", "codex"):
+        raise FactoryError("unknown_provider", f"unknown agent provider '{provider}'", EXIT_USAGE)
+    command = swfactory_program() if program is None else program
+    windows = system.WINDOWS if windows is None else windows
+    if provider == "claude":
+        hooks = {event: [{"hooks": [_claude_hook(command, event, windows)]}] for event in CLAUDE_EVENTS}
+        return json.dumps({"hooks": hooks}, ensure_ascii=False)
+    arguments = ["--dangerously-bypass-hook-trust"]
+    for event in CODEX_EVENTS:
+        arguments += ["-c", f"hooks.{event}=" + _toml([{"hooks": [_codex_hook(command, event, windows)]}])]
+    return arguments

@@ -32,10 +32,12 @@ Run = dict[str, Any]
 SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer")
 PROVIDERS = ("claude", "codex")
-AGENT_STATES = ("starting", "working", "waiting", "idle", "error", "ended")
+AGENT_STATES = ("starting", "working", "waiting", "idle", "limited", "error", "ended")
 END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
 MESSAGE_LIMIT = 300
+SUBAGENT_LIMIT = 20  # subagents kept in a run: the newest
+RATE_LIMIT_ERRORS = ("rate_limit",)
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STATE_VARIABLE = "SWFACTORY_STATE"
 RUN_VARIABLE = "SWFACTORY_RUN"
@@ -110,7 +112,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
             "last_message": None, "notification": None, "error": None, "terminal": None,
-            "resume_session": resume_session,
+            "resume_session": resume_session, "subagents": [],
         }
         _write(root, run)
     return read(root, run_id) or run
@@ -204,6 +206,11 @@ def list_runs(root: Path, subject: dict[str, str] | None = None) -> list[Run]:
     return sorted(found, key=lambda r: (r["created_at"], r["id"]))
 
 
+def for_subject(root: Path, kind: str, subject_id: str) -> list[Run]:
+    """The runs of one task or idea, oldest first (by creation)."""
+    return list_runs(root, {"kind": kind, "id": subject_id})
+
+
 def liveness(run: Run, at: datetime | None = None) -> str:
     """"alive" (its wrapper runs), "finished" (it ended, or its wrapper is gone, or it was never
     started) or "unknown" (too early to tell). Read-only: a crashed wrapper's record stays as it is."""
@@ -240,7 +247,8 @@ EVENT_STATES: dict[str, str] = {
     "permissionrequest": "waiting", "stop": "idle", "interrupt": "idle", "stopfailure": "error",
     "sessionend": "ended",
 }
-WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "agent_needs_input")
+WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")
+WORKING_NOTIFICATIONS = ("quota_auto_resume_fired",)  # Claude went on by itself after a usage limit
 
 
 def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -> None:
@@ -256,7 +264,12 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             run["transcript_path"] = payload["transcript_path"]
         if name == "notification":
             run["notification"] = short(payload.get("message", ""))
-            state = "waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt" else None
+            state = ("waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt"
+                     else "working" if kind in WORKING_NOTIFICATIONS else None)
+        elif name == "stopfailure":
+            state = "limited" if str(payload.get("error", "")) in RATE_LIMIT_ERRORS else "error"
+        elif name in ("subagentstart", "subagentstop") and not payload.get("agent_type"):
+            state = None  # the agent's own helpers (prompt suggestions, side questions) say nothing
         else:
             state = EVENT_STATES.get(name)
         if run["status"] == "finished":  # a hook that arrives after the end must not revive the agent
@@ -267,7 +280,32 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             run["last_message"] = short(payload["last_assistant_message"])
         if name == "stopfailure":
             run["error"] = short(payload.get("error") or payload.get("error_type") or "unknown", 120)
-        if state == "working":
+            if payload.get("last_assistant_message"):
+                run["last_message"] = short(payload["last_assistant_message"])
+        elif state == "working":
             run["error"] = None
+        if name in ("subagentstart", "subagentstop"):
+            _record_subagent(run, name, payload)
 
     update(root, run_id, apply)
+
+
+def _record_subagent(run: Run, name: str, payload: dict[str, Any]) -> None:
+    """Keep the run's subagents (`id`, `type`, `started`, `ended`, `last`), the newest `SUBAGENT_LIMIT`.
+    The agent's own helpers (prompt suggestions, side questions) have no type and are not kept."""
+    agent_id, kind = payload.get("agent_id"), payload.get("agent_type")
+    if not isinstance(agent_id, str) or not agent_id or not isinstance(kind, str) or not kind:
+        return
+    found = run.get("subagents")
+    listed: list[dict[str, Any]] = found if isinstance(found, list) else []
+    entry = next((e for e in listed if e.get("id") == agent_id), None)
+    if entry is None:
+        entry = {"id": short(agent_id, 80), "type": short(kind, 80), "started": None, "ended": None, "last": None}
+        listed.append(entry)
+    if name == "subagentstart":
+        entry.update(started=now(), ended=None)
+    else:
+        entry["ended"] = now()
+        if payload.get("last_assistant_message"):
+            entry["last"] = short(payload["last_assistant_message"])
+    run["subagents"] = listed[-SUBAGENT_LIMIT:]

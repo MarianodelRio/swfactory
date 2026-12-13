@@ -34,7 +34,7 @@ def test_claude_resume():
 def test_codex_launch_ignores_the_session_id():
     assert agents.launch_argv("codex", "go", "gpt-5", "high", "ignored") == [
         "codex", "-m", "gpt-5", "-c", 'model_reasoning_effort="high"', "go"]
-    assert agents.launch_argv("codex", "go", None, None, None, ["hooks.x=1"]) == ["codex", "-c", "hooks.x=1", "go"]
+    assert agents.launch_argv("codex", "go", None, None, None, ["-c", "hooks.x=1"]) == ["codex", "-c", "hooks.x=1", "go"]
 
 
 def test_codex_resume():
