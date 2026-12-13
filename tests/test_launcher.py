@@ -218,3 +218,19 @@ def test_a_non_ascii_token_and_a_silent_client_do_not_hurt_the_launcher(tmp_path
     finally:
         wrapper.kill()
         wrapper.wait()
+
+
+def test_a_graceful_windows_stop_reaches_only_the_agents_group(monkeypatch):
+    """CTRL_BREAK to group 0 would reach every process on the console (the person's shell, a test
+    runner): the launcher sends it only to the agent's own group."""
+    sent = []
+
+    class Kernel:
+        def GenerateConsoleCtrlEvent(self, event, group):  # noqa: N802 - the Windows name
+            sent.append((event, group))
+
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    monkeypatch.setattr(launcher.system, "kernel32", lambda: Kernel())
+    launcher.windows_break(4242)
+    launcher.windows_break(0)
+    assert sent == [(1, 4242)]

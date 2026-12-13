@@ -102,7 +102,8 @@ def record(run="lead-1"):
 
 def lead_state(tmp_path, liveness="alive", ref="term_lead"):
     """A state folder with the lead's run, opened in the terminal `ref`, in the given liveness."""
-    run = runs.create(tmp_path / "state", {"kind": "task", "id": "CHG-0012-01"}, "lead", "claude", "p", str(WORKSPACE), "t")
+    run = runs.create(tmp_path / "state", {"kind": "task", "id": "CHG-0012-01"}, "lead", "claude", "p",
+                      str(WORKSPACE), "t")
     runs.update(tmp_path / "state", run["id"], lambda r: r.update(terminal={"opener": "orca", "ref": ref}))
     set_liveness(tmp_path / "state", run["id"], liveness)
     return tmp_path / "state", run["id"]

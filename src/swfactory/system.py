@@ -238,6 +238,26 @@ def program(command: str) -> str:
     return shlex.split(command.strip(), posix=False)[0].strip('"')
 
 
+def is_terminal(fd: int) -> bool:
+    """Whether `fd` is a terminal a person types in. On Windows `isatty` is also true for the NUL
+    device, so a console must answer GetConsoleMode too."""
+    if not os.isatty(fd):
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    get_mode = ctypes.WinDLL("kernel32", use_last_error=True).GetConsoleMode
+    get_mode.argtypes, get_mode.restype = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL
+    mode = wintypes.DWORD()
+    try:
+        return bool(get_mode(msvcrt.get_osfhandle(fd), ctypes.byref(mode)))
+    except OSError:
+        return False
+
+
 def process_start(pid: int) -> str | None:
     """A token that stays the same for one process's life and differs for a process that reuses its
     pid (its start time), or None if no such process runs. A zombie counts as gone. Never raises."""

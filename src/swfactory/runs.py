@@ -18,6 +18,7 @@ import copy
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -141,11 +142,17 @@ def drop_prompt(root: Path, run_id: str) -> None:
 
 def read(root: Path, run_id: str) -> Run | None:
     """The run's record, or None if there is none (or it is unreadable: a reader never waits)."""
-    try:
-        run: Run = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
-        return run
-    except (OSError, ValueError):
-        return None
+    for attempt in range(system.RETRIES):
+        try:
+            run: Run = json.loads(_path(root, run_id).read_text(encoding="utf-8"))
+            return run
+        except PermissionError:  # Windows: the writer is replacing the file right now
+            if not system.WINDOWS or attempt == system.RETRIES - 1:
+                return None
+            time.sleep(system.RETRY_SECONDS)
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:

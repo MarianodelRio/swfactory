@@ -97,7 +97,8 @@ class FakeLauncher:
                 self.requests.append(request)
                 if request["command"] == "stop" and not self.refuse_stop:
                     set_liveness(self.state, self.run_id, "finished")
-                answer = {"ok": not self.answer_no, "error": "no" if self.answer_no else None, "run": {"id": self.run_id}}
+                answer = {"ok": not self.answer_no, "error": "no" if self.answer_no else None,
+                          "run": {"id": self.run_id}}
                 connection.sendall((json.dumps(answer) + "\n").encode())
 
     def __enter__(self) -> FakeLauncher:
