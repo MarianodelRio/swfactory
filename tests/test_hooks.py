@@ -4,9 +4,9 @@ import json
 
 import pytest
 from launcher_support import agent_command, make_run, wait_for
+from test_launcher import start_waiting_agent
 
 from swfactory import runs
-from test_launcher import start_waiting_agent
 
 
 def play(state, run_id, folder, steps):
@@ -14,7 +14,8 @@ def play(state, run_id, folder, steps):
     folder.mkdir(exist_ok=True)
     for number, (event, payload) in enumerate(steps, 1):
         (folder / f"fire-{number}.json").write_text(json.dumps([event, payload]))
-        wait_for(lambda: (folder / f"done-{number}").exists(), what=f"hook {event}")
+        marker = folder / f"done-{number}"
+        wait_for(marker.exists, what=f"hook {event}")
         yield runs.read(state, run_id)
 
 

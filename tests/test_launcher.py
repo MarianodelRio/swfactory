@@ -16,7 +16,7 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, runs, system
+from swfactory import agents, launcher, runs, system
 from swfactory.output import FactoryError
 
 
@@ -56,8 +56,25 @@ def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_our
     assert record["session_id"] and record["restarts"] == 0
     saw = json.loads(seen.read_text())
     assert saw["run"] == run["id"] and saw["state"] == str(state)
-    assert without_hooks(saw["argv"]) == ["--session-id", record["session_id"], "--model", "opus", "--effort", "high", "do the work"]
+    assert without_hooks(saw["argv"]) == [
+        "--session-id", record["session_id"], "--model", "opus", "--effort", "high", "do the work"]
     assert saw["cwd"] == str(work.resolve()) or saw["cwd"] == str(work)
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, provider)
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    argv = json.loads(seen.read_text())["argv"]
+    if provider == "claude":
+        hooks = json.loads(argv[argv.index("--settings") + 1])["hooks"]
+        assert set(hooks) == set(agents.CLAUDE_EVENTS)
+        assert "agent-event Stop" in hooks["Stop"][0]["hooks"][0]["command"].replace("'", "")
+    else:
+        assert "--dangerously-bypass-hook-trust" in argv
+        assert sum(1 for a in argv if a.startswith("hooks.")) == len(agents.CODEX_EVENTS)
 
 
 def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
@@ -65,7 +82,8 @@ def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
     run = make_run(state, tmp_path, "codex")
     seen = tmp_path / "seen.json"
     assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
-    assert without_hooks(json.loads(seen.read_text())["argv"]) == ["-m", "opus", "-c", 'model_reasoning_effort="high"', "do the work"]
+    assert without_hooks(json.loads(seen.read_text())["argv"]) == [
+        "-m", "opus", "-c", 'model_reasoning_effort="high"', "do the work"]
     assert runs.read(state, run["id"])["session_id"] is None
 
 
@@ -205,7 +223,8 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
         argv = wait_for(lambda: seen.exists() and json.loads(seen.read_text())["argv"][:1] == ["--resume"]
                         and json.loads(seen.read_text())["argv"], what="the resumed agent")
         assert "--settings" in argv  # the restart gets the hooks too
-        assert without_hooks(argv) == ["--resume", first["session_id"], "--model", "opus", "--effort", "high", "keep going"]
+        assert without_hooks(argv) == [
+            "--resume", first["session_id"], "--model", "opus", "--effort", "high", "keep going"]
         assert launcher.control(second, "stop")["ok"]
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
     finally:
