@@ -23,7 +23,12 @@ def _defaults() -> dict[str, Any]:
         "orca": {"min_version": "1.4.229"},
         "checks": {},
         "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
+        # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`).
         "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
+        # Where task workspaces are made (`root`, absent: `<repo>-worktrees` next to the repo), the untracked
+        # files copied into each (`copy`, globs) and the commands run when one is made (`setup`) and removed
+        # (`archive`); absent, the repo's `orca.yaml` scripts are used.
+        "workspace": {"copy": []},
         "language": {"artifacts": "en"},
         "board": {"port": 8765, "idle_minutes": 30},
         # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
@@ -173,6 +178,9 @@ def _validate(config: dict[str, Any]) -> None:
     _choice("git.pr_on_done", config["git"]["pr_on_done"], PR_MODES)
     _choice("git.integrate", config["git"]["integrate"], INTEGRATE_MODES)
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
+    if "base" in config["git"] and (not isinstance(config["git"]["base"], str) or not config["git"]["base"].strip()):
+        raise _invalid(f"git.base must be a branch name, got {config['git']['base']!r}")
+    _validate_workspace(config["workspace"])
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
     for key in OLD_MODEL_KEYS:
@@ -190,6 +198,15 @@ def _validate(config: dict[str, Any]) -> None:
     language = config["language"].get("artifacts")
     if not isinstance(language, str) or not language.strip() or not language.isprintable():
         raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")
+
+
+def _validate_workspace(workspace: dict[str, Any]) -> None:
+    for key in ("root", "setup", "archive"):
+        if key in workspace and (not isinstance(workspace[key], str) or not workspace[key].strip()):
+            raise _invalid(f"workspace.{key} must be a non-empty string, got {workspace[key]!r}")
+    patterns = workspace["copy"]
+    if not isinstance(patterns, list) or not all(_relative_path(p) for p in patterns):
+        raise _invalid(f"workspace.copy must be a list of repository-relative file globs, got {patterns!r}")
 
 
 def _check(key: str, value: Any) -> Check:
