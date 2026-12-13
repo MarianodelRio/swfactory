@@ -9,8 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
-**Upgrading from 3.x:** this release has breaking changes (marked **Breaking:**). Follow
-[From 3.x to 4.0](docs/guide/getting-started.md#upgrading) and run `/factory-init` in each
+## [3.5.0] - 2026-12-13
+
+**Upgrading from 3.4:** this release has breaking changes (marked **Breaking:**). Follow
+[From 3.4 to 3.5](docs/guide/getting-started.md#upgrading) and run `/factory-init` in each
 repository. Tasks in flight need one new `task review`; nothing in `.factory/` is migrated.
 
 ### Added
@@ -207,7 +209,7 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
   the init trial loop are bounded; reference files carry no `factory-template` mark of their own
   (the skill's covers them); the `AGENTS.md` template lists all ten skills; the reviewer says so when
   its brief gives no evidence.
-- Docs: the 3.x to 4.0 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
+- Docs: the 3.4 to 3.5 upgrade guide lists the new refusals and their flags; exit codes, `task todo`,
   `idea drop`, `board --port` and the flag position are documented.
 - `task finish`, `task review`, `status` and `task list` run fewer git commands (finish 30 → 22, review 18 → 14, status 22 → 15 on a small repository), and task commands no longer re-read each change to sync it.
 
@@ -609,7 +611,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/MarianodelRio/swfactory/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/MarianodelRio/swfactory/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/MarianodelRio/swfactory/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/MarianodelRio/swfactory/compare/v3.1.0...v3.2.0

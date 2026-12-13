@@ -51,7 +51,7 @@ FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
 OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
 COMPLEXITIES = ("trivial", "normal", "complex")
-# `review` is true or false; designs written before 4.0 list these types instead.
+# `review` is true or false; designs written before 3.5 list these types instead.
 OLD_REVIEW_TYPES = ("quality", "conformance")
 
 

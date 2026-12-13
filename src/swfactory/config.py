@@ -59,11 +59,11 @@ DEFAULTS = _defaults()  # for readers; `load_config` starts from its own copy
 AGENT_NAMES = ("claude", "codex")
 AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
 MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
-# Replaced by `[models.<provider>]` in 4.0; still read, and moved by `init`.
+# Replaced by `[models.<provider>]` in 3.5; still read, and moved by `init`.
 OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effort")
 
 REVIEW_MODES = ("auto", "always", "never")
-# The two review types of 3.x, one `[review] mode` since 4.0; still read, and moved by `init`.
+# The two review types before 3.5, now one `[review] mode`; still read, and moved by `init`.
 OLD_REVIEW_KEYS = ("quality", "conformance")
 PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
