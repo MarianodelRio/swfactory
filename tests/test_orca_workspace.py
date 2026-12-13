@@ -148,6 +148,21 @@ def test_session_liveness_orca_missing(repo, monkeypatch, tmp_path):
     assert orca.session_liveness("term_1") == "unknown"
 
 
+def test_remove_workspace_sends_exact_arguments(repo, fake_orca):
+    workspace = orca.create_workspace("CHG-0012-14", "main", repo.root)
+    orca.remove_workspace(workspace["id"])
+    # The default removal is never forced and never waives a failing archive hook.
+    assert fake_orca.calls()[-1] == ["worktree", "rm", "--worktree", f"id:{workspace['id']}", "--run-hooks", "--json"]
+
+
+def test_remove_workspace_failure_is_reported(repo, fake_orca):
+    workspace = orca.create_workspace("CHG-0012-15", "main", repo.root)
+    fake_orca.fail("worktree rm", code="worktree_remove_failed", message="cannot remove the worktree")
+    with pytest.raises(FactoryError) as exc:
+        orca.remove_workspace(workspace["id"])
+    assert "worktree rm" in str(exc.value)
+
+
 HOOK_OUTPUT = "dropdb: connection refused password=hunter2secret"
 
 
