@@ -941,10 +941,13 @@ function startAll(tasks) {
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start all"))));
 }
+// What an agent's run record says it is doing (from swfactory's own hooks).
+const AGENT_STATES = { starting: "starting", working: "working", waiting: "waiting for you", idle: "idle", limited: "usage limit",
+  error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start" };
 function card(task) {
   const change = changeOf(task.change) || {};
   const phase = phaseOf(task);
-  const stopped = Boolean(task.attention && task.attention.kind === "usage_limit");
+  const stopped = Boolean(task.attention && ["usage_limit", "needs_you"].includes(task.attention.kind));
   const tone = stopped ? " amber" : task.attention && !["ready_to_merge", "ci_pending", "design_changed"].includes(task.attention.kind) ? " red"
     : task.state === "to_merge" ? " amber" : "";
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, tabindex: "0", onclick: () => openTask(task.id),
@@ -967,7 +970,8 @@ function card(task) {
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
           h("span", { class: "ell", style: stopped ? "color:var(--amber)" : activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
           activity.at ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
-          task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
+          task.needs_you ? h("span", { class: "tag warn", style: "margin-left:auto", title: "An agent is waiting for you" }, "Needs you")
+            : task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
         h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag warn" }, "CI running") : null,
@@ -1057,7 +1061,7 @@ function taskDrawer(task) {
         h("span", {}, "Complexity"), h("span", {}, task.complexity || "—"),
         h("span", {}, "Review"), h("span", {}, ((task.review_status || {}).review || "").replaceAll("_", " ") || ((task.required_reviews || []).length ? "required" : "none")),
         h("span", {}, "Next step"), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
-        h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role === "lead" ? "lead" : r.label || "terminal"} (${r.state})`).join(", ") || "—"),
+        h("span", {}, "Terminals"), h("span", {}, (task.runs || []).filter((r) => r.kind !== "subagent").map((r) => `${r.role || "agent"} (${AGENT_STATES[r.state] || r.state}${r.state === "waiting" && r.detail ? ": " + r.detail : ""})`).join(", ") || "—"),
         h("span", {}, "Subagents"), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—"))),
     phone ? nextBox(task) : null);
 }
@@ -1284,8 +1288,7 @@ function use(next) {
   }
 }
 function banner(parsed) {
-  const problems = [parsed.orca_error ? `Orca is not answering (${parsed.orca_error}): agents and liveness are unknown.` : "",
-    parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
+  const problems = [parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
     parsed.refresh_error ? `The board could not be refreshed and shows what it read before (${parsed.refresh_error}).` : ""].filter(Boolean);
   $("banner").hidden = !problems.length;
   $("banner").textContent = problems.join(" ");

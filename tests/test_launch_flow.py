@@ -8,7 +8,7 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_status
 
-from swfactory import launcher, runs, spawn
+from swfactory import agents, launcher, runs, spawn
 from swfactory.state import TaskStore
 
 pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
@@ -49,7 +49,7 @@ def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, m
 
 
 def test_launcher_command_prefers_the_running_swfactory_then_python_then_path(monkeypatch, tmp_path):
-    monkeypatch.setattr(spawn.shutil, "which", lambda name: "/usr/bin/swfactory")
+    monkeypatch.setattr(agents.shutil, "which", lambda name: "/usr/bin/swfactory")
     tail = ["agent", "run", "--run", "r-1"]
     program = tmp_path / "swfactory"
     program.write_text("")
@@ -59,5 +59,5 @@ def test_launcher_command_prefers_the_running_swfactory_then_python_then_path(mo
     assert spawn.launcher_argv("r-1") == [sys.executable, "-m", "swfactory", *tail]
     monkeypatch.setattr(sys, "argv", ["pytest"])
     assert spawn.launcher_argv("r-1") == ["/usr/bin/swfactory", *tail]
-    monkeypatch.setattr(spawn.shutil, "which", lambda name: None)
+    monkeypatch.setattr(agents.shutil, "which", lambda name: None)
     assert spawn.launcher_argv("r-1") == [sys.executable, "-m", "swfactory", *tail]

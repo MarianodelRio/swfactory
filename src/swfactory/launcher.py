@@ -319,7 +319,8 @@ class Supervisor:
         run = runs.read(self.root, self.run_id) or {}
         try:
             argv = agents.resume_argv(self.provider, run.get("session_id"), ask.prompt or CONTINUE_PROMPT,
-                                      run.get("model"), run.get("effort"), self.cwd)
+                                      run.get("model"), run.get("effort"), self.cwd,
+                                      agents.hook_settings(self.provider))
         except FactoryError as exc:
             ask.error = exc.code
             return
@@ -502,10 +503,11 @@ def run_agent(root: Path, run_id: str) -> int:
         # The real prompt is in a side file the opener left (the record's copy is masked). It is read,
         # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
         prompt = runs.take_prompt(root, run_id) or run["prompt"]
+        hooks = agents.hook_settings(run["provider"])
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                      run["cwd"])
-        return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session)
+                                      run["cwd"], hooks)
+        return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks)
 
     return supervisor.run(first_argv, run)
 

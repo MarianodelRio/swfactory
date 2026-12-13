@@ -84,6 +84,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)
+    real_which = shutil.which  # an installed swfactory is never the one a test's hooks or launcher run
+    monkeypatch.setattr("swfactory.agents.shutil.which",
+                        lambda name, *args, **kw: None if name == "swfactory" else real_which(name, *args, **kw))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
     monkeypatch.delenv("APPDATA", raising=False)  # on Windows Orca's real files are there, whatever the home is
     gitconfig = tmp_path / "gitconfig"

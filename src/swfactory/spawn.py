@@ -9,28 +9,16 @@ starts it, `runs.liveness` calls it finished after a short grace.
 
 from __future__ import annotations
 
-import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, runs
+from swfactory import agents, orca, runs
 from swfactory.output import EXIT_ERROR, FactoryError
 
 
 def launcher_argv(run_id: str) -> list[str]:
-    """The command that supervises `run_id`: the `swfactory` that is running now, else the one on PATH,
-    else this Python's module."""
-    name = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
-    if name is not None and name.stem.lower() == "swfactory" and name.is_file():
-        program = [str(name.resolve())]
-    elif name is not None and name.stem == "__main__":  # `python -m swfactory`: PATH may hold another copy
-        program = [sys.executable, "-m", "swfactory"]
-    elif found := shutil.which("swfactory"):
-        program = [found]
-    else:
-        program = [sys.executable, "-m", "swfactory"]
-    return [*program, "agent", "run", "--run", run_id]
+    """The command that supervises `run_id`: this `swfactory` (see `agents.swfactory_program`)."""
+    return [*agents.swfactory_program(), "agent", "run", "--run", run_id]
 
 
 def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,

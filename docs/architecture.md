@@ -69,7 +69,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
   where, the launcher's and the agent's processes, how it ended, what the agent is doing (from hook
   events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
-- `agents.py` — the command line of each agent program (`claude`, `codex`) to start or resume a
+- `agents.py` — the command line of each agent program (`claude`, `codex`), with their hook settings, to start or resume a
   session; pure, no process is started.
 - `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
@@ -79,6 +79,9 @@ published to PyPI via GitHub Actions trusted publishing.
   (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked
   copy) and opens an Orca terminal (`orca terminal create --command "exec swfactory agent run --run <id>"`)
   that runs the launcher. Lead, reviewer and designer launches all go through it.
+- `activity.py` — what runs in a task's workspace, for the board and `status`: the task's run records
+  (state from the hooks, `needs_you`) and the subagents (the runs' own plus Claude's and Codex's session
+  folders). Never asks Orca.
 - `entry.py` — the `swfactory` entry point: `swfactory agent-event <event>` (the agents' hook sink,
   silent and fast) is handled here before the CLI is imported; everything else goes to `cli.py`.
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
@@ -105,7 +108,15 @@ diagram (design → approve → build → verify → review → publish → done
    resumes that session (`resume_session`); one with no session keeps the task blocked
    (`--relaunch`). `--relaunch` and `recover --replace` first stop the live runs (`launcher.stop`) and
    check that none is alive.
-4. The board's "Open terminal" focuses the terminal reference stored in the run (`orca terminal switch`).
+4. Agent states: the launcher gives every start and restart the agent's hooks (`agents.hook_settings`:
+   Claude `--settings <json>`; Codex `-c hooks.<Event>=...` plus `--dangerously-bypass-hook-trust`), which
+   run `swfactory agent-event <Event>` with `SWFACTORY_RUN`/`SWFACTORY_STATE` in the environment.
+   `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `idle`, `limited`,
+   `error`, `ended`), `last_message`, `notification` and `subagents`. The hook command is one shell command:
+   POSIX `shlex.join`; on Windows PowerShell (Claude, `"shell": "powershell"`) and `cmd.exe` (Codex,
+   `commandWindows`). A hook never prints and never fails. Codex's `-c hooks.<Event>` replaces any hooks the
+   user has configured for that event in that launch.
+5. The board's "Open terminal" focuses the terminal reference stored in the run (`orca terminal switch`).
 
 ## Integrations
 

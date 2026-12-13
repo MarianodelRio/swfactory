@@ -15,7 +15,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, design, planning, tasks
+from swfactory import board, design, planning, runs, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -67,7 +67,8 @@ def test_board_shows_columns_and_agents(working, home):
     assert task["last_checkpoint"]["next"] == "implement"
     assert [c["id"] for c in task["criteria"]] == ["AC-01", "AC-02"]
     [lead] = task["runs"]
-    assert (lead["kind"], lead["role"], lead["state"]) == ("terminal", "lead", "active")
+    assert (lead["kind"], lead["role"], lead["state"], lead["provider"]) == ("agent", "lead", "starting", "claude")
+    assert task["needs_you"] is False
     assert task["lead_run"] and task["started_at"]
     [change] = data["changes"]
     assert (change["id"], change["phase"], change["group"]) == ("CHG-0012", "in_development", None)
@@ -79,7 +80,7 @@ def test_board_shows_columns_and_agents(working, home):
     assert (providers["agent"], providers["reviewer"]) == (None, None)
     assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex"}
     assert "activity" not in data
-    assert data["sources"]["orca"] == "ok"
+    assert "orca" not in data["sources"] and "hooks" not in data["sources"] and "orca_error" not in data
 
 
 def test_board_only_reads(working, home, fake_orca):
@@ -171,16 +172,60 @@ def test_groups_and_ideas_come_from_the_planning_file(working, home, capsys):
     assert (idea["id"], idea["text"], idea["state"]) == ("I-1", "Import from a calendar", "open")
 
 
-def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
+def test_board_never_asks_orca_for_agents_or_terminals(working, home, fake_orca):
     fake_orca.fail("worktree ps", code="runtime_unavailable")
+    fake_orca.fail("terminal list", code="runtime_unavailable")
     data = collect(working, home)
-    assert data["sources"]["orca"] == "unavailable" and data["orca_error"]
-    # liveness is the run's, and the workspace folder is there
-    assert (task_in(data)["liveness"], task_in(data)["broken_link"]) == ("alive", False)
+    task = task_in(data)
+    assert (task["liveness"], task["broken_link"], task["column"]) == ("alive", False, "in_progress")
+    assert not orca_calls(fake_orca, "worktree ps") and not orca_calls(fake_orca, "terminal list")
+    assert task["runs"] and task["runs"][0]["run"] == lead_run(working)
+
+
+def test_board_reads_no_file_of_orca(working, home):
+    (home / ".config/orca/agent-hooks").mkdir(parents=True)
+    (home / ".config/orca/agent-hooks/last-status.json").write_text("{broken")
+    assert task_in(collect(working, home))["runs"][0]["state"] == "starting"
+
+
+def hook(working, event, **payload):
+    runs.record_event(working.root / ".factory" / "state", lead_run(working), event, payload)
+
+
+def test_a_waiting_agent_marks_the_task_as_needing_you(working, home, capsys):
+    hook(working, "UserPromptSubmit")
+    task = task_in(collect(working, home))
+    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]) == ("working", False, None)
+    hook(working, "Notification", notification_type="permission_prompt", message="Claude needs your permission")
+    data = collect(working, home)
+    task = task_in(data)
+    assert (task["runs"][0]["state"], task["needs_you"]) == ("waiting", True)
+    assert task["attention"]["kind"] == "needs_you" and data["counts"]["development"] == 1
+    assert task["runs"][0]["detail"] == "Claude needs your permission"
+    _, shown = cli(capsys, "status")
+    assert any(f"{TASK} is waiting for you" in line for line in shown["data"]["attention"])
+    hook(working, "PostToolUse")  # the person answered
+    assert task_in(collect(working, home))["needs_you"] is False
+    _, shown = cli(capsys, "status")
+    assert not any("waiting for you" in line for line in shown["data"]["attention"])
+
+
+def test_a_usage_limit_in_a_run_needs_you_too(working, home):
+    hook(working, "StopFailure", error="rate_limit")
+    task = task_in(collect(working, home))
+    assert (task["runs"][0]["state"], task["needs_you"]) == ("limited", True)
+
+
+def test_a_missing_workspace_folder_is_a_broken_link(working, home):
+    import shutil
+
+    shutil.rmtree(tasks.workspace_path(TaskStore(working.root / ".factory" / "state").read_task(TASK)))
+    task = task_in(collect(working, home))
+    assert task["broken_link"] is True and task["attention"]["kind"] == "workspace_missing"
 
 
 # The folders the board looks for under the home folder, one per agent source it reports.
-SOURCE_FOLDERS = {"hooks": ".config/orca/agent-hooks", "claude": ".claude/projects", "codex": ".codex/sessions"}
+SOURCE_FOLDERS = {"claude": ".claude/projects", "codex": ".codex/sessions"}
 
 
 def test_agent_sources_are_unavailable_in_an_empty_home(working, home):
@@ -809,3 +854,39 @@ def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(liv
         assert reply.headers["X-Frame-Options"] == "DENY"
         assert reply.headers["X-Content-Type-Options"] == "nosniff"
         assert reply.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
+def test_attention_wording_follows_the_state(working, home, capsys):
+    hook(working, "Notification", notification_type="permission_prompt", message="m")
+    assert "waiting for you" in task_in(collect(working, home))["attention"]["text"]
+    hook(working, "StopFailure", error="server_error")
+    task = task_in(collect(working, home))
+    assert task["attention"]["text"] == "An agent failed: server_error"
+    _, shown = cli(capsys, "status")
+    assert f"{TASK}: its agent failed: server_error" in shown["data"]["attention"]
+    hook(working, "StopFailure", error="rate_limit", last_assistant_message="API Error: Rate limit reached")
+    assert task_in(collect(working, home))["attention"]["text"] == "An agent stopped at a usage limit"
+    _, shown = cli(capsys, "status")
+    assert f"{TASK}: its agent stopped at a usage limit" in shown["data"]["attention"]
+
+
+def test_board_and_status_read_the_run_records_once(working, home, capsys, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("one list_runs call per task")
+
+    monkeypatch.setattr(runs, "for_subject", refuse)
+    calls = []
+    real = runs.list_runs
+    monkeypatch.setattr(runs, "list_runs", lambda *a, **k: calls.append(1) or real(*a, **k))
+    collect(working, home)
+    assert len(calls) <= 2  # one index for the board (limits and spawn may read their own)
+    calls.clear()
+    cli(capsys, "status")
+    assert len(calls) <= 2
+
+
+def test_a_finished_task_is_never_marked_as_needing_you(working, home):
+    hook(working, "Notification", notification_type="permission_prompt", message="m")
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: s.update(state="done") or s, "test")
+    assert task_in(collect(working, home))["needs_you"] is False
