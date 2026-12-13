@@ -17,6 +17,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Added
+- **Breaking:** task workspaces are created by swfactory with Git (`git worktree add`), also when Orca is used, in `<repo>-worktrees/<task>-<title>` next to the repository (or under `[workspace] root`). Orca only shows them: swfactory registers the repo and sets `--external-worktree-visibility show`, and cards and PR links use `path:` selectors. The branch is named like the workspace (no `user/` prefix). Orca needs `repo add`, `repo set` and `worktree set` instead of `worktree create`/`show`.
+- **Breaking:** the task record keeps `workspace = {path, branch}` (and `workspace.setup` after `task setup`); `task claim` and `task show` give the workspace as its path. Records with the old `orca_id` are still read.
+- New `[git] base` (written by `/factory-init`): the base branch is no longer read from Orca; else `origin/HEAD`, else `main`/`master`, else `base_branch_unknown`. `/factory-init` plans `repo set --external-worktree-visibility show` instead of `repo set-base-ref`.
+- New `[workspace]` keys: `root`, `copy` (untracked files copied into each workspace), `setup` and `archive` (hooks, falling back to the `orca.yaml` scripts, with `ORCA_ROOT_PATH`, `ORCA_WORKTREE_PATH` and `SWFACTORY_*` variables). Setup runs in the agent's terminal before its first agent and blocks it on failure (`swfactory task setup <task>` retries; `task show` has `setup`); archive runs at `task cleanup` (120 s) and a failure refuses the removal unless `--ignore-hook-failure`.
+- `swfactory init --trial` no longer needs Orca: it creates and removes its workspace with Git and runs the setup hook directly.
 - New plumbing commands `swfactory agent run|status|stop|restart` and `swfactory agent-event` to supervise an agent in its own terminal and record what it does (run records in `.factory/state/runs/`). Nothing in the task flow uses them yet.
 
 ## [3.5.0] - 2026-12-13

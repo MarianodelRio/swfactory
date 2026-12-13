@@ -31,10 +31,13 @@ its own workspace.
 
 1. It checks that the task is `ready`. If it is `pending`, it tells you why, for example "waiting
    for CHG-1.1 to be merged into main".
-2. It **claims** the task (only one agent can), fetches `origin`, and Orca creates a workspace with
-   its own branch from the latest `origin/<base>`.
-3. Orca **launches the lead agent** in that workspace. A card appears in Orca's sidebar, and your
-   main session is free for other things.
+2. It **claims** the task (only one agent can), fetches `origin`, and creates a Git worktree
+   (`<repo>-worktrees/<task>-<title>`, or under `workspace.root`) with its own branch from the latest
+   `origin/<base>`, copying the files of `workspace.copy`. Orca is told to show it.
+3. It **launches the lead agent** in that workspace, in an Orca terminal. If the repo has a setup hook
+   (`workspace.setup` or `orca.yaml`), it runs first in that terminal and the agent starts only if it
+   succeeded; otherwise the terminal says so and `swfactory task setup <task>` runs it again. A card
+   appears in Orca's sidebar, and your main session is free for other things.
 
 Open the workspace from the sidebar whenever you want to watch the agent or talk to it.
 
@@ -247,11 +250,11 @@ When the task is merged it becomes `done`, its remote branch is deleted, and swf
 remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
 a workspace with uncommitted files.
 
-Removing a workspace runs the repo's `orca.yaml` archive hooks (for example, dropping a per-task test
-database). If a hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
+Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
+dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
 `swfactory task cleanup <task>` again (with `cleanup = "always"` it is not retried on its own), or
-add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by hand, use
-`orca worktree rm --worktree <selector> --run-hooks`: without that flag Orca skips the hooks.
+add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by hand
+(`git worktree remove`), the archive hook does not run.
 
 ## Quick changes: `/factory-quick`
 

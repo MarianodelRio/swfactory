@@ -171,8 +171,8 @@ def test_show_and_list_read_only_the_files(project, store, monkeypatch, state): 
 def test_task_show_has_the_compact_shape(project, store, capsys):  # noqa: F811
     assert swfactory_cli.main(["task", "show", TASK, "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
-    assert set(data) == {"id", "title", "state", "reason", "branch", "workspace_path", "setup", "next_step", "acceptance",
-                         "review_status", "checks", "pr", "last_checkpoint"}
+    assert set(data) == {"id", "title", "state", "reason", "branch", "workspace_path", "setup", "next_step",
+                         "acceptance", "review_status", "checks", "pr", "last_checkpoint"}
     assert data["acceptance"]["verified"] == 0 and data["acceptance"]["pending"]
 
 

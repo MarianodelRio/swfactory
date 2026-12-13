@@ -662,6 +662,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
     return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
+            "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],

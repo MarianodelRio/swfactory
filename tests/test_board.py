@@ -175,7 +175,8 @@ def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
     fake_orca.fail("worktree ps", code="runtime_unavailable")
     data = collect(working, home)
     assert data["sources"]["orca"] == "unavailable" and data["orca_error"]
-    assert (task_in(data)["liveness"], task_in(data)["broken_link"]) == ("alive", None)  # liveness is the run's
+    # liveness is the run's, and the workspace folder is there
+    assert (task_in(data)["liveness"], task_in(data)["broken_link"]) == ("alive", False)
 
 
 # The folders the board looks for under the home folder, one per agent source it reports.

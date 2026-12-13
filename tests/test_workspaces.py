@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import TASK, cli, git, worktree_paths
 
-from swfactory import config, workspaces
+from swfactory import config, runs, workspaces
 from swfactory.output import FactoryError
 
 NAME = "chg-0001-01-example"
@@ -118,8 +118,9 @@ def test_the_base_branch_comes_from_the_config_first(repo):
     assert workspaces.base_branch(repo.root, "origin/develop") == "develop"
 
 
-@pytest.mark.parametrize(("ref", "branch"), [("release/1.x", "release/1.x"), ("refs/remotes/origin/release/1.x", "release/1.x"),
-                                             ("refs/heads/trunk", "trunk"), ("main", "main")])
+@pytest.mark.parametrize(("ref", "branch"), [
+    ("release/1.x", "release/1.x"), ("refs/remotes/origin/release/1.x", "release/1.x"),
+    ("refs/heads/trunk", "trunk"), ("main", "main")])
 def test_configured_base_forms(repo, ref, branch):
     assert workspaces.base_branch(repo.root, ref) == branch
 
@@ -187,3 +188,62 @@ def test_a_hook_that_fails_or_runs_too_long_says_so(repo, tmp_path):
     assert failed.exit_code == 3 and "hunter2secret" not in failed.output
     slow = workspaces.run_hook(script(tmp_path, "import time\ntime.sleep(60)\n"), path, {}, 1)
     assert slow.exit_code is None
+
+
+def test_old_records_with_an_orca_id_are_still_read():
+    assert workspaces.path_of({"orca_id": "repo-id::/w/CHG-1", "branch": "b"}) == Path("/w/CHG-1")
+    assert workspaces.path_of({"path": "/w/new", "orca_id": "x::/w/old"}) == Path("/w/new")
+    with pytest.raises(KeyError):
+        workspaces.path_of({"orca_id": "no-separator"})
+
+
+# ---- the setup hook in the task flow
+
+def configure_setup(project, tmp_path, code=0):
+    file = tmp_path / "setup.py"
+    file.write_text(f"import sys\nprint('installing')\nsys.exit({code})\n")
+    command = f'"{sys.executable}" "{file}"'
+    config = project.root / ".factory/config.toml"
+    before = config.read_text() if config.exists() else ""
+    config.write_text(f"{before}\n[workspace]\nsetup = {json.dumps(command)}\n")
+    return command
+
+
+def test_launch_hands_the_setup_hook_to_the_first_run_only(project, store, capsys, tmp_path):
+    command = configure_setup(project, tmp_path)
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
+    run = runs.read(store.root, store.read_task(TASK)["attempts"][-1]["run"])
+    assert run["setup"]["command"] == command and run["setup"]["exit_code"] is None
+    assert run["setup"]["env"]["SWFACTORY_WORKTREE_PATH"] == run["cwd"]
+    _, shown = cli(capsys, "task", "show", TASK)
+    assert shown["data"]["setup"] == "pending"
+    runs.update(store.root, run["id"], lambda r: r["setup"].update(exit_code=0))  # its launcher ran it
+    _, shown = cli(capsys, "task", "show", TASK)
+    assert shown["data"]["setup"] == "done"
+
+
+def test_task_setup_runs_the_hook_and_records_it(project, store, capsys, tmp_path):
+    configure_setup(project, tmp_path)
+    cli(capsys, "task", "claim", TASK)
+    code, out = cli(capsys, "task", "setup", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["workspace"]["setup"]["exit_code"] == 0
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert runs.read(store.root, store.read_task(TASK)["attempts"][-1]["run"])["setup"] is None
+
+
+def test_a_failing_task_setup_is_an_error_with_the_output(project, store, capsys, tmp_path):
+    configure_setup(project, tmp_path, code=5)
+    cli(capsys, "task", "claim", TASK)
+    code, out = cli(capsys, "task", "setup", TASK)
+    assert (code, out["error"]["code"]) == (3, "setup_failed")
+    assert "installing" in out["error"]["message"] and "task setup" in out["error"]["next"]
+    assert store.read_task(TASK)["workspace"]["setup"]["exit_code"] == 5
+    assert cli(capsys, "task", "show", TASK)[1]["data"]["setup"] == "failed"
+
+
+def test_task_setup_without_a_hook_says_so(project, capsys):
+    cli(capsys, "task", "claim", TASK)
+    code, out = cli(capsys, "task", "setup", TASK)
+    assert (code, out["error"]["code"]) == (3, "no_setup_hook")
