@@ -169,22 +169,15 @@ def test_board_without_orca_still_shows_the_tasks(working, home, fake_orca):
 SOURCE_FOLDERS = {"hooks": ".config/orca/agent-hooks", "claude": ".claude/projects", "codex": ".codex/sessions"}
 
 
-@pytest.fixture
-def empty_home(home, monkeypatch):
-    # Orca's hooks are also looked for under APPDATA on Windows: keep the real one out of the test.
-    monkeypatch.delenv("APPDATA", raising=False)
-    return home
-
-
-def test_agent_sources_are_unavailable_in_an_empty_home(working, empty_home):
-    sources = collect(working, empty_home)["sources"]
+def test_agent_sources_are_unavailable_in_an_empty_home(working, home):
+    sources = collect(working, home)["sources"]
     assert {name: sources[name] for name in SOURCE_FOLDERS} == dict.fromkeys(SOURCE_FOLDERS, "unavailable")
 
 
 @pytest.mark.parametrize("source", SOURCE_FOLDERS)
-def test_an_agent_source_is_ok_once_its_folder_exists(working, empty_home, source):
-    (empty_home / SOURCE_FOLDERS[source]).mkdir(parents=True)
-    sources = collect(working, empty_home)["sources"]
+def test_an_agent_source_is_ok_once_its_folder_exists(working, home, source):
+    (home / SOURCE_FOLDERS[source]).mkdir(parents=True)
+    sources = collect(working, home)["sources"]
     assert sources[source] == "ok"
     assert all(sources[other] == "unavailable" for other in SOURCE_FOLDERS if other != source)  # only its own
 

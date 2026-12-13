@@ -43,6 +43,15 @@ def test_orca_not_installed(repo, monkeypatch, tmp_path):
     assert failure(orca.check, "1.4.229").code == "orca_unavailable"
 
 
+@pytest.mark.parametrize("windows", [True, False])
+def test_orca_not_installed_says_where_windows_keeps_it(repo, monkeypatch, windows):
+    monkeypatch.setattr(orca.system, "WINDOWS", windows)
+    monkeypatch.setenv("SWFACTORY_ORCA", "/nonexistent/orca")
+    message = failure(orca.run, ["status"]).message
+    assert "set SWFACTORY_ORCA" in message
+    assert (orca.WINDOWS_CLI in message) is windows
+
+
 def test_check_ok(repo, fake_orca):
     info = orca.check("1.4.229")
     assert info == {"version": "1.4.229", "local": True}

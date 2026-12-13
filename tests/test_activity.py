@@ -46,6 +46,16 @@ def test_hooks_give_each_pane_its_agent_and_the_typed_subagents(tmp_path):
     assert [(e["event"], e["id"]) for e in hooks["subagents"]] == [("SubagentStart", "a1"), ("SubagentStop", "a1")]
 
 
+def test_hooks_are_also_found_under_appdata(tmp_path, monkeypatch):
+    home, appdata = tmp_path / "home", tmp_path / "Roaming"
+    monkeypatch.setenv("APPDATA", str(appdata))
+    assert not activity.orca_hooks(home)["ok"]
+    write(appdata / "orca/agent-hooks/last-status.json", {"entries": {"tab-1:leaf-win": {"source": "codex"}}})
+    hooks = activity.orca_hooks(home)
+    assert hooks["ok"]
+    assert hooks["panes"]["leaf-win"]["provider"] == "codex"
+
+
 def test_missing_or_broken_sources_are_unavailable_not_errors(tmp_path):
     assert activity.orca_hooks(tmp_path) == {"ok": False, "panes": {}, "subagents": []}
     write(tmp_path / ".config/orca/agent-hooks/last-status.json", "{broken")
