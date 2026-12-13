@@ -1,0 +1,52 @@
+"""The whole launch, end to end (POSIX): claim, launch, the fake Orca runs the terminal command, the real
+launcher supervises the fake agent, status sees it alive, stop ends it, and the task is interrupted."""
+
+import json
+import sys
+
+import pytest
+from conftest import TASK, cli
+from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_status
+
+from swfactory import launcher, runs, spawn
+from swfactory.state import TaskStore
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
+
+
+def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, monkeypatch, tmp_path, capsys):
+    for name, value in fake_environment(tmp_path / "unused").items():
+        if name.startswith("SWFACTORY_") and name != "SWFACTORY_STATE":
+            monkeypatch.setenv(name, value)
+    monkeypatch.delenv("SWFACTORY_STATE", raising=False)
+    seen = tmp_path / "agent.json"
+    monkeypatch.setenv("FAKE_AGENT_OUT", str(seen))
+    monkeypatch.setenv("FAKE_ORCA_EXEC", "1")
+    state = project.root / ".factory" / "state"
+    assert FAKE_AGENT.is_file()
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert code == 0, out
+    run_id = out["data"]["run"]
+    try:
+        run = wait_for_status(state, run_id, "running", timeout=60)
+        assert run["wrapper"]["pid"] and run["child"]["pid"]
+        wait_for(seen.exists, 30, "the agent to start")
+        started = json.loads(wait_for(lambda: seen.read_text() or None, 30, "the agent's report"))
+        assert started["run"] == run_id and started["cwd"] == run["cwd"]
+        assert started["argv"][-1] == f"/factory-build {TASK} --reviewer claude"  # the real prompt, from the side file
+        assert not (state / "runs" / f"{run_id}.prompt").exists()
+        _, shown = cli(capsys, "status")
+        assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["liveness"] == "alive"
+        assert launcher.stop(state, run_id) is True
+        assert runs.read(state, run_id)["end_reason"] == "stopped"
+        _, shown = cli(capsys, "status")
+        assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["state"] == "interrupted"
+        assert TaskStore(state).read_task(TASK)["state"] == "interrupted"
+    finally:
+        launcher.stop(state, run_id)
+
+
+def test_launcher_command_names_this_swfactory_and_the_run():
+    argv = spawn.launcher_argv("r-1")
+    assert argv[-4:] == ["agent", "run", "--run", "r-1"] and argv[0]

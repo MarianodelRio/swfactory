@@ -68,6 +68,35 @@ def test_codex_has_no_session_id_until_a_hook_tells(tmp_path):
     assert runs.read(state, run["id"])["session_id"] is None
 
 
+def test_the_launcher_uses_the_real_prompt_from_the_side_file_once(tmp_path):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    real = "do the work, password: hunter2hunter2"
+    runs.put_prompt(state, run["id"], real)
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    assert json.loads(seen.read_text())["argv"][-1] == real
+    assert not (state / "runs" / f"{run['id']}.prompt").exists()  # read once, then gone
+    seen.unlink()
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    assert json.loads(seen.read_text())["argv"][-1] == "do the work"  # without it, the record's copy
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_run_with_a_resume_session_resumes_it_at_its_first_start(tmp_path, provider):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, provider, resume_session="sess-9")
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    argv = json.loads(seen.read_text())["argv"]
+    if provider == "claude":
+        assert argv[:2] == ["--resume", "sess-9"]
+    else:
+        assert argv[:2] == ["resume", "sess-9"]
+    assert argv[-1] == "do the work"
+    assert runs.read(state, run["id"])["session_id"] == "sess-9"
+
+
 def test_a_missing_program_is_a_launch_failure(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)

@@ -71,6 +71,10 @@ published to PyPI via GitHub Actions trusted publishing.
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
   ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`) that
   `swfactory agent status|stop|restart` use. The only module that runs agent programs.
+- `spawn.py` — starts an agent: creates the run record, leaves the real prompt in a private side file
+  (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked
+  copy) and opens an Orca terminal (`orca terminal create --command "exec swfactory agent run --run <id>"`)
+  that runs the launcher. Lead, reviewer and designer launches all go through it.
 - `entry.py` — the `swfactory` entry point: `swfactory agent-event <event>` (the agents' hook sink,
   silent and fast) is handled here before the CLI is imported; everything else goes to `cli.py`.
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
@@ -83,6 +87,21 @@ published to PyPI via GitHub Actions trusted publishing.
 See [the life of a change](guide/concepts.md#the-life-of-a-change) for the full change lifecycle
 diagram (design → approve → build → verify → review → publish → done) and
 [what lives in your repository](guide/repository.md) (`.factory/`, `AGENTS.md`, `docs/`).
+
+### Launching and resuming an agent
+
+1. `task launch`, `task review` and `idea design` call `spawn.start`: a run record (`created`), then an
+   Orca terminal in the worktree running `swfactory agent run --run <id>`. The task's attempt stores
+   `run` (a review run, `agent_run`; an idea's `designing`, `run`); records from before have `terminal`
+   and `operation_id`, which are tolerated and read as liveness "unknown".
+2. The launcher claims the run, starts the agent in that terminal and keeps the record current.
+   Liveness (status, board, `recover`) is `runs.liveness` of the recorded run, never Orca's terminal list.
+3. `task resume` after a usage limit sends `restart` to the launcher of each stopped agent
+   (`launcher.control`); a run that already ended but knows its session gets a new run whose launcher
+   resumes that session (`resume_session`); one with no session keeps the task blocked
+   (`--relaunch`). `--relaunch` and `recover --replace` first stop the live runs (`launcher.stop`) and
+   check that none is alive.
+4. The board's "Open terminal" focuses the terminal reference stored in the run (`orca terminal switch`).
 
 ## Integrations
 
