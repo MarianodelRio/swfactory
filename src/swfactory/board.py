@@ -108,8 +108,6 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
     except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
         plan = {"ideas": [], "groups": {}, "todo": [], "error": exc.message}
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
-    view = activity.orca_view()
-    hooks = activity.orca_hooks(home)
     accounts = ctx.accounts()
     transcripts = activity.claude_roots(home, accounts)
     rows = []
@@ -129,14 +127,14 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         working = record is not None and record["state"] in tasks.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, ctx.store.root) if working and record else None
-        missing = activity.workspace_missing(record, view) if active and record else False
+        missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(tasks.workspace_path(record), record, view, hooks, home,
-                                     roots=transcripts, state_root=ctx.store.root)
+        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts)
                        if record and record.get("workspace") else [])
+        row["needs_you"] = activity.needs_you(row["runs"])
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
@@ -164,11 +162,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "path": str(ctx.main_checkout),
         "base": ctx.base(),
         "generated_at": now(),
-        "sources": {"orca": "ok" if view["ok"] else "unavailable",
-                    "hooks": "ok" if hooks["ok"] else "unavailable",
-                    "claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
+        "sources": {"claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
                     "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
-        "orca_error": view["error"],
         "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
                   for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
@@ -193,7 +188,7 @@ _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {
 
 # What the page never reads of a task row (`status --json` keeps them) and of its runs.
 UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
-UNREAD_RUN = {"started", "detail"}
+UNREAD_RUN = {"started"}
 
 
 def _shown(row: dict[str, Any]) -> dict[str, Any]:
@@ -335,6 +330,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed: recover it with /factory-status"}
     if row["design_changed"]:
         return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+    if row.get("needs_you"):
+        return {"kind": "needs_you", "text": "An agent is waiting for you: open its terminal and answer it"}
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
