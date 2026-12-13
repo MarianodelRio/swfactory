@@ -173,3 +173,11 @@ def test_event_details(tmp_path):
     runs.record_event(tmp_path, run["id"], "SomethingNew", {})
     done = runs.read(tmp_path, run["id"])
     assert done["last_event"] == "SomethingNew" and done["agent_state"] == "working"
+
+
+def test_a_hook_after_the_end_does_not_revive_the_agent(tmp_path):
+    run = create(tmp_path)
+    runs.update(tmp_path, run["id"], lambda r: r.update(status="finished", agent_state="ended"))
+    runs.record_event(tmp_path, run["id"], "PostToolUse", {"transcript_path": "/t.jsonl"})
+    done = runs.read(tmp_path, run["id"])
+    assert done["agent_state"] == "ended" and done["last_event"] == "PostToolUse"

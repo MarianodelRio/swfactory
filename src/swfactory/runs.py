@@ -185,6 +185,8 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             state = "waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt" else None
         else:
             state = EVENT_STATES.get(name)
+        if run["status"] == "finished":  # a hook that arrives after the end must not revive the agent
+            return
         if state:
             run["agent_state"] = state
         if name == "stop" and payload.get("last_assistant_message"):

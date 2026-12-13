@@ -127,7 +127,10 @@ def test_the_agent_ends_by_itself(terminal):
     assert "press Enter to close" in term.read("press Enter to close")
     done = wait_for_status(state, run_id, "finished")
     assert (done["end_reason"], done["exit_code"], done["signal"]) == ("exited", 7, None)
-    assert runs.liveness(done) in ("alive", "finished")
+    assert runs.liveness(done) == "finished"  # the wrapper still waits for Enter, but the run is over
+    term.type(b"\x03")  # Ctrl+C while the wrapper waits: it is not the way out
+    time.sleep(0.5)
+    assert system.process_alive(record["wrapper"]["pid"], record["wrapper"]["start"])
     term.type(b"\n")
     assert term.exit_code() == 7
 
@@ -183,6 +186,37 @@ def test_an_agent_that_ended_can_be_resumed_from_the_same_wrapper(terminal):
     running = runs.read(state, run_id)
     assert running["status"] == "running" and running["end_reason"] is None and running["restarts"] == 1
     assert launcher.control(running, "stop")["ok"]
+
+
+def test_a_resumed_agent_gets_every_key_and_the_wrapper_waits_again_when_it_ends(terminal):
+    term, state, run_id, record = terminal()
+    term.read("FAKE start")
+    term.type(b"q")
+    term.read("press Enter to close")
+    wait_for_status(state, run_id, "finished")
+    assert launcher.control(runs.read(state, run_id), "restart", "again")["ok"]
+    term.read('"again"')
+    for key in b"abcdefgh":
+        term.type(bytes([key]))
+    assert "FAKE key b'h'" in term.read("FAKE key b'h'")
+    assert all(f"FAKE key b'{c}'" in term.screen for c in "abcdefgh")  # none went to a stale reader
+    term.type(b"q")
+    wait_for(lambda: term.read(timeout=0.3).count("press Enter to close") == 2, what="the wrapper to wait again")
+    done = wait_for_status(state, run_id, "finished")
+    assert (done["end_reason"], done["exit_code"], done["restarts"]) == ("exited", 7, 1)
+    term.type(b"\n")
+    assert term.exit_code() == 7
+
+
+def test_closing_the_terminal_while_waiting_for_enter_keeps_how_it_ended(terminal):
+    term, state, run_id, record = terminal()
+    term.read("FAKE start")
+    term.type(b"q")
+    term.read("press Enter to close")
+    wait_for_status(state, run_id, "finished")
+    term.close()
+    term.exit_code()
+    assert runs.read(state, run_id)["end_reason"] == "exited"
 
 
 def test_closing_the_terminal_ends_the_agent(terminal):

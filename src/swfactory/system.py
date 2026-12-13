@@ -5,6 +5,7 @@ Everything else is platform-neutral."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -248,7 +249,7 @@ def process_start(pid: int) -> str | None:
         if sys.platform.startswith("linux"):
             return _linux_process_start(pid)
         return _ps_process_start(pid)
-    except (OSError, ValueError, IndexError):
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):  # ps may time out
         return None
 
 
@@ -270,14 +271,43 @@ def _ps_process_start(pid: int) -> str | None:
     return " ".join(started.split())
 
 
+@functools.cache
+def kernel32() -> Any:
+    """The Windows kernel library with the signature of every call swfactory makes, so handles are
+    never cut to 32 bits. One shared instance (it keeps the last error per thread)."""
+    if sys.platform != "win32":
+        raise OSError("the Windows kernel library exists only on Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    library = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle, dword, boolean = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+    filetime = ctypes.POINTER(wintypes.FILETIME)
+    signatures: dict[str, tuple[Any, list[Any]]] = {
+        "OpenProcess": (handle, [dword, boolean, dword]),
+        "CloseHandle": (boolean, [handle]),
+        "GetProcessTimes": (boolean, [handle, filetime, filetime, filetime, filetime]),
+        "GetExitCodeProcess": (boolean, [handle, ctypes.POINTER(dword)]),
+        "CreateJobObjectW": (handle, [ctypes.c_void_p, wintypes.LPCWSTR]),
+        "SetInformationJobObject": (boolean, [handle, ctypes.c_int, ctypes.c_void_p, dword]),
+        "AssignProcessToJobObject": (boolean, [handle, handle]),
+        "TerminateJobObject": (boolean, [handle, ctypes.c_uint]),
+        "GenerateConsoleCtrlEvent": (boolean, [dword, dword]),
+        "SetConsoleCtrlHandler": (boolean, [ctypes.c_void_p, boolean]),
+    }
+    for name, (result, arguments) in signatures.items():
+        function = getattr(library, name)
+        function.restype, function.argtypes = result, arguments
+    return library
+
+
 def _windows_process_start(pid: int) -> str | None:
     if sys.platform != "win32":
         return None
     import ctypes
     from ctypes import wintypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel = kernel32()
     handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return None

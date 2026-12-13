@@ -193,3 +193,28 @@ def test_the_agent_commands_of_the_cli(tmp_path):
     gone = subprocess.run([sys.executable, "-m", "swfactory", "agent", "stop", run["id"]], env=env,
                           capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
     assert gone.returncode == 5 and "run_unreachable" in gone.stderr
+
+
+def test_a_non_ascii_token_and_a_silent_client_do_not_hurt_the_launcher(tmp_path):
+    import json as jsonlib
+    import socket
+
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path)
+    wrapper = start_waiting_agent(state, run["id"])
+    try:
+        record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
+                          what="start")
+        port = record["control"]["port"]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as silent:  # says nothing, holds a thread
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as odd:
+                odd.sendall((jsonlib.dumps({"token": "ñandú", "command": "stop"}, ensure_ascii=False) + "\n").encode())
+                reply = jsonlib.loads(odd.makefile("rb").readline())
+            assert reply == {"ok": False, "error": "bad_token"}
+            assert launcher.control(record, "status")["ok"]
+            assert silent.fileno() != -1
+        assert launcher.control(record, "stop")["ok"]
+        wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
+    finally:
+        wrapper.kill()
+        wrapper.wait()

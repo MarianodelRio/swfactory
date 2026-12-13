@@ -26,6 +26,7 @@ import os
 import queue
 import re
 import secrets
+import select
 import signal
 import socket
 import socketserver
@@ -108,13 +109,16 @@ class Supervisor:
         self.requests: queue.Queue[Request] = queue.Queue()
         self.child: subprocess.Popen[bytes] | None = None
         self.hangup, self.terminated = threading.Event(), threading.Event()
-        self.finished, self.enter = threading.Event(), threading.Event()
+        self.finished = threading.Event()
         self.interactive = os.isatty(0) and os.isatty(1)
         self.session: str | None = None
         self.saved_tty: Any = None
         self.job: Any = None
         self.port = 0
-        self.waiting = False
+        self.ended = False  # the run is recorded as finished and nothing runs; the wrapper may wait for Enter
+        self.reason = "exited"
+        self.leftovers_done = False
+        self.closing = False
         self.console_handler: Any = None
 
     # ---- record
@@ -136,8 +140,15 @@ class Supervisor:
         supervisor = self
 
         class Handler(socketserver.StreamRequestHandler):
+            timeout = 10  # a client that says nothing must not hold a thread for ever
+
             def handle(self) -> None:
-                self.wfile.write((json.dumps(supervisor.answer(self.rfile.readline(65536))) + "\n").encode())
+                try:
+                    reply = supervisor.answer(self.rfile.readline(65536))
+                except Exception as exc:  # noqa: BLE001 - whatever a client sends, it gets an answer
+                    reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                with contextlib.suppress(OSError):
+                    self.wfile.write((json.dumps(reply) + "\n").encode())
 
         socketserver.ThreadingTCPServer.allow_reuse_address = True
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
@@ -149,7 +160,7 @@ class Supervisor:
         try:
             request = json.loads(line)
             if not isinstance(request, dict) or not secrets.compare_digest(
-                    str(request.get("token", "")), self.token):
+                    str(request.get("token", "")).encode(), self.token.encode()):
                 return {"ok": False, "error": "bad_token"}
             command = request.get("command")
             if command == "status":
@@ -157,12 +168,26 @@ class Supervisor:
             if command not in COMMANDS:
                 return {"ok": False, "error": f"unknown command '{command}'"}
             ask = Request(command, request.get("prompt") if isinstance(request.get("prompt"), str) else None)
+            if self.closing:
+                return {"ok": False, "error": "launcher_ended"}
             self.requests.put(ask)
+            if self.closing:
+                self.drain()
             ask.done.wait(self.grace + 30)
             return {"ok": ask.done.is_set() and ask.error is None, "error": ask.error,
                     "run": public(runs.read(self.root, self.run_id) or {})}
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    def drain(self) -> None:
+        """Answer the requests nobody will handle any more."""
+        while True:
+            try:
+                ask = self.requests.get_nowait()
+            except queue.Empty:
+                return
+            ask.error = "launcher_ended"
+            ask.done.set()
 
     # ---- the child
     def environment(self) -> dict[str, str]:
@@ -191,7 +216,9 @@ class Supervisor:
         if POSIX:
             self.give_terminal(self.child.pid)
         else:
+            windows_close_job(self.job)  # the previous agent's job, if any
             self.job = windows_job(self.child)
+        self.leftovers_done = False
         run = self.patch(status="running", child={"pid": self.child.pid, "start": system.process_start(
             self.child.pid)}, ended_at=None, end_reason=None, exit_code=None, signal=None)
         if run["started_at"] is None:
@@ -203,20 +230,33 @@ class Supervisor:
                 os.tcsetpgrp(0, group)
 
     def running(self) -> bool:
-        return self.child is not None and self.child.poll() is None
+        """Whether the agent runs. The first time it is seen gone, whatever it left behind is killed:
+        later its group id could belong to someone else."""
+        if self.child is None:
+            return False
+        if self.child.poll() is None:
+            return True
+        self.kill_leftovers()
+        return False
+
+    def kill_leftovers(self) -> None:
+        if not self.leftovers_done:
+            self.leftovers_done = True
+            self.signal_child(graceful=False)
 
     def stop_child(self) -> None:
-        """Ask the agent to stop, kill it (and everything it started) if it takes longer than the grace."""
-        if self.child is None:
+        """Ask the agent to stop, kill it (and everything it started) if it takes longer than the grace.
+        Nothing happens to an agent that already ended."""
+        if self.child is None or not self.running():
             return
-        if self.child.poll() is None:
-            self.signal_child(graceful=True)
-            try:
-                self.child.wait(self.grace)
-            except subprocess.TimeoutExpired:
-                self.signal_child(graceful=False)
-                self.child.wait()
-        self.signal_child(graceful=False)  # grandchildren that outlived their parent
+        self.signal_child(graceful=True)
+        try:
+            self.child.wait(self.grace)
+        except subprocess.TimeoutExpired:
+            self.signal_child(graceful=False)
+            self.child.wait()
+        self.leftovers_done = False
+        self.kill_leftovers()
 
     def signal_child(self, graceful: bool) -> None:
         assert self.child is not None
@@ -268,60 +308,76 @@ class Supervisor:
             return
         self.stop_child()
         self.after_child()
-        self.patch(restarts=int(run.get("restarts") or 0) + 1)
-        self.waiting = False
+        self.patch(restarts=int(run.get("restarts") or 0) + 1, agent_state="starting", error=None)
+        self.ended = False
         self.out(f"\r\n[swfactory] restarting {run['id']}\r\n")
         try:
             self.spawn(argv)
         except FactoryError as exc:
             ask.error = exc.code
-            self.patch(error=mask_secrets(exc.message))
+            self.reason = "launch_failed"
+            self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", agent_state="ended",
+                       error=mask_secrets(exc.message))
+            self.ended = True
+
+    def poll_enter(self) -> bool:
+        """Whether the person pressed Enter (or closed the input). Only read while no agent owns the terminal."""
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                if msvcrt.getwch() in "\r\n":
+                    return True
+            return False
+        ready, _, _ = select.select([0], [], [], 0)
+        if not ready:
+            return False
+        try:
+            data = os.read(0, 4096)
+        except OSError:
+            return False
+        return not data or b"\n" in data
 
     def loop(self) -> str:
         """Watch the agent until it ends and the wrapper has nothing left to do; why it ended."""
-        reason = "exited"
         while True:
             try:
                 ask: Request | None = self.requests.get(timeout=POLL_SECONDS)
             except queue.Empty:
                 ask = None
             if self.terminated.is_set() or self.hangup.is_set() or not self.terminal_alive():
-                reason = "wrapper_terminated" if self.terminated.is_set() and not self.hangup.is_set() \
-                    else "terminal_closed"
-                self.stop_child()
-                self.after_child()
-                self.finish(reason)
-                return reason
-            if ask is not None and ask.command == "stop":
-                reason = "stopped" if self.running() else "exited"
-                if not self.waiting:  # a stop after the agent ended on its own leaves that end as it is
+                if not self.ended:  # an end already recorded stays as it was
+                    self.reason = "wrapper_terminated" if self.terminated.is_set() and not self.hangup.is_set() \
+                        else "terminal_closed"
                     self.stop_child()
                     self.after_child()
-                    self.finish(reason)
+                    self.finish(self.reason)
+                return self.reason
+            if ask is not None and ask.command == "stop":
+                if not self.ended:  # a stop after the agent ended leaves that end as it is
+                    self.reason = "stopped" if self.running() else "exited"
+                    self.stop_child()
+                    self.after_child()
+                    self.finish(self.reason)
                 ask.done.set()  # only now: the final state is on disk
-                return reason
+                return self.reason
             if ask is not None:
                 self.restart(ask)
                 ask.done.set()
                 continue
-            if self.running() or self.waiting:
-                if self.waiting and self.enter.is_set():
-                    return reason
+            if self.ended:
+                if not self.interactive or self.poll_enter():
+                    return self.reason
                 continue
-            self.stop_child()
+            if self.running():
+                continue
+            self.reason = "exited"
             self.after_child()
             self.finish("exited")
-            if not self.interactive:
-                return "exited"
-            self.waiting = True
-            code = shell_code(runs.read(self.root, self.run_id) or {})
-            self.out(f"\r\nagent ended (exit {code}) — press Enter to close\r\n")
-            threading.Thread(target=self.wait_for_enter, daemon=True).start()
-
-    def wait_for_enter(self) -> None:
-        with contextlib.suppress(OSError, ValueError):
-            sys.stdin.readline()
-        self.enter.set()
+            self.ended = True
+            if self.interactive:
+                code = shell_code(runs.read(self.root, self.run_id) or {})
+                self.out(f"\r\nagent ended (exit {code}) — press Enter to close\r\n")
 
     # ---- life of the wrapper
     def install_signals(self) -> None:
@@ -344,7 +400,7 @@ class Supervisor:
                                    EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
             current.update(status="starting", wrapper=wrapper, child=None, control={"port": self.port,
                            "token": self.token}, ended_at=None, end_reason=None, exit_code=None, signal=None,
-                           error=None, session_id=self.session)
+                           error=None, session_id=self.session or current.get("session_id"))
 
         runs.update(self.root, self.run_id, claim)
         if sys.stdout.isatty():
@@ -358,9 +414,17 @@ class Supervisor:
             raise
         try:
             self.loop()
+        except BaseException:  # never leave the agent running with nobody watching it
+            with contextlib.suppress(Exception):
+                self.stop_child()
+                self.after_child()
+            raise
         finally:
+            self.closing = True
+            self.drain()
             self.finished.set()
-            self.patch(control=None)
+            with contextlib.suppress(Exception):
+                self.patch(control=None)
         return shell_code(runs.read(self.root, self.run_id) or {})
 
 
@@ -438,10 +502,7 @@ def windows_job(child: subprocess.Popen[bytes]) -> Any:
                     ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                     ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateJobObjectW.restype = wintypes.HANDLE
-    kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel = system.kernel32()
     job = kernel.CreateJobObjectW(None, None)
     if not job:
         return None
@@ -452,12 +513,18 @@ def windows_job(child: subprocess.Popen[bytes]) -> Any:
     return job
 
 
+def windows_close_job(job: Any) -> None:
+    """Kill whatever is left in a finished agent's job and release it."""
+    if sys.platform == "win32" and job:
+        kernel = system.kernel32()
+        kernel.TerminateJobObject(job, 1)
+        kernel.CloseHandle(job)
+
+
 def windows_break() -> None:
     """Ask the processes on this console to stop (CTRL_BREAK); the wrapper's own handler ignores it."""
     if sys.platform == "win32":
-        import ctypes
-
-        ctypes.WinDLL("kernel32").GenerateConsoleCtrlEvent(1, 0)
+        system.kernel32().GenerateConsoleCtrlEvent(1, 0)
 
 
 def windows_terminate(job: Any, child: subprocess.Popen[bytes]) -> None:
@@ -465,10 +532,9 @@ def windows_terminate(job: Any, child: subprocess.Popen[bytes]) -> None:
     if sys.platform != "win32":
         return
     if job:
-        import ctypes
-
-        ctypes.WinDLL("kernel32").TerminateJobObject(job, 1)
-    system.kill_tree(child)
+        system.kernel32().TerminateJobObject(job, 1)
+    else:
+        system.kill_tree(child)
 
 
 def install_console_handler(supervisor: Supervisor) -> None:
@@ -488,4 +554,4 @@ def install_console_handler(supervisor: Supervisor) -> None:
 
     routine = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(handler)
     supervisor.console_handler = routine  # keep it alive: Windows only holds a pointer
-    ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(routine, True)
+    system.kernel32().SetConsoleCtrlHandler(ctypes.cast(routine, ctypes.c_void_p), True)

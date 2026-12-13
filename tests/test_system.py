@@ -186,3 +186,14 @@ def test_the_linux_start_token_survives_a_process_name_with_parentheses(tmp_path
     assert system._linux_process_start(42) == "98765"
     monkeypatch.setattr(system.Path, "read_bytes", lambda self: stat.replace(") S", ") Z").encode())
     assert system._linux_process_start(42) is None
+
+
+def test_process_start_survives_a_probe_that_fails_or_times_out(monkeypatch):
+    import subprocess
+
+    def slow(pid):
+        raise subprocess.TimeoutExpired("ps", 5)
+
+    monkeypatch.setattr(system, "_linux_process_start", slow)
+    monkeypatch.setattr(system, "_ps_process_start", slow)
+    assert system.process_start(os.getpid()) is None
