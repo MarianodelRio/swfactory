@@ -12,7 +12,7 @@ Raises FactoryError with these codes:
 - change_not_found (EXIT_PRECONDITION): no change folder has that id.
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
-- agent_missing / effort_needs_model (EXIT_USAGE) and the `orca_*` codes: from the agent launch.
+- agent_missing (EXIT_USAGE) and the `orca_*` codes: from the agent launch.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import design, orca, system, tasks
+from swfactory import design, orca, spawn, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -124,12 +124,14 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         orca.check(tasks.min_version(ctx))
-        launched = orca.launch_agent_in(f"path:{ctx.main_checkout}", lead, design_brief(idea),
-                                        chosen["model"], chosen["effort"])
+        launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
+                               design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
+                               chosen["model"], chosen["effort"], f"path:{ctx.main_checkout}")
         idea["state"] = "designing"
-        idea["designing"] = {"agent": lead, "model": chosen["model"], "terminal": launched["terminal"],
+        idea["designing"] = {"agent": lead, "model": chosen["model"], "run": launched["id"],
                              "started_at": now()}
-        shown = {"idea": idea, "agent": lead, "model": chosen["model"], "terminal": launched["terminal"],
+        shown = {"idea": idea, "agent": lead, "model": chosen["model"], "run": launched["id"],
+                 "terminal": (launched["terminal"] or {}).get("ref"),
                  "message": "design started; continue the conversation in its Orca terminal"}
         return shown, warnings
 

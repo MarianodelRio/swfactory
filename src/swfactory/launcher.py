@@ -450,9 +450,16 @@ def run_agent(root: Path, run_id: str) -> int:
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
     supervisor = Supervisor(root, run, grace_seconds())
-    if run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later
-        supervisor.session = str(uuid.uuid4())
-    argv = agents.launch_argv(run["provider"], run["prompt"], run["model"], run["effort"], supervisor.session)
+    # The real prompt is in a side file the opener left (the record's copy is masked); it is read once.
+    prompt = runs.take_prompt(root, run_id) or run["prompt"]
+    if run.get("resume_session"):  # a run that goes on with an earlier session
+        supervisor.session = str(run["resume_session"])
+        argv = agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
+                                  run["cwd"])
+    else:
+        if run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later
+            supervisor.session = str(uuid.uuid4())
+        argv = agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session)
     return supervisor.run(argv, run)
 
 
@@ -487,6 +494,17 @@ def command(root: Path, run_id: str, name: str, prompt: str | None = None) -> di
     if not answer.get("ok"):
         raise FactoryError("control_refused", f"{run_id}: {answer.get('error') or 'refused'}", EXIT_ERROR)
     return {"run": answer["run"]}
+
+
+def stop(root: Path, run_id: str | None) -> bool:
+    """Stop the agent of a run that is alive (not an error if it cannot be reached) and say whether the run
+    is not alive afterwards. A run that is not alive, or that never existed, has nothing to stop."""
+    run = runs.read(root, run_id) if run_id else None
+    if run is None or runs.liveness(run) != "alive":
+        return True
+    with contextlib.suppress(FactoryError):
+        control(run, "stop")
+    return runs.liveness_of(root, run_id) != "alive"
 
 
 def status(root: Path, run_id: str) -> dict[str, Any]:

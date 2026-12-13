@@ -1,14 +1,14 @@
 from pathlib import Path
 
 import pytest
-from conftest import FOLDER, TASK, cli, load_fixture
+from conftest import FOLDER, TASK, cli
+from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
+from swfactory import runs
 from swfactory.cli import main
 from swfactory.state import TaskStore
 from swfactory.tasks import transition
-
-TERMINAL = load_fixture("agent-launch")["result"]["outcome"]["handle"]
 
 
 @pytest.fixture
@@ -16,7 +16,13 @@ def working(project, capsys):  # noqa: F811
     assert main(["task", "claim", TASK]) == 0
     assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "claude"]) == 0
     capsys.readouterr()
+    state = project.root / ".factory" / "state"
+    set_liveness(state, TaskStore(state).read_task(TASK)["attempts"][-1]["run"], "alive")  # its launcher runs
     return project
+
+
+def lead_run(store):
+    return store.read_task(TASK)["attempts"][-1]["run"]
 
 
 @pytest.fixture
@@ -49,7 +55,7 @@ def test_status_summary_and_task_details(working, store, capsys):
 
 
 def test_finished_session_without_submit_is_interrupted(working, store, fake_orca, capsys):
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     data = status(capsys)
     assert task_in(data)["state"] == "interrupted"
     assert store.read_task(TASK)["state"] == "interrupted"
@@ -61,14 +67,14 @@ def test_finished_session_without_submit_is_interrupted(working, store, fake_orc
 def test_session_finished_during_review_is_interrupted(working, store, fake_orca, capsys):
     store.update_task(TASK, lambda s: transition(s, "submit"), "submit")
     assert task_in(status(capsys))["liveness"] == "alive"
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     data = status(capsys)
     assert task_in(data)["state"] == "interrupted"
     assert store.read_task(TASK)["state"] == "interrupted"
 
 
 def test_unknown_liveness_is_never_dead(working, store, fake_orca, capsys):
-    fake_orca.fail("terminal show", code="runtime_unavailable")
+    set_liveness(store.root, lead_run(store), "unknown")
     data = status(capsys)
     assert task_in(data)["liveness"] == "unknown"
     assert store.read_task(TASK)["state"] == "in_progress"
@@ -97,7 +103,7 @@ def test_deleted_workspace_is_a_broken_link(working, store, fake_orca, capsys):
 def test_status_without_orca_is_still_viewable(working, fake_orca, capsys, monkeypatch):
     monkeypatch.setenv("ORCA_ENVIRONMENT", "remote")
     data = status(capsys)
-    assert task_in(data)["liveness"] == "unknown"
+    assert task_in(data)["liveness"] == "alive"  # from the run, not from Orca
     assert task_in(data)["state"] == "in_progress"
 
 
@@ -115,7 +121,7 @@ def test_awaiting_approval_and_blocked_in_attention(working, capsys):
 def test_recover_inspects_without_changing_anything(working, store, fake_orca, capsys):
     workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
     (workspace / "wip.py").write_text("half done\n")
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     code, out = cli(capsys, "task", "recover", TASK)
     assert code == 0, out
     data = out["data"]
@@ -131,7 +137,7 @@ def test_recover_inspects_without_changing_anything(working, store, fake_orca, c
 def test_recover_confirm_opens_a_new_attempt_and_keeps_files(working, store, fake_orca, capsys):
     workspace = Path(store.read_task(TASK)["workspace"]["orca_id"].split("::", 1)[1])
     (workspace / "wip.py").write_text("half done\n")
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     code, out = cli(capsys, "task", "recover", TASK, "--confirm")
     assert code == 0, out
     record = store.read_task(TASK)
@@ -142,7 +148,7 @@ def test_recover_confirm_opens_a_new_attempt_and_keeps_files(working, store, fak
     assert record["attempts"][1]["agent"] is None
     assert store.read_claim(TASK)["attempt"] == 2
     assert (workspace / "wip.py").read_text() == "half done\n"
-    assert len(orca_calls(fake_orca, "agent launch")) == 1  # nothing relaunched
+    assert len(orca_calls(fake_orca, "terminal create")) == 1  # nothing relaunched
     assert "swfactory task launch" in out["data"]["next_step"]
 
 
@@ -154,7 +160,7 @@ def test_recover_with_a_live_session_only_proposes_continuing(working, capsys):
 
 
 def test_recover_with_unknown_liveness_needs_the_person(working, store, fake_orca, capsys):
-    fake_orca.fail("terminal show", code="runtime_unavailable")
+    set_liveness(store.root, lead_run(store), "unknown")
     _, out = cli(capsys, "task", "recover", TASK)
     assert out["data"]["liveness"] == "unknown"
     assert "cannot say" in out["data"]["proposal"]
@@ -179,8 +185,17 @@ def test_a_blocked_task_can_change_agent(working, store, fake_orca, capsys):
     code, out = cli(capsys, "task", "recover", TASK, "--confirm")
     assert (code, out["error"]["code"]) == (3, "session_alive")
     assert "--replace" in out["error"]["message"]
-    code, out = cli(capsys, "task", "recover", TASK, "--confirm", "--replace")
-    assert code == 0, out
+    run_id = lead_run(store)
+    with FakeLauncher(store.root, run_id, refuse_stop=True) as launcher:  # an agent that will not stop
+        code, out = cli(capsys, "task", "recover", TASK, "--confirm", "--replace")
+        assert (code, out["error"]["code"]) == (3, "session_alive") and "did not stop" in out["error"]["message"]
+        assert [r["command"] for r in launcher.requests] == ["stop"]
+    assert store.read_task(TASK)["state"] == "blocked"
+    with FakeLauncher(store.root, run_id) as launcher:
+        code, out = cli(capsys, "task", "recover", TASK, "--confirm", "--replace")
+        assert code == 0, out
+        assert [r["command"] for r in launcher.requests] == ["stop"] and launcher.requests[0]["token"] == "t"
+    assert runs.liveness(runs.read(store.root, run_id)) == "finished"  # the old lead is stopped, not just replaced
     record = store.read_task(TASK)
     assert (record["state"], record["blocked_reason"]) == ("in_progress", None)
     assert [a["result"] for a in record["attempts"]] == ["replaced", None]
@@ -190,7 +205,7 @@ def test_a_blocked_task_can_change_agent(working, store, fake_orca, capsys):
 
 def test_a_blocked_task_with_a_closed_terminal_needs_no_replace(working, store, fake_orca, capsys):
     cli(capsys, "task", "block", TASK, "--reason", "stuck")
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     assert cli(capsys, "task", "recover", TASK, "--confirm")[0] == 0
 
 
@@ -209,8 +224,8 @@ def test_working_on_a_blocked_task_says_how_to_unblock(working, capsys):
     assert f"swfactory task unblock {TASK}" in out["error"]["message"]
 
 
-def test_recover_with_a_broken_link(working, fake_orca, capsys):
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+def test_recover_with_a_broken_link(working, store, fake_orca, capsys):
+    set_liveness(store.root, lead_run(store), "finished")
     fake_orca.respond_fixture("worktree show", "worktree-show-not-found", exit=1)
     _, out = cli(capsys, "task", "recover", TASK)
     assert out["data"]["broken_link"] is True
@@ -223,7 +238,7 @@ def test_recover_after_an_interrupted_review_keeps_the_reviews(working, store, f
     review = {"type": "quality", "reviewer": "claude-subagent", "round": 1, "commit": "abc1234",
               "verdict": "pass", "findings": [], "at": "2026-01-01T00:00:00Z"}
     store.update_task(TASK, lambda s: {**s, "reviews": [review]}, "review")
-    fake_orca.respond_fixture("terminal show", "terminal-show-closed", target=TERMINAL)
+    set_liveness(store.root, lead_run(store), "finished")
     _, out = cli(capsys, "task", "recover", TASK)
     assert out["data"]["state"] == "interrupted"
     assert out["data"]["reviews"] == [{"type": "quality", "round": 1, "verdict": "pass", "commit": "abc1234"}]
@@ -236,8 +251,17 @@ def test_recover_after_an_interrupted_review_keeps_the_reviews(working, store, f
 
 def test_recover_during_review_with_unknown_liveness(working, store, fake_orca, capsys):
     store.update_task(TASK, lambda s: transition(s, "submit"), "submit")
-    fake_orca.fail("terminal show", code="runtime_unavailable")
+    set_liveness(store.root, lead_run(store), "unknown")
     assert task_in(status(capsys))["state"] == "in_review"
     code, _ = cli(capsys, "task", "recover", TASK, "--confirm")
     assert code == 0
     assert store.read_task(TASK)["state"] == "in_progress"
+
+
+def test_a_task_from_before_runs_has_unknown_liveness(working, store, capsys):
+    store.update_task(TASK, lambda s: s["attempts"][-1].update(run=None, terminal="term_old", operation_id="op") or s,
+                      "old")
+    assert task_in(status(capsys))["liveness"] == "unknown"
+    assert store.read_task(TASK)["state"] == "in_progress"
+    code, out = cli(capsys, "task", "recover", TASK)
+    assert code == 0 and out["data"]["liveness"] == "unknown"

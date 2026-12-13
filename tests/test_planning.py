@@ -5,7 +5,7 @@ import pytest
 from conftest import TASK, cli
 from test_claim_launch import orca_calls
 
-from swfactory import orca, planning
+from swfactory import orca, planning, runs
 from swfactory.output import FactoryError
 
 
@@ -159,25 +159,28 @@ def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, ca
     cli(capsys, "idea", "add", "Import bookings\nfrom Calendar")
     code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
     assert code == 0, out
-    launch = orca_calls(fake_orca, "agent launch")[0]
+    launch = orca_calls(fake_orca, "terminal create")[0]
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"
-    assert launch[launch.index("--prompt") + 1] == ("/factory-design Import bookings from Calendar "
-                                                    "(board idea I-1: reserve the change with --idea I-1)")
-    assert launch[launch.index("--agent") + 1] == "claude"
-    assert out["data"]["terminal"] and out["data"]["agent"] == "claude"
+    assert launch[launch.index("--title") + 1] == "I-1 · design"
+    run = runs.read(state, out["data"]["run"])
+    assert run["prompt"] == ("/factory-design Import bookings from Calendar "
+                             "(board idea I-1: reserve the change with --idea I-1)")
+    assert (run["provider"], run["role"], run["subject"], run["cwd"]) == (
+        "claude", "designer", {"kind": "idea", "id": "I-1"}, str(project.root))
+    assert out["data"]["terminal"] == run["terminal"]["ref"] and out["data"]["agent"] == "claude"
     assert out["data"]["message"].startswith("design started")
     idea = planning_file(state)["ideas"][0]
     assert idea["state"] == "designing"
-    assert idea["designing"]["terminal"] == out["data"]["terminal"]
-    assert set(idea["designing"]) == {"agent", "model", "terminal", "started_at"}
+    assert idea["designing"]["run"] == run["id"]
+    assert set(idea["designing"]) == {"agent", "model", "run", "started_at"}
     code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
     assert code == 3 and out["error"]["code"] == "idea_designing"
-    assert len(orca_calls(fake_orca, "agent launch")) == 1
+    assert len(orca_calls(fake_orca, "terminal create")) == 1
 
 
 def test_design_idea_stays_open_when_orca_fails(project, state, fake_orca, capsys):
     cli(capsys, "idea", "add", "An idea")
-    fake_orca.fail("agent launch", code="launch_failed", message="no terminal")
+    fake_orca.fail("terminal create", code="launch_failed", message="no terminal")
     code, out = cli(capsys, "idea", "design", "I-1", "--agent", "codex")
     assert code == 5 and "no terminal" in out["error"]["message"]
     assert planning_file(state)["ideas"][0]["state"] == "open"
@@ -189,14 +192,6 @@ def test_design_idea_needs_an_agent_and_an_idea(project, capsys):
     assert code == 2 and out["error"]["code"] == "agent_missing"
     code, out = cli(capsys, "idea", "design", "7", "--agent", "claude")
     assert code == 3 and out["error"]["code"] == "idea_not_found"
-
-
-def test_launch_agent_in_takes_any_selector(project, fake_orca):
-    orca.launch_agent("ws1", "claude", "hi", None, None)
-    orca.launch_agent_in("path:/somewhere", "claude", "hi", None, None)
-    first, second = orca_calls(fake_orca, "agent launch")
-    assert first[first.index("--worktree") + 1] == "id:ws1"
-    assert second[second.index("--worktree") + 1] == "path:/somewhere"
 
 
 def test_focus_terminal_switches(project, fake_orca):

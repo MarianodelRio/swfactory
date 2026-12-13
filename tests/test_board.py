@@ -62,7 +62,7 @@ def test_board_shows_columns_and_agents(working, home):
     assert [c["id"] for c in task["criteria"]] == ["AC-01", "AC-02"]
     [lead] = task["runs"]
     assert (lead["kind"], lead["role"], lead["state"]) == ("terminal", "lead", "active")
-    assert task["lead_terminal"] and task["started_at"]
+    assert task["lead_run"] and task["started_at"]
     [change] = data["changes"]
     assert (change["id"], change["phase"], change["group"]) == ("CHG-0012", "in_development", None)
     assert change["tasks"] == [TASK, "CHG-0012-02"] and change["proposed"] == []

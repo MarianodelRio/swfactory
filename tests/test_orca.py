@@ -107,10 +107,10 @@ def test_check_missing_command(repo, fake_orca):
 def test_check_missing_flag(repo, fake_orca):
     context = copy.deepcopy(load_fixture("agent-context"))
     for c in context["commands"]:
-        if c["command"] == "agent launch":
-            c["flags"].remove("retry-launch")
+        if c["command"] == "terminal create":
+            c["flags"].remove("command")
     fake_orca.respond("agent-context", context)
-    assert "retry-launch" in failure(orca.check, "1.4.229").message
+    assert "--command" in failure(orca.check, "1.4.229").message
 
 
 def test_base_branch(repo, fake_orca):

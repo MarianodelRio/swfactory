@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import orca, system
+from swfactory import runs as run_records
 from swfactory.output import FactoryError, mask_secrets
 from swfactory.state import State, iso
 
@@ -113,15 +114,10 @@ def orca_view() -> dict[str, Any]:
     return view
 
 
-def liveness(record: State, view: dict[str, Any]) -> str:
-    """Like `orca.session_liveness`, from the terminal list instead of one call per task."""
-    handle = record["attempts"][-1].get("terminal") if record["attempts"] else None
-    if not view["ok"] or not handle:
-        return "unknown"
-    terminal = next((t for t in view["terminals"] if t.get("handle") == handle), None)
-    if terminal is None and not view.get("complete", True):
-        return "unknown"  # Orca cut the list short: absent is not proof of closed
-    return "alive" if terminal and terminal.get("connected") else "finished"
+def liveness(record: State, root: Path) -> str:
+    """Whether the lead agent of the task's last attempt runs, from its run record (never from the
+    terminal); "unknown" for a record from before runs."""
+    return run_records.liveness_of(root, record["attempts"][-1].get("run") if record["attempts"] else None)
 
 
 def workspace_missing(record: State, view: dict[str, Any]) -> bool | None:
@@ -325,10 +321,13 @@ def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def runs(workspace: Path, record: State, view: dict[str, Any], hooks: dict[str, Any], home: Path,
-         now: float | None = None, roots: list[Path] | None = None) -> list[dict[str, Any]]:
-    """Terminals (with the agent in each), then subagents, for one task workspace."""
+         now: float | None = None, roots: list[Path] | None = None,
+         state_root: Path | None = None) -> list[dict[str, Any]]:
+    """Terminals (with the agent in each), then subagents, for one task workspace. The lead's terminal is
+    the one its run was opened in (`state_root` holds the run records)."""
     now = time.time() if now is None else now
-    lead = record["attempts"][-1].get("terminal") if record["attempts"] else None
+    lead = (run_records.terminal_ref(state_root, record["attempts"][-1].get("run"))
+            if state_root is not None and record["attempts"] else None)
     found: list[dict[str, Any]] = []
     for terminal in view["terminals"]:
         if not system.same_path(terminal.get("worktreePath"), workspace):

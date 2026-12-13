@@ -4,9 +4,10 @@ import re
 import time
 from pathlib import Path
 
+from launcher_support import set_liveness
 from test_improve_extract import write
 
-from swfactory import activity
+from swfactory import activity, runs
 
 WORKSPACE = Path("/work/repo-CHG-0012-01")
 
@@ -95,8 +96,16 @@ def test_codex_sessions_of_the_workspace(tmp_path):
     assert found == {"main": False, "sub": True}
 
 
-def record(terminal="term_lead"):
-    return {"attempts": [{"terminal": terminal}], "workspace": {"orca_id": f"r::{WORKSPACE}"}}
+def record(run="lead-1"):
+    return {"attempts": [{"run": run}], "workspace": {"orca_id": f"r::{WORKSPACE}"}}
+
+
+def lead_state(tmp_path, liveness="alive", ref="term_lead"):
+    """A state folder with the lead's run, opened in the terminal `ref`, in the given liveness."""
+    run = runs.create(tmp_path / "state", {"kind": "task", "id": "CHG-0012-01"}, "lead", "claude", "p", str(WORKSPACE), "t")
+    runs.update(tmp_path / "state", run["id"], lambda r: r.update(terminal={"opener": "orca", "ref": ref}))
+    set_liveness(tmp_path / "state", run["id"], liveness)
+    return tmp_path / "state", run["id"]
 
 
 def terminal(handle, leaf, connected=True, seconds_ago=5.0, now=1_700_000_100.0):
@@ -112,7 +121,8 @@ def test_runs_join_terminals_hooks_and_subagents(tmp_path):
                                       terminal("term_rev", "leaf-live", seconds_ago=600),
                                       terminal("term_x", "leaf-none", connected=False),
                                       {**terminal("term_y", "leaf-y"), "worktreePath": "/elsewhere"}]}
-    found = activity.runs(WORKSPACE, record(), view, activity.orca_hooks(home), home, now=now)
+    state, run_id = lead_state(tmp_path)
+    found = activity.runs(WORKSPACE, record(run_id), view, activity.orca_hooks(home), home, now=now, state_root=state)
     agents = [(r["kind"], r["provider"], r["role"], r["state"], r["active"]) for r in found if r["kind"] != "subagent"]
     assert agents == [("agent", "claude", "lead", "done", True), ("agent", "codex", None, "working", False),
                       ("terminal", None, None, "closed", True)]
@@ -120,12 +130,14 @@ def test_runs_join_terminals_hooks_and_subagents(tmp_path):
     assert (sub["label"], sub["state"], sub["detail"]) == ("Quality review of CHG-0012-01", "done", "pass")
 
 
-def test_liveness_and_missing_workspace_from_one_orca_view():
+def test_liveness_comes_from_the_run_and_missing_workspace_from_the_orca_view(tmp_path):
+    state, run_id = lead_state(tmp_path)
+    assert activity.liveness(record(run_id), state) == "alive"
+    set_liveness(state, run_id, "finished")
+    assert activity.liveness(record(run_id), state) == "finished"
+    assert activity.liveness(record(None), state) == "unknown"  # a record from before runs
+    assert activity.liveness(record("nobody-1"), state) == "unknown"
     view = {"ok": True, "terminals": [terminal("term_lead", "l")], "worktrees": {f"r::{WORKSPACE}": {}}}
-    assert activity.liveness(record(), view) == "alive"
-    assert activity.liveness(record("term_gone"), view) == "finished"
-    assert activity.liveness(record(None), view) == "unknown"
     assert activity.workspace_missing(record(), view) is False
     down = {"ok": False, "terminals": [], "worktrees": {}}
-    assert activity.liveness(record(), down) == "unknown"
     assert activity.workspace_missing(record(), down) is None

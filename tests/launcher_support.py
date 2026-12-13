@@ -51,3 +51,61 @@ def wait_for(condition: Callable[[], Any], timeout: float = 30, what: str = "the
 def wait_for_status(state: Path, run_id: str, status: str, timeout: float = 30) -> dict[str, Any]:
     return wait_for(lambda: (r := runs.read(state, run_id)) and r["status"] == status and r, timeout,
                     f"{run_id} to be {status}")
+
+
+def set_liveness(state: Path, run_id: str, liveness: str) -> dict[str, Any]:
+    """Put the run's record in the state that `runs.liveness` reads as `liveness` ("alive" with this
+    process as its wrapper, "finished", or "unknown": created and never started)."""
+    from swfactory import system
+
+    def apply(run: dict[str, Any]) -> None:
+        if liveness == "alive":
+            run.update(status="running", wrapper={"pid": os.getpid(), "start": system.process_start(os.getpid())})
+        elif liveness == "finished":
+            run.update(status="finished", ended_at=runs.now(), end_reason="terminal_closed")
+        else:
+            run.update(status="created", wrapper=None)
+
+    return runs.update(state, run_id, apply)
+
+
+class FakeLauncher:
+    """The control channel of a launcher, answering `ok` to every command and remembering them:
+    `with FakeLauncher(state, run_id) as launcher: ...` then `launcher.requests`. The run is alive
+    (this process is its wrapper). `stop` ends the run in its record, as the real launcher does; with
+    `refuse_stop` it answers ok but leaves the run alive, with `answer_no` it refuses everything."""
+
+    def __init__(self, state: Path, run_id: str, refuse_stop: bool = False, answer_no: bool = False) -> None:
+        import socket
+        import threading
+
+        self.state, self.run_id, self.refuse_stop, self.answer_no = state, run_id, refuse_stop, answer_no
+        self.requests: list[dict[str, Any]] = []
+        self.server = socket.socket()
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(5)
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+
+    def serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            with connection:
+                request = json.loads(connection.makefile("rb").readline())
+                self.requests.append(request)
+                if request["command"] == "stop" and not self.refuse_stop:
+                    set_liveness(self.state, self.run_id, "finished")
+                answer = {"ok": not self.answer_no, "error": "no" if self.answer_no else None, "run": {"id": self.run_id}}
+                connection.sendall((json.dumps(answer) + "\n").encode())
+
+    def __enter__(self) -> FakeLauncher:
+        set_liveness(self.state, self.run_id, "alive")
+        runs.update(self.state, self.run_id, lambda r: r.update(
+            control={"port": self.server.getsockname()[1], "token": "t"}))
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.server.close()

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, orca, system
+from swfactory import activity, launcher, orca, runs, spawn, system
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso, now
 
@@ -461,19 +461,43 @@ def _still_limited(record: State, hint: str) -> FactoryError:
                         next=f"swfactory task resume {record['task']}, once the limit resets")
 
 
+def _continue(ctx: Context, run_id: str, prompt: str) -> str:
+    """Make the agent of the run `run_id` go on with `prompt`: in its own terminal if its launcher is
+    alive, else in a new run that resumes its session. The id of the run that holds the agent now."""
+    run = runs.read(ctx.store.root, run_id)
+    if run is None:
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
+    if runs.liveness(run) == "alive":
+        launcher.command(ctx.store.root, run_id, "restart", prompt)
+        return run_id
+    if not run.get("session_id"):
+        raise FactoryError("session_unknown", f"{run_id} ended without telling its session, so it cannot be "
+                           "resumed", EXIT_PRECONDITION)
+    started = spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
+                          run["title"], run.get("model"), run.get("effort"), f"path:{run['cwd']}",
+                          review_id=run.get("review_id"), attempt=run.get("attempt"),
+                          resume_session=run["session_id"])
+    return str(started["id"])
+
+
+def _can_continue(ctx: Context, run_id: str | None) -> bool:
+    """Whether the agent of that run can go on: its launcher is alive, or it left a session to resume."""
+    run = runs.read(ctx.store.root, run_id) if run_id else None
+    return run is not None and (runs.liveness(run) == "alive" or bool(run.get("session_id")))
+
+
 def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    from swfactory import tasks
+    from swfactory import reviews, tasks
 
     task_id = task["id"]
     if not can_resume(record, ctx.accounts()):
         raise _still_limited(record, "wait for the reset, or switch the account in Orca and use --relaunch")
     found = evaluate(record, ctx, scan(record, ctx, Path.home()))
     stopped = {s["review_id"] for s in (found or {}).get("sessions", [])}
-    reviewers = [r for r in record.get("review_runs", [])
-                 if r["id"] in stopped and r["status"] in UNFINISHED_RUNS and r.get("terminal")]
-    lead = record["attempts"][-1].get("terminal")
-    if lead and orca.session_liveness(lead) == "finished":
-        warning = (f"the lead's terminal of {task_id} is gone, so it stays blocked: "
+    reviewers = [r for r in record.get("review_runs", []) if r["id"] in stopped and r["status"] in UNFINISHED_RUNS]
+    lead = record["attempts"][-1].get("run")
+    if lead and not _can_continue(ctx, lead):
+        warning = (f"the lead agent of {task_id} ended and left no session to resume, so it stays blocked: "
                    f"use swfactory task resume {task_id} --relaunch")
         return {"task": task_id, "state": record["state"], "sent": []}, [warning]
 
@@ -490,20 +514,27 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
     for run in reviewers:
         problem = f"the reviewer of review {run['id']} was not resumed"
         advice = f"cancel it (swfactory task review-cancel {task_id} --review {run['id']}) and request it again"
-        if orca.session_liveness(run["terminal"]) == "finished":
-            warnings.append(f"{problem}: its terminal is gone; {advice}")
+        if not run.get("agent_run"):
+            warnings.append(f"{problem}: no agent run is recorded for it; {advice}")
+            continue
+        if not _can_continue(ctx, run["agent_run"]):
+            warnings.append(f"{problem}: its agent ended and left no session to resume; {advice}")
             continue
         try:
-            orca.send_text(run["terminal"], RESUME_REVIEWER.format(review=run["id"], task=task_id))
-            sent.append(run["terminal"])
+            now_run = _continue(ctx, run["agent_run"], RESUME_REVIEWER.format(review=run["id"], task=task_id))
+            if now_run != run["agent_run"]:
+                reviews._update(task_id, run["id"], {"agent_run": now_run}, ctx)
+            sent.append(now_run)
         except FactoryError as exc:
             warnings.append(f"{problem}: {exc.message}; {advice}")
     if not lead:
-        warnings.append(f"no terminal is recorded for the lead of {task_id}: tell it to continue yourself")
+        warnings.append(f"no agent run is recorded for the lead of {task_id}: tell it to continue yourself")
     else:
         try:
-            orca.send_text(lead, RESUME_LEAD.format(task=task_id))
-            sent.append(lead)
+            now_run = _continue(ctx, lead, RESUME_LEAD.format(task=task_id))
+            if now_run != lead:
+                tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
+            sent.append(now_run)
         except FactoryError:
             ctx.store.update_task(task_id, lambda state: {**state, **previous}, "resume_failed")
             raise
@@ -512,7 +543,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
 
 
 def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Close every terminal of the task, check they are gone, cancel its unfinished reviews, open a
+    """Stop every agent of the task, check they are gone, cancel its unfinished reviews, open a
     new attempt and launch its lead; the first failure stops it."""
     from swfactory import reviews, tasks
 
@@ -529,23 +560,19 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     if ctx.store.read_claim(task_id) is None:
         raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,
                            next=f"swfactory task show {task_id}")
-    if not previous.get("terminal"):
+    if not previous.get("run"):
         raise FactoryError("terminal_still_open",
-                           f"no terminal is recorded for the lead of {task_id}: close it in Orca, then use "
+                           f"no agent run is recorded for the lead of {task_id}: close its terminal, then use "
                            f"swfactory task recover {task_id}", EXIT_PRECONDITION)
 
     unfinished = [r for r in record.get("review_runs", []) if r["status"] in UNFINISHED_RUNS]
-    terminals = list(dict.fromkeys(
-        [previous["terminal"], *(r["terminal"] for r in unfinished if r.get("terminal"))]))
-    for terminal in terminals:
-        try:
-            orca.close_terminal(terminal)
-        except FactoryError:
-            pass  # already gone, or still there: the check below tells
-    for terminal in terminals:
-        if orca.session_liveness(terminal) != "finished":
+    live = list(dict.fromkeys([previous["run"], *(r["agent_run"] for r in unfinished if r.get("agent_run"))]))
+    for run_id in live:
+        launcher.stop(ctx.store.root, run_id)  # a failure shows in the check below
+    for run_id in live:
+        if runs.liveness_of(ctx.store.root, run_id) == "alive":
             raise FactoryError("terminal_still_open",
-                               f"the terminal {terminal} of {task_id} could not be closed: close it in Orca and "
+                               f"the agent {run_id} of {task_id} could not be stopped: close its terminal and "
                                "try again; nothing was launched", EXIT_PRECONDITION)
     for run in unfinished:
         reviews.cancel(task_id, run["id"], "usage limit: relaunched", ctx)
