@@ -18,8 +18,11 @@ sigints = 0
 
 
 def say(text):
-    sys.stdout.write(text + "\r\n")
-    sys.stdout.flush()
+    # os.write, not sys.stdout: the signal handlers call this, and a buffered write interrupted by a
+    # handler that writes again raises "reentrant call" (seen on a loaded machine).
+    data = (text + "\r\n").encode()
+    while data:
+        data = data[os.write(1, data):]
 
 
 def on_interrupt(*_):
