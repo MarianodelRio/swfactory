@@ -33,7 +33,8 @@ SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer")
 PROVIDERS = ("claude", "codex")
 AGENT_STATES = ("starting", "working", "waiting", "idle", "error", "ended")
-END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed")
+END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed",
+               "setup_failed")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
 MESSAGE_LIMIT = 300
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -93,9 +94,12 @@ def _lock(root: Path, run_id: str) -> Any:
 
 def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
            model: str | None = None, effort: str | None = None, review_id: str | None = None,
-           attempt: int | None = None, resume_session: str | None = None) -> Run:
+           attempt: int | None = None, resume_session: str | None = None,
+           setup: dict[str, Any] | None = None) -> Run:
     """A new run in state `created`, with the next free id `<subject>-<role>-<n>`. With
-    `resume_session` its launcher resumes that session at its first start instead of opening a new one."""
+    `resume_session` its launcher resumes that session at its first start instead of opening a new one.
+    With `setup` (`{"command", "env", "exit_code": None, "at": None}`) its launcher runs that hook in `cwd`
+    first, records how it ended there, and only starts the agent if it succeeded."""
     stem = re.sub(r"[^A-Za-z0-9._-]", "-", f"{subject['id']}-{role}")
     with system.exclusive_lock(_dir(root) / ".create.mutex"):
         sweep_prompts(root)
@@ -110,7 +114,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
             "last_message": None, "notification": None, "error": None, "terminal": None,
-            "resume_session": resume_session,
+            "resume_session": resume_session, "setup": setup,
         }
         _write(root, run)
     return read(root, run_id) or run

@@ -291,6 +291,7 @@ HANDLERS: dict[str, Handler] = {
     "task check-deploy": lambda a: tasks.check_deploy(a.task, task_context()),
     "task approve-category": lambda a: tasks.approve_category(a.task, a.category, a.note, task_context()),
     "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
+    "task setup": lambda a: tasks.setup(a.task, task_context()),
     "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
     "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
     "task resume": lambda a: limits.resume(a.task, task_context(), a.relaunch),
@@ -505,6 +506,9 @@ def build_parser() -> Parser:
     removal.add_argument("--keep", action="store_true", help="keep them, and stop offering it")
     removal.add_argument("--ignore-hook-failure", action="store_true",
                          help="remove them even if the repo's archive hook fails")
+
+    setup = command(task_cmds, "setup", "task setup", "run the task's workspace setup hook again")
+    setup.add_argument("task", type=task_id)
 
     recover = command(task_cmds, "recover", "task recover", "inspect an interrupted or blocked task")
     recover.add_argument("task", type=task_id)

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, system
+from swfactory import orca, system, workspaces
 from swfactory import runs as run_records
 from swfactory.output import FactoryError, mask_secrets
 from swfactory.state import State, iso
@@ -123,7 +123,7 @@ def liveness(record: State, root: Path) -> str:
 def workspace_missing(record: State, view: dict[str, Any]) -> bool | None:
     if not view["ok"]:
         return None
-    return record["workspace"]["orca_id"] not in view["worktrees"]
+    return not workspaces.exists(workspaces.path_of(record["workspace"]))
 
 
 # --- Orca's agent hooks (internal files) ----------------------------------------------------------

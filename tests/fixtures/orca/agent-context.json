@@ -104,6 +104,24 @@
       "positionalArgs": []
     },
     {
+      "command": "repo set",
+      "path": [
+        "repo",
+        "set"
+      ],
+      "usage": "orca repo set --repo <selector> [--external-worktree-visibility show|hide|inherit] [--browser-profile <id>|inherit] [--json]",
+      "flags": [
+        "help",
+        "json",
+        "pairing-code",
+        "environment",
+        "repo",
+        "external-worktree-visibility",
+        "browser-profile"
+      ],
+      "positionalArgs": []
+    },
+    {
       "command": "skills get",
       "path": [
         "skills",

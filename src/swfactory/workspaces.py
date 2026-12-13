@@ -87,6 +87,14 @@ def remove(path: Path, main: Path, force: bool = False) -> None:
         git.run(["worktree", "prune"], main)
 
 
+def path_of(workspace: dict[str, Any]) -> Path:
+    """The folder of a task record's `workspace`: its `path`, or, in a record from before 4.0, the part
+    of its Orca id (`<repo id>::<path>`) after the `::`."""
+    if workspace.get("path"):
+        return Path(str(workspace["path"]))
+    return Path(str(workspace.get("orca_id", "")).partition("::")[2])
+
+
 def exists(path: Path) -> bool:
     """Whether `path` is a checkout (the folder is there and has its `.git`)."""
     return path.is_dir() and (path / ".git").exists()

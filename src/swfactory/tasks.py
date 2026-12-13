@@ -70,6 +70,7 @@ from swfactory import (
     sync,
     system,
     verification,
+    workspaces,
 )
 from swfactory import memory as project_memory
 from swfactory.output import (
@@ -193,7 +194,7 @@ def _if_state(states: tuple[str, ...], action: str, reason: str | None) -> Calla
 
 class Context:
     """What computing task states needs: the main checkout (owner of the approved changes and the
-    shared state) and the base branch, read from Orca once and only when a dependency needs it."""
+    shared state) and the base branch, worked out once and only when a dependency needs it."""
 
     def __init__(self, main_checkout: Path, store: TaskStore) -> None:
         self.main_checkout = main_checkout
@@ -218,10 +219,17 @@ class Context:
     def base(self) -> str | None:
         if self._base is None and self._base_error is None:
             try:
-                self._base = orca.base_branch(self.main_checkout)
+                cfg = config.load_config(self.main_checkout / ".factory" / "config.toml")
+                self._base = workspaces.base_branch(self.main_checkout, cfg["git"].get("base"))
             except FactoryError as exc:
                 self._base_error = exc.message
         return self._base
+
+    def base_or_raise(self) -> str:
+        """The base branch, or the error that says why it is not known."""
+        if (base := self.base()) is None:
+            raise FactoryError("base_branch_unknown", self.base_error(), EXIT_PRECONDITION)
+        return base
 
     def known_base(self) -> str | None:
         """The base branch if it was already read; never asks Orca."""
@@ -271,7 +279,7 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
         "state": state,
         "reason": reason,
         "depends_on": task.get("depends_on", []),
-        "workspace": workspace.get("orca_id"),
+        "workspace": str(workspaces.path_of(workspace)) if workspace else None,
         "branch": workspace.get("branch"),
     }
 
@@ -375,11 +383,12 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
         record = ctx.store.update_task(task_id, apply, "awaiting_merge" if state == "done" else "pr_closed")
     else:
         return []
-    workspace = (record.get("workspace") or {}).get("orca_id")
+    workspace = record.get("workspace")
     task = catalog(ctx, sync=False).get(task_id)
     warnings = []
     if workspace and task:
-        warnings += orca.update_card(workspace, task_id, task["title"], record["state"], card_detail(record))
+        warnings += orca.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"],
+                                     card_detail(record))
     if merged and state == "to_merge":
         warnings += _after_merge(task_id, record, ctx)
     return warnings
@@ -535,23 +544,30 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     return warnings
 
 
-def _remove_workspace(task_id: str, workspace_id: str, ignore_hook_failure: bool) -> dict[str, Any] | None:
-    try:
-        return orca.remove_workspace(workspace_id, ignore_hook_failure)
-    except orca.OrcaError as exc:
-        if exc.orca_code != "worktree_archive_hook_failed":
-            raise
-        message = (
-            f"the archive hook failed, so Orca kept the workspace of {task_id}. Fix the cause and run "
-            f"`swfactory task cleanup {task_id}` again, or add --ignore-hook-failure to remove it anyway. "
-            f"{mask_secrets(exc.message)}"
-        )
-        raise FactoryError("archive_hook_failed", message, EXIT_PRECONDITION) from exc
+def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: bool) -> str | None:
+    """Run the archive hook in the workspace. A failure refuses the removal unless `ignore_hook_failure`;
+    then it is returned as the text of what failed, else None."""
+    command = workspaces.hook(ctx.main_checkout, _config(ctx), "archive")
+    if not command:
+        return None
+    path = workspace_path(record)
+    env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
+    done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
+    if done.exit_code == 0:
+        return None
+    why = (f"did not end in {workspaces.ARCHIVE_TIMEOUT} seconds" if done.exit_code is None
+           else f"failed (exit {done.exit_code})")
+    if not ignore_hook_failure:
+        message = (f"the archive hook {why}, so the workspace of {task_id} was kept. Fix the cause and run "
+                   f"`swfactory task cleanup {task_id}` again, or add --ignore-hook-failure to remove it anyway. "
+                   f"{done.output.strip()}")
+        raise FactoryError("archive_hook_failed", message, EXIT_PRECONDITION)
+    return done.output.strip() or why
 
 
 def cleanup(task_id: str, ctx: Context, keep: bool = False,
             ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """Remove a merged task's Orca workspace and its local branch (or, with `keep`, record that the
+    """Remove a merged task's workspace and its local branch (or, with `keep`, record that the
     person keeps them). Refused while the workspace has uncommitted or untracked files, and when the
     repo's archive hook fails (unless `ignore_hook_failure`)."""
     _, record = _started(task_id, ctx)
@@ -567,14 +583,15 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
         if leftovers:
             raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted files",
                                EXIT_PRECONDITION, leftovers[:20])
-        waived = _remove_workspace(task_id, workspace["orca_id"], ignore_hook_failure)
+        waived = _archive(task_id, record, ctx, ignore_hook_failure)
+        workspaces.remove(path, ctx.main_checkout)
     else:
         waived = None
+        workspaces.remove(path, ctx.main_checkout)  # forgets a folder that was deleted by hand
     warnings: list[str] = []
     if waived:
-        output = mask_secrets(str(waived.get("output") or "")).strip()
         warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
-                        f"may be left behind{f' ({output})' if output else ''}")
+                        f"may be left behind ({waived})")
     branch = workspace.get("branch")
     if branch and git.ref_exists(f"refs/heads/{branch}", ctx.main_checkout):
         try:
@@ -670,6 +687,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
         "workspace_path": str(workspace_path(stored)) if workspace else None,
+        "setup": setup_status(task_id, stored, ctx) if workspace else None,
         "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
                        "pending": pending},
@@ -847,7 +865,7 @@ def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    base = orca.base_branch(ctx.main_checkout)
+    base = ctx.base_or_raise()
     changed, _untracked = git.uncommitted(cwd)
     if changed or git.ref_exists("MERGE_HEAD", cwd):
         raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted changes: commit or "
@@ -899,14 +917,14 @@ def _off_todo(task_id: str, ctx: Context) -> list[str]:
 
 
 def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Claim a ready task and create its Orca workspace from the latest base branch (fetched first,
-    so the work starts from what is on the remote)."""
+    """Claim a ready task and create its workspace (a Git worktree, shown by Orca) from the latest base
+    branch (fetched first, so the work starts from what is on the remote)."""
     task = _task(task_id, ctx)
     if ctx.store.read_claim(task_id) is not None:
         raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
                            next=f"swfactory task show {task_id}")
     orca.check(min_version(ctx))
-    base = orca.base_branch(ctx.main_checkout)
+    base = ctx.base_or_raise()
     synced = sync_repo(ctx)
     shown = view(task, ctx)
     if shown["state"] != "ready":
@@ -916,25 +934,107 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     ctx.store.create_claim(task_id, 1)
     try:
-        name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # Orca's workspace and branch name
-        workspace = orca.create_workspace(name, start_ref, ctx.main_checkout)
+        name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # the workspace and its branch
+        workspace = workspaces.create(name, start_ref, ctx.main_checkout, _config(ctx))
+        try:
+            def start(state: State) -> State:
+                state = transition(state, "claim", current="ready")
+                state["workspace"] = {"path": workspace["path"], "branch": workspace["branch"]}
+                state["attempts"] = [new_attempt(1)]
+                return state
 
-        def start(state: State) -> State:
-            state = transition(state, "claim", current="ready")
-            state["workspace"] = {"orca_id": workspace["id"], "branch": workspace["branch"]}
-            state["attempts"] = [new_attempt(1)]
-            return state
-
-        ctx.store.update_task(task_id, start, "claim")
+            ctx.store.update_task(task_id, start, "claim")
+        except BaseException:  # the worktree was made for nothing
+            _discard_workspace(workspace, ctx)
+            raise
     except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
     synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
-    warnings = synced + orca.update_card(workspace["id"], task_id, task["title"], "in_progress", next_action)
-    data = {"task": task_id, "state": "in_progress", "workspace": workspace["id"], "path": workspace["path"],
+    warnings = synced + _show_in_orca(ctx)
+    warnings += orca.update_card(Path(workspace["path"]), task_id, task["title"], "in_progress", next_action,
+                                 discover=True)
+    data = {"task": task_id, "state": "in_progress", "workspace": workspace["path"], "path": workspace["path"],
             "branch": workspace["branch"], "base": start_ref, "attempt": 1}
     return data, warnings
+
+
+def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
+    """Remove a workspace that was just created and is not wanted (best effort)."""
+    with contextlib.suppress(FactoryError):
+        workspaces.remove(Path(workspace["path"]), ctx.main_checkout, force=True)
+    with contextlib.suppress(FactoryError):
+        if git.ref_exists(f"refs/heads/{workspace['branch']}", ctx.main_checkout):
+            git.delete_branch(workspace["branch"], ctx.main_checkout)
+
+
+def _show_in_orca(ctx: Context) -> list[str]:
+    """Have Orca list the repo's Git-made worktrees; a failure is only a warning."""
+    try:
+        orca.show_external_worktrees(ctx.main_checkout)
+    except FactoryError as exc:
+        return [f"Orca was not set to show the workspaces ({exc.message}); turn on external worktree "
+                "visibility for this repo in Orca"]
+    return []
+
+
+SETUP_TIMEOUT = 30 * 60  # seconds, for `task setup`
+
+
+def setup_for(task_id: str, record: State, ctx: Context) -> dict[str, Any] | None:
+    """The setup hook the next agent run of this workspace must run before it starts, or None when there is
+    no hook or it already succeeded (by a run, or by `task setup`)."""
+    command = workspaces.hook(ctx.main_checkout, _config(ctx), "setup")
+    workspace = record.get("workspace")
+    if not command or not workspace or (workspace.get("setup") or {}).get("exit_code") == 0:
+        return None
+    subject = {"kind": "task", "id": task_id}
+    if any((r.get("setup") or {}).get("exit_code") == 0 for r in runs.list_runs(ctx.store.root, subject)):
+        return None
+    env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]))
+    return {"command": command, "env": env, "exit_code": None, "at": None}
+
+
+def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
+    """`done`, `pending` or `failed` for the setup hook of the task's workspace; None without a hook."""
+    if not record.get("workspace") or not workspaces.hook(ctx.main_checkout, _config(ctx), "setup"):
+        return None
+    if setup_for(task_id, record, ctx) is None:
+        return "done"
+    latest = (record["workspace"].get("setup") or {}).get("exit_code")
+    for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
+        if (run.get("setup") or {}).get("exit_code") is not None:
+            latest = run["setup"]["exit_code"]
+            break
+    return "failed" if latest is not None else "pending"
+
+
+def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Run the workspace's setup hook now, in the workspace, and record how it ended (the retry after a
+    setup that failed before the lead agent started)."""
+    _, record = _started(task_id, ctx)
+    command = workspaces.hook(ctx.main_checkout, _config(ctx), "setup")
+    if not command:
+        raise FactoryError("no_setup_hook", "no setup hook is configured: set `setup` under [workspace] in "
+                           ".factory/config.toml, or `scripts.setup` in orca.yaml", EXIT_PRECONDITION)
+    path = workspace_path(record)
+    if not workspaces.exists(path):
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
+    env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
+    done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
+    code = 124 if done.exit_code is None else done.exit_code
+
+    def apply(state: State) -> State:
+        state["workspace"]["setup"] = {"exit_code": code, "at": now()}
+        return state
+
+    ctx.store.update_task(task_id, apply, "setup")
+    if code != 0:
+        why = "did not end in 30 minutes" if done.exit_code is None else f"failed (exit {code})"
+        raise FactoryError("setup_failed", f"the setup hook of {task_id} {why}: {done.output.strip()}",
+                           EXIT_PRECONDITION, next=f"fix the cause and run swfactory task setup {task_id} again")
+    return {"task": task_id, "setup": "done"}, []
 
 
 def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tuple[dict[str, str | None], list[str]]:
@@ -989,13 +1089,13 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
     if note:
         prompt += f"\n{note}"
-    workspace_id = record["workspace"]["orca_id"]
+    where = f"path:{workspace_path(record)}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
-                               f"{_short_id(task_id)} · lead", model, effort, f"id:{workspace_id}",
-                               attempt=number)
+                               f"{_short_id(task_id)} · lead", model, effort, where,
+                               attempt=number, setup=setup_for(task_id, record, ctx))
     except orca.OrcaError as exc:
         if exc.orca_code is None:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
@@ -1010,7 +1110,8 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         _set_attempt(ctx, task_id, before, "launch_failed")
         raise
     _set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
-    warnings += orca.update_card(workspace_id, task_id, task["title"], "in_progress", f"lead agent {agent} working")
+    warnings += orca.update_card(workspace_path(record), task_id, task["title"], "in_progress",
+                                 f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model,
             "run": launched["id"], "terminal": (launched["terminal"] or {}).get("ref"),
@@ -1104,7 +1205,7 @@ def card_detail(record: State, pending: bool = False) -> str | None:
 
 
 def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
-    workspace = record["workspace"]["orca_id"]
+    workspace = workspace_path(record)
     pending = record["state"] == "in_review" and any(
         status != "passed" for status in reviews.gates(task, record, _config(ctx), ctx).values())
     return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
@@ -1178,7 +1279,7 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 
 def workspace_path(record: State) -> Path:
-    return Path(str(record["workspace"]["orca_id"]).split("::", 1)[1])
+    return workspaces.path_of(record["workspace"])
 
 
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
@@ -1667,7 +1768,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         data = {"task": task_id, "state": "blocked", "notes": delivered, "paused": True,
                 "message": "paused by the person before finishing: stop here"}
         return data, _card(task, record, ctx)
-    base = orca.base_branch(ctx.main_checkout)
+    base = ctx.base_or_raise()
     cwd = workspace_path(record)
     problems: list[str] = []
     cfg = _config(ctx)
@@ -1853,7 +1954,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
         _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
-    base = orca.base_branch(ctx.main_checkout)
+    base = ctx.base_or_raise()
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
     pushed = time.monotonic()
@@ -1884,7 +1985,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     record = ctx.store.update_task(task_id, apply, "publish")
     warnings += _card(task, record, ctx)
     if pull_request:
-        warnings += orca.link_pull_request(record["workspace"]["orca_id"], pull_request["number"])
+        warnings += orca.link_pull_request(workspace_path(record), pull_request["number"])
         if mode == "merge":
             ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
             left_checks, left_acceptance = deferred_to_ci(record)
@@ -1972,13 +2073,10 @@ def _liveness_and_interrupt(task: dict[str, Any], ctx: Context) -> tuple[str | N
 
 
 def _broken_link(record: State | None) -> bool | None:
-    """True if the task's workspace no longer exists in Orca; None when Orca cannot say."""
+    """True if the task's workspace folder no longer exists."""
     if record is None or record["state"] not in ACTIVE or not record.get("workspace"):
         return False
-    try:
-        return not orca.workspace_exists(record["workspace"]["orca_id"])
-    except FactoryError:
-        return None
+    return not workspaces.exists(workspace_path(record))
 
 
 def _minutes_since(timestamp: str | None) -> int | None:
@@ -2166,8 +2264,8 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
                            EXIT_PRECONDITION)
     _require(record, ("to_merge",), "request changes on")
-    if not orca.workspace_exists(record["workspace"]["orca_id"]):
-        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
+    if not workspaces.exists(workspace_path(record)):
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
     number = len(record["attempts"]) + 1
     ctx.store.create_claim(task_id, number)
@@ -2264,7 +2362,7 @@ def _recovery_report(
         "previous_agent": {k: record["attempts"][-1].get(k) for k in ("agent", "model", "reviewer")},
         "liveness": liveness,
         "broken_link": broken,
-        "workspace": record["workspace"]["orca_id"],
+        "workspace": str(workspace_path(record)),
         "branch": record["workspace"]["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),

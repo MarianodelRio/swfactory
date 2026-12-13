@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, launcher, orca, runs, spawn, system
+from swfactory import activity, launcher, orca, runs, spawn, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso, now
 
@@ -554,8 +554,8 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     agent, reviewer = previous.get("agent"), previous.get("reviewer")  # their models: the config's
     tasks.launch_choices(agent, reviewer, ctx)  # fail early
     orca.check(tasks.min_version(ctx))
-    if not orca.workspace_exists(record["workspace"]["orca_id"]):
-        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists in Orca",
+    if not workspaces.exists(tasks.workspace_path(record)):
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
     if ctx.store.read_claim(task_id) is None:
         raise FactoryError("not_claimed", f"{task_id} has no claim to reassign", EXIT_PRECONDITION,

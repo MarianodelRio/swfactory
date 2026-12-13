@@ -317,7 +317,7 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     state, reason = row["state"], str(row.get("reason") or "")
     pull_request = row.get("pull_request") or {}
     if row["broken_link"]:
-        return {"kind": "workspace_missing", "text": "Its Orca workspace was deleted: recover it with /factory-status"}
+        return {"kind": "workspace_missing", "text": "Its workspace folder is gone: recover it with /factory-status"}
     if state == "blocked":
         if reason == limits.REASON:
             return {"kind": reason, "text": limits.describe(row.get("limit"))}

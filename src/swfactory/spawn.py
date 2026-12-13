@@ -12,6 +12,7 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 from swfactory import orca, runs
 from swfactory.output import EXIT_ERROR, FactoryError
@@ -34,12 +35,13 @@ def launcher_argv(run_id: str) -> list[str]:
 
 def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
           model: str | None, effort: str | None, where: str, review_id: str | None = None,
-          attempt: int | None = None, resume_session: str | None = None) -> runs.Run:
-    """Create the run and open its terminal in the Orca worktree `where` (`id:<workspace id>` or
-    `path:<folder>`); the run, with the terminal's reference stored in it."""
+          attempt: int | None = None, resume_session: str | None = None,
+          setup: dict[str, Any] | None = None) -> runs.Run:
+    """Create the run and open its terminal in the Orca worktree `where` (`path:<folder>`); with `setup`
+    the launcher runs that hook before the agent. The run, with the terminal's reference stored in it."""
     try:
         run = runs.create(root, subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
-                          resume_session)
+                          resume_session, setup)
     except OSError as exc:
         raise FactoryError("launch_failed", f"the run could not be recorded: {exc}", EXIT_ERROR) from exc
     run_id = run["id"]

@@ -289,7 +289,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if not git.is_clean(cwd):
         raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION,
                            next=f"commit them, then swfactory task review {task_id}")
-    base = orca.base_branch(ctx.main_checkout)
+    base = ctx.base_or_raise()
     last_behavior = git.last_code_commit(base, cwd, cfg)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
@@ -396,7 +396,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     try:
         started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
                               f"{tasks._short_id(task_id)} · review", model, effort,
-                              f"id:{record['workspace']['orca_id']}", review_id=run["id"], attempt=attempt["id"])
+                              f"path:{cwd}", review_id=run["id"], attempt=attempt["id"],
+                              setup=tasks.setup_for(task_id, record, ctx))
     except FactoryError as exc:
         status = "launch_failed" if isinstance(exc, orca.OrcaError) and exc.orca_code else "launch_unknown"
         fields: dict[str, Any] = {"status": status, "error": exc.message}
