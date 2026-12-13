@@ -73,7 +73,8 @@ def test_runs_come_from_the_run_records_with_their_hook_states(tmp_path):
     assert agents == [(lead, "lead", "waiting", "Claude needs your permission to use Bash"),
                       (reviewer, "reviewer", "idle", "LGTM")]
     assert found[0]["last_activity"] == "2026-12-13T10:00:00Z" and found[0]["provider"] == "claude"
-    assert activity.needs_you(found) and activity.task_needing("CHG-0012-01", record(lead, 2), state)["state"] == "waiting"
+    needing = activity.task_needing("CHG-0012-01", record(lead, 2), state)
+    assert activity.needs_you(found) and needing and needing["state"] == "waiting"
 
 
 def test_an_agent_that_is_gone_is_ended_stopped_or_not_started_never_waiting(tmp_path):
