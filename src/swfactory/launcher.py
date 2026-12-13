@@ -218,6 +218,10 @@ class Supervisor:
                 options["process_group"] = 0
                 for number in (signal.SIGTTOU, signal.SIGTSTP):
                     signal.signal(number, signal.SIG_DFL)
+            else:
+                # A console process group of its own, so a graceful stop (CTRL_BREAK) reaches only the
+                # agent, never the shell or whatever else shares the console. Its TUI reads Ctrl+C as a key.
+                options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
             self.child = subprocess.Popen(argv, **options)  # no pipes: the agent owns the terminal
         except (OSError, FactoryError) as exc:
             raise FactoryError("launch_failed", f"cannot start the agent: {exc}", EXIT_ERROR) from exc
@@ -276,7 +280,7 @@ class Supervisor:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.child.pid, signal.SIGTERM)
         elif graceful:
-            windows_break()
+            windows_break(self.child.pid)
         elif sys.platform != "win32":
             system.kill_tree(self.child)
         else:
@@ -538,10 +542,11 @@ def windows_close_job(job: Any) -> None:
         kernel.CloseHandle(job)
 
 
-def windows_break() -> None:
-    """Ask the processes on this console to stop (CTRL_BREAK); the wrapper's own handler ignores it."""
-    if sys.platform == "win32":
-        system.kernel32().GenerateConsoleCtrlEvent(1, 0)
+def windows_break(group: int) -> None:
+    """Ask the agent's console process group (started with CREATE_NEW_PROCESS_GROUP, so its id is
+    the agent's pid) to stop with CTRL_BREAK. Never group 0: that is every process on the console."""
+    if sys.platform == "win32" and group > 0:
+        system.kernel32().GenerateConsoleCtrlEvent(1, group)
 
 
 def windows_terminate(job: Any, child: subprocess.Popen[bytes]) -> None:
