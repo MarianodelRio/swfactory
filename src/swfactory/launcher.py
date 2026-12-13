@@ -112,7 +112,7 @@ class Supervisor:
         self.child: subprocess.Popen[bytes] | None = None
         self.hangup, self.terminated = threading.Event(), threading.Event()
         self.finished = threading.Event()
-        self.interactive = os.isatty(0) and os.isatty(1)
+        self.interactive = system.is_terminal(0) and system.is_terminal(1)
         self.session: str | None = None
         self.saved_tty: Any = None
         self.job: Any = None

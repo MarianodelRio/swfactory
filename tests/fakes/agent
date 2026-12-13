@@ -62,7 +62,7 @@ foreground = tty and os.tcgetpgrp(0) == os.getpgrp()
 say(f"FAKE start run={os.environ.get('SWFACTORY_RUN')} fg={foreground} argv={json.dumps(sys.argv[1:])}")
 
 while True:
-    if not sys.stdin.isatty():
+    if not tty:  # no POSIX terminal (on Windows, NUL also says isatty)
         time.sleep(0.1)  # no terminal: just wait to be stopped
         continue
     try:
