@@ -120,12 +120,13 @@ def test_macos_other_failure(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> Non
         terminals.detect().open("t", CWD, ARGV, "r1")
 
 
+W = str(CWD)  # backslashes on Windows
 LINUX = {
-    "ptyxis": ["ptyxis", "--tab", "--title=T", "--working-directory=/work/tree", "--", *ARGV],
+    "ptyxis": ["ptyxis", "--tab", "--title=T", f"--working-directory={W}", "--", *ARGV],
     "gnome-terminal": ["gnome-terminal", "--window", "--role=swfactory-r1", "--title=T",
-                       "--working-directory=/work/tree", "--", *ARGV],
-    "konsole": ["konsole", "--new-tab", "--workdir", "/work/tree", "-p", "tabtitle=T", "-e", *ARGV],
-    "xfce4-terminal": ["xfce4-terminal", "--tab", "--title=T", "--working-directory=/work/tree", "-x", *ARGV],
+                       f"--working-directory={W}", "--", *ARGV],
+    "konsole": ["konsole", "--new-tab", "--workdir", W, "-p", "tabtitle=T", "-e", *ARGV],
+    "xfce4-terminal": ["xfce4-terminal", "--tab", "--title=T", f"--working-directory={W}", "-x", *ARGV],
     "x-terminal-emulator": ["x-terminal-emulator", "-e", *ARGV],
     "xterm": ["xterm", "-T", "T", "-e", *ARGV],
 }
