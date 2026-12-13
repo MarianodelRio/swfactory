@@ -15,6 +15,8 @@ from swfactory import orca, planning, runs, spawn, tasks, terminals
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 
+Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
+
 
 class FakeOpener:
     """An OS terminal that records what it was asked to open."""
@@ -180,7 +182,7 @@ def test_a_manual_run_shows_its_command_and_does_not_expire(tmp_path: Path) -> N
     run = start(tmp_path, terminals.Manual(), tmp_path)
     assert run["terminal"] == {"opener": "manual", "ref": None}
     shown = spawn.receipt(run)
-    assert shown["command"].endswith(f"agent run --run {run['id']}") and shown["opener"] == "manual"
+    assert shown["command"].replace(Q, "").endswith(f"agent run --run {run['id']}") and shown["opener"] == "manual"
     assert spawn.message(run).startswith("run this in any terminal: ")
     soon = datetime.now(UTC) + timedelta(seconds=runs.CREATED_GRACE_SECONDS + 60)
     assert runs.liveness(run, soon) == "unknown"  # still waiting for the person
@@ -268,7 +270,7 @@ def test_resume_of_a_manual_run_returns_the_command(project: Any, no_orca: None,
     context = tasks.Context(project.root, store)
     new_id = limits._continue(context, run_id, "go on")
     [warning] = limits._manual_command(context, new_id)
-    assert new_id in warning and "run this in any terminal: " in warning and "agent run --run" in warning
+    assert new_id in warning and "run this in any terminal: " in warning and "agent run --run" in warning.replace(Q, "")
 
 
 def test_a_failed_os_terminal_fails_the_review_launch(project: Any, no_orca: None, monkeypatch: pytest.MonkeyPatch,
@@ -302,7 +304,8 @@ def test_review_without_orca_through_manual(project: Any, no_orca: None, capsys:
     prove()
     context = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
     started = reviews.start(TASK, "claude", context)[0]
-    assert started["launched"] and started["opener"] == "manual" and "agent run --run" in started["command"]
+    assert started["launched"] and started["opener"] == "manual"
+    assert "agent run --run" in started["command"].replace(Q, "")
 
 
 def test_the_orca_probe_is_cached_per_minimum_version(fake_orca: Any) -> None:
@@ -324,7 +327,7 @@ def test_focus_uses_the_opener_of_the_run(tmp_path: Path, monkeypatch: pytest.Mo
     assert not focused and "switch to it yourself" in message
     manual = start(tmp_path, terminals.Manual(), tmp_path)
     focused, message = spawn.focus(manual)
-    assert not focused and "agent run --run" in message
+    assert not focused and "agent run --run" in message.replace(Q, "")
 
 
 # --- the task flow without Orca ----------------------------------------------------------------
@@ -349,7 +352,7 @@ def test_launch_manual_without_orca(project: Any, no_orca: None, capsys: Any) ->
     assert code == 0, out
     data = out["data"]
     assert data["opener"] == "manual" and data["terminal"] is None
-    assert data["command"].endswith(f"agent run --run {data['run']}")
+    assert data["command"].replace(Q, "").endswith(f"agent run --run {data['run']}")
     assert data["message"].startswith(f"{TASK} launched; run this in any terminal: ")
     store = TaskStore(project.root / ".factory/state")
     assert runs.read(store.root, data["run"])["terminal"] == {"opener": "manual", "ref": None}

@@ -19,6 +19,8 @@ from swfactory import board, design, orca, planning, runs, spawn, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
+Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
+
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
@@ -709,7 +711,8 @@ def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, 
     status, answer = post(url + "api/terminal", {"task": TASK}, token)
     assert status == 200, answer
     assert answer["data"]["focused"] is False and answer["data"]["opener"] == "manual"
-    assert "agent run --run" in answer["data"]["command"] and "not opened by swfactory" in answer["data"]["message"]
+    assert "agent run --run" in answer["data"]["command"].replace(Q, "")
+    assert "not opened by swfactory" in answer["data"]["message"]
     root = project.root / ".factory/state"
     run = runs.list_runs(root)[-1]
 
