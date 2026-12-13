@@ -99,6 +99,9 @@ class Request:
     error: str | None = None
 
 
+REPLY_SECONDS = 5.0  # how long an ending wrapper waits for its last control answers
+
+
 class Supervisor:
     """One launcher process: owns the child, the control server and the run's record."""
 
@@ -120,6 +123,8 @@ class Supervisor:
         self.leftovers_done = False
         self.closing = False
         self.console_handler: Any = None
+        self.replying = 0  # control answers being written; the wrapper waits for them before it exits
+        self.replies = threading.Condition()
 
     # ---- record
     def patch(self, **fields: Any) -> runs.Run:
@@ -143,12 +148,20 @@ class Supervisor:
             timeout = 10  # a client that says nothing must not hold a thread for ever
 
             def handle(self) -> None:
+                with supervisor.replies:
+                    supervisor.replying += 1
                 try:
-                    reply = supervisor.answer(self.rfile.readline(65536))
-                except Exception as exc:  # noqa: BLE001 - whatever a client sends, it gets an answer
-                    reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-                with contextlib.suppress(OSError):
-                    self.wfile.write((json.dumps(reply) + "\n").encode())
+                    try:
+                        reply = supervisor.answer(self.rfile.readline(65536))
+                    except Exception as exc:  # noqa: BLE001 - whatever a client sends, it gets an answer
+                        reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    with contextlib.suppress(OSError):
+                        self.wfile.write((json.dumps(reply) + "\n").encode())
+                        self.wfile.flush()
+                finally:
+                    with supervisor.replies:
+                        supervisor.replying -= 1
+                        supervisor.replies.notify_all()
 
         socketserver.ThreadingTCPServer.allow_reuse_address = True
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
@@ -425,6 +438,10 @@ class Supervisor:
             self.finished.set()
             with contextlib.suppress(Exception):
                 self.patch(control=None)
+            # A `stop` is answered from a server thread after the loop returns: let it reach the client
+            # before this process exits and takes the daemon threads with it.
+            with self.replies:
+                self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
         return shell_code(runs.read(self.root, self.run_id) or {})
 
 
