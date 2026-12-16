@@ -41,7 +41,7 @@ Then, in each repository, run `/factory-init` (see [Preparing a repository](init
 
 ### Install with your agent
 
-Paste this into Claude Code or Codex, at the root of your repository:
+Paste this into your agent, at the root of your repository:
 
 ```text
 Install swfactory (https://github.com/MarianodelRio/swfactory) for this repository:
@@ -96,6 +96,19 @@ warns about docs that still name an old skill or command (`/factory-implement`),
   numbering goes on after them.
 - `/factory-init` renames `docs/decisions/README.md` to `index.md`, offers to migrate leftovers of
   other workflows and creates a root `README.md` if there is none.
+
+**From 3.5 to 4.0** (Orca is now optional, and swfactory starts and follows the agents itself):
+
+1. Upgrade the command and the machine's skills, as above, and run `/factory-init` in each repository,
+   with no task in progress if you can. Tasks in flight keep working in their old workspace; until
+   one is launched again, the board cannot say whether its agent is alive.
+2. If you use Orca, update it to 1.4.244 or later. Agents open in Orca when it is running, else in
+   your system's terminal; `[terminal] open` fixes one.
+3. New workspaces are in `<repo>-worktrees/` next to the repository (`[workspace] root` changes it),
+   and their branches no longer have the `user/` prefix.
+4. Scripts that read `--json`: `task launch` and `task review` give `run` / `agent_run` instead of
+   `operation_id`, `terminal` can be null, and `task claim` gives the workspace as its path. See the
+   [changelog](../../CHANGELOG.md).
 
 **From 3.4 to 3.5** (it has breaking changes: reviews, models and the CLI's output):
 

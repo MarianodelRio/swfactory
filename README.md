@@ -19,9 +19,6 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
 [Codex](https://developers.openai.com/codex) or [Antigravity](https://antigravity.google/).
 [`gh`](https://cli.github.com/) is optional, to open pull requests.
 
-> Working without Orca and with Antigravity is on `main` and comes with the next release: version
-> 3.5.0 still needs Orca 1.4.244+.
-
 1. **Install** (once per machine):
 
    ```bash

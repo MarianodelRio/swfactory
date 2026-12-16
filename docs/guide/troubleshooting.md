@@ -59,7 +59,7 @@ With `--json` the error is the same envelope on stdout.
 ## Reporting a bug
 
 Run `swfactory report` and paste its output into the GitHub issue. It is a collapsed block with
-the versions of swfactory, Python, your OS, Git, `gh`, `uv`, Orca, Claude Code and Codex, whether
+the versions of swfactory, Python, your OS, Git, `gh`, `uv`, Orca and the agents, whether
 Orca is reachable, the task counts per state, which config keys exist (never their values) and
 whether the installed skills are outdated. Your home folder shows as `~` and the repository as
 `<repo>`; the user name, host name, remote URL, repository name, config values, task content and
