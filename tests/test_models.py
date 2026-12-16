@@ -1,6 +1,8 @@
 """Choosing models: names as the person says them, Orca's catalog, and the config's defaults."""
 
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 from conftest import TASK, cli, set_home
@@ -211,3 +213,41 @@ def test_a_launch_in_orca_still_warns_about_the_catalog(claimed, tmp_path, capsy
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
     assert code == 0, out
     assert any("catalog cannot be read" in w for w in out["warnings"])
+
+
+def catalog_db(home, *values):
+    path = home / ".config/orca/agent-model-catalog.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE rows(key TEXT PRIMARY KEY, seq INTEGER NOT NULL, value TEXT NOT NULL)")
+        db.executemany("INSERT INTO rows VALUES (?, ?, ?)", [(str(i), i, v) for i, v in values])
+
+
+def claude_entry(model_id):
+    return json.dumps({"agent": "claude", "discovered": {"models": [
+        {"id": model_id, "label": "Opus 5.5", "resolvedModel": "claude-opus-5-5", "efforts": [{"value": "low"}]}]}})
+
+
+def test_the_catalog_of_a_recent_orca_is_a_database(home):
+    # The newest entry of an agent wins, whatever the order of the rows; a row that is not an entry is skipped.
+    catalog_db(home, (9, claude_entry("claude-opus-5-5")), (2, claude_entry("opus")), (10, "not json"))
+    found = models.catalog(home)
+    assert found is not None and [m["id"] for m in found["claude"]] == ["claude-opus-5-5"]
+    assert "codex" not in found  # the older JSON file is not read when there is a database
+    with pytest.raises(FactoryError) as exc:
+        models.resolve("claude", "opus 5.5", "max", home)
+    assert exc.value.code == "effort_unknown"
+
+
+def test_a_database_that_cannot_be_read_falls_back_to_the_file(home):
+    (home / ".config/orca/agent-model-catalog.db").write_text("not a database, and long enough to be read as one" * 9)
+    found = models.catalog(home)
+    assert found is not None and [m["id"] for m in found["codex"]] == ["sol-6.1"]
+
+
+@pytest.mark.parametrize(("listed", "said", "model_id"), [
+    ("claude-opus-5-5", "opus", "opus"), ("claude-opus-5-5", "Sonnet", "sonnet"),
+    ("claude-opus-5-5", "opus 5.5", "claude-opus-5-5"), ("opus", "claude-opus-5-5", "opus"),
+])
+def test_claude_aliases_and_full_ids_work_with_either_listing(home, listed, said, model_id):
+    catalog_db(home, (1, claude_entry(listed)))
+    assert models.resolve("claude", said, None, home) == (model_id, [])

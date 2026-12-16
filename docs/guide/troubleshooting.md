@@ -41,7 +41,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | A task is in *Needs you* with its PR closed | The PR was closed without merging | Reopen and merge it, or tell the agent what to do with the task |
 | The [board](board.md#where-the-information-comes-from) shows an agent source as *unavailable* | That source's internal files (Orca, its hooks, `~/.claude/projects`, `~/.codex/sessions`) weren't found or couldn't be read; the rest of the board keeps working | Open Orca, or start that agent once so its folder exists, then `swfactory doctor` |
 | An agent stops at "do you trust this folder?" on its first launch | The repository is not trusted in that agent's settings; `swfactory doctor` shows it per agent, with the fix | Run `/factory-init` (it adds the trust, on your confirmation), or set the key `doctor` names by hand, or open the agent in the repository once and accept |
-| A model name is not completed to an id | [Orca's model catalog](limits.md) (`agent-model-catalog.json` in its settings folder) couldn't be read (a warning only when agents open in Orca; without Orca names are completed or passed silently); Claude and GPT names still complete to their provider's id scheme, any other name is passed as written | `swfactory models` lists what Orca knows |
+| A model name is not completed to an id | [Orca's model catalog](limits.md) (`agent-model-catalog.db` in its settings folder, `.json` in older versions) couldn't be read (a warning only when agents open in Orca; without Orca names are completed or passed silently); Claude and GPT names still complete to their provider's id scheme, any other name is passed as written | `swfactory models` lists what Orca knows |
 
 ## Exit codes
 

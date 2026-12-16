@@ -21,6 +21,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Fixed
+- Orca's model catalog is read again: recent versions of Orca keep it in a database. Claude's aliases (`opus`, `sonnet`) are accepted even if the catalog lists only full ids.
 - Launches without Orca no longer warn that Orca's model catalog cannot be read (twice per launch); models are still completed, just silently, unless Orca is where agents open.
 
 ### Added
