@@ -4,7 +4,7 @@ Detection reads the end of the agents' own transcripts (internal formats of Clau
 so every field is read defensively and a file that cannot be read is ignored). Nothing here ever
 resumes on its own.
 
-Raises FactoryError with these codes (all EXIT_PRECONDITION):
+Raises FactoryError with these codes (EXIT_PRECONDITION, but `launch_unconfirmed`):
 - agent_limited: resume, relaunch or a review while the provider is still at its limit.
 - terminal_still_open: `resume --relaunch` could not make sure the previous agents are gone.
 Plus `approval_not_valid`, `invalid_transition`, `workspace_missing` and `not_claimed`.
@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, launcher, runs, spawn, system, workspaces
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory import activity, launcher, orca, runs, spawn, system, workspaces
+from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import State, iso, now
 
 if TYPE_CHECKING:
@@ -41,6 +41,8 @@ RESET = re.compile(
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>[ap]m)?(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
 RESUME_LEAD = ("The usage limit has reset. Continue {task} where you left off; check "
                "`swfactory task show {task} --json --full` first.")
+RESUME_INTERRUPTED = ("Your previous session was interrupted. Continue {task} where you left off; "
+                      "check `swfactory task show {task} --json --full` and the workspace state first.")
 RESUME_REVIEWER = ("The usage limit has reset. Continue review {review} of {task} and deliver it with "
                    "`task review-complete`.")
 RELAUNCHED = ("Relaunched after a usage limit: the previous lead (attempt {attempt}) stopped at {time}; its "
@@ -117,17 +119,19 @@ def describe(limit: dict[str, Any] | None) -> str:
 # --- Transcripts ----------------------------------------------------------------------------------
 
 
-def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
-    """The JSON objects in the last (or first) `size` bytes; a line cut in half is dropped."""
-    try:
-        with path.open("rb") as handle:
-            length = handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, length - size) if tail else 0)
-            data = handle.read(size)
-    except OSError:
-        return []
+CLAUDE_INTERNAL = ("<task-notification>", "<local-command", "<command-name>")
+
+
+def read_jsonl(path: Path, size: int, tail: bool) -> tuple[list[dict[str, Any]], bool]:
+    """The JSON objects in the last (or first) `size` bytes, and whether the file was longer than
+    `size`. A line cut in half is dropped; malformed lines are skipped. Raises OSError on read error."""
+    with path.open("rb") as handle:
+        length = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, length - size) if tail else 0)
+        data = handle.read(size)
+    cut = length > size
     lines = data.split(b"\n")
-    if tail and length > size:
+    if tail and cut:
         lines = lines[1:]
     found = []
     for line in lines:
@@ -137,10 +141,18 @@ def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
             continue
         if isinstance(entry, dict):
             found.append(entry)
-    return found
+    return found, cut
 
 
-def _content_text(content: Any) -> str:
+def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
+    """The JSON objects in the last (or first) `size` bytes; a line cut in half is dropped."""
+    try:
+        return read_jsonl(path, size, tail)[0]
+    except OSError:
+        return []
+
+
+def content_text(content: Any) -> str:
     if isinstance(content, str):
         return content
     if not isinstance(content, list):
@@ -156,12 +168,12 @@ def _claude_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
     message = entry.get("message")
     if kind not in ("user", "assistant") or not isinstance(message, dict) or entry.get("isMeta"):
         return None
-    text = _content_text(message.get("content"))
+    text = content_text(message.get("content"))
     if kind == "assistant":
         if entry.get("isApiErrorMessage"):
             return ("limit" if entry.get("error") == "rate_limit" else "activity"), text
         return None if message.get("model") == "<synthetic>" else ("activity", text)
-    if text.startswith(("<task-notification>", "<local-command", "<command-name>")):
+    if text.startswith(CLAUDE_INTERNAL):
         return None
     return "activity", text
 
@@ -176,7 +188,7 @@ def _codex_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
     if kind in ("agent_message", "error", "stream_error"):
         text = str(payload.get("message", ""))
     elif kind == "message" and role in ("user", "assistant"):
-        text = _content_text(payload.get("content"))
+        text = content_text(payload.get("content"))
         if role == "user":
             return "activity", text
     else:
@@ -188,7 +200,7 @@ def _prompts(entry: dict[str, Any]) -> str:
     """What this entry says the user told the agent (tool results are not that)."""
     for holder in (entry.get("message"), entry.get("payload")):
         if isinstance(holder, dict) and holder.get("role") == "user":
-            return _content_text(holder.get("content"))
+            return content_text(holder.get("content"))
     return ""
 
 
@@ -438,21 +450,83 @@ def review_limited(task_id: str, run_id: str, ctx: Context) -> dict[str, Any] | 
 
 
 def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """The person resumes a task blocked by a usage limit: in the same sessions, or with a fresh
-    lead on the account that is active in Orca now. One at a time per task."""
+    """The person resumes a task blocked by a usage limit (in the same sessions, or with a fresh
+    lead on the account that is active in Orca now) or continues an interrupted task's lead
+    session in the same attempt and workspace. One at a time per task."""
     from swfactory import tasks
 
     tasks._started(task_id, ctx)
     with system.exclusive_lock(ctx.store.root / f".{task_id}.resume.mutex"):
         task, record = tasks._started(task_id, ctx)
-        if not limited(record):
-            why = record["state"] + (f" ({record['blocked_reason']})" if record["state"] == "blocked" else "")
-            tasks._reject(record, "resume", f"it is {why}, not blocked by a usage limit")
         if not task["approved"]:
             raise FactoryError("approval_not_valid",
                                f"{task['change']} is awaiting approval: approve the design again before resuming",
                                EXIT_PRECONDITION)
-        return (_relaunch if relaunch else _resume_sessions)(task, record, ctx)
+        if limited(record):
+            return (_relaunch if relaunch else _resume_sessions)(task, record, ctx)
+        why = record["state"] + (f" ({record['blocked_reason']})" if record["state"] == "blocked" else "")
+        if relaunch:
+            tasks._reject(record, "resume", f"--relaunch is only for a task blocked by a usage limit (it is {why})")
+        if record["state"] not in ("interrupted", *tasks.WORKING):
+            tasks._reject(record, "resume", f"it is {why}, not interrupted or blocked by a usage limit")
+        return _resume_interrupted(task, record, ctx)
+
+
+def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Continue the lead's own session for an interrupted task (or one whose lead run finished),
+    in the same attempt and workspace. A task under review stays so: its reviews go on, as with the lead alive."""
+    from swfactory import tasks
+
+    task_id = task["id"]
+    if not record.get("workspace") or not workspaces.exists(tasks.workspace_path(record)):
+        raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
+    lead_id = record["attempts"][-1].get("run")
+    lead = runs.read(ctx.store.root, lead_id) if lead_id else None
+    live = runs.liveness(lead) if lead else "unknown"
+    if record["state"] in tasks.WORKING and live != "finished":
+        tasks._reject(record, "resume", f"it is {record['state']} and its lead agent has not finished")
+    if live == "alive":
+        raise FactoryError("session_alive",
+                           f"the lead agent of {task_id} is still alive: continue in its terminal",
+                           EXIT_PRECONDITION)
+    if not lead or not lead.get("session_id"):
+        raise FactoryError("session_unknown",
+                           f"the lead agent of {task_id} left no session to resume: "
+                           f"use swfactory task recover {task_id}", EXIT_PRECONDITION,
+                           next=f"swfactory task recover {task_id}")
+
+    attempt_id = record["attempts"][-1]["id"]
+    previous_state = record["state"]
+
+    def apply(state: State) -> State:
+        if state["state"] not in ("interrupted", *tasks.WORKING) or state["attempts"][-1]["id"] != attempt_id:
+            tasks._reject(state, "resume", "its state changed meanwhile")
+        resumed = tasks.transition(state, "resume")
+        if any(r["status"] in UNFINISHED_RUNS for r in state.get("review_runs", [])):
+            resumed["state"] = "in_review"  # it was interrupted there: a report only counts in that state
+        return resumed
+
+    def undo(state: State) -> State:
+        return {**state, "state": previous_state} if state["state"] == updated["state"] else state
+
+    earlier = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id) or lead
+    updated = ctx.store.update_task(task_id, apply, "resume")
+    try:
+        now_run = _continue(ctx, lead["id"], RESUME_INTERRUPTED.format(task=task_id))
+    except BaseException as exc:  # also Ctrl-C: never a task in progress without its lead
+        opened = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id)
+        if isinstance(exc, orca.OrcaError) and exc.orca_code is None and opened and opened["id"] != earlier["id"]:
+            # Orca did not answer: that agent may still start, so it is the lead and nobody opens a second one
+            tasks._set_attempt(ctx, task_id, {"run": opened["id"]}, "launch_unconfirmed")
+            raise FactoryError("launch_unconfirmed", f"Orca did not confirm the launch ({exc.message}); an agent may "
+                               "have started. Check the workspace's terminal; if no agent is there, use swfactory "
+                               f"task recover {task_id}", EXIT_UNAVAILABLE) from exc
+        ctx.store.update_task(task_id, undo, "resume_failed")
+        raise
+    if now_run != lead["id"]:
+        tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
+    warnings = _manual_command(ctx, now_run) + tasks._card(task, updated, ctx)
+    return {"task": task_id, "state": updated["state"], "sent": [now_run]}, warnings
 
 
 def _still_limited(record: State, hint: str) -> FactoryError:

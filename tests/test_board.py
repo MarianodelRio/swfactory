@@ -946,3 +946,98 @@ def test_a_failed_setup_shows_how_to_retry_on_the_board_and_in_status(working, h
     assert f"swfactory task setup {TASK}" in task["attention"]["text"]
     _, shown = cli(capsys, "status")
     assert any(f"swfactory task setup {TASK}" in line for line in shown["data"]["attention"])
+
+
+def test_conversation_route_requires_token_and_valid_run(live, tmp_path):
+    url, token, state = live
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text(
+        json.dumps({"type": "user", "timestamp": "2026-10-28T10:00:00Z",
+                    "message": {"role": "user", "content": "hello"}}) + "\n"
+        + json.dumps({"type": "assistant", "timestamp": "2026-10-28T10:00:01Z",
+                      "message": {"role": "assistant", "model": "m",
+                                  "content": [{"type": "text", "text": "world"}]}}) + "\n",
+        encoding="utf-8",
+    )
+    run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
+    runs.update(state, run["id"], lambda r: r.update(transcript_path=str(transcript)))
+
+    def fetch(query: str, header_token: str | None = None):
+        headers = {board.TOKEN_HEADER: header_token} if header_token is not None else {}
+        request = urllib.request.Request(url + "api/conversation?" + query, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as err:
+            body = err.read()
+            return err.code, json.loads(body) if err.headers.get_content_type() == "application/json" else body
+
+    assert fetch(f"run={run['id']}")[0] == 403  # without token
+    assert fetch(f"run={run['id']}", "wrong-token")[0] == 403  # wrong token
+    code, data = fetch(f"run={run['id']}", token)
+    assert code == 200 and data["run"] == run["id"] and data["truncated"] is False
+    assert [e["text"] for e in data["entries"]] == ["hello", "world"]
+    code, missing = fetch("run=CHG-99.1-lead-1", token)
+    assert code == 404 and missing["code"] == "run_not_found"
+    code, bad = fetch("run=../secret", token)
+    assert code == 400 and bad["code"] == "invalid_run_id"
+
+
+def test_stop_run_route_stops_or_refuses_if_still_alive(live, tmp_path, monkeypatch):
+    url, token, state = live
+    run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
+    code, data = post(url + "api/runs/stop", {"run": run["id"]}, token)
+    assert code == 200 and data["data"] == {"run": run["id"], "stopped": True}
+    assert runs.read(state, run["id"])["status"] == "finished"
+
+    # Still alive after launcher.stop -> clean FactoryError telling the person to close its terminal.
+    alive = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    code, data = post(url + "api/runs/stop", {"run": alive["id"]}, token)
+    assert code == 409 and data["error"]["code"] == "terminal_still_open"
+    assert "close its terminal" in data["error"]["message"]
+
+    code, missing = post(url + "api/runs/stop", {"run": "CHG-99.1-lead-1"}, token)
+    assert code == 404 and missing["error"]["code"] == "run_not_found"
+
+
+def test_open_run_route_reopens_and_returns_manual_command(live, project, tmp_path):
+    url, token, state = live
+    (project.root / ".factory" / "config.toml").write_text('[board]\nidle_minutes = 1\n\n[terminal]\nopen = "manual"\n')
+    run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
+    code, data = post(url + "api/runs/open", {"run": run["id"]}, token)
+    assert code == 200 and data["data"]["run"] == run["id"] and data["data"]["opener"] == "manual"
+    assert "command" in data["data"] and run["id"] in data["data"]["command"]
+
+    runs.abandon(state, run["id"])
+    code, refused = post(url + "api/runs/open", {"run": run["id"]}, token)
+    assert code == 409 and refused["error"]["code"] == "run_started"
+
+
+def test_can_continue_reflects_interrupted_resumable_state(working, home):
+    store = TaskStore(working.root / ".factory" / "state")
+    run_id = lead_run(working)
+    # Created/unknown lead with no session -> False
+    assert task_in(collect(working, home))["can_continue"] is False
+    # Finished lead with session_id while in_progress -> True
+    runs.update(store.root, run_id, lambda r: r.update(status="finished", ended_at=runs.now(),
+                                                       end_reason="exited", session_id="sess-1"))
+    assert task_in(collect(working, home))["can_continue"] is True
+    # Interrupted state with session_id -> True
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    assert task_in(collect(working, home))["can_continue"] is True
+    # No session_id -> False
+    runs.update(store.root, run_id, lambda r: r.update(session_id=None))
+    assert task_in(collect(working, home))["can_continue"] is False
+    # Alive lead -> False
+    runs.update(store.root, run_id, lambda r: r.update(
+        status="running", session_id="sess-1",
+        wrapper={"pid": os.getpid(), "start": board.system.process_start(os.getpid())},
+    ))
+    assert task_in(collect(working, home))["can_continue"] is False
+    # Back to finished + session_id, then unapproved design -> False
+    runs.update(store.root, run_id, lambda r: r.update(status="finished", ended_at=runs.now(), wrapper=None))
+    assert task_in(collect(working, home))["can_continue"] is True
+    design_file = working.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nedit\n")
+    assert task_in(collect(working, home))["can_continue"] is False

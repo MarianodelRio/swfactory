@@ -102,6 +102,9 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("in_progress", "recover"): "in_progress",  # only when liveness is unknown
     ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead reviews again
     ("blocked", "recover"): "in_progress",  # a new agent takes over (not for design_changed)
+    ("interrupted", "resume"): "in_progress",  # swfactory task resume: continue the lead's session
+    ("in_progress", "resume"): "in_progress",  # lead run finished before status marked it interrupted
+    ("in_review", "resume"): "in_review",  # its reviews go on, and count
     ("in_progress", "submit"): "in_review",  # swfactory task review
     ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
     ("in_review", "finish"): "to_merge",
@@ -1171,6 +1174,12 @@ def min_version(ctx: Context) -> str:
 def opener(ctx: Context, prefer: str | None = None) -> terminals.Opener:
     """Where agents open (`[terminal] open`); `prefer` is the opener of an earlier run, kept while usable."""
     return spawn.resolve(str(_config(ctx)["terminal"]["open"]), min_version(ctx), prefer)
+
+
+def open_run(run_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Open a terminal again for a run nobody has started (a manual run returns the command to run)."""
+    run = spawn.reopen(ctx.store.root, run_id, opener(ctx))
+    return {"run": run["id"], **spawn.receipt(run), "message": spawn.message(run)}, []
 
 
 def orca_in_use(ctx: Context) -> bool:

@@ -35,8 +35,10 @@ from typing import Any
 from swfactory import (
     activity,
     config,
+    conversation,
     design,
     git,
+    launcher,
     limits,
     orca,
     planning,
@@ -85,11 +87,13 @@ REWORK_TASK = "/api/tasks/rework"
 RESUME_TASK = "/api/tasks/resume"
 APPROVE_CATEGORY = "/api/tasks/approve-category"
 FOCUS_TERMINAL = "/api/terminal"
+STOP_RUN = "/api/runs/stop"
+OPEN_RUN = "/api/runs/open"
 ADD_IDEA = "/api/ideas/add"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -143,6 +147,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
+        row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["attention"] = _attention(row)
         row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
@@ -459,6 +464,23 @@ def _summary(text: str) -> str | None:
     return None
 
 
+def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: bool,
+                  run_index: dict[tuple[str, str], list[runs.Run]]) -> bool:
+    """Whether `task resume` can continue this task's lead session right now, from the runs already read."""
+    if record is None or not task["approved"] or missing or not record.get("workspace"):
+        return False
+    if record["state"] not in ("interrupted", *tasks.WORKING):
+        return False
+    lead_id = tasks.last_attempt(record).get("run")
+    if not lead_id:
+        return False
+    lead = next((r for r in run_index.get(("task", task["id"]), []) if r["id"] == lead_id), None)
+    if lead is None or not lead.get("session_id"):
+        return False
+    live = runs.liveness(lead)
+    return live == "finished" if record["state"] in tasks.WORKING else live != "alive"
+
+
 def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:
     """A change's `design.md`, masked, for the page's design reader."""
     change_id = design.full_id(change_id)
@@ -469,6 +491,17 @@ def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     title = design.TITLE.search(design.normalize(text))
     return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text)}
+
+
+def run_conversation(state_dir: Path, run_id: str) -> dict[str, Any]:
+    """The masked tail of a run's conversation transcript, for `GET /api/conversation`."""
+    run_id = run_id.strip()
+    if not run_id:
+        raise FactoryError("invalid_run_id", "'run' is required", EXIT_USAGE)
+    run = runs.read(state_dir, run_id)
+    if run is None:
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
+    return conversation.tail(run)
 
 
 def page(data: dict[str, Any] | None = None, token: str = "") -> str:
@@ -556,6 +589,10 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
     if route == FOCUS_TERMINAL:
         return _focus_terminal(body, ctx)
+    if route == STOP_RUN:
+        return _stop_run(body, ctx)
+    if route == OPEN_RUN:
+        return tasks.open_run(_text(body, "run"), ctx)
     if route == ADD_IDEA:
         return planning.add_idea(ctx.store.root, _text(body, "text"))
     if route == DROP_IDEA:
@@ -595,6 +632,17 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if opener == "manual" and run:
         shown["command"] = spawn.command_for(run["id"])
     return shown, []
+
+
+def _stop_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Stop one supervised run's agent; refuse if it is still alive afterwards."""
+    run_id = _text(body, "run")
+    if runs.read(ctx.store.root, run_id) is None:
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
+    if not launcher.stop(ctx.store.root, run_id):
+        raise FactoryError("terminal_still_open",
+                           f"{run_id} could not be stopped: close its terminal", EXIT_PRECONDITION)
+    return {"run": run_id, "stopped": True}, []
 
 
 def _text(body: dict[str, Any], field: str) -> str:
@@ -806,7 +854,21 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                     refused = json.dumps({"error": exc.message}).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            if path == "/api/conversation":
+                if not self._valid_token(action_token):
+                    return self._send(403, "text/plain", b"forbidden")
+                run_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("run") or [""])[0]
+                try:
+                    found = run_conversation(state_dir, run_id)
+                except FactoryError as exc:
+                    refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             self._send(404, "text/plain", b"not found")
+
+        def _valid_token(self, expected: str | None) -> bool:
+            sent = self.headers.get(TOKEN_HEADER, "")
+            return expected is not None and sent.isascii() and secrets.compare_digest(sent, expected)
 
         def _drain(self) -> None:
             """Read a refused request's body first: answering without reading it makes some
@@ -824,8 +886,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # `/stop` takes the token in board.json (the CLI's); the page's actions take the action
             # token embedded in the live page. Neither one opens the other's door.
             expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
-            sent = self.headers.get(TOKEN_HEADER, "")
-            if expected is None or not sent.isascii() or not secrets.compare_digest(sent, expected):
+            if not self._valid_token(expected):
                 self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             if self.path in ACTIONS:

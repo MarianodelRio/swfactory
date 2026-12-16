@@ -16,7 +16,10 @@ published to PyPI via GitHub Actions trusted publishing.
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and a shared one with `[verify] exclusive`).
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
-  and `task resume` (same session, or a fresh lead).
+  and `task resume` (same session or a fresh lead for usage limits, and continuing an interrupted
+  task's lead session).
+- `conversation.py` — reads the recent masked conversation of one run from its recorded `.jsonl`
+  transcript (last 256 KB, 40 entries, tool calls as one short line, no tool outputs or thinking).
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for review results.
 - `proof.py` — requirement sources, structured review coverage.
@@ -30,11 +33,12 @@ published to PyPI via GitHub Actions trusted publishing.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts.
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
-  change's `design.md`) with two tabs, Planning (ideas, changes as features, their designs and
+  change's `design.md`; `/api/conversation` serves a run's masked transcript tail behind the action
+  token) with two tabs, Planning (ideas, changes as features, their designs and
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
-  a task to To do, claim+launch a task, request changes on a finished one, approve a sensitive
-  category, add/drop/design an idea, focus an agent's terminal) that call exactly the
+  a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
+  sensitive category, add/drop/design an idea, focus/stop/reopen a run's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
   Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
@@ -115,7 +119,9 @@ diagram (design → approve → build → verify → review → publish → done
    (`launcher.control`); a run that already ended but knows its session gets a new run whose launcher
    resumes that session (`resume_session`); one with no session keeps the task blocked
    (`--relaunch`). `--relaunch` and `recover --replace` first stop the live runs (`launcher.stop`) and
-   check that none is alive.
+   check that none is alive. On an interrupted task (or one `in_progress`/`in_review` whose lead run
+   finished), `task resume` continues the lead's own session in the same attempt and workspace and
+   leaves the task `in_progress`, or `in_review` while its reviews run.
 4. Agent states: the launcher gives every start and restart the agent's hooks (`agents.hook_settings`:
    Claude `--settings <json>`; Codex `-c hooks.<Event>=...` plus `--dangerously-bypass-hook-trust`), which
    run `swfactory agent-event <Event>` with `SWFACTORY_RUN`/`SWFACTORY_STATE` in the environment.
