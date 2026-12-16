@@ -1131,3 +1131,137 @@ def test_board_collects_quick_changes_and_page_renders_them(working, home, capsy
     page = board.page()
     assert ".innerHTML" not in page
     assert "Quick changes" in page and "quickBlock" in page
+
+
+def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypatch):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {
+        **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+        "pull_request": {"number": 7, "url": "https://example.test/pr/7"},
+    }, "x")
+    ci_reply = {"status": "pending", "failed": [], "pending": ["test"]}
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: ci_reply)
+    board._ci_cache.clear()
+    data = collect(working, home)
+    task = task_in(data)
+    assert task["column"] == "in_review"
+    assert task["ci"] == ci_reply
+    assert task["attention"] is None
+    assert data["counts"]["development"] == 0
+
+    ci_reply = {"status": "failed", "failed": ["test"], "pending": []}
+    board._ci_cache.clear()
+    data = collect(working, home)
+    task = task_in(data)
+    assert task["attention"]["kind"] == "ci_failed"
+    assert data["counts"]["development"] == 1
+
+    ci_reply = {"status": "passed", "failed": [], "pending": []}
+    board._ci_cache.clear()
+    data = collect(working, home)
+    task = task_in(data)
+    assert task["attention"]["kind"] == "ready_to_merge"
+    assert data["counts"]["development"] == 1
+
+
+def test_page_design_polish_and_markdown_helpers(tmp_path):
+    import shutil
+    import subprocess
+
+    page = board.page()
+    for token in ("--teal", ".btn.danger", "swfactory.ui.", "groupDialog", "runBatch",
+                  "conv-tools", "conv-copy", "fromTask", "← Back", "is-dragging", "Clear search"):
+        assert token in page, token
+
+    if not shutil.which("node"):
+        return
+
+    script = page.split("<script>")[2].split("</script>")[0]
+    # Test markdown(), inline(), phaseOf(), and conversationBody() in Node with a minimal DOM stub.
+    harness = tmp_path / "test_ui.js"
+    harness.write_text(
+        """
+class Node {}
+class Element extends Node {
+  constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.children = []; }
+  set className(v) { this.attrs.class = v; }
+  get className() { return this.attrs.class || ""; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  append(...nodes) {
+    for (const n of nodes.flat(Infinity)) {
+      if (n !== null && n !== undefined && n !== false) this.children.push(n);
+    }
+  }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  get lastChild() { return this.children[this.children.length - 1]; }
+  addEventListener() {}
+  get textContent() { return this.children.map((c) => typeof c === "string" ? c : c.textContent).join(""); }
+}
+global.setInterval = () => 1;
+global.setTimeout = () => 1;
+global.clearTimeout = () => {};
+global.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }), addEventListener: () => {} };
+global.document = {
+  documentElement: { dataset: { theme: "light" } },
+  body: { classList: { toggle: () => {}, add: () => {}, remove: () => {} } },
+  getElementById: () => new Element("div"),
+  querySelectorAll: () => [],
+  createElement: (t) => new Element(t),
+  createElementNS: (_ns, t) => new Element(t),
+  createTextNode: (t) => String(t),
+  addEventListener: () => {},
+};
+global.SYSTEM_DARK = { matches: false, addEventListener: () => {} };
+global.THEME_KEY = "swfactory.theme";
+global.savedTheme = () => null;
+global.localStorage = { getItem: () => null, setItem: () => {} };
+global.location = { hash: "" };
+global.history = { replaceState: () => {} };
+global.requestAnimationFrame = () => 1;
+global.fetch = () => Promise.resolve({ ok: true, status: 304 });
+"""
+        + script
+        + """
+const md = markdown(
+  "# Title\\n\\n> Quote line\\n\\n---\\n\\n"
+  + "1. First *em* [ok](https://example.com) [bad](javascript:alert(1))\\n\\n"
+  + "| A | B |\\n|---|---|\\n| 1 | 2 |\\n"
+);
+const tags = md.map((n) => n.tag);
+for (const expected of ["H1", "BLOCKQUOTE", "HR", "OL", "TABLE"]) {
+  if (!tags.includes(expected)) throw new Error("Missing markdown tag: " + expected);
+}
+const ol = md.find((n) => n.tag === "OL");
+const liText = ol.children[0].textContent;
+if (!liText.includes("First") || !liText.includes("bad")) throw new Error("List text wrong: " + liText);
+const links = ol.children[0].children.filter((c) => c instanceof Element && c.tag === "A");
+if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw new Error("Link filtering failed");
+
+if (phaseOf({ state: "to_merge" }).tone !== "teal") throw new Error("Expected teal for ready_to_merge");
+if (phaseOf({ state: "to_merge", ci: { status: "pending" } }).tone !== "blue") {
+  throw new Error("Expected blue for CI pending");
+}
+if (phaseOf({ state: "to_merge", attention: { kind: "ci_failed" } }).tone !== "red") {
+  throw new Error("Expected red for CI failed");
+}
+
+ui.conv["r1"] = {
+  entries: [
+    { who: "person", text: "hi" },
+    { who: "tool", text: "read a.py" },
+    { who: "tool", text: "edit b.py" },
+    { who: "agent", text: "done" },
+  ],
+  truncated: false,
+};
+const conv = conversationBody({ run: "r1", provider: "claude" });
+const toolsGroup = conv.children.find((c) => c instanceof Element && c.tag === "DETAILS");
+if (!toolsGroup || !toolsGroup.className.includes("conv-tools")) throw new Error("Expected grouped tool details");
+if (toolsGroup.children[0].textContent !== "2 tool calls") {
+  throw new Error("Wrong tool summary: " + toolsGroup.children[0].textContent);
+}
+if (!toolsGroup.children[1].className.includes("conv-tool")) throw new Error("Missing conv-tool class");
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(["node", str(harness)], check=True)

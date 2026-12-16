@@ -388,7 +388,7 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         if status == "failed":
             return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
         if status == "pending":
-            return {"kind": "ci_pending", "text": f"PR #{pull_request.get('number')}: CI is still running"}
+            return None
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}

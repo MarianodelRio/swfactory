@@ -7,7 +7,7 @@ where its information comes from.
 live board of the repository in your browser, or in an Orca browser tab. The same address works in any
 browser on your machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
 `swfactory board status` prints it). It has two tabs: **Planning**, about what to build, and
-**Development**, about the tasks being built. Press `1`/`2` to switch, `/` to search.
+**Development**, about the tasks being built. Press `1`/`2` to switch, `/` or `Cmd`/`Ctrl`+`K` to search.
 
 ## Planning
 
@@ -19,6 +19,7 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
+  Completed features in each group fold behind a `N completed` toggle.
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
@@ -28,9 +29,10 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 
 ## Usage
 
-When Orca is running, the header shows each signed-in provider's usage of the account active there, for example
-`Claude 41 % · resets 13:50 · week 32 %` (amber from 80 %, red at 100 %), read at most once a
-minute. Starting a task whose lead's provider is at 90 % or more warns you; it does not block.
+When Orca is running, the header shows a compact pill for each signed-in provider's active-account
+usage (for example `Claude 41%` with a progress bar, and `resets 13:50 · week 32%` in its tooltip;
+amber from 80 %, red at 100 %), read at most once a minute. Starting a task whose lead's provider
+is at 90 % or more warns you; it does not block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
 **Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
@@ -40,14 +42,14 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 ## Development
 
 **Development** is a kanban of the tasks you sent:
-- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**; or the command of one you start yourself), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
-  workspace deleted, a PR closed without merging, and work ready to merge.
+- **Needs you** (collapsible, on top): a waiting agent (what it asks, with **Open terminal**; or the command of one you start yourself), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
+  workspace deleted, a PR closed without merging, and work ready to merge. Tasks whose CI is still running show `CI running` on the card and in the panel without cluttering **Needs you**.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
-- **In review**: first **Ready to merge** (finished: checks and reviews passed, PR open), then
-  **Reviewing**. On a finished task, **Request changes** takes your feedback in words: the task goes
+- **In review**: first **Ready to merge** (teal: finished, checks and reviews passed, PR open), then
+  **Reviewing** (blue). On a finished task, **Request changes** takes your feedback in words: the task goes
   back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
   commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
 - **Done**: merged this week, the most recent first, with a button for older ones.
@@ -76,8 +78,8 @@ copying a command, technical details and keyboard shortcuts are on the desktop o
 
 ## Running, closing and snapshots
 
-The board refreshes itself while it is visible: every 3 seconds while an agent works or a review
-runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The
+The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 3 seconds while an agent works or a review
+runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. Open sections, folded groups, and filters are remembered per repository. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden, so the board also stays open. It is light or dark like your
