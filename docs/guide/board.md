@@ -19,7 +19,7 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
-  Completed features in each group fold behind a `N completed` toggle.
+  Completed features in each group fold behind a `N completed` toggle; a search shows the ones it finds.
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
@@ -30,8 +30,8 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 ## Usage
 
 When Orca is running, the header shows a compact pill for each signed-in provider's active-account
-usage (for example `Claude 41%` with a progress bar, and `resets 13:50 · week 32%` in its tooltip;
-amber from 80 %, red at 100 %), read at most once a minute. Starting a task whose lead's provider
+usage, of the window closest to its limit (`Claude 41%`, or `Claude week 92%`), with both windows and
+the reset in its tooltip; amber from 80 %, red at 100 %, read at most once a minute. A narrow window hides it. Starting a task whose lead's provider
 is at 90 % or more warns you; it does not block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.

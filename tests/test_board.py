@@ -2,7 +2,9 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import threading
 import time
 import urllib.request
@@ -1054,9 +1056,6 @@ def test_can_continue_reflects_interrupted_resumable_state(working, home):
 
 
 def test_page_agent_controls_conversation_and_notifications(tmp_path):
-    import shutil
-    import subprocess
-
     page = board.page()
     assert ".innerHTML" not in page
     scripts = [part.split("</script>")[0] for part in page.split("<script>")[1:]]
@@ -1164,26 +1163,11 @@ def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypa
     assert data["counts"]["development"] == 1
 
 
-def test_page_design_polish_and_markdown_helpers(tmp_path):
-    import shutil
-    import subprocess
-
-    page = board.page()
-    for token in ("--teal", ".btn.danger", "swfactory.ui.", "groupDialog", "runBatch",
-                  "conv-tools", "conv-copy", "fromTask", "← Back", "is-dragging", "Clear search"):
-        assert token in page, token
-
-    if not shutil.which("node"):
-        return
-
-    script = page.split("<script>")[2].split("</script>")[0]
-    # Test markdown(), inline(), phaseOf(), and conversationBody() in Node with a minimal DOM stub.
-    harness = tmp_path / "test_ui.js"
-    harness.write_text(
-        """
+# A minimal DOM, to run the page's script in Node.
+PAGE_DOM = """
 class Node {}
 class Element extends Node {
-  constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.children = []; }
+  constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.style = {}; this.children = []; }
   set className(v) { this.attrs.class = v; }
   get className() { return this.attrs.class || ""; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -1220,8 +1204,21 @@ global.history = { replaceState: () => {} };
 global.requestAnimationFrame = () => 1;
 global.fetch = () => Promise.resolve({ ok: true, status: 304 });
 """
-        + script
-        + """
+
+
+def run_page(tmp_path, checks):
+    """Run `checks` (JavaScript) after the page's script; they throw when something is wrong."""
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    script = board.page().split("<script>")[2].split("</script>")[0]
+    file = tmp_path / "page.js"
+    file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
+    done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
+def test_page_renders_markdown_phases_and_grouped_tool_calls(tmp_path):
+    run_page(tmp_path, """
 const md = markdown(
   "# Title\\n\\n> Quote line\\n\\n---\\n\\n"
   + "1. First *em* [ok](https://example.com) [bad](javascript:alert(1))\\n\\n"
@@ -1261,7 +1258,71 @@ if (toolsGroup.children[0].textContent !== "2 tool calls") {
   throw new Error("Wrong tool summary: " + toolsGroup.children[0].textContent);
 }
 if (!toolsGroup.children[1].className.includes("conv-tool")) throw new Error("Missing conv-tool class");
-""",
-        encoding="utf-8",
-    )
-    subprocess.run(["node", str(harness)], check=True)
+""")
+
+
+def test_page_italics_leave_globs_alone_and_numbers_go_on(tmp_path):
+    run_page(tmp_path, r"""
+const text = "src/*.py, tests/*.py, *.js and *.ts, 2 * 3 * 4";
+const plain = inline(text);
+if (plain.length !== 1 || plain[0] !== text) throw new Error("globs changed: " + JSON.stringify(plain));
+const em = inline("an *important* word");
+if (em[1].tag !== "EM" || em[1].textContent !== "important") throw new Error("no italics");
+const second = markdown("1. one\n\n```\ncode\n```\n\n2. two")[2];
+if (second.tag !== "OL" || second.attrs.start !== "2") throw new Error("the list starts again at 1");
+""")
+
+
+def test_page_shows_the_usage_window_closest_to_its_limit(tmp_path):
+    run_page(tmp_path, """
+data = { usage: [{ provider: "claude", session: { used_percent: 12 }, weekly: { used_percent: 100 } },
+                 { provider: "codex", session: { used_percent: 85 }, weekly: { used_percent: 40 } }] };
+const [claude, codex] = usageLines();
+if (claude.className !== "usage-pill red") throw new Error(claude.className);
+if (!claude.textContent.endsWith("week 100%")) throw new Error(claude.textContent);
+if (codex.className !== "usage-pill amber") throw new Error(codex.className);
+if (!codex.textContent.endsWith("85%")) throw new Error(codex.textContent);
+""")
+
+
+def test_page_keys_on_a_button_inside_a_card_are_the_buttons(tmp_path):
+    run_page(tmp_path, """
+let opened = 0, prevented = 0;
+const key = pressed(() => { opened++; });
+const cardNode = {}, buttonNode = {};
+const event = (target, name) => ({ target, currentTarget: cardNode, key: name,
+                                  preventDefault: () => { prevented++; } });
+key(event(buttonNode, "Enter")); key(event(buttonNode, " ")); key(event(cardNode, "a"));
+if (opened || prevented) throw new Error("the card took the button's key");
+key(event(cardNode, "Enter")); key(event(cardNode, " "));
+if (opened !== 2 || prevented !== 2) throw new Error("the card does not open with the keyboard");
+""")
+    assert board.page().count("onkeydown: pressed(") + board.page().count("= pressed(") == 4
+
+
+def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
+    run_page(tmp_path, """
+const task = { id: "CHG-1.1", title: "Login", change: "CHG-1", state: "done", column: "done", runs: [],
+               merged_at: new Date().toISOString(), acceptance: { verified: 1, total: 1 } };
+data = { repo: "r", tasks: [task],
+         changes: [{ id: "CHG-1", title: "Accounts", phase: "done", group: null, tasks: ["CHG-1.1"] }],
+         groups: [], ideas: [], quick: [], providers: { installed: [] } };
+tasksById = new Map([[task.id, task]]); changesById = new Map([["CHG-1", data.changes[0]]]);
+ui.group = "Phase 1";  // remembered, and the group is gone
+if (!developmentView().textContent.includes("Login")) throw new Error("the old filter hides the tasks");
+if (planningView().textContent.includes("Accounts")) throw new Error("finished features should be folded");
+ui.query = "accounts";
+if (!planningView().textContent.includes("Accounts")) throw new Error("the search hides what it found");
+""")
+
+
+def test_page_batch_does_not_call_a_blocked_task_resumed(tmp_path):
+    run_page(tmp_path, """
+const said = [];
+toast = (text) => said.push(text); render = () => {}; poll = async () => {};
+postAction = async (route, body) => ({ data: { state: body.task === "a" ? "in_progress" : "blocked" }, warnings: [] });
+resumeAll([{ id: "a" }, { id: "b" }], false).then(() => {
+  if (said.join("|") !== "Resumed 1 task|1 task is still blocked") { console.error(said); process.exit(1); }
+  if (Object.keys(ui.pending).length) { console.error("buttons left disabled"); process.exit(1); }
+});
+""")

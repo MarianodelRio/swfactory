@@ -62,7 +62,7 @@
   /* Header */
   header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 24px; height: 52px;
            padding: 0 24px; background: var(--n1); border-bottom: 1px solid var(--n4); }
-  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: none; } #repo { max-width: 180px; }
   .brand b { font-weight: 600; } .brand svg { flex: none; }
   .brand .sep { color: var(--n7); }
   .branch { font-family: var(--mono); font-size: 11px; color: var(--n11); border: 1px solid var(--n5);
@@ -76,7 +76,7 @@
            background: var(--n4); color: var(--n11); font-variant-numeric: tabular-nums; font-weight: 500; }
   .count.attn { background: var(--amber-bg); color: var(--amber); }
   .spacer { flex: 1; }
-  .search { display: flex; align-items: center; gap: 6px; height: 30px; width: clamp(150px, 18vw, 240px); padding: 0 8px 0 10px;
+  .search { display: flex; align-items: center; gap: 6px; height: 30px; flex: 0 1 240px; min-width: 130px; padding: 0 8px 0 10px;
             border: 1px solid var(--n5); border-radius: 6px; color: var(--n10); background: var(--surface); }
   .search:focus-within { border-color: var(--n8); }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--n12); }
@@ -162,10 +162,9 @@
   .add { color: var(--n10); }
   .add input { flex: 1; border: 0; outline: 0; background: none; color: var(--n12); height: 28px; }
   .add input::placeholder { color: var(--n9); }
-  .feat-row { display: grid; grid-template-columns: 14px 76px minmax(0, 1fr) auto 96px 36px auto 14px; align-items: center;
+  .feat-row { display: grid; grid-template-columns: 14px 76px minmax(0, 1fr) minmax(168px, auto) 96px 36px minmax(196px, auto) 14px; align-items: center;
               gap: 12px; min-height: 52px; padding: 8px 14px; cursor: pointer; }
   .feat-row .acts { display: flex; justify-content: flex-end; gap: 6px; }
-  .feat-row .acts:empty { display: none; }
   .feat-row .who { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .feat-row:hover { background: var(--n2); }
   .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
@@ -196,7 +195,7 @@
   /* Development */
   .attn { border: 1px solid var(--amber-line); border-radius: 8px; background: var(--amber-bg); }
   .attn .row:not(.head-row) + .row { border-top: 1px solid var(--amber-line); }
-  .attn .head-row { min-height: 0; padding: 10px 14px; }
+  .attn .head-row { min-height: 0; padding: 10px 14px; } .attn .head-row:not(:last-child) { padding-bottom: 0; }
   .columns { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 16px; overflow-x: auto;
              padding-bottom: 4px; }
   .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; background: var(--n2); border: 1px solid var(--n4);
@@ -351,14 +350,16 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
-  @media (max-width: 1360px) { header { gap: 14px; } .live span { display: none; } }
+  @media (max-width: 1440px) { header { gap: 14px; } .live span, .usage-bar { display: none; } }
+  @media (max-width: 1240px) { .usage { display: none; } #repo { max-width: 110px; } }
+  @media (max-width: 900px) { #repo, .brand .sep { display: none; } }
   @media (max-width: 820px) {
     header { gap: 14px; padding: 0 14px; } .search, .live span, .usage { display: none; }
     main { padding: 20px 14px 48px; }
     .trow { grid-template-columns: 48px minmax(0, 1fr) 120px; } .trow > :nth-child(4), .trow > :nth-child(5) { display: none; }
     .feat-body { margin-left: 14px; padding-left: 12px; }
     .feat-row { grid-template-columns: 14px minmax(0, 1fr) auto auto 14px; } .feat-row > .id, .feat-row > .progress,
-    .feat-row > .n { display: none; }
+    .feat-row > .n, .feat-row .acts:empty { display: none; }
     .onboard { grid-template-columns: minmax(0, 1fr); }
   }
   /* Phone (<= 600 px): the same board, moved and simplified: one column, a bottom sheet, 44 px targets, 16 px inputs. */
@@ -445,7 +446,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -573,6 +574,9 @@ function safeUrl(url) {
   try { return url && ["https:", "http:"].includes(new URL(url).protocol) ? url : null; } catch (e) { return null; }
 }
 function stop(fn) { return (event) => { event.stopPropagation(); fn(event); }; }
+// Enter or Space on a row or a card itself; on a button inside it, the key is that button's.
+function pressed(fn) { return (event) => { if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+  event.preventDefault(); fn(event); }; }
 
 // --- Actions: one POST each; the next poll shows the real state -----------------------------------
 function toast(text, bad) {
@@ -614,29 +618,30 @@ async function act(key, route, body, done) {
     render();
   }
 }
+// The same action on several tasks, with one message at the end instead of one per task.
 async function runBatch(items, keyOf, route, bodyOf, summary) {
   if (!items.length) return;
   for (const item of items) ui.pending[keyOf(item)] = true;
   render();
-  let ok = 0;
+  let ok = 0, blocked = 0;
   const warnings = [], errors = [];
   try {
     for (const item of items) {
       try {
         const answer = await postAction(route, bodyOf(item));
-        ok++;
+        if ((answer.data || {}).state === "blocked") blocked++; else ok++;
         for (const w of answer.warnings || []) if (!warnings.includes(w)) warnings.push(w);
       } catch (error) {
         errors.push(error.message || String(error));
-      } finally {
-        delete ui.pending[keyOf(item)];
       }
     }
     if (ok) toast(summary(ok));
+    if (blocked) toast(`${blocked} task${blocked === 1 ? " is" : "s are"} still blocked`);
     for (const w of warnings) toast(w);
     if (errors.length) toast(errors[0] + (errors.length > 1 ? ` (+${errors.length - 1} more)` : ""), true);
   } finally {
-    await poll(true);
+    await poll(true);  // as in `act`: the buttons wait until the board shows what changed
+    for (const item of items) delete ui.pending[keyOf(item)];
     render();
   }
 }
@@ -763,15 +768,16 @@ function usageWarning(provider) {
 }
 function usageLines() {
   return (data.usage || []).map((u) => {
-    const pct = Math.round(percentOf(u.session || u.weekly));
+    const weekly = Boolean(u.weekly) && (!u.session || percentOf(u.weekly) > percentOf(u.session));  // the window closest to its limit
+    const pct = Math.round(percentOf(weekly ? u.weekly : u.session));
     const level = levelOf(pct);
     const until = u.session && clockOf(u.session.resets_at);
     const week = u.weekly ? `week ${Math.round(percentOf(u.weekly))}%` : "";
-    const tip = [agentName(u.provider) + ` ${pct}%`, until ? `resets ${until}` : "", week].filter(Boolean).join(" · ");
+    const tip = [agentName(u.provider) + (u.session ? ` ${Math.round(percentOf(u.session))}%` : ""), until ? `resets ${until}` : "", week].filter(Boolean).join(" · ");
     return h("span", { class: "usage-pill" + (level ? " " + level : ""), title: tip },
       h("span", {}, agentName(u.provider)),
       h("span", { class: "usage-bar" }, h("i", { style: `width:${Math.min(100, Math.max(0, pct))}%` })),
-      h("span", { class: "num" }, `${pct}%`));
+      h("span", { class: "num" }, `${weekly ? "week " : ""}${pct}%`));
   });
 }
 const resumeTask = (task, relaunch) => act((relaunch ? "relaunch:" : "resume:") + task.id, "api/tasks/resume",
@@ -798,7 +804,7 @@ function phaseOf(task) {
   if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
     ? { text: "Pull request closed", tone: "red" }
     : att && att.kind === "ci_failed" ? { text: "CI failed", tone: "red" }
-    : (task.ci && task.ci.status === "pending") || (att && att.kind === "ci_pending") ? { text: "CI running", tone: "blue" }
+    : task.ci && task.ci.status === "pending" ? { text: "CI running", tone: "blue" }
     : { text: "Ready to merge", tone: "teal" };
   if (task.state === "done") return { text: "Merged", tone: "green" };
   if (task.todo) return task.state === "ready" ? { text: "To do", tone: "grey" } : { text: "To do · " + waitWords(task), tone: "grey" };
@@ -950,7 +956,7 @@ function groupBlock(name, changes, titled) {
   const active = changes.filter((c) => c.phase !== "done");
   const done = changes.filter((c) => c.phase === "done");
   const doneKey = "done:" + (name || "_");
-  const showDone = ui.open.has(doneKey);
+  const showDone = ui.open.has(doneKey) || Boolean(ui.query.trim());  // a search shows what it finds
   const summary = `${changes.length} feature${changes.length === 1 ? "" : "s"}${own.length ? ` · ${merged} of ${own.length} tasks merged` : ""}`;
   return h("section", { class: "block" },
     h("div", { class: "block-h" },
@@ -996,7 +1002,7 @@ function featureRow(change) {
   }
   const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
       onclick: () => { toggleSet(ui.open, change.id); render(); },
-      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
+      onkeydown: pressed((e) => e.currentTarget.click()) },
     ring(phase.ring), h("span", { class: "mono id" }, change.id),
     h("span", { class: "ell title" }, change.title),
     h("span", { class: `st ${phase.tone} who` }, change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
@@ -1015,7 +1021,7 @@ function featureBody(change, tasks) {
     else if (canAct() && task.todo && task.column === "todo") action = button("In To do", { cls: "sm ghost desk", icon: ICON.close(), title: "Remove from To do (move back to Planning)", key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
     else if (canAct() && !task.todo && task.state === "pending" && change.phase !== "awaiting_approval") action = button("Send to To do", { cls: "sm ghost desk", key: "todo:" + task.id, onclick: () => sendToDo(task) });
     return h("div", { class: "trow", "data-key": "trow:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id),
-        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); } } },
+        onkeydown: pressed(() => openTask(task.id)) },
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
       h("span", { class: `st ${phase.tone} ell` }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text),
       h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }), task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
@@ -1028,7 +1034,7 @@ function featureBody(change, tasks) {
   const groupPicker = canAct() ? h("label", { class: "meta desk" }, "Group",
     h("select", { class: "field group-select", "data-key": "group:" + change.id, disabled: busyWith("group:" + change.id), onclick: (e) => e.stopPropagation(), onchange: (e) => {
         const value = e.target.value;
-        if (value === "__new") { groupDialog(change); return; }
+        if (value === "__new") { e.target.value = change.group || ""; groupDialog(change); return; }
         act("group:" + change.id, "api/changes/group", { change: change.id, group: value || null }); } },
       h("option", { value: "", selected: !change.group ? true : null }, "None"),
       groups.map((g) => h("option", { value: g, selected: change.group === g ? true : null }, g)),
@@ -1050,13 +1056,14 @@ const toneColor = (tone) => ({ blue: "var(--blue-dot)", teal: "var(--teal-dot)",
 const COLUMNS = [["todo", "To do", "var(--n8)"], ["in_progress", "In progress", "var(--blue-dot)"],
   ["in_review", "In review", "var(--blue-dot)"], ["done", "Done", "var(--green-dot)"]];
 function developmentView() {
+  const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
+  if (!groups.includes(ui.group)) ui.group = "";  // a remembered filter whose group is gone would hide every task
   const visible = data.tasks.filter((t) => t.column !== "planning")
     .filter((t) => !ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
     .filter((t) => matches(t.id, t.title, (changeOf(t.change) || {}).title));
   const working = visible.filter((t) => ["in_progress", "in_review"].includes(t.state)).length;
   const agents = visible.filter((t) => ["in_progress", "in_review"].includes(t.state) && t.liveness === "alive").length;
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
-  const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
   const attention = visible.filter((t) => t.attention);
   const quickItems = (data.quick || []).filter((q) => matches(q.id, q.what, q.branch, q.why));
   const activeQuick = quickItems.filter((q) => q.state === "open" || q.state === "published").length;
@@ -1169,7 +1176,7 @@ function copy(text) {
     () => toast(`Copied: ${text}`), () => toast(text));
 }
 function attentionBlock(tasks) {
-  const order = { needs_you: 0, usage_limit: 0, blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ci_failed: 3, ready_to_merge: 4, ci_pending: 5 };
+  const order = { needs_you: 0, usage_limit: 0, blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ci_failed: 3, ready_to_merge: 4 };
   tasks.sort((a, b) => (order[a.attention.kind] ?? 9) - (order[b.attention.kind] ?? 9));
   const folded = ui.folded.has("attn");
   const stopped = canAct() ? tasks.filter((t) => t.attention.kind === "usage_limit") : [];
@@ -1186,11 +1193,11 @@ function attentionBlock(tasks) {
     folded ? null : tasks.map((task) => {
       const kind = task.attention.kind;
       const dotColor = kind === "ready_to_merge" ? "var(--teal-dot)"
-        : ["usage_limit", "design_changed", "ci_pending"].includes(kind)
+        : ["usage_limit", "design_changed"].includes(kind)
           || (kind === "needs_you" && !(task.runs || []).some((r) => r.kind !== "subagent" && ["error", "setup_failed"].includes(r.state)))
           ? "var(--amber-dot)" : "var(--red-dot)";
       return h("div", { class: "row", "data-key": "attn:" + task.id, role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
-          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); } } },
+          onkeydown: pressed(() => openTask(task.id)) },
         h("i", { class: "dot", style: `background:${dotColor}` }),
         h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
         h("span", { class: "grow ell dim" }, attentionText(task)), attentionAction(task));
@@ -1246,9 +1253,9 @@ const AGENT_STATES = { unstarted: "waiting for you to start it", starting: "star
 function card(task) {
   const change = changeOf(task.change) || {};
   const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "design_changed"].includes(task.attention.kind));
-  const tone = stopped ? " amber" : task.attention && !["ready_to_merge", "ci_pending"].includes(task.attention.kind) ? " red"
+  const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
     : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") ? " teal" : "";
-  const openKey = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); } };
+  const openKey = pressed(() => openTask(task.id));
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
@@ -1439,10 +1446,12 @@ function conversationBody(r) {
   if (conv.error) return h("div", { class: "err", style: "padding:6px 0" }, String(conv.error));
   if (!conv.entries.length) return h("div", { class: "faint", style: "font-size:12px;padding:6px 0" }, "No messages yet.");
   const items = [];
-  let tools = [];
+  let tools = [], before = "";
   const flushTools = () => {
     if (!tools.length) return;
-    items.push(h("details", { class: "conv-tools" },
+    const key = [r.run, before, tools[0].text].join("\n");  // not its position: old messages drop off the top
+    items.push(h("details", { class: "conv-tools", open: ui.tools.has(key) ? true : null,
+        ontoggle: (e) => { if (e.currentTarget.open) ui.tools.add(key); else ui.tools.delete(key); } },
       h("summary", {}, `${tools.length} tool call${tools.length === 1 ? "" : "s"}`),
       tools.map((t) => h("div", { class: "conv-line conv-tool" }, t.text))));
     tools = [];
@@ -1450,6 +1459,7 @@ function conversationBody(r) {
   for (const entry of conv.entries) {
     if (entry.who === "tool") { tools.push(entry); continue; }
     flushTools();
+    before = entry.text;
     const isPerson = entry.who === "person";
     items.push(h("div", { class: "conv-line " + (isPerson ? "conv-person" : "conv-agent") },
       h("div", { class: "conv-who" },
@@ -1530,7 +1540,7 @@ function nextBox(task) {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
     if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = att && ["ci_failed", "ci_pending"].includes(att.kind) ? att.text
+    text = att && att.kind === "ci_failed" ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
@@ -1680,12 +1690,12 @@ function markdown(text) {
     if (qm) { flushPara(); flushList(); quote.push(qm[1].trim()); continue; }
     flushQuote();
     const ul = line.match(/^\s*[-*]\s+(.*)$/);
-    const ol = line.match(/^\s*\d+\.\s+(.*)$/);
+    const ol = line.match(/^\s*(\d+)\.\s+(.*)$/);
     if (ul || ol) {
       flushPara();
       const tag = ol ? "ol" : "ul";
-      if (!list || listTag !== tag) { flushList(); list = h(tag, {}); listTag = tag; }
-      list.append(h("li", {}, inline((ul || ol)[1])));
+      if (!list || listTag !== tag) { flushList(); list = h(tag, ol && ol[1] !== "1" ? { start: ol[1] } : {}); listTag = tag; }
+      list.append(h("li", {}, inline(ul ? ul[1] : ol[2])));
       continue;
     }
     if (!line.trim()) { flush(); continue; }
@@ -1699,7 +1709,7 @@ function markdown(text) {
 }
 function inline(text) {
   const parts = [];
-  const re = /(`[^`]+`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+  const re = /(`[^`]+`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*[^*]+\*\*|\*(?=[\p{L}\p{N}"'(])[^*\n]*[^*\s]\*(?![\p{L}\p{N}*]))/gu;
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) parts.push(text.slice(last, m.index));
@@ -1779,7 +1789,7 @@ function tick() {
     if (node.textContent !== text) node.textContent = text;
   }
   const lines = usageLines();  // a window that resets empties without new data
-  const text = lines.map((line) => line.textContent).join("|");
+  const text = lines.map((line) => line.textContent + line.title).join("|");
   if (text !== usageText) { usageText = text; $("usage").replaceChildren(...lines); }
   const live = $("live");
   if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
