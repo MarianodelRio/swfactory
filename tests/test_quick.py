@@ -1,6 +1,7 @@
 # ruff: noqa: F811  (the imported `project` fixture is used by name as a test argument)
 import json
 import shlex
+import subprocess
 import sys
 import threading
 
@@ -16,7 +17,8 @@ from swfactory.state import TaskStore
 
 def py_cmd(code: str) -> str:
     """A cross-platform command string with no shell syntax."""
-    return f"{shlex.quote(sys.executable)} -B -c {shlex.quote(code)}"
+    argv = [sys.executable, "-B", "-c", code]
+    return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
 
 
 @pytest.fixture
