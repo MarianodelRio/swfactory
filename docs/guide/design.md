@@ -21,7 +21,7 @@ Describe what you want, in your own words:
 4. Reserves the next id (`CHG-1`) and writes `design.md`. A critic subagent then checks it:
    could another agent implement this without this conversation? The agent fixes what it finds and
    validates the design with the CLI.
-5. Presents a summary, opens the design in Orca and tells you how to approve it.
+5. Presents a summary, gives the path to `design.md` and tells you how to approve it.
 
 ## What a design contains
 

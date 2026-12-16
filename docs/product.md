@@ -15,14 +15,14 @@ See the [user guide](guide.md) for the full walkthrough.
 
 ## Who it is for
 
-A person who directs one or more coding agents through Orca to build a real codebase, and wants
+A person who directs one or more coding agents to build a real codebase, and wants
 "done" to mean proven (recorded evidence per acceptance criterion, passing checks, passed
 reviews) rather than "the agent said so."
 
 ## What it is not
 
-- Not an agent runtime or a worktree manager — Orca does that; swfactory brings the method and
-  keeps the record (task state, evidence, memory).
+- Not a coding agent — Claude Code or Codex writes the code; swfactory manages the worktrees,
+  terminals, method and record (task state, evidence, memory).
 - Not for changes too small to deserve a design (`/factory-quick` instead).
 - Not a deployment tool: it never deploys or force-pushes, and only merges tasks designed with
   `integrate: merge`.

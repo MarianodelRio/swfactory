@@ -47,16 +47,17 @@ evidence → independent review → pull request.** It is one system with three 
 
 ## Get started
 
-You need Git, [uv](https://docs.astral.sh/uv/), [Claude Code](https://claude.com/claude-code)
-and/or [Codex](https://developers.openai.com/codex), and [Orca](https://github.com/stablyai/orca)
-1.4.244+ running locally (a free desktop app that gives each task its own worktree, terminal and
-agent). [`gh`](https://cli.github.com/) is optional, to open pull requests.
+You need Python 3.11+, Git, [uv](https://docs.astral.sh/uv/), and [Claude Code](https://claude.com/claude-code)
+and/or [Codex](https://developers.openai.com/codex). [`gh`](https://cli.github.com/) is optional, to open
+pull requests, and [Orca](https://github.com/stablyai/orca) is optional, for an integrated desktop experience.
+
+> Working without Orca is on `main` and comes with the next release: version 3.5.0 still needs Orca 1.4.244+.
 
 ```bash
 uv tool install swfactory && swfactory install-skill
 ```
 
-Then, in a Claude Code or Codex terminal in Orca, at the root of your repository:
+Then, in a Claude Code or Codex session at the root of your repository:
 
 ```text
 /factory-init                        # prepare the repo: one plan, one confirmation, backups

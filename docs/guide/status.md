@@ -37,7 +37,7 @@ message, `next` (the command or action that fixes it) and at most five details.
 
 `task show` and `task list` only read swfactory's files: they look for nothing new (merges,
 deploys, usage limits, CI), and `task show --full` does. The one exception is a claimed,
-unfinished task, for which `task show` asks git (and Orca for the base branch), read-only, whether
+unfinished task, for which `task show` asks git, read-only, whether
 its reviews and checks still cover the code. `status` looks for merges, deploys and usage limits at
 most once a minute (`status --full`: every time); `swfactory sync` fetches and records merges and
 deploys now. `task review --full` prints everything (the reviewer's prompt and the reserved run; `task review-complete --full`, the submitted report and the diagnosis); `task review --whole` reviews the whole task
@@ -90,24 +90,23 @@ terminal and it works again, the task unblocks by itself. Nothing ever resumes o
 
 There are two ways to resume, from the [board](board.md) or the CLI:
 
-- **In the same session**, after the reset (or once Orca reports usage below 100 %):
+- **In the same session**, after the reset (or once usage is below 100 %):
   `swfactory task resume <task>`. The task unblocks and the stopped lead and reviewers are told to
   continue. If the lead's terminal is gone, the task stays blocked: use the second way.
-- **With a fresh lead on another account**: make that account active in Orca (swfactory can't switch
-  it, and a running session keeps its old account), then `swfactory task resume <task> --relaunch`.
-  It closes the task's agent terminals, cancels its unfinished reviews, opens a new attempt and
-  launches the lead with the same providers (models from the config); it continues from the task's state. If a
-  terminal can't be closed, nothing is launched.
+- **With a fresh lead on another account**: switch to that account (for example in Orca; swfactory
+  can't switch accounts, and a running session keeps its old account), then
+  `swfactory task resume <task> --relaunch`. It closes the task's agent terminals, cancels its
+  unfinished reviews, opens a new attempt and launches the lead with the same providers (models from
+  the config); it continues from the task's state. If a terminal can't be closed, nothing is launched.
 
 While a provider's active account is at 100 %, `task review` does not launch a reviewer of that
 provider (`agent_limited`); a reviewer of another provider is launched as usual.
 
 ## Interrupted tasks and recovery
 
-If the lead's terminal is closed before the task is done (while in progress or in review),
-`/factory-status` marks the task **interrupted**. Orca can't tell whether the agent inside an open
-terminal is still running, so a session it can't answer about is shown as **unknown**, never as
-dead.
+If the lead agent exits or its terminal is closed before the task is done (while in progress or in
+review), `/factory-status` marks the task **interrupted**. An agent whose terminal never started it is
+shown as **unknown**, never as dead.
 
 `swfactory task resume <task>` continues the lead's own conversation, in the same attempt and workspace.
 A task that was under review stays under review, so its reviewer's work counts. If the lead left no session, or you

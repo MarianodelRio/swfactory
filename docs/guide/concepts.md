@@ -15,7 +15,7 @@ It is made of:
 - **Ten skills** you call in plain language from an agent terminal: `/factory-init`,
   `/factory-design`, `/factory-build`, `/factory-quick`, `/factory-status`, `/factory-board`,
   `/factory-help`, `/factory-improve`, `/factory-swarm` and `/factory-deploy`.
-- **The board**, a live page in Orca or any local browser: the control room. You turn ideas into
+- **The board**, a live page in any local browser (or an Orca browser tab): the control room. You turn ideas into
   designs, approve them, start tasks with the agents you choose, answer agents that need
   you and request changes. See [the board](board.md).
 - **A small CLI**, `swfactory`. The skills use it for everything that must be exact: approvals, task
@@ -24,8 +24,9 @@ It is made of:
   the task state and the project's memory.
 
 swfactory creates a workspace (a Git worktree with its own branch, in `<repo>-worktrees/`) for each
-task, itself, with Git. **Orca** opens the agents' terminals in it and shows each task as a card in
-its sidebar. swfactory brings the method and keeps the record.
+task, opens each agent in a terminal (Orca when running, your system's terminal, or a command you
+run yourself), and supervises them. When Orca is running, it also shows each task as a card in its
+sidebar.
 
 You can talk to the agents in English or Spanish; what they write to the repository is in the
 language set by [`language.artifacts`](configuration.md) (English by default).
@@ -55,7 +56,7 @@ overwrites your files without showing you first and keeping a backup.
 |---|---|
 | **Change** (`CHG-1`) | One piece of work you want: a feature, a fix, a refactor. It has one design. Its folder carries a short slug: `.factory/changes/CHG-1-weekly-recurrence/`. |
 | **Design** | `.factory/changes/CHG-1-…/design.md`: context, goal and scope, acceptance criteria, approach, tasks, risks. Written by the agent, approved by you. |
-| **Task** (`CHG-1.1`) | A slice of a change that one agent implements in one workspace. A change has one or more tasks; a task can depend on others. You can type it short: `1.1`. Its Orca workspace and branch are named after it and its title (`chg-1.1-recurrence-model`). |
+| **Task** (`CHG-1.1`) | A slice of a change that one agent implements in one workspace. A change has one or more tasks; a task can depend on others. You can type it short: `1.1`. Its workspace and branch are named after it and its title (`chg-1.1-recurrence-model`). |
 | **Acceptance criterion** (`AC-01`) | A verifiable statement ("Given …, when …, then …") and how it is checked: a command, or `manual` with an evidence file. |
 | **Evidence** | The recorded output of each check and criterion, saved under `.factory/state/evidence/`. |
 | **Checks** | The project's own test, lint, typecheck and build commands, configured once in `.factory/config.toml`. |
@@ -65,9 +66,9 @@ overwrites your files without showing you first and keeping a backup.
 
 ### Who does what
 
-| You | The agents | Orca |
+| You | The agents | swfactory |
 |---|---|---|
-| Ask for changes, say OK to outlines, **approve or reject** designs, answer questions, accept or decline working agreements, review and **merge** PRs | Research, design, implement, test, verify, review, propose memory updates, push the task branch | Workspaces and branches, launching agents, the sidebar cards, knowing whether a terminal is still open |
+| Ask for changes, say OK to outlines, **approve or reject** designs, answer questions, accept or decline working agreements, review and **merge** PRs | Research, design, implement, test, verify, review, propose memory updates, push the task branch | Workspaces and branches, launching and supervising agents, task state and evidence (and Orca integration when running) |
 
 ## The life of a change
 

@@ -33,13 +33,16 @@ its own workspace.
    for CHG-1.1 to be merged into main".
 2. It **claims** the task (only one agent can), fetches `origin`, and creates a Git worktree
    (`<repo>-worktrees/<task>-<title>`, or under `workspace.root`) with its own branch from the latest
-   `origin/<base>`, copying the files of `workspace.copy`. Orca is told to show it.
-3. It **launches the lead agent** in that workspace, in a terminal (Orca, your system's or, with `manual`, one you open yourself: see `[terminal] open`). If the repo has a setup hook
-   (`workspace.setup` or `orca.yaml`), it runs first in that terminal and the agent starts only if it
-   succeeded; otherwise the terminal says so and `swfactory task setup <task>` runs it again. A card
-   appears in Orca's sidebar, and your main session is free for other things.
+   `origin/<base>`, copying the files of `workspace.copy`.
+3. It **launches the lead agent** in that workspace, in a terminal (Orca when running, your
+   system's, or with `manual`, one you open yourself: see [`[terminal] open`](configuration.md#settings)).
+   If the repo has a setup hook (`workspace.setup` or `orca.yaml`), it runs first in that terminal
+   and the agent starts only if it succeeded; otherwise the terminal says so and
+   `swfactory task setup <task>` runs it again. When Orca is running, a card appears in its sidebar;
+   either way, your main session is free for other things.
 
-Open the workspace from the sidebar whenever you want to watch the agent or talk to it.
+Open that terminal (or the workspace from Orca's sidebar, or **Open terminal** on the board)
+whenever you want to watch the agent or talk to it.
 
 ## What the lead agent does
 
@@ -158,7 +161,7 @@ After verifying, the agent re-reads its own diff and asks for the review, which 
 pending notes (a pause stops it) and moves the task to `in_review`. It does not start unless the
 checks are proven for the current code and the manual evidence is current.
 
-There is **one review**, of conformance and quality together. Orca launches the reviewer agent you
+There is **one review**, of conformance and quality together. swfactory launches the reviewer agent you
 chose (the lead's provider when you chose none), with the `reviewer` model of that provider, in the
 task's workspace. It judges:
 

@@ -4,8 +4,11 @@ Short answers to the questions people ask first. The [user guide](guide.md) has 
 
 ## Do I need Orca?
 
-Yes. [Orca](https://github.com/stablyai/orca) creates each task's workspace (a Git worktree with
-its own branch) and launches its agents; swfactory brings the method and keeps the record.
+No. swfactory creates each task's workspace (a Git worktree with its own branch), opens agents in
+your system's terminal (or prints the command for any terminal), and supervises them itself.
+[Orca](https://github.com/stablyai/orca) is optional: when installed and running, it shows tasks
+as cards in its sidebar, opens agent terminals and the board in its window, and adds account
+switching, provider usage in the board header, and its model catalog.
 
 ## Is there a UI, or is it all terminal?
 
