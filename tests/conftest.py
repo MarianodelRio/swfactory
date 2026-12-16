@@ -30,7 +30,7 @@ from swfactory import orca as sworca
 from swfactory import spawn as swspawn
 from swfactory import terminals, trust
 from swfactory.cli import main
-from swfactory.state import TaskStore
+from swfactory.state import TaskStore, now
 
 CHANGE = "CHG-0012"
 TASK = "CHG-0012-01"
@@ -308,7 +308,17 @@ def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
                 with path.open("r+b") as handle:
                     handle.write(changed)
                     handle.truncate()
+    _restamp_runs(tmp_path)
     return True
+
+
+def _restamp_runs(tmp_path: Path) -> None:
+    """Agents of a snapshot were opened just now: one nobody started counts as dead after a few minutes,
+    which a slow run of the suite reaches."""
+    for path in tmp_path.glob("*/.factory/state/runs/*.json"):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        run.update({key: now() for key in ("created_at", "opened_at") if run.get(key)})
+        path.write_text(json.dumps(run), encoding="utf-8")
 
 
 def build_once(snapshots: Path, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path,
