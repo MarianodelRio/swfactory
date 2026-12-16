@@ -12,7 +12,7 @@ from swfactory.output import FactoryError
 @pytest.fixture(autouse=True)
 def plain_programs(monkeypatch):
     monkeypatch.setattr("swfactory.system.WINDOWS", False)
-    for name in ("SWFACTORY_CLAUDE", "SWFACTORY_CODEX"):
+    for name in ("SWFACTORY_CLAUDE", "SWFACTORY_CODEX", "SWFACTORY_ANTIGRAVITY"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -43,7 +43,7 @@ def test_codex_resume():
         "codex", "resume", "sid-9", "-C", "/w", "-m", "gpt-5", "-c", 'model_reasoning_effort="low"', "continue"]
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 @pytest.mark.parametrize("sid", [None, ""])
 def test_resume_without_a_session_is_an_error(provider, sid):
     with pytest.raises(FactoryError) as exc:
@@ -152,3 +152,13 @@ def test_the_program_that_runs_hooks_is_this_swfactory(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["pytest"])
     monkeypatch.setattr(agents.shutil, "which", lambda name: None)
     assert agents.swfactory_program() == [sys.executable, "-m", "swfactory"]
+
+
+def test_antigravity_launch_and_resume(tmp_path):
+    assert agents.launch_argv("antigravity", "go", "gemini-4-neon", "medium", "ignored",
+                              ["--add-dir", str(tmp_path)]) == [
+        "agy", "--model", "gemini-4-neon", "--effort", "medium", "--add-dir", str(tmp_path),
+        "--prompt-interactive", "go"]
+    assert agents.resume_argv("antigravity", "conv-9", "continue", None, None, "/w",
+                              ["--add-dir", str(tmp_path)]) == [
+        "agy", "--conversation", "conv-9", "--add-dir", str(tmp_path), "--prompt-interactive", "continue"]

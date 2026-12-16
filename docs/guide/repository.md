@@ -9,8 +9,9 @@ your-repo/
 ├── .claude/
 │   ├── skills/factory-*/          # the skills for Claude Code
 │   └── settings.json              # asks before approve/reject
-├── .agents/skills/factory-*/      # the same skills for Codex
+├── .agents/skills/factory-*/      # the same skills for Codex and Antigravity
 ├── .codex/rules/factory.rules     # asks before approve/reject in Codex
+├── .agents/hooks.json             # asks before approve/reject in Antigravity (your own hooks stay)
 ├── docs/
 │   ├── index.md                   # the index of docs/
 │   ├── product.md                 # what the product is and does

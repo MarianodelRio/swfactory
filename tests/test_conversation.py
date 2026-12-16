@@ -228,3 +228,35 @@ def test_unreadable_transcript_never_leaks_path(tmp_path: Path) -> None:
         assert "secret-name" not in exc.value.message
     finally:
         target.chmod(0o600)
+
+
+def test_antigravity_sample_filters_noise_and_extracts_user_request(tmp_path: Path) -> None:
+    path = write_jsonl(tmp_path / "agy.jsonl", [
+        {"type": "SYSTEM_MESSAGE", "created_at": "2026-12-16T10:00:00Z", "content": "sys"},
+        {"type": "USER_INPUT", "created_at": "2026-12-16T10:00:01Z",
+         "content": "<system>ctx</system>\n<USER_REQUEST>\nFix the bug\n</USER_REQUEST>"},
+        {"type": "thinking", "created_at": "2026-12-16T10:00:02Z", "content": "secret thinking"},
+        {"type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:00:03Z",
+         "content": "Checking file.",
+         "tool_calls": [
+             {"name": "read_file", "args": {"Path": "src/app.py"}},
+             {"name": "run_command", "args": {"CommandLine": "pytest -q"}},
+             {"name": "search_web", "args": {"query": "python 3.12"}},
+             {"name": "invoke_subagent", "args": {"Prompt": "check tests"}},
+             {"name": "manage_task", "args": {"Action": "status"}},
+         ]},
+        {"type": "GENERIC", "created_at": "2026-12-16T10:00:04Z", "content": "RAW TOOL OUTPUT"},
+        {"type": "ERROR_MESSAGE", "created_at": "2026-12-16T10:00:05Z", "error": "API error (attempt 1): 503"},
+        {"type": "ERROR_MESSAGE", "created_at": "2026-12-16T10:00:06Z", "error": "API error (attempt 2): 503"},
+    ])
+    result = conversation.tail(make_run("antigravity", path, "CHG-1.1-lead-1"))
+    assert result["entries"] == [
+        {"who": "person", "text": "Fix the bug", "at": "2026-12-16T10:00:01Z"},
+        {"who": "agent", "text": "Checking file.", "at": "2026-12-16T10:00:03Z"},
+        {"who": "tool", "text": "read_file: src/app.py", "at": "2026-12-16T10:00:03Z"},
+        {"who": "tool", "text": "run_command: pytest -q", "at": "2026-12-16T10:00:03Z"},
+        {"who": "tool", "text": "search_web: python 3.12", "at": "2026-12-16T10:00:03Z"},
+        {"who": "tool", "text": "invoke_subagent: check tests", "at": "2026-12-16T10:00:03Z"},
+        {"who": "tool", "text": "manage_task: status", "at": "2026-12-16T10:00:03Z"},
+        {"who": "agent", "text": "API error (attempt 2): 503", "at": "2026-12-16T10:00:06Z"},
+    ]

@@ -73,7 +73,8 @@ def build(cwd: Path) -> dict[str, Any]:
         git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
         gh_job = pool.submit(_gh, root or cwd)
         uv_job = pool.submit(lambda: system.probe_version("uv", timeout=VERSION_TIMEOUT)["version"])
-        agent_jobs = {name: pool.submit(system.probe_version, name, None, VERSION_TIMEOUT)
+        agent_jobs = {name: pool.submit(system.probe_version, config.AGENT_PROGRAMS.get(name, name),
+                                        f"SWFACTORY_{name.upper()}", VERSION_TIMEOUT)
                       for name in config.AGENT_NAMES}
         repo_job = pool.submit(_repo, root) if root else None
         snapshot = _guard(orca_job.result)

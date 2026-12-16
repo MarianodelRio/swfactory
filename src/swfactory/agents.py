@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from swfactory import system
+from swfactory import antigravity, config, system
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex a list of command-line arguments
@@ -34,9 +34,9 @@ CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRe
 
 
 def program(provider: str) -> list[str]:
-    if provider not in ("claude", "codex"):
+    if provider not in config.AGENT_NAMES:
         raise FactoryError("unknown_provider", f"unknown agent provider '{provider}'", EXIT_USAGE)
-    return system.tool_command(provider, f"SWFACTORY_{provider.upper()}")
+    return system.tool_command(config.AGENT_PROGRAMS.get(provider, provider), f"SWFACTORY_{provider.upper()}")
 
 
 def _claude_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
@@ -53,14 +53,22 @@ def _codex_options(model: str | None, effort: str | None, settings: Settings) ->
     return options + (settings if isinstance(settings, list) else [])
 
 
+def _antigravity_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
+    options = ["--model", model] if model else []
+    options += ["--effort", effort] if effort else []
+    return options + (settings if isinstance(settings, list) else [])
+
+
 def launch_argv(provider: str, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                 settings: Settings = None) -> list[str]:
     """A new interactive session that starts with `prompt`. Claude gets the session id to use;
-    Codex ignores it (it chooses its own, and says so through its SessionStart hook)."""
+    Codex and Antigravity ignore it (they choose their own, and say so through SessionStart)."""
     command = program(provider)
     if provider == "claude":
         sid = ["--session-id", session_id] if session_id else []
         return [*command, *sid, *_claude_options(model, effort, settings), prompt]
+    if provider == "antigravity":
+        return [*command, *_antigravity_options(model, effort, settings), "--prompt-interactive", prompt]
     return [*command, *_codex_options(model, effort, settings), prompt]
 
 
@@ -73,6 +81,9 @@ def resume_argv(provider: str, session_id: str | None, prompt: str, model: str |
                            "resumed", EXIT_PRECONDITION)
     if provider == "claude":
         return [*command, "--resume", session_id, *_claude_options(model, effort, settings), prompt]
+    if provider == "antigravity":
+        return [*command, "--conversation", session_id, *_antigravity_options(model, effort, settings),
+                "--prompt-interactive", prompt]
     return [*command, "resume", session_id, "-C", cwd, *_codex_options(model, effort, settings), prompt]
 
 
@@ -133,20 +144,24 @@ def _codex_hook(program: list[str], event: str, windows: bool) -> dict[str, obje
     return hook
 
 
-def hook_settings(provider: str, program: list[str] | None = None, windows: bool | None = None) -> Settings:
+def hook_settings(provider: str, program: list[str] | None = None, windows: bool | None = None,
+                  state: Path | None = None, cwd: str | None = None, home: Path | None = None) -> Settings:
     """What an agent needs to call `swfactory agent-event <Event>` on its hooks, for one launch.
 
     `program` is the `swfactory` command (default `swfactory_program()`); `windows` forces or forbids
     the Windows quoting (default: this system). Claude: the JSON for `--settings`. Codex: the arguments
     for the hooks (`-c hooks.<Event>=...`) and the flag that skips its hook trust prompt, which a hook
-    passed on the command line would otherwise trigger."""
-    if provider not in ("claude", "codex"):
+    passed on the command line would otherwise trigger. Antigravity: `--add-dir` and `--settings`."""
+    if provider not in config.AGENT_NAMES:
         raise FactoryError("unknown_provider", f"unknown agent provider '{provider}'", EXIT_USAGE)
     command = swfactory_program() if program is None else program
     windows = system.WINDOWS if windows is None else windows
     if provider == "claude":
         hooks = {event: [{"hooks": [_claude_hook(command, event, windows)]}] for event in CLAUDE_EVENTS}
         return json.dumps({"hooks": hooks}, ensure_ascii=False)
+    if provider == "antigravity":
+        folder = antigravity.hooks_dir(state) if state is not None else Path("antigravity")
+        return antigravity.launch_settings(command, windows, folder, cwd, home)
     arguments = ["--dangerously-bypass-hook-trust"]
     for event in CODEX_EVENTS:
         arguments += ["-c", f"hooks.{event}=" + _toml([{"hooks": [_codex_hook(command, event, windows)]}])]

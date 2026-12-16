@@ -170,6 +170,8 @@ def test_usage_limit_detected_falls_back_to_the_text(working, home, capsys):
     ("You've hit your 5-hour limit · resets 8am", (12, 12, 8, 0)),
     ("You've hit your weekly limit · resets Dec 23, 9am", (12, 23, 9, 0)),
     ("You've hit your weekly limit · resets Jan 2, 9am", (1, 2, 9, 0)),
+    ("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 143h57m55s.",
+     (12, 17, 11, 57)),
     ("You've hit your usage limit · resets soon", None),
 ])
 def test_usage_limit_detected_reset_text(text, expected):
@@ -177,6 +179,35 @@ def test_usage_limit_detected_reset_text(text, expected):
     found = limits.reset_from_text(text, seen)
     local = found.astimezone() if found else None
     assert (local and (local.month, local.day, local.hour, local.minute)) == expected
+
+
+def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
+    from swfactory import antigravity, runs
+
+    store = store_of(working)
+    ctx = context(working)
+    record = store.read_task(TASK)
+    run = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "antigravity", "do work",
+                      str(workspace(working)), "12.1 · lead", attempt=record["attempts"][-1]["id"])
+    store.update_task(
+        TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "run": run["id"], "agent": "antigravity"}]}, "test")
+    quota_msg = "Individual quota reached. Resets in 143h57m55s."
+    antigravity.record_event(store.root, run["id"], "Stop", {
+        "conversationId": "agy-conv-1",
+        "terminationReason": "ERROR",
+        "error": quota_msg,
+    })
+    updated = limits.refresh(TASK, ctx, home)
+    assert updated is not None and updated["state"] == "blocked" and updated["blocked_reason"] == "usage_limit"
+    assert updated["limit"]["provider"] == "antigravity"
+    assert updated["limit"]["window"] == "weekly"
+
+    # Once the reset time passed, resume continues the antigravity session
+    store.update_task(
+        TASK, lambda s: {**s, "limit": {**s["limit"], "resets_at": "2020-01-01T00:00:00Z"}}, "past")
+    result, warnings = limits.resume(TASK, ctx)
+    assert result["state"] == "in_progress" and len(result["sent"]) == 1
+    assert warnings == [] or all("was not opened" in w for w in warnings)
 
 
 def test_usage_limit_detected_in_an_orca_account_home_and_config_dir(working, home, fake_orca, tmp_path, monkeypatch,

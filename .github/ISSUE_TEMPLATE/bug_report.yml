@@ -43,6 +43,7 @@ body:
       options:
         - Claude Code
         - Codex
+        - Antigravity
         - Other
     validations:
       required: true

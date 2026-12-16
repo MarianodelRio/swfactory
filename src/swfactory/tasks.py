@@ -1018,7 +1018,8 @@ def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tup
     cfg = _config(ctx)
     agent = agent or cfg["agents"]["lead"] or None
     if not agent:
-        raise FactoryError("agent_missing", "name the lead agent (--agent claude|codex) or set agents.lead",
+        raise FactoryError("agent_missing",
+                           f"name the lead agent (--agent {'|'.join(config.AGENT_NAMES)}) or set agents.lead",
                            EXIT_USAGE)
     reviewer = reviewer or cfg["agents"]["reviewer"] or agent
     in_orca = orca_in_use(ctx)
@@ -2322,7 +2323,8 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     data = {"task": task_id, "state": "in_progress", "attempt": number, "round": len(updated["rework"]),
             "previous": {k: previous.get(k) for k in ("agent", "model", "effort", "reviewer", "reviewer_model",
                                                      "reviewer_effort")},
-            "next_step": f"swfactory task launch {task_id} --agent <claude|codex>: the new lead reads the feedback"}
+            "next_step": (f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
+                          "the new lead reads the feedback")}
     return data, warnings
 
 
@@ -2376,7 +2378,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     ctx.store.reassign_claim(task_id, attempt)
     warnings = _card(task, updated, ctx)
     data = {"task": task_id, "state": updated["state"], "attempt": attempt,
-            "next_step": f"swfactory task launch {task_id} --agent <claude|codex>: "
+            "next_step": f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
                          "it continues from the last checkpoint"}
     return data, warnings
 
