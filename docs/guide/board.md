@@ -40,7 +40,7 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 ## Development
 
 **Development** is a kanban of the tasks you sent:
-- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
+- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**; or the command of one you start yourself), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
   workspace deleted, a PR closed without merging, and work ready to merge.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.

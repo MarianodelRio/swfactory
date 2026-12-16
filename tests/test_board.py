@@ -1075,3 +1075,12 @@ def test_open_terminal_takes_the_run_whose_terminal_it_is(live, monkeypatch):
     assert post(url + "api/terminal", {"run": made[1]["id"]}, token)[0] == 200
     assert shown == [(made[1]["id"], "term-1")]
     assert post(url + "api/terminal", {"run": "CHG-9-lead-1"}, token)[0] == 409
+
+
+def test_a_run_the_person_must_start_needs_them(working, home):
+    state = working.root / ".factory" / "state"
+    review = runs.create(state, {"kind": "task", "id": TASK}, "reviewer", "claude", "p", ".", "t", attempt=1)
+    assert task_in(collect(working, home))["attention"] is None  # its terminal is opening
+    runs.update(state, review["id"], lambda r: r.update(terminal={"opener": "manual", "ref": None}))
+    row = task_in(collect(working, home))
+    assert row["attention"]["kind"] == "needs_you" and f"agent open {review['id']}" in row["attention"]["text"]

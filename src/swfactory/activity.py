@@ -23,7 +23,7 @@ CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
 LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
 CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
-NEEDS_YOU = ("waiting", "limited", "error", "setup_failed")  # the states of a live agent that wait for the person
+NEEDS_YOU = ("unstarted", "waiting", "limited", "error", "setup_failed")  # live, and waiting for the person
 # by the run's end reason; else "ended"
 ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed", "setup_failed": "setup_failed"}
 ENDED_LIKE = ("ended", *ENDED_STATES.values())  # a run in one of these states is not live
@@ -117,6 +117,8 @@ def run_state(run: run_records.Run) -> str:
     """What the run's agent is doing: the state its hooks last reported while it lives, else how it ended."""
     if run["status"] == "finished" or run_records.liveness(run) == "finished":
         return ENDED_STATES.get(str(run.get("end_reason")), "ended")
+    if run["status"] == "created" and (run.get("terminal") or {}).get("opener") == "manual":
+        return "unstarted"  # no terminal was opened: the person has its command
     return str(run.get("agent_state") or "starting")
 
 
@@ -167,6 +169,8 @@ def needs_you(found: list[dict[str, Any]]) -> bool:
 
 def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     """What the person is told about an agent that needs them, by its state."""
+    if agent["state"] == "unstarted":
+        return f"{who} waits for you to start it: run `swfactory agent open {agent['run']}` to see its command"
     if agent["state"] == "waiting":
         return f"{who} is waiting for you: open its terminal and answer it"
     if agent["state"] == "limited":
