@@ -11,7 +11,7 @@ Supports `gh --version`, `gh auth status`, `gh pr create`, `gh pr list --head <b
 and `gh pr merge <number> --merge [--match-head-commit <sha>]` (refused if the PR has `unmergeable`,
 or if the head is not <sha>).
 `gh pr checks <number> --json name,bucket` answers the PR's `checks` ([{name, bucket}], set in
-prs.json). A list of lists is a sequence, one per call, the last one repeating. Without checks it
+prs.json). `gh api repos/{owner}/{repo}/statuses/<sha>` logs the status in statuses.jsonl. A list of lists is a sequence, one per call, the last one repeating. Without checks it
 fails as gh does ("no checks reported"); exit 8 while any is pending. `checks_error` fails with it.
 `gh repo view --json ...` and `gh api repos/<name>/rules/branches/<branch>` print repo.json and
 rules.json; without the file they fail.
@@ -116,6 +116,11 @@ def main(argv, cwd):
         head = flag(argv, "--head")
         listed = [{"number": p["number"], "url": p["url"]} for p in prs if p["head"] == head]
         return 0, json.dumps(listed) + "\n", ""
+    if argv[:1] == ["api"] and "/statuses/" in argv[1]:
+        fields = dict(argv[i + 1].split("=", 1) for i, arg in enumerate(argv) if arg == "-f")
+        with (state / "statuses.jsonl").open("a") as log:
+            log.write(json.dumps({"sha": argv[1].rsplit("/", 1)[1], **fields}) + "\n")
+        return 0, "{}\n", ""
     if argv[:2] == ["repo", "view"] or argv[:1] == ["api"]:
         answer = state / ("repo.json" if argv[0] == "repo" else "rules.json")
         if not answer.exists():

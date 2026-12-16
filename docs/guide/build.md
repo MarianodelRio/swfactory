@@ -254,6 +254,10 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
+The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
+passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
+have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
+protection rules. Quick changes get one too when their checks passed on what was committed.
 The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
 the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.

@@ -1980,13 +1980,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     warnings += _card(task, record, ctx)
     if pull_request:
         warnings += orca.link_pull_request(workspace_path(record), pull_request["number"])
+        finished_at = (record.get("commits") or [None])[-1]
+        if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
+            warnings += mark_proven(finished_at, _proven_words(record), ctx)
         if mode == "merge":
             left_checks, left_acceptance = deferred_to_ci(record)
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
             landed = landing.land(
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
-                task_id=task_id, deferred=deferred, proven=(record.get("commits") or [None])[-1],
+                task_id=task_id, deferred=deferred, proven=finished_at,
                 checks=lambda folder: run_checks(folder, ctx)[0])
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
             if landed.updated:
@@ -2012,6 +2015,24 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:
+    """Set swfactory's status on a pushed commit. It never stops what was being done: a warning at most."""
+    try:
+        git.set_evidence_status(commit, words, ctx.main_checkout)
+    except FactoryError as exc:
+        return [f"the pull request does not show swfactory's status ({exc.message})"]
+    return []
+
+
+def _proven_words(record: State) -> str:
+    """What the finished task proved, in one line: "5/5 criteria, checks passed, reviewed"."""
+    found = [(entry or {}).get("status") for entry in record["acceptance"].values()]
+    left = found.count("deferred")
+    return ", ".join([f"{found.count('verified')}/{len(found)} criteria" + (f" ({left} left to CI)" if left else ""),
+                      f"checks {(record.get('checks') or {}).get('status', 'not run')}",
+                      *(["reviewed"] if record["reviews"] else [])])
 
 
 def pr_body(task: dict[str, Any], record: State) -> str:

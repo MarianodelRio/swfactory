@@ -453,9 +453,19 @@ def pr_state(number: int, cwd: Path) -> dict[str, Any]:
     return found
 
 
+EVIDENCE_STATUS = "swfactory/evidence"  # the commit status swfactory sets on what it published
+
+
+def set_evidence_status(commit: str, description: str, cwd: Path) -> None:
+    """Mark `commit` (already pushed) on GitHub as proven, with what was proven. Only that commit: one
+    pushed later does not have the mark."""
+    _gh(["api", f"repos/{{owner}}/{{repo}}/statuses/{commit}", "-f", "state=success",
+         "-f", f"context={EVIDENCE_STATUS}", "-f", f"description={description[:140]}"], cwd, NETWORK_TIMEOUT)
+
+
 def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
     """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
-    "pending": [names]}. A failed check wins over a pending one."""
+    "pending": [names]}. A failed check wins over a pending one. swfactory's own mark is not CI."""
     args = ["pr", "checks", str(number), "--json", "name,bucket"]
     done = _gh_done(args, cwd, timeout)
     # gh also exits non-zero to report the outcome (8: pending), with the answer still on stdout.
@@ -463,7 +473,7 @@ def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str,
         if "no checks reported" in done.stderr:
             return {"status": "none", "failed": [], "pending": []}
         raise _gh_failure(args, done)
-    checks = json.loads(done.stdout.strip() or "[]")
+    checks = [c for c in json.loads(done.stdout.strip() or "[]") if c["name"] != EVIDENCE_STATUS]
     failed = [str(c["name"]) for c in checks if c["bucket"] in ("fail", "cancel")]
     # A bucket this code does not know is not proof of success.
     pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
