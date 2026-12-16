@@ -57,6 +57,7 @@ from swfactory import (
     design,
     file_policy,
     git,
+    landing,
     launcher,
     limits,
     locks,
@@ -799,52 +800,11 @@ def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
 
 
 CI_TIMEOUT_SHOW = 10.0
-CI_TIMEOUT_PUBLISH = 30.0
-CI_POLL_SECONDS = 30
-# Right after a push GitHub may not have registered the PR's checks yet: "no checks" this soon is
-# treated as still pending, so a fresh push is never merged before its CI starts.
-CI_GRACE_SECONDS = 90
 
 
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
     return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
-
-
-def _wait_for_ci(number: int, minutes: int, ctx: Context, pushed: float) -> tuple[dict[str, Any] | None, str]:
-    """The PR's CI, polled while it is pending (or unreadable) for up to `minutes`. Returns the last
-    answer, or None and why it could not be read. `pushed` is when the branch was pushed
-    (`time.monotonic()`): no checks within `CI_GRACE_SECONDS` of it counts as pending."""
-    deadline = time.monotonic() + minutes * 60
-    while True:
-        ci, error = None, ""
-        try:
-            ci = git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_PUBLISH)
-        except FactoryError as exc:
-            error = exc.message
-        if ci and ci["status"] == "none" and time.monotonic() - pushed < CI_GRACE_SECONDS:
-            ci = {**ci, "status": "pending", "pending": ["(no checks registered yet)"]}
-        remaining = deadline - time.monotonic()
-        if (ci and ci["status"] != "pending") or remaining <= 0:
-            return ci, error
-        time.sleep(min(CI_POLL_SECONDS, remaining))
-
-
-def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str, deferred: str = "") -> str | None:
-    """Why the PR must not be merged given its CI, or None when it may. `deferred` names what the
-    task left to CI: then a PR without checks is not merged, since nothing proved it."""
-    again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
-    if ci is None:
-        return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
-    if ci["status"] == "failed":
-        return (f"PR #{number} was not merged: CI failed ({', '.join(ci['failed'])}); fix the task, "
-                "do not merge it by hand")
-    if ci["status"] == "pending":
-        return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
-    if ci["status"] == "none" and deferred:
-        return (f"PR #{number} was not merged: it has no CI checks, but this task left {deferred} to CI; "
-                "check the repository's CI, then publish again")
-    return None
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -1991,7 +1951,6 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     base = ctx.base_or_raise()
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
-    pushed = time.monotonic()
 
     warnings: list[str] = []
     pull_request = None
@@ -2009,6 +1968,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
+    conflicts: list[str] = []
 
     def apply(state: State) -> State:
         _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
@@ -2021,19 +1981,19 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if pull_request:
         warnings += orca.link_pull_request(workspace_path(record), pull_request["number"])
         if mode == "merge":
-            ci, error = _wait_for_ci(pull_request["number"], wait_ci, ctx, pushed)
             left_checks, left_acceptance = deferred_to_ci(record)
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
-            blocker = _ci_blocker(pull_request["number"], ci, error, deferred)
+            landed = landing.land(
+                branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
+                minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
+                task_id=task_id, deferred=deferred, proven=(record.get("commits") or [None])[-1],
+                checks=lambda folder: run_checks(folder, ctx)[0])
+            merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
+            if landed.updated:
+                warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
+                                "recorded so far ran on the previous commit")
             if blocker:
                 warnings.append(blocker)
-            else:
-                try:
-                    git.pr_merge(pull_request["number"], ctx.main_checkout)
-                    merged = True
-                except FactoryError as exc:
-                    warnings.append(f"PR #{pull_request['number']} could not be merged ({exc.message}); "
-                                    "it stays open for the person")
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -2049,6 +2009,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     if blocker:
         data["next_step"] = blocker
+    if conflicts:
+        data["conflicts"] = conflicts
     return data, warnings
 
 

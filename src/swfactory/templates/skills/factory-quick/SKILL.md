@@ -43,7 +43,9 @@ stop and propose the same.
 7. **Integrate**: ask once, suggesting `git.integrate` from `.factory/config.toml`:
    - **PR**: `git push -u origin <branch>`, then `gh pr create --base <base> --fill`. The person
      merges it.
-   - **Merge**: the same, then wait for the PR's checks (`gh pr checks <number> --watch`, at most
+   - **Merge**: the same. If `git fetch origin` shows commits the branch lacks (`git rev-list --count
+     HEAD..origin/<base>`), `git merge origin/<base>`, run step 4 again and push: its green checks were
+     for the old base. Then wait for the PR's checks (`gh pr checks <number> --watch`, at most
      about 30 minutes) and stop, leaving the PR open, if any fails or they are still running; else
      `gh pr merge <number>` with the repository's merge method (add the flag only if `gh` asks
      for one); then `git switch <base>`,

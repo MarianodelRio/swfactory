@@ -10,7 +10,7 @@ from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, proof, reviews, tasks
+from swfactory import board, landing, proof, reviews, tasks
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -207,7 +207,7 @@ def test_ci_check_deferred_is_not_merged_without_ci(project, tmp_path, capsys, f
     """With checks left to CI, a PR that has no checks at all proves nothing: publish does not merge."""
     from test_integrate import set_git
 
-    monkeypatch.setattr(tasks, "CI_GRACE_SECONDS", 0)
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     verify(capsys)
     quality(project, tmp_path, capsys)
     assert finish(capsys)[0] == 0

@@ -319,3 +319,16 @@ def test_review_is_suggested_for_uncommitted_work_on_the_base_branch(configured,
     assert "money" in cli(capsys, "quick", "check", "1")[1]["data"]["suggest_review"][0]
     (configured.root / "pay.py").write_text("x = 1\n" * 301, encoding="utf-8")
     assert "design" in cli(capsys, "quick", "check", "1")[1]["data"]["suggest_review"][0]
+
+
+def test_the_base_merged_into_the_branch_is_not_part_of_the_change(configured, capsys):
+    git("switch", "-q", "-c", "quick/behind", cwd=configured.root)
+    cli(capsys, "quick", "start", "Behind")
+    configured.commit("mine.txt", "1\n", "mine", cwd=configured.root)
+    git("switch", "-q", "main", cwd=configured.root)
+    for i in range(9):
+        configured.commit(f"theirs{i}.txt", "1\n", "theirs", cwd=configured.root)
+    git("switch", "-q", "quick/behind", cwd=configured.root)
+    git("merge", "-q", "--no-edit", "main", cwd=configured.root)
+    assert cli(capsys, "quick", "check", "1")[1]["data"]["suggest_review"] == []
+    assert cli(capsys, "quick", "finish", "1", "--why", "Because.")[1]["warnings"] == []

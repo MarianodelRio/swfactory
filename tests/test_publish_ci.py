@@ -9,7 +9,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import tasks
+from swfactory import landing
 
 GREEN = [{"name": "test", "bucket": "pass"}, {"name": "docs", "bucket": "skipping"}]
 RED = [{"name": "test", "bucket": "fail"}, {"name": "lint", "bucket": "pass"}]
@@ -34,7 +34,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch):
     fake = Clock()
-    monkeypatch.setattr(tasks, "time", fake)
+    monkeypatch.setattr(landing, "time", fake)
     return fake
 
 
@@ -127,7 +127,7 @@ def test_publish_ci_none_after_the_grace_merges(opened, fake_gh, capsys, clock):
     out = publish(capsys, "--wait-ci", "5")
     assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert out["data"]["ci"] == {"status": "none", "failed": [], "pending": []}
-    assert sum(clock.slept) >= tasks.CI_GRACE_SECONDS
+    assert sum(clock.slept) >= landing.CI_GRACE_SECONDS
 
 
 def test_publish_ci_unreadable_is_not_merged(opened, fake_gh, capsys, clock):

@@ -90,6 +90,15 @@ def _cfg(ctx: tasks.Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
+def _start(entry: dict[str, Any], cwd: Path, ctx: tasks.Context) -> str:
+    """The commit to compare with: where the change started, or the base commit merged into it since."""
+    started, base = str(entry["from"]), ctx.base()
+    if base is None:
+        return started
+    merged = git.merge_base(base, cwd)
+    return merged if merged != git.head(cwd) and git.is_ancestor(started, merged, cwd) else started
+
+
 def _changed_files(start: str, cwd: Path) -> list[str]:
     """Files changed since the commit the change started from: committed, uncommitted and untracked.
     Without the Factory's own files, so committing does not change the list."""
@@ -154,7 +163,7 @@ def proof_fails(quick_id: str, command: str, cwd: Path, ctx: tasks.Context) -> t
     """Run `command` in `cwd`; it must fail (not pass, not_run, or time out), then record `before`."""
     # Verify the entry exists before running the command.
     current = _find(read(ctx.store.root), quick_id)
-    hashes = _file_hashes(cwd, _changed_files(current["from"], cwd))  # before it runs: it may leave files
+    hashes = _file_hashes(cwd, _changed_files(_start(current, cwd, ctx), cwd))  # before it runs: it may leave files
     done = _run_proof_cmd(command, cwd, PROOF_TIMEOUT_MINUTES)
     if done.status == "not_run":
         raise FactoryError("proof_not_run", f"proof command could not run: {done.output}", EXIT_PRECONDITION)
@@ -226,7 +235,7 @@ def _suggest_review(start: str, cwd: Path, ctx: tasks.Context) -> list[str]:
 def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run project checks, record the result with the current commit, and report `suggest_review`."""
     current = _find(read(ctx.store.root), quick_id)
-    content = _content(current["from"], cwd)
+    content = _content(_start(current, cwd, ctx), cwd)
     result, warnings = tasks.run_checks(cwd, ctx)
     statuses = [c["status"] for c in result["checks"].values()]
     overall = "passed" if result["passed"] else ("failed" if "failed" in statuses else "not_run")
@@ -237,7 +246,7 @@ def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any],
         "content": content,
         "at": now(),
     }
-    suggest_review = _suggest_review(current["from"], cwd, ctx)
+    suggest_review = _suggest_review(_start(current, cwd, ctx), cwd, ctx)
 
     def apply(doc: dict[str, Any]) -> dict[str, Any]:
         entry = _find(doc, quick_id)
@@ -277,7 +286,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
     if commit == current["from"]:
         raise FactoryError("nothing_committed", f"{current['id']} has no commit yet", EXIT_PRECONDITION,
                            next="commit the change, then finish it")
-    content = _content(current["from"], cwd)
+    content = _content(_start(current, cwd, ctx), cwd)
     state = "merged" if _in_base(commit, ctx) else "published"
 
     def apply(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:

@@ -1,0 +1,347 @@
+"""Landing a pull request: what is merged is what was tested, on top of the base as it is. Real Git
+repositories (a clone of a bare remote) and the fake `gh`; the clock is fake, sleeping only moves it."""
+
+import contextlib
+
+import pytest
+from conftest import TASK, cli, git
+from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_integrate import set_git
+from test_publish import done as finished  # noqa: F401
+
+from swfactory import git as swgit
+from swfactory import landing, locks
+
+GREEN = [{"name": "test", "bucket": "pass"}]
+RED = [{"name": "test", "bucket": "fail"}]
+RUNNING = [{"name": "test", "bucket": "pending"}]
+
+
+class Clock:
+    """Stands for the `time` module of `landing`; `on_sleep` runs at each sleep (the world moving)."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.slept = []
+        self.on_sleep = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+        if self.on_sleep:
+            self.on_sleep.pop(0)()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = Clock()
+    monkeypatch.setattr(landing, "time", fake)
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
+    return fake
+
+
+class Env:
+    def __init__(self, repo, work, state, fake_gh):
+        self.repo, self.work, self.state, self.gh = repo, work, state, fake_gh
+
+    def move_base(self, path="base.txt", content="base\n"):
+        """Someone else merges a commit into the base on the remote."""
+        sha = self.repo.commit(path, content, f"base: {path}")
+        git("push", "-q", "origin", "main", cwd=self.repo.root)
+        return sha
+
+    def head(self):
+        return git("rev-parse", "HEAD", cwd=self.work)
+
+    def remote_branch(self):
+        return git("ls-remote", "origin", "refs/heads/feature", cwd=self.repo.root).split()[0]
+
+    def merges(self):
+        return [c for c in self.gh.calls() if c[:2] == ["pr", "merge"]]
+
+    def land(self, **over):
+        args = {"branch": "feature", "worktree": self.work, "number": 1, "minutes": 0, "base": "main",
+                "main_checkout": self.repo.root, "state_root": self.state, "task_id": "CHG-1-01"}
+        return landing.land(**{**args, **over})
+
+
+@pytest.fixture
+def env(repo, fake_gh, tmp_path, clock):
+    work = repo.add_worktree("feature")
+    repo.commit("feature.txt", "feature\n", "feature work", cwd=work)
+    git("push", "-q", "-u", "origin", "feature", cwd=work)
+    swgit.pr_create("main", "feature", "title", "body", repo.root)
+    fake_gh.set_pr(1, checks=GREEN)
+    return Env(repo, work, tmp_path / "state", fake_gh)
+
+
+def test_not_behind_merges_the_tested_commit_without_touching_the_branch(env):
+    head = env.head()
+    result = env.land()
+    assert (result.merged, result.reason, result.updated) == (True, None, None)
+    assert result.ci["status"] == "passed"
+    assert env.head() == head and env.remote_branch() == head
+    assert env.merges() == [["pr", "merge", "1", "--merge", "--match-head-commit", head]]
+
+
+def test_behind_merges_the_base_in_pushes_and_waits_for_the_new_commit(env):
+    base = env.move_base()
+    old = env.head()
+    result = env.land()
+    new = env.head()
+    assert new != old and result.updated == new
+    assert git("merge-base", "--is-ancestor", base, new, cwd=env.work) == ""
+    assert (env.work / "base.txt").read_text() == "base\n"
+    assert env.remote_branch() == new  # pushed, never forced
+    assert git("rev-list", "--count", f"{old}..{new}", cwd=env.work) == "2"  # the base's commit and the merge
+    assert result.merged and env.merges()[0][-1] == new
+    assert env.gh.prs()[0]["merged_sha"] == new
+
+
+def test_the_green_checks_of_the_old_commit_are_not_trusted(env, clock):
+    env.move_base()
+    env.gh.set_pr(1, head_sha=env.head())  # GitHub still shows the commit before the update
+    result = env.land()
+    assert not result.merged and env.merges() == []
+    assert result.ci["status"] == "pending" and "pushed commit" in result.ci["pending"][0]
+    assert "CI is still running" in result.reason and "--wait-ci" in result.reason
+    env.gh.set_pr(1, head_sha=None)  # GitHub catches up: publishing again resumes
+    result = env.land()
+    assert result.merged and result.updated is None  # nothing left to merge in
+
+
+def test_waits_until_github_sees_the_pushed_commit(env, clock):
+    env.move_base()
+    env.gh.set_pr(1, head_sha=env.head())
+    clock.on_sleep.append(lambda: env.gh.set_pr(1, head_sha=None))
+    result = env.land(minutes=5)
+    assert result.merged and clock.slept == [30]
+
+
+def test_red_after_the_update_is_not_merged(env):
+    env.move_base()
+    env.gh.set_pr(1, checks=RED)
+    result = env.land()
+    assert not result.merged and env.merges() == []
+    assert result.ci["failed"] == ["test"] and "CI failed" in result.reason
+    assert result.updated == env.head() == env.remote_branch()  # the update stays: it is the tested commit
+
+
+def test_a_conflict_leaves_the_worktree_exactly_as_it_was(env):
+    env.repo.commit("shared.txt", "mine\n", "my change", cwd=env.work)
+    git("push", "-q", "origin", "feature", cwd=env.work)
+    env.move_base("shared.txt", "theirs\n")
+    head, remote = env.head(), env.remote_branch()
+    result = env.land()
+    assert not result.merged and result.conflicts == ["shared.txt"] and result.updated is None
+    assert "swfactory task update CHG-1-01" in result.reason and "shared.txt" in result.reason
+    assert env.head() == head and env.remote_branch() == remote
+    assert git("status", "--porcelain", cwd=env.work) == ""
+    assert not swgit.ref_exists("MERGE_HEAD", env.work)
+    assert (env.work / "shared.txt").read_text() == "mine\n"
+    assert env.merges() == []
+
+
+def test_no_ci_runs_the_project_checks_after_merging_the_base(env):
+    env.move_base()
+    env.gh.set_pr(1, checks=[])
+    folders = []
+
+    def checks(folder):
+        folders.append((folder, (folder / "base.txt").exists()))
+        return {"passed": True, "checks": {"test": {"status": "passed"}}}
+
+    result = env.land(checks=checks)
+    assert result.merged and folders == [(env.work, True)]  # they ran on the merged result
+
+
+def test_no_ci_and_failing_checks_are_not_merged(env):
+    env.move_base()
+    env.gh.set_pr(1, checks=[])
+
+    def checks(folder):
+        return {"passed": False, "checks": {"lint": {"status": "passed"}, "test": {"status": "failed"}}}
+
+    result = env.land(checks=checks)
+    assert not result.merged and env.merges() == []
+    assert "do not pass (test)" in result.reason and "publish again" in result.reason
+
+
+def test_no_ci_and_nothing_merged_in_behaves_as_before(env):
+    env.gh.set_pr(1, checks=[])
+    calls = []
+    result = env.land(proven=env.head(), checks=lambda folder: calls.append(folder))
+    assert result.merged and calls == []
+
+
+def test_no_ci_a_second_try_does_not_merge_what_failed_the_first_time(env):
+    env.move_base()
+    env.gh.set_pr(1, checks=[])
+    finished_at = env.head()
+    results = [False, False, True]
+
+    def checks(folder):
+        return {"passed": results[0], "checks": {"test": {"status": "passed" if results.pop(0) else "failed"}}}
+
+    assert not env.land(proven=finished_at, checks=checks).merged  # it merged the base in and pushed
+    assert not env.land(proven=finished_at, checks=checks).merged  # nothing left to merge in: still not proven
+    assert env.merges() == []
+    assert env.land(proven=finished_at, checks=checks).merged and results == []
+
+
+def test_no_ci_the_checks_run_on_the_commit_that_is_merged(env):
+    env.gh.set_pr(1, checks=[])
+    (env.work / "feature.txt").write_text("edited\n")
+    result = env.land(checks=lambda folder: {"passed": True, "checks": {}})
+    assert not result.merged and "uncommitted changes" in result.reason
+    git("checkout", "-q", "--", ".", cwd=env.work)
+    assert "worktree is missing" in env.land(worktree=None, checks=lambda folder: {}).reason
+
+
+def test_a_dirty_worktree_is_not_updated(env):
+    env.move_base()
+    (env.work / "feature.txt").write_text("edited\n")
+    head = env.head()
+    result = env.land()
+    assert not result.merged and env.merges() == []
+    assert "uncommitted changes (feature.txt)" in result.reason
+    assert env.head() == head and (env.work / "feature.txt").read_text() == "edited\n"
+
+
+def test_a_worktree_in_the_middle_of_a_merge_gives_a_clear_reason(env):
+    env.move_base()
+    swgit.git_path("MERGE_HEAD", env.work).write_text(env.head() + "\n")  # as a killed merge leaves it
+    result = env.land()
+    assert not result.merged and "middle of a merge" in result.reason and env.merges() == []
+
+
+def test_a_missing_worktree_or_another_branch_is_refused(env):
+    env.move_base()
+    assert "worktree is missing" in env.land(worktree=env.work / "gone").reason
+    assert "worktree is missing" in env.land(worktree=None).reason
+    git("checkout", "-q", "-b", "other", cwd=env.work)
+    result = env.land()
+    assert "is on other, not feature" in result.reason and env.merges() == []
+
+
+def test_a_running_verify_of_the_task_stops_the_update(env):
+    env.move_base()
+    with locks.task_verify(env.state, "CHG-1-01"):
+        result = env.land()
+    assert not result.merged and "verify of CHG-1-01 is already running" in result.reason
+
+
+def test_the_local_base_ahead_of_origin_is_not_merged_in(env):
+    env.repo.commit("private.txt", "mine\n", "unpushed commit on the local main")
+    result = env.land()
+    assert result.merged and result.updated is None
+    assert not (env.work / "private.txt").exists()
+    assert swgit.is_ancestor(env.remote_branch(), "origin/main", env.repo.root) is False
+
+
+def test_the_base_moving_during_the_wait_goes_round_again(env, clock):
+    env.gh.set_pr(1, checks=[RUNNING, GREEN, GREEN])
+    clock.on_sleep.append(lambda: env.move_base())
+    result = env.land(minutes=5)
+    assert result.merged and result.updated == env.head() == env.remote_branch()
+    assert (env.work / "base.txt").exists()
+    assert env.merges() == [["pr", "merge", "1", "--merge", "--match-head-commit", env.head()]]
+
+
+def test_the_base_moving_after_the_deadline_is_not_merged(env, monkeypatch):
+    real = landing._wait_for_ci
+
+    def moves_after(*args):
+        answer = real(*args)
+        env.move_base()
+        return answer
+
+    monkeypatch.setattr(landing, "_wait_for_ci", moves_after)
+    result = env.land()
+    assert not result.merged and env.merges() == []
+    assert "origin/main moved meanwhile" in result.reason
+
+
+def test_the_pr_is_merged_only_if_its_head_is_still_the_tested_commit(env, monkeypatch):
+    real = landing._wait_for_ci
+
+    def pushed_meanwhile(*args):
+        answer = real(*args)
+        env.gh.set_pr(1, head_sha="0" * 40)
+        return answer
+
+    monkeypatch.setattr(landing, "_wait_for_ci", pushed_meanwhile)
+    result = env.land()
+    assert not result.merged and "could not be merged" in result.reason and "Head branch was modified" in result.reason
+    assert env.merges()[0][-1] == env.head()
+
+
+def test_the_turn_taken_without_waiting_names_the_holder(env, clock):
+    with locks.landing_turn(env.state, "CHG-9-02"):
+        result = env.land()
+    assert not result.merged and "CHG-9-02" in result.reason and "only one is merged" in result.reason
+    assert env.merges() == [] and not clock.slept
+
+
+def test_the_turn_taken_waits_for_it_up_to_the_minutes(env, clock):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(locks.landing_turn(env.state, "CHG-9-02"))
+        result = env.land(minutes=1)
+    assert not result.merged and "CHG-9-02" in result.reason
+    assert clock.slept == [landing.TURN_POLL_SECONDS] * 12
+
+
+def test_the_turn_is_taken_once_the_holder_ends(env, clock):
+    stack = contextlib.ExitStack()
+    stack.enter_context(locks.landing_turn(env.state, "CHG-9-02"))
+    clock.on_sleep.append(stack.close)
+    result = env.land(minutes=1)
+    assert result.merged and clock.slept == [landing.TURN_POLL_SECONDS]
+
+
+def test_the_turn_is_released_when_it_ends(env):
+    env.land()
+    with locks.landing_turn(env.state, "someone") as (held, _):
+        assert held
+
+
+def test_the_wait_is_one_total_for_the_turn_and_the_ci(env, clock):
+    env.gh.set_pr(1, checks=RUNNING)
+    stack = contextlib.ExitStack()
+    stack.enter_context(locks.landing_turn(env.state, "CHG-9-02"))
+    clock.on_sleep.append(stack.close)
+    result = env.land(minutes=1)  # 5 s for the turn, 55 s for the CI
+    assert not result.merged and sum(clock.slept) == 60 and clock.slept[0] == landing.TURN_POLL_SECONDS
+
+
+def test_publish_merges_the_base_into_a_task_and_reports_it(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo = finished["repo"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("base.txt", "base\n", "base moved")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert (finished["workspace"] / "base.txt").exists()
+    assert any("base was merged into" in w for w in out["warnings"])
+
+
+def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, work = finished["repo"], finished["workspace"]
+    repo.commit("shared.txt", "mine\n", "my change", cwd=work)
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("shared.txt", "theirs\n", "base moved")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
+    assert out["data"]["conflicts"] == ["shared.txt"]
+    assert f"swfactory task update {TASK}" in out["data"]["next_step"]
+    assert git("status", "--porcelain", cwd=work) == ""
