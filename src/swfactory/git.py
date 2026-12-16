@@ -354,6 +354,11 @@ def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
             if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))]
 
 
+def merge_abort(cwd: Path) -> None:
+    """Abandon a merge left in progress by conflicts: the branch and the files are as they were before."""
+    run(["merge", "--abort"], cwd)
+
+
 def push_branch(branch: str, cwd: Path) -> None:
     """Push only `branch` to origin, never forced."""
     if not has_remote("origin", cwd):
@@ -450,9 +455,16 @@ def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str,
     return {"status": status, "failed": failed, "pending": pending}
 
 
-def pr_merge(number: int, cwd: Path) -> None:
-    """Merge a pull request with a merge commit (its commits stay in the base branch's history)."""
-    _gh(["pr", "merge", str(number), "--merge"], cwd, NETWORK_TIMEOUT)
+def pr_head(number: int, cwd: Path, timeout: float | None = None) -> str:
+    """The commit GitHub has as the head of the pull request."""
+    found = json.loads(_gh(["pr", "view", str(number), "--json", "headRefOid"], cwd, timeout))
+    return str(found["headRefOid"])
+
+
+def pr_merge(number: int, cwd: Path, head: str) -> None:
+    """Merge a pull request with a merge commit (its commits stay in the base branch's history),
+    only if its head is still `head`: what was tested is what is merged."""
+    _gh(["pr", "merge", str(number), "--merge", "--match-head-commit", head], cwd, NETWORK_TIMEOUT)
 
 
 def pr_create(base: str, head: str, title: str, body: str, cwd: Path) -> dict[str, Any]:

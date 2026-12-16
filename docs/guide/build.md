@@ -237,11 +237,20 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
 
 - **`pr`**: the agent offers to **push the branch and open the PR**. You review and merge it.
 - **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it with a
-  merge commit, so the history and the evidence stay on GitHub. It first reads the PR's CI: with a
-  failed or still running check it does not merge, and the task stays `to_merge`.
-  `swfactory task publish <task> --wait-ci <minutes>` waits for pending checks (the agent uses 30).
-  A PR with no checks is merged right away. If GitHub refuses (conflicts, branch protection), the
-  PR stays open for you.
+  merge commit, so the history and the evidence stay on GitHub. Merging is one task at a time per
+  repository, and what is merged is what was tested on top of the base as it is on the remote:
+  if `origin/<base>` has commits the branch lacks, swfactory merges them into the branch in its
+  worktree (never a rebase, never a forced push), pushes it, and waits for the CI of that new
+  commit. It then merges the PR only if its head is still that commit; if the base moved again
+  meanwhile, it goes round again. With a failed or still running check it does not merge, and the
+  task stays `to_merge`. If the merge conflicts, the worktree is left as it was and the output
+  lists the files: `swfactory task update <task>`, resolve, verify, publish again. It also stops,
+  saying why, if the worktree is missing, on another branch or has uncommitted changes.
+  `swfactory task publish <task> --wait-ci <minutes>` is the most it waits in total, for its turn
+  and for the CI (the agent uses 30); 0 waits for nothing. A PR with no checks is merged right
+  away only at the commit the task was finished on; otherwise the project checks run in the
+  worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR stays
+  open for you. After any stop, publishing again resumes.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`).

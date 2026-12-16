@@ -10,11 +10,13 @@ published to PyPI via GitHub Actions trusted publishing.
 
 - `cli.py` — argparse subcommands, output and exit codes; no logic lives here.
 - `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
+- `landing.py` — merging one pull request safely: one at a time per repository, the base merged
+  into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
-  `task verify` (one per task, and a shared one with `[verify] exclusive`).
+  `task verify` (one per task, and a shared one with `[verify] exclusive`) and the landing turn.
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
   and `task resume` (same session or a fresh lead for usage limits, and continuing an interrupted
   task's lead session).
