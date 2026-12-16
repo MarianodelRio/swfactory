@@ -48,7 +48,7 @@ PLATFORM_MODULES = {
     "test_secrets", "test_shared_verification", "test_snapshot", "test_state", "test_sync", "test_system",
     "test_telemetry", "test_terminal_choice", "test_terminals", "test_trial", "test_verify",
     "test_verify_locks", "test_verify_runs",
-    "test_workspaces",
+    "test_workspaces", "test_trust", "test_init_trust",
 }
 
 

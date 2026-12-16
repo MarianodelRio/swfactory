@@ -85,6 +85,15 @@ def test_claude_file_it_cannot_parse_is_left_alone(tmp_path: Path, text: str) ->
     assert not list(file.parent.glob("*swfactory-bak*"))
 
 
+def test_claude_keeps_half_an_emoji_of_a_cut_prompt(tmp_path: Path) -> None:
+    file = claude_file(tmp_path, '{"history": "ma\u00f1ana \\ud83d", "projects": {}}')
+    file.write_text('{"history": "ma\u00f1ana \\ud83d", "projects": {}}', encoding="utf-8")
+    trust.apply(target("claude", file, "/work/repo"), "T1")
+    data = json.loads(file.read_text(encoding="utf-8"))
+    assert data["history"] == "ma\u00f1ana \ud83d"
+    assert data["projects"]["/work/repo"]["hasTrustDialogAccepted"] is True
+
+
 def test_claude_does_not_invent_a_config_folder(tmp_path: Path) -> None:
     t = target("claude", tmp_path / "nowhere" / ".claude.json", "/work/repo")
     with pytest.raises(trust.TrustError):
@@ -181,6 +190,12 @@ def test_codex_inline_form_is_not_edited() -> None:
         trust.set_codex_trust(text, CODEX_KEY, Path("x"))
 
 
+def test_codex_edit_that_would_change_another_value_is_refused() -> None:
+    text = '[projects."/work/repo"]\nnote = """\ntrust_level = "old"\n"""\n'
+    with pytest.raises(trust.TrustError, match="edited safely"):
+        trust.set_codex_trust(text, "/work/repo", Path("config.toml"))
+
+
 def test_codex_file_it_cannot_parse_is_left_alone(tmp_path: Path) -> None:
     file = codex_file(tmp_path, "model = \n")
     t = target("codex", file, CODEX_KEY)
@@ -239,7 +254,7 @@ def test_default_files_are_in_the_home_folder(tmp_path: Path, monkeypatch: pytes
     monkeypatch.delenv("CODEX_HOME")
     files = {t.agent: t.file for t in trust.targets(tmp_path / "repo")}
     assert files == {"claude": Path.home() / ".claude.json", "codex": Path.home() / ".codex" / "config.toml"}
-    assert Path.home().is_relative_to(tmp_path)  # the conftest guard: never the real home
+    assert Path.home().is_relative_to(tmp_path.parent)  # the conftest guard: never the real home
 
 
 def test_orca_account_homes_are_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

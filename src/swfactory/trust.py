@@ -20,6 +20,7 @@ that config can still overwrite the change, which is why init recommends having 
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -156,7 +157,12 @@ def set_claude_trust(text: str | None, key: str, file: Path) -> str | None:
         raise TrustError(f"{file} has an unexpected value for the project {found}")
     entry["hasTrustDialogAccepted"] = True
     ending = "\n" if text and text.endswith("\n") else ""
-    return json.dumps(data, indent=2, ensure_ascii=False) + ending
+    new = json.dumps(data, indent=2, ensure_ascii=False)
+    try:
+        new.encode("utf-8")
+    except UnicodeEncodeError:  # half an emoji (a cut prompt in the history) exists only as a \\u escape
+        new = json.dumps(data, indent=2)
+    return new + ending
 
 
 # --- Codex -------------------------------------------------------------------------------------
@@ -196,13 +202,18 @@ def set_codex_trust(text: str | None, key: str, file: Path) -> str | None:
     if _codex_trusted(data, key):
         return None
     body = text or ""
+    expected = copy.deepcopy(data)
     found = _codex_entry(data, key)
     if found is None:
         sep = ("" if body.endswith("\n") else "\n") + "\n" if body.strip() else ""
         new = f'{body}{sep}[projects.{_toml_key(key)}]\ntrust_level = "trusted"\n'
     else:
         new = _set_level(body, found, file)
-    if not _codex_trusted(_codex_data(new, file), key):
+    entry = expected.setdefault("projects", {}).setdefault(found if found is not None else key, {})
+    if not isinstance(entry, dict):
+        raise TrustError(f"{file} has an unexpected value for the project {found}")
+    entry["trust_level"] = "trusted"
+    if _codex_data(new, file) != expected:  # that one key and nothing else
         raise TrustError(f"{file} could not be edited safely")
     return new
 
