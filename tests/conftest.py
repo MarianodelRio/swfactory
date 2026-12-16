@@ -5,6 +5,7 @@ process. Tests marked `real_fakes` (and any child `swfactory` process) run them 
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 import traceback
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -78,6 +80,16 @@ class Repo:
         git("add", path, cwd=where)
         git("commit", "-q", "-m", message, cwd=where)
         return git("rev-parse", "HEAD", cwd=where)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def cheap_io() -> Iterator[None]:
+    """Two costs no test is about: `fsync` (durability the tests do not need) and argparse looking for a
+    translation file on disk for every message it builds (the C locale has none, so the text is the same)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", lambda fd: None)
+        patch.setattr(argparse, "_", lambda message: message)
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -297,6 +309,19 @@ def restore_snapshot(snapshots: Path, name: str, tmp_path: Path) -> bool:
                     handle.write(changed)
                     handle.truncate()
     return True
+
+
+def build_once(snapshots: Path, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path,
+               build: Callable[[], None]) -> None:
+    """Run `build` (in `root`) only for the first test of this worker that asks for `name`; the others
+    get a copy of what it left under `tmp_path`. The copy replaces the repository folder, so the
+    working directory moves out of it meanwhile."""
+    monkeypatch.chdir(tmp_path)
+    if not restore_snapshot(snapshots, name, tmp_path):
+        monkeypatch.chdir(root)
+        build()
+        save_snapshot(snapshots, name, tmp_path)
+    monkeypatch.chdir(root)
 
 
 class FakeTool:

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import TASK, cli, set_home
+from conftest import TASK, build_once, cli, set_home
 from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
@@ -38,9 +38,12 @@ def home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def working(project, home, capsys):  # noqa: F811
-    assert cli(capsys, "task", "claim", TASK)[0] == 0
-    assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")[0] == 0
+def working(project, home, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
+    def build():
+        assert cli(capsys, "task", "claim", TASK)[0] == 0
+        assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")[0] == 0
+
+    build_once(snapshots, "working-limits", tmp_path, monkeypatch, project.root, build)
     return project
 
 

@@ -8,7 +8,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import TASK, cli, set_home, worktree_paths
+from conftest import TASK, build_once, cli, set_home, worktree_paths
 from launcher_support import set_liveness
 from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
@@ -31,13 +31,16 @@ def home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def working(project, capsys):  # noqa: F811
-    config = project.root / ".factory" / "config.toml"
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text("[board]\nidle_minutes = 1\n")  # a board a failing test leaves behind goes away soon
-    cli(capsys, "task", "claim", TASK)
-    cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")
-    cli(capsys, "task", "checkpoint", TASK, "--done", "tests for AC-01", "--next", "implement")
+def working(project, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
+    def build():
+        config = project.root / ".factory" / "config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("[board]\nidle_minutes = 1\n")  # a board a failing test leaves behind goes away soon
+        cli(capsys, "task", "claim", TASK)
+        cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")
+        cli(capsys, "task", "checkpoint", TASK, "--done", "tests for AC-01", "--next", "implement")
+
+    build_once(snapshots, "working-board", tmp_path, monkeypatch, project.root, build)
     set_liveness(project.root / ".factory" / "state", lead_run(project), "alive")  # its launcher runs
     return project
 
