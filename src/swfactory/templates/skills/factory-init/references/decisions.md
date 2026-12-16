@@ -72,10 +72,10 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Recommend: per provider, `advisor` its strongest model, high effort; `lead` a mid model
   (Sonnet-class), medium effort, the strongest only where most tasks are hard; `reviewer` a mid
   model, medium effort; `worker` the lightest model, low effort.
-- For `antigravity` suggest Gemini models only (its catalog may list Claude ones too): `advisor` the
-  strongest, `lead` and `reviewer` a mid one, `worker` the light one. Today that is `gemini-4-neon`
-  (strong), `gemini-4-carbon` (the most expensive: not by default), `gemini-4-hydrogen` (light,
-  everyday). Names change: pick them from the catalog's `antigravity` entry, not from this list.
+- For `antigravity` suggest Gemini models. Today: `advisor` `gemini-4-neon`, high; `lead` and
+  `reviewer` `gemini-4-neon`, medium (`gemini-4-hydrogen` to spend less); `worker`
+  `gemini-4-hydrogen`, low. `gemini-4-carbon` is the most expensive: not by default. Names change:
+  check them in the catalog's `antigravity` entry.
 - Alternatives: another model or effort per role; leave a role empty for the agent's own default;
   leave `[agents] lead` empty to be asked at each launch.
 - Changes: `[agents] lead`, `reviewer`; `[models.<provider>]` `lead`, `lead_effort`, `reviewer`,

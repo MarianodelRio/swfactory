@@ -1105,8 +1105,6 @@ def _missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
         return {}
     missing: dict[str, dict[str, Any]] = {}
     for agent, state in found["providers"].items():
-        if agent not in AGENT_SETTINGS:
-            continue
         path, wanted = AGENT_SETTINGS[agent]
         if "invalid" in state:
             plan.warnings.append(f"{path} could not be merged ({state['invalid']}): add the agent settings by hand")
