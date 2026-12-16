@@ -359,7 +359,9 @@ def command_line(argv: list[str], windows: bool | None = None) -> str:
     """`argv` as one command for the shell Orca types it into: POSIX `exec 'prog' 'arg' ...` (the shell
     is replaced by the program), Windows PowerShell `& 'prog' 'arg' ...` (quotes doubled)."""
     if system.WINDOWS if windows is None else windows:
-        return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in argv)
+        from swfactory.agents import _powershell  # it also doubles the curly quotes PowerShell takes as quotes
+
+        return _powershell(argv)
     return "exec " + shlex.join(argv)
 
 
@@ -423,11 +425,6 @@ def _window(window: Any) -> dict[str, Any] | None:
     resets = window.get("resetsAt")
     when = iso(resets / 1000) if isinstance(resets, int | float) and resets > 0 else None
     return {"used_percent": window["usedPercent"], "resets_at": when}
-
-
-def send_text(handle: str, text: str) -> None:
-    """Type `text` and Enter in a terminal. Not in REQUIRED."""
-    run(["terminal", "send", "--terminal", handle, "--text", mask_secrets(text), "--enter"])
 
 
 # Task state -> (card status, fixed comment or None to use the detail, unread notice).

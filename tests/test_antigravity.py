@@ -60,7 +60,7 @@ def test_launch_settings_combines_user_title_with_quotes_on_posix_and_defers_on_
     assert "theme" not in posix_settings
     assert posix_settings["title"]["command"] == (
         'payload=$(cat); printf %s "$payload" | swfactory agent-event antigravity.Title; '
-        f'printf %s "$payload" | {{ {theirs}; }}'
+        f'printf %s "$payload" | {{ {theirs}\n}}'  # a new line: theirs may end in a comment
     )
 
     win_args = antigravity.launch_settings(["swfactory"], windows=True, hooks_folder=tmp_path / "hooks",

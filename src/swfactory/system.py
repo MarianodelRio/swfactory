@@ -135,7 +135,7 @@ def write_atomic(path: Path, text: str) -> None:
 def tool_command(name: str, override_variable: str) -> list[str]:
     """How to run the CLI `name` (orca, gh): the environment variable `override_variable` (a path,
     or a JSON list of a program and its arguments), else `name` from PATH. On Windows a native
-    `.exe` wins over a `.cmd` shim."""
+    `.exe` wins over a `.cmd` shim, and an npm shim is replaced by what it runs."""
     override = os.environ.get(override_variable, "").strip()
     if override:
         if override.startswith("["):
@@ -150,8 +150,32 @@ def tool_command(name: str, override_variable: str) -> list[str]:
             return list(command)
         return [override]
     if WINDOWS:
-        return [shutil.which(f"{name}.exe") or shutil.which(name) or name]
+        return npm_program(shutil.which(f"{name}.exe") or shutil.which(name) or name)
     return [name]
+
+
+# The last line of the `.cmd` npm and pnpm write for a program: what it runs, beside the `.cmd` itself.
+NPM_SHIM = re.compile(r'"%(?:dp0%|~dp0)\\?([^"%]+\.(js|mjs|cjs|exe))"\s+%\*', re.IGNORECASE)
+
+
+def npm_program(program: str) -> list[str]:
+    """What an npm `.cmd` shim runs (`node <script>` or an `.exe`), so its arguments never go through cmd.exe,
+    which would misread the quotes of the agents' hooks and prompts; anything else, as it is."""
+    if not program.lower().endswith(".cmd"):
+        return [program]
+    try:
+        found = NPM_SHIM.search(Path(program).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return [program]
+    folder = Path(program).parent
+    target = folder.joinpath(*found[1].split("\\")) if found else None
+    if found is None or target is None or not target.is_file():
+        return [program]
+    if found[2].lower() == "exe":
+        return [str(target)]
+    node = folder / "node.exe"
+    runner = str(node) if node.is_file() else shutil.which("node")
+    return [runner, str(target)] if runner else [program]
 
 
 # A dotted number with, at most, a well-known pre-release tag: never free text after it.

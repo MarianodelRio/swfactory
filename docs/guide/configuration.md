@@ -183,7 +183,8 @@ gets stuck forever because an agent died.
 Two environment variables say how to run the external tools when they are not on your `PATH`:
 `SWFACTORY_ORCA` (Orca's CLI) and `SWFACTORY_GH` (GitHub's CLI). Each is a path to the program, or
 a JSON list of a program and its arguments. On Windows swfactory prefers `orca.exe` to an
-`orca.cmd` shim, and refuses to pass text that `cmd.exe` would reinterpret to a `.cmd` or `.bat`.
+`orca.cmd` shim, runs what an npm `.cmd` points to (as with a `codex` installed with npm), and refuses
+to pass text that `cmd.exe` would reinterpret to any other `.cmd` or `.bat`.
 
 Check and acceptance commands run without a shell: on Linux and macOS they are split like a shell
 would, on Windows the program is found on `PATH` and gets the rest of the line as Windows programs

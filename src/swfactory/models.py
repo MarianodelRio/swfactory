@@ -46,7 +46,7 @@ GPT_BARE = re.compile(
     r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
         names="|".join(GPT_CODENAMES)))
 GEMINI_CODENAMES = ("neon", "carbon", "hydrogen")
-GEMINI_ID = re.compile(r"gemini-[a-z0-9]+(?:-[a-z0-9]+)*")
+GEMINI_ID = re.compile(r"gemini-[a-z0-9.]+(?:-[a-z0-9.]+)*")
 GEMINI_BARE = re.compile(
     r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
         names="|".join(GEMINI_CODENAMES)))

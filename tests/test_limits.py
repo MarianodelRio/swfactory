@@ -182,7 +182,9 @@ def test_usage_limit_detected_reset_text(text, expected):
 
 
 def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
-    from swfactory import antigravity, runs
+    from types import SimpleNamespace
+
+    from swfactory import antigravity, launcher, runs
 
     store = store_of(working)
     ctx = context(working)
@@ -197,6 +199,9 @@ def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(workin
         "terminationReason": "ERROR",
         "error": quota_msg,
     })
+    closed = launcher.Supervisor(store.root, runs.read(store.root, run["id"]), 0)  # its terminal is closed at once
+    closed.child = SimpleNamespace(returncode=0)
+    closed.finish("terminal_closed")
     updated = limits.refresh(TASK, ctx, home)
     assert updated is not None and updated["state"] == "blocked" and updated["blocked_reason"] == "usage_limit"
     assert updated["limit"]["provider"] == "antigravity"

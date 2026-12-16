@@ -274,6 +274,7 @@ def test_antigravity_catalog_filters_gemini_and_accepts_long_ids(home):
 @pytest.mark.parametrize(("said", "model_id"), [
     ("Gemini 4 Neon", "gemini-4-neon"),
     ("neon 4", "gemini-4-neon"),
+    ("Gemini 4.1 Neon", "gemini-4.1-neon"),
     ("4 neon", "gemini-4-neon"),
     ("Gemini 4 Carbon", "gemini-4-carbon"),
     ("4 hydrogen", "gemini-4-hydrogen"),

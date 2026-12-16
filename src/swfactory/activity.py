@@ -163,10 +163,6 @@ def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((r for r in found if r["kind"] == "agent" and r["state"] in NEEDS_YOU), None)
 
 
-def needs_you(found: list[dict[str, Any]]) -> bool:
-    return needing(found) is not None
-
-
 def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     """What the person is told about an agent that needs them, by its state."""
     if agent["state"] == "unstarted":
