@@ -251,3 +251,34 @@ def test_a_database_that_cannot_be_read_falls_back_to_the_file(home):
 def test_claude_aliases_and_full_ids_work_with_either_listing(home, listed, said, model_id):
     catalog_db(home, (1, claude_entry(listed)))
     assert models.resolve("claude", said, None, home) == (model_id, [])
+
+
+def test_antigravity_catalog_filters_gemini_and_accepts_long_ids(home):
+    entry = json.dumps({"agent": "antigravity", "discovered": {"models": [
+        {"id": "gemini-4-neon", "label": "Gemini 4 Neon", "efforts": [{"value": "low"}, {"value": "medium"}]},
+        {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon", "efforts": [{"value": "high"}]},
+        {"id": "claude-opus-4-6", "label": "Claude Opus 4.6", "efforts": []},
+    ]}})
+    catalog_db(home, (1, entry))
+    listed = models.catalog(home)["antigravity"]
+    assert [m["id"] for m in listed] == ["gemini-4-neon", "gemini-4-carbon"]
+    assert models.resolve("antigravity", "gemini-4-neon-medium", None, home) == ("gemini-4-neon-medium", [])
+    with pytest.raises(FactoryError) as exc:
+        models.resolve("antigravity", "gemini-4-neon-medium", "low", home)
+    assert exc.value.code == "model_unknown"
+    with pytest.raises(FactoryError) as exc:
+        models.resolve("antigravity", "claude-opus-4-6", None, home)
+    assert exc.value.code == "model_unknown"
+
+
+@pytest.mark.parametrize(("said", "model_id"), [
+    ("Gemini 4 Neon", "gemini-4-neon"),
+    ("neon 4", "gemini-4-neon"),
+    ("4 neon", "gemini-4-neon"),
+    ("Gemini 4 Carbon", "gemini-4-carbon"),
+    ("4 hydrogen", "gemini-4-hydrogen"),
+])
+def test_without_a_catalog_antigravity_completes_gemini_ids(tmp_path, said, model_id):
+    model, warnings = models.resolve("antigravity", said, None, tmp_path)
+    assert model == model_id
+    assert "cannot be read" in warnings[0]

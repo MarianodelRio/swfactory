@@ -174,7 +174,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "base": ctx.base(),
         "generated_at": now(),
         "sources": {"claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
-                    "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable"},
+                    "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable",
+                    "antigravity": "ok" if (home / ".gemini" / "antigravity-cli").is_dir() else "unavailable"},
         "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
                   for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),

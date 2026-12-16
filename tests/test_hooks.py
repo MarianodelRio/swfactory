@@ -19,7 +19,7 @@ def play(state, run_id, folder, steps):
         yield runs.read(state, run_id)
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, provider):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, provider)
@@ -27,14 +27,23 @@ def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, prov
     wrapper = start_waiting_agent(state, run["id"], FAKE_AGENT_FIRE=str(folder))
     try:
         wait_for(lambda: (r := runs.read(state, run["id"])) and r["status"] == "running" and r, what="start")
-        steps = [("SessionStart", {}), ("UserPromptSubmit", {}), ("PermissionRequest", {}), ("PostToolUse", {}),
-                 ("Stop", {"last_assistant_message": "done, all green"})]
+        if provider == "antigravity":
+            transcript = tmp_path / "agy.jsonl"
+            transcript.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "done, all green"}) + "\n")
+            steps = [("SessionStart", {}), ("PreInvocation", {}),
+                     ("Title", {"agent_state": "working", "tool_confirmation_pending": True}),
+                     ("Title", {"agent_state": "tool_use"}),
+                     ("Stop", {"transcriptPath": str(transcript), "terminationReason": "NO_TOOL_CALL"})]
+        else:
+            steps = [("SessionStart", {}), ("UserPromptSubmit", {}), ("PermissionRequest", {}), ("PostToolUse", {}),
+                     ("Stop", {"last_assistant_message": "done, all green"})]
         seen = [r["agent_state"] for r in play(state, run["id"], folder, steps)]
         assert seen == ["starting", "working", "waiting", "working", "idle"]
         done = runs.read(state, run["id"])
-        # Claude's id is the one the launcher chose (the hook's does not replace it); Codex tells its own
-        assert (done["session_id"] == "fake-session") == (provider == "codex") and done["session_id"]
-        assert done["transcript_path"] == "/fake/transcript.jsonl"
+        # Claude's id is the one the launcher chose (the hook's does not replace it); Codex and agy tell their own
+        assert (done["session_id"] == "fake-session") == (provider in ("codex", "antigravity")) and done["session_id"]
+        assert done["transcript_path"] == (str(tmp_path / "agy.jsonl") if provider == "antigravity"
+                                           else "/fake/transcript.jsonl")
         assert done["last_message"] == "done, all green" and done["last_event"] == "Stop"
     finally:
         wrapper.kill()

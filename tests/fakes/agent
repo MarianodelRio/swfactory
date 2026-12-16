@@ -58,31 +58,50 @@ if os.environ.get("FAKE_AGENT_GRANDCHILD"):
         file.write(str(child.pid))
 
 def configured_hooks():
-    """event -> the hook handler this launch configured, from `--settings` JSON or `-c hooks.X=...`."""
-    argv, found = sys.argv[1:], {}
+    """event -> the hook handler this launch configured, from `--settings` JSON, `--add-dir`, or `-c hooks.X=...`."""
+    argv, found, is_agy = sys.argv[1:], {}, False
     for index, arg in enumerate(argv[:-1]):
-        if arg == "--settings":
-            for event, groups in json.loads(argv[index + 1])["hooks"].items():
+        if arg == "--add-dir":
+            is_agy = True
+            hooks_path = os.path.join(argv[index + 1], ".agents", "hooks.json")
+            if os.path.isfile(hooks_path):
+                with open(hooks_path, encoding="utf-8") as file:
+                    for event, groups in json.load(file).get("swfactory", {}).items():
+                        found[event] = groups[0]
+        elif arg == "--settings":
+            settings = json.loads(argv[index + 1])
+            for event, groups in settings.get("hooks", {}).items():
                 found[event] = groups[0]["hooks"][0]
+            if "title" in settings:
+                is_agy = True
+                found["Title"] = settings["title"]
         elif arg == "-c" and argv[index + 1].startswith("hooks."):
             for event, groups in tomllib.loads(argv[index + 1])["hooks"].items():
                 found[event] = groups[0]["hooks"][0]
-    return found
+    return found, is_agy
 
 
 def fire(event, payload):
     """Run the hook command of `event` as the agent would, JSON on its stdin."""
-    handler = configured_hooks().get(event)
+    hooks, is_agy = configured_hooks()
+    handler = hooks.get(event)
     if handler is None:
         return
     if os.name == "nt" and handler.get("shell") == "powershell":
         command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", handler["command"]]
-    elif os.name == "nt":  # Codex: cmd.exe /C, the command line as it is
-        command = os.environ.get("COMSPEC", "cmd.exe") + ' /C "' + handler["commandWindows"] + '"'
+    elif os.name == "nt":
+        cmd = handler.get("commandWindows") or handler["command"]
+        command = os.environ.get("COMSPEC", "cmd.exe") + ' /C "' + cmd + '"'
     else:
         command = ["/bin/sh", "-c", handler["command"]]
-    payload = {"hook_event_name": event, "session_id": "fake-session", "transcript_path": "/fake/transcript.jsonl",
-               **payload}
+    if is_agy and event == "Title":
+        payload = {"conversation_id": "fake-session", **payload}
+    elif is_agy:
+        payload = {"hookEventName": event, "conversationId": "fake-session",
+                   "transcriptPath": "/fake/transcript.jsonl", **payload}
+    else:
+        payload = {"hook_event_name": event, "session_id": "fake-session", "transcript_path": "/fake/transcript.jsonl",
+                   **payload}
     subprocess.run(command, input=json.dumps(payload).encode(), timeout=60, check=False)
 
 

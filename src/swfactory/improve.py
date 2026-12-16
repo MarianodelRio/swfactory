@@ -158,6 +158,14 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         claude = _claude_evidence(home, workspace, gaps, registered, folders)
         selected = sessions.select_codex(index, workspace, registered, gaps)
         codex = telemetry.codex(selected, home, gaps)
+        has_antigravity = (
+            any(s.get("provider") == "antigravity" for s in registered)
+            or any(a.get("agent") == "antigravity" or a.get("reviewer") == "antigravity"
+                   for a in record.get("attempts") or [])
+            or any(r.get("agent") == "antigravity" for r in record.get("review_runs") or [])
+        )
+        if has_antigravity:
+            gaps.append("Antigravity session analysis is not supported yet; Antigravity sessions are not included")
         if not (claude["sessions"] or claude["subagents"] or codex["sessions"]):
             gaps.append("no resolvable Claude or Codex session for this task's workspace")
         for provider, data in (("claude", claude), ("codex", codex)):

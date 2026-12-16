@@ -11,6 +11,7 @@ Raises FactoryError with:
 from __future__ import annotations
 
 import json
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,9 @@ MAX_TEXT = 2000
 TOOL_TEXT = 200
 TEXT_TYPES = ("text", "input_text", "output_text")
 CODEX_INTERNAL = ("<environment_context>", "<user_instructions>", "# AGENTS.md instructions")
-TOOL_ARG_KEYS = ("command", "cmd", "file_path", "path", "file", "notebook_path",
-                 "description", "pattern", "query", "url", "prompt")
+TOOL_ARG_KEYS = ("command", "cmd", "CommandLine", "file_path", "path", "Path", "file",
+                 "notebook_path", "description", "pattern", "query", "url", "prompt", "Prompt", "Action")
+USER_REQUEST = re.compile(r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.DOTALL)
 
 
 def _cut(text: str, limit: int = MAX_TEXT) -> str:
@@ -156,6 +158,32 @@ def _codex_entries(item: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _antigravity_entries(item: dict[str, Any]) -> list[dict[str, Any]]:
+    kind = item.get("type")
+    at = item.get("created_at") if isinstance(item.get("created_at"), str) else None
+    content = item.get("content")
+    if kind == "USER_INPUT":
+        if not isinstance(content, str):
+            return []
+        match = USER_REQUEST.search(content)
+        text = match.group(1) if match else content
+        return [_entry("person", _cut(text), at)] if text.strip() else []
+    if kind == "PLANNER_RESPONSE":
+        found: list[dict[str, Any]] = []
+        if isinstance(content, str) and content.strip():
+            found.append(_entry("agent", _cut(content), at))
+        tool_calls = item.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for call in tool_calls:
+                if isinstance(call, dict):
+                    found.append(_entry("tool", _tool_line(call.get("name"), call.get("args")), at))
+        return found
+    if kind == "ERROR_MESSAGE":
+        err = item.get("error")
+        return [_entry("agent", _cut(err), at)] if isinstance(err, str) and err.strip() else []
+    return []
+
+
 def _transcript_path(run: runs.Run) -> Path:
     raw = run.get("transcript_path")
     if not isinstance(raw, str) or not raw.strip():
@@ -185,12 +213,27 @@ def tail(run: runs.Run) -> dict[str, Any]:
         raise FactoryError("conversation_unavailable", "the conversation transcript cannot be read",
                            EXIT_PRECONDITION) from None
     provider = run.get("provider")
-    parse = _claude_entries if provider == "claude" else _codex_entries if provider == "codex" else None
+    parse = (_claude_entries if provider == "claude"
+             else _codex_entries if provider == "codex"
+             else _antigravity_entries if provider == "antigravity"
+             else None)
     found: list[dict[str, Any]] = []
     if provider == "codex" and any(_codex_told(item) for item in raw):
         raw = [item for item in raw if _kind(item) != "message"]
     if parse is not None:
+        last_error = False
         for item in raw:
-            found.extend(parse(item))
+            entries = parse(item)
+            if not entries:
+                continue
+            if provider == "antigravity" and item.get("type") == "ERROR_MESSAGE":
+                if last_error and found:
+                    found[-1] = entries[0]
+                else:
+                    found.extend(entries)
+                last_error = True
+            else:
+                found.extend(entries)
+                last_error = False
     truncated = file_cut or len(found) > MAX_ENTRIES
     return {"run": run["id"], "entries": found[-MAX_ENTRIES:], "truncated": truncated}

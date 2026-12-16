@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from launcher_support import (
@@ -61,7 +62,7 @@ def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_our
     assert saw["cwd"] == str(work.resolve()) or saw["cwd"] == str(work)
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, provider)
@@ -72,6 +73,11 @@ def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
         hooks = json.loads(argv[argv.index("--settings") + 1])["hooks"]
         assert set(hooks) == set(agents.CLAUDE_EVENTS)
         assert "agent-event Stop" in hooks["Stop"][0]["hooks"][0]["command"].replace("'", "")
+    elif provider == "antigravity":
+        hooks_dir = Path(argv[argv.index("--add-dir") + 1])
+        hooks = json.loads((hooks_dir / ".agents" / "hooks.json").read_text(encoding="utf-8"))["swfactory"]
+        assert set(hooks) == {"SessionStart", "PreInvocation", "Stop"}
+        assert "agent-event antigravity.Stop" in hooks["Stop"][0]["command"].replace("'", "")
     else:
         assert "--dangerously-bypass-hook-trust" in argv
         assert sum(1 for a in argv if a.startswith("hooks.")) == len(agents.CODEX_EVENTS)
@@ -101,7 +107,7 @@ def test_the_launcher_uses_the_real_prompt_from_the_side_file_once(tmp_path):
     assert json.loads(seen.read_text())["argv"][-1] == "do the work"  # without it, the record's copy
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("provider", ["claude", "codex", "antigravity"])
 def test_a_run_with_a_resume_session_resumes_it_at_its_first_start(tmp_path, provider):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, provider, resume_session="sess-9")
@@ -110,6 +116,8 @@ def test_a_run_with_a_resume_session_resumes_it_at_its_first_start(tmp_path, pro
     argv = json.loads(seen.read_text())["argv"]
     if provider == "claude":
         assert argv[:2] == ["--resume", "sess-9"]
+    elif provider == "antigravity":
+        assert argv[:2] == ["--conversation", "sess-9"]
     else:
         assert argv[:2] == ["resume", "sess-9"]
     assert argv[-1] == "do the work"
