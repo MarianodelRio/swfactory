@@ -1,7 +1,8 @@
 """The models an agent can run, from Orca's model catalog, and turning what the person says
 ("opus 5.5", "GPT 6.1 Sol") into the provider's model id.
 
-The catalog is an internal file of Orca (`agent-model-catalog.json` in its settings folder). If it
+The catalog is an internal file of Orca in its settings folder: `agent-model-catalog.db` (SQLite), or
+`agent-model-catalog.json` in older versions. If it
 cannot be read, or does not list the agent, what the person said is completed to the provider's id
 scheme when it follows it: Claude's `claude-<family>-<major>-<minor>` ("opus 5.5" is
 `claude-opus-5-5`) and its aliases in lowercase (`Opus` is `opus`), and OpenAI's lowercase
@@ -20,13 +21,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from swfactory.output import EXIT_USAGE, FactoryError
 
 CATALOG_DIRS = (".config/orca", "Library/Application Support/orca", "AppData/Roaming/orca")
-CATALOG_FILE = "agent-model-catalog.json"
+CATALOG_DB = "agent-model-catalog.db"
+CATALOG_FILE = "agent-model-catalog.json"  # older versions of Orca
 # Claude's ids: claude-<family>-<major>[-<minor>][-<date>][1m]. Without the `claude-` prefix, only
 # these families are completed.
 CLAUDE_FAMILIES = ("opus", "sonnet", "haiku", "fable")
@@ -44,27 +48,56 @@ GPT_BARE = re.compile(
 
 
 def catalog(home: Path) -> dict[str, list[dict[str, Any]]] | None:
-    """Agent -> its models ({id, label, default, efforts}), or None when the catalog is unreadable."""
-    candidates = [home / d / CATALOG_FILE for d in CATALOG_DIRS]
+    """Agent -> its models ({id, label, default, efforts}, and full_id when the id is an alias of it), or None
+    when the catalog is unreadable."""
+    folders = [home / d for d in CATALOG_DIRS]
     if os.environ.get("APPDATA"):
-        candidates.append(Path(os.environ["APPDATA"]) / "orca" / CATALOG_FILE)
-    for path in candidates:
-        try:
-            entries = json.loads(path.read_text(encoding="utf-8")).get("entries", [])
-        except (OSError, ValueError, AttributeError):
+        folders.append(Path(os.environ["APPDATA"]) / "orca")
+    for folder in folders:
+        entries = _db_entries(folder / CATALOG_DB)
+        if entries is None:
+            entries = _json_entries(folder / CATALOG_FILE)
+        if entries is None:
             continue
         found: dict[str, list[dict[str, Any]]] = {}
-        for entry in entries if isinstance(entries, list) else []:
+        for entry in entries:  # an agent's newest entry comes last, and wins
             models = ((entry or {}).get("discovered") or {}).get("models") if isinstance(entry, dict) else None
             if not isinstance(models, list):
                 continue
             found[str(entry.get("agent"))] = [
                 {"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "default": bool(m.get("isDefault")),
-                 "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e]}
+                 "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e],
+                 **({"full_id": str(m["resolvedModel"])} if m.get("resolvedModel") not in (None, m["id"]) else {})}
                 for m in models if isinstance(m, dict) and m.get("id")
             ]
         return found
     return None
+
+
+def _db_entries(path: Path) -> list[Any] | None:
+    """The catalog's entries, oldest first, from Orca's database (opened read-only); None if unreadable."""
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=1)) as db:
+            values = [value for (value,) in db.execute("SELECT value FROM rows ORDER BY seq")]
+    except sqlite3.Error:
+        return None
+    entries = []
+    for value in values:
+        try:
+            entries.append(json.loads(value))
+        except (TypeError, ValueError):
+            continue  # not every row is an agent's entry
+    return entries
+
+
+def _json_entries(path: Path) -> list[Any] | None:
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8")).get("entries", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    return entries if isinstance(entries, list) else []
 
 
 def _key(text: str) -> str:
@@ -90,8 +123,11 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
         return given, [f"{where}: passing the model '{given}' as given"] * orca_used
     exact = [m for m in models if m["id"] == wanted.strip()]
     matches = exact or [m for m in models if _key(m["label"]) == _key(wanted)] or \
-        [m for m in models if _key(m["id"]) == _key(wanted)]
+        [m for m in models if _key(wanted) in (_key(m["id"]), _key(m.get("full_id", "")))]
     listing = [f"{m['id']} ({m['label']})" for m in models]
+    alias = _claude_id(wanted) if agent == "claude" else None
+    if not matches and alias and CLAUDE_ALIAS.fullmatch(alias):
+        return alias, []  # Claude Code takes its aliases whether or not the catalog lists them
     if not matches:
         raise FactoryError("model_unknown", f"{agent} has no model '{wanted}'", EXIT_USAGE, listing)
     if len(matches) > 1:
