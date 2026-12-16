@@ -144,10 +144,10 @@ def _translate_title(payload: dict[str, Any], current_state: str | None) -> tupl
         if agent_state == "idle":
             if not conv_id:  # it has not taken its first prompt yet
                 return None
-            subagents = payload.get("subagents")
-            if isinstance(subagents, list) and any(
-                    isinstance(sub, dict) and sub.get("status") == "running" for sub in subagents):
-                agent_state = "working"  # it waits for its subagents, not for the person
+            subagents, tasks = payload.get("subagents"), payload.get("task_count")
+            if (isinstance(tasks, int) and tasks > 0) or (isinstance(subagents, list) and any(
+                    isinstance(sub, dict) and sub.get("status") == "running" for sub in subagents)):
+                agent_state = "working"  # it waits for its subagents or background commands, not for the person
         if agent_state == "idle":
             if (limit_msg := _quota_limit_message(payload.get("quota"))) is not None:
                 desired = ("StopFailure", "limited",

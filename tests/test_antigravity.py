@@ -231,6 +231,7 @@ def test_pre_tool_use_allows_other_commands_outside_a_run(tmp_path: Path, payloa
     ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "running"}]}, "working", None),
     ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "running"}]}, "waiting", "PreToolUse"),
     ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "completed"}]}, "working", "Stop"),
+    ({"agent_state": "idle", "conversation_id": "c", "task_count": 1}, "working", None),  # a background command
 ])
 def test_an_idle_title_is_not_always_an_idle_agent(title: dict[str, object], state: str, expected: str | None) -> None:
     found = antigravity.translate("Title", title, state)
