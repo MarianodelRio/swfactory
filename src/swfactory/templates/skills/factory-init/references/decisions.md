@@ -39,13 +39,14 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 ## 4. Environment and worktree isolation
 
-- Evidence: services the tests need, Compose, `orca.yaml` hooks, per-worktree database and ports,
+- Evidence: services the tests need, Compose, `[workspace]` or `orca.yaml` hooks, per-worktree database and ports,
   what a fresh worktree lacks.
 - Recommend: a setup hook that leaves a new worktree ready (and an archive hook that removes what it
   created); `ready` when a service must be up; `exclusive` when tasks would share one.
 - Alternatives: shared environment as it is, with its risk; no hook.
 - Changes: `[verify] ready` (a command written like a check, failing within 2 minutes when the
-  service is down), `[verify] exclusive`, `[verify] timeout_minutes`, `orca.yaml` hooks.
+  service is down), `[verify] exclusive`, `[verify] timeout_minutes`, `[workspace]
+  setup`, `archive` and `copy` (untracked files such as `.env`); `orca.yaml` scripts are used if unset.
 
 ## 5. Integration
 

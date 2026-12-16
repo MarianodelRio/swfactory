@@ -38,7 +38,7 @@ external tools.
 | `init.agent_settings` | `propose` (default), `applied`, `declined` | The answer to [quieter agent sessions](init.md): `declined` stops `/factory-init` proposing them |
 | `[templates]` | hashes | Written by `/factory-init` to detect files you customized; don't edit |
 
-Both hooks get the environment Orca gives its own: `ORCA_ROOT_PATH` (the main checkout) and
+`workspace.setup` and `workspace.archive` get the environment Orca gives its own: `ORCA_ROOT_PATH` (the main checkout) and
 `ORCA_WORKTREE_PATH` (the workspace), and the same as `SWFACTORY_ROOT_PATH` / `SWFACTORY_WORKTREE_PATH`,
 plus `SWFACTORY_WORKSPACE_NAME` and `SWFACTORY_BRANCH`.
 

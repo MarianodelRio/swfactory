@@ -31,7 +31,6 @@ published to PyPI via GitHub Actions trusted publishing.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
-- `activity.py` — what runs in a task workspace (agents, subagents; Orca terminals), read-only.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
@@ -82,6 +81,8 @@ published to PyPI via GitHub Actions trusted publishing.
   events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
 - `agents.py` — the command line of each agent program (`claude`, `codex`, `agy`), with their hook settings, to start or resume a
   session; pure, no process is started.
+- `antigravity.py` — what only Antigravity needs: its hooks file and settings for a launch, its hook and title
+  events turned into those of `runs.py`, and the approval guard.
 - `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
   ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`) that
@@ -110,7 +111,7 @@ diagram (design → approve → build → verify → review → publish → done
 
 ### Launching and resuming an agent
 
-1. `task launch`, `task review` and `idea design` call `spawn.start`: a run record (`created`), then an
+1. `task launch`, `task review` and `idea design` call `spawn.start`: a run record (`created`), then a
    terminal (the opener `spawn.resolve` picks, see `[terminal] open`) in the worktree running
    `swfactory agent run --run <id>`; a `manual` run opens nothing and the command is returned, and it is
    not called finished until 24 hours pass without a launcher claiming it. The task's attempt stores

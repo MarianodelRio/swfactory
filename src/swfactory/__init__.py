@@ -1,4 +1,4 @@
-"""swfactory: a method and a CLI to build software with coding agents on Orca."""
+"""swfactory: a method and a CLI to build software with coding agents."""
 
 from typing import Any
 
