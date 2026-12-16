@@ -51,6 +51,9 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
   back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
   commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
 - **Done**: merged this week, the most recent first, with a button for older ones.
+- **Quick changes** (under the columns, when there are any): read-only list of open, waiting-to-merge
+  and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
+  marks and PR links (merged ones folded).
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,

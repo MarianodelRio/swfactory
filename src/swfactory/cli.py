@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from swfactory import config, design, limits, locks, paths, planning, reviews, sessions, tasks
+from swfactory import config, design, limits, locks, paths, planning, quick, reviews, sessions, tasks
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -271,6 +271,14 @@ HANDLERS: dict[str, Handler] = {
     "idea add": lambda a: planning.add_idea(paths.state_dir(), a.text),
     "idea drop": lambda a: planning.drop_idea(paths.state_dir(), a.idea),
     "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
+    "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context()),
+    "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
+                              else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())),
+    "quick check": lambda a: quick.check(a.id, paths.repo_root(), task_context()),
+    "quick finish": lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr,
+                                           paths.repo_root(), task_context()),
+    "quick drop": lambda a: quick.drop(a.id, task_context()),
+    "quick list": lambda a: quick.list_entries(paths.state_dir(), full=a.full),
     "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
     "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
     "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
@@ -405,6 +413,23 @@ def build_parser() -> Parser:
     idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
     idea_design.add_argument("idea")
     idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
+
+    quick_group = groups.add_parser("quick", help="short record for quick changes")
+    quick_cmds = quick_group.add_subparsers(dest="action", required=True, metavar="<action>")
+    command(quick_cmds, "start", "quick start", "start a quick change record").add_argument("what")
+    q_proof = command(quick_cmds, "proof", "quick proof", "record a failing-then-passing proof for a bug fix")
+    q_proof.add_argument("id")
+    q_proof_mode = q_proof.add_mutually_exclusive_group(required=True)
+    q_proof_mode.add_argument("--fails", metavar="COMMAND", help="command that must fail now")
+    q_proof_mode.add_argument("--passes", action="store_true", help="re-run the recorded command; it must pass")
+    command(quick_cmds, "check", "quick check", "run project checks and suggest review if risky").add_argument("id")
+    q_finish = command(quick_cmds, "finish", "quick finish", "finish a quick change")
+    q_finish.add_argument("id")
+    q_finish.add_argument("--why", required=True, help="one sentence explaining why")
+    q_finish.add_argument("--review", choices=["passed"], help="mark review as passed")
+    q_finish.add_argument("--pr", type=int, help="pull request number")
+    command(quick_cmds, "drop", "quick drop", "drop a quick change").add_argument("id")
+    command(quick_cmds, "list", "quick list", "list quick changes, newest first")
 
     task = groups.add_parser("task", help="task lifecycle")
     task_cmds = task.add_subparsers(dest="action", required=True, metavar="<action>")

@@ -345,13 +345,29 @@ def changed_files(base: str, cwd: Path) -> list[str]:
     return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
 
 
-def changed_lines(base: str, paths: list[str], cwd: Path) -> list[str]:
+def _untracked_lines(paths: list[str] | None, cwd: Path) -> list[str]:
+    found = [p for p in uncommitted(cwd)[1] if (paths is None or p in paths) and (cwd / p).is_file()]
+    return [line for p in found for line in (cwd / p).read_text(encoding="utf-8", errors="replace").splitlines()]
+
+
+def changed_lines(base: str, paths: list[str], cwd: Path, worktree: bool = False) -> list[str]:
     """Added and removed lines (no context, no file headers) of `paths` on the branch since it
-    left `base`."""
+    left `base`; with `worktree`, also what is not committed yet."""
     start = merge_base(base, cwd)
-    diff = run(["diff", "--unified=0", "--no-color", start, "HEAD", "--", *paths], cwd)
-    return [line[1:] for line in diff.splitlines()
+    diff = run(["diff", "--unified=0", "--no-color", start, *([] if worktree else ["HEAD"]), "--", *paths], cwd)
+    return (_untracked_lines(paths, cwd) if worktree else []) + [line[1:] for line in diff.splitlines()
             if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))]
+
+
+def diff_line_count(base: str, cwd: Path) -> int:
+    """Added and removed lines since the branch left `base`, with what is not committed yet."""
+    start = merge_base(base, cwd)
+    total = len(_untracked_lines(None, cwd))
+    for line in run(["diff", "--numstat", start], cwd).splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            total += int(parts[0]) + int(parts[1])
+    return total
 
 
 def push_branch(branch: str, cwd: Path) -> None:

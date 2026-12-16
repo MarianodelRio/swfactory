@@ -42,6 +42,7 @@ from swfactory import (
     limits,
     orca,
     planning,
+    quick,
     runs,
     spawn,
     sync,
@@ -63,6 +64,7 @@ from swfactory.output import (
 from swfactory.state import TaskStore, iso, now
 from swfactory.state import parse as parse_stamp
 
+QUICK_OPEN_DAYS = 7
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 START_TIMEOUT = 10.0
 IDLE_CHECK_SECONDS = 15.0
@@ -179,6 +181,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
                   for idea in plan.get("ideas") or [] if isinstance(idea, dict)],
+        "quick": _quick_items(ctx.store.root),
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
@@ -198,6 +201,40 @@ _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {
 # What the page never reads of a task row (`status --json` keeps them) and of its runs.
 UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
 UNREAD_RUN = {"started"}
+
+
+def _quick_items(state_dir: Path) -> list[dict[str, Any]]:
+    """Open and published quick changes, plus the last 5 merged (newest first)."""
+    try:
+        entries = [e for e in reversed(quick.read(state_dir)["entries"]) if isinstance(e, dict)]
+    except FactoryError:
+        return []
+    recent = iso(time.time() - QUICK_OPEN_DAYS * 86400)  # an older open one was forgotten
+    active = [e for e in entries if e.get("state") == "published"
+              or (e.get("state") == "open" and str(e.get("started_at")) >= recent)]
+    merged = [e for e in entries if e.get("state") == "merged"][:5]
+    items: list[dict[str, Any]] = []
+    for e in (*active, *merged):
+        proof = e.get("proof")
+        shown_proof = (
+            {"before": proof.get("before"), "after": proof.get("after")}
+            if isinstance(proof, dict) else None
+        )
+        items.append({
+            "id": e.get("id"),
+            "what": e.get("what"),
+            "why": e.get("why"),
+            "branch": e.get("branch"),
+            "state": e.get("state"),
+            "started_at": e.get("started_at"),
+            "finished_at": e.get("finished_at"),
+            "checks": e.get("checks"),
+            "proof": shown_proof,
+            "review": e.get("review"),
+            "pull_request": e.get("pull_request"),
+            "commit": e.get("commit"),
+        })
+    return items
 
 
 def _shown(row: dict[str, Any]) -> dict[str, Any]:

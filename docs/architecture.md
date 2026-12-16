@@ -67,6 +67,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
+- `quick.py` — short local record of `/factory-quick` changes (`<state_dir>/quick.json`), bug-fix proof checks, review suggestions and merge tracking.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
