@@ -43,9 +43,9 @@ OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES 
 PLATFORM_MODULES = {
     "test_agent_event", "test_agent_models", "test_agents", "test_approve", "test_board", "test_checks",
     "test_claim_launch", "test_config", "test_conversation", "test_design_cli", "test_design_parse", "test_doctor",
-    "test_e2e", "test_harness", "test_improve_extract", "test_init", "test_init_trust", "test_launcher",
-    "test_launcher_pty", "test_locks", "test_merged_at", "test_models", "test_orca", "test_orca_workspace",
-    "test_output", "test_paths", "test_publish", "test_report", "test_review", "test_runs", "test_secrets",
+    "test_e2e", "test_evidence_status", "test_harness", "test_improve_extract", "test_init", "test_init_trust", "test_landing",
+    "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_models", "test_orca", "test_orca_workspace",
+    "test_output", "test_paths", "test_publish", "test_quick", "test_report", "test_review", "test_runs", "test_secrets",
     "test_shared_verification", "test_snapshot", "test_state", "test_sync", "test_system", "test_telemetry",
     "test_terminal_choice", "test_terminals", "test_trial", "test_trust", "test_verify", "test_verify_locks",
     "test_verify_runs", "test_workspaces",
