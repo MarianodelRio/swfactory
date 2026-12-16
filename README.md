@@ -7,8 +7,8 @@
 **A local software factory for Claude Code and Codex.** You approve the design, the agents build it
 task by task, test it and review it, and you merge.
 
-Nothing is approved or merged without you. Only a task you designed with `integrate: merge` is
-merged by swfactory itself.
+Nothing is approved without you, and nothing is merged without you unless you turn on automatic
+merging, for one task or for the repository.
 
 ![A feature from idea to merge on the swfactory board](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
 

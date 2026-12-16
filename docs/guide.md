@@ -4,7 +4,7 @@ This guide explains what swfactory does and how to use it, from the point of vie
 working with it, in short pages you can read on their own. The [README](../README.md) has the short
 version; read the pages in order the first time, or jump to the question you have.
 
-1. [Getting started](guide/getting-started.md) — what do I need, how do I install and upgrade, and
+1. [Getting started](guide/getting-started.md) — what do I need, how do I install and upgrade,
    what are the commands for my first change, and which skills exist?
 2. [Concepts](guide/concepts.md) — what is swfactory, what are changes, tasks, evidence and
    reviews, who does what, and what does each task state mean?
