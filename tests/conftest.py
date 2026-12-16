@@ -41,14 +41,13 @@ OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES 
 # Modules whose behaviour depends on the operating system (processes, signals, locks, paths,
 # encodings, the Git and Orca/gh boundaries): pull requests run them on macOS and Windows too.
 PLATFORM_MODULES = {
-    "test_agent_event", "test_agents", "test_approve", "test_board", "test_checks", "test_config",
-    "test_design_cli", "test_design_parse", "test_doctor", "test_e2e", "test_harness", "test_improve_extract",
-    "test_init", "test_launcher", "test_launcher_pty", "test_locks", "test_merged_at", "test_orca",
-    "test_orca_workspace", "test_output", "test_paths", "test_publish", "test_report", "test_runs",
-    "test_secrets", "test_shared_verification", "test_snapshot", "test_state", "test_sync", "test_system",
-    "test_telemetry", "test_terminal_choice", "test_terminals", "test_trial", "test_verify",
-    "test_verify_locks", "test_verify_runs",
-    "test_workspaces",
+    "test_agent_event", "test_agent_models", "test_agents", "test_approve", "test_board", "test_checks",
+    "test_claim_launch", "test_config", "test_design_cli", "test_design_parse", "test_doctor", "test_e2e",
+    "test_harness", "test_improve_extract", "test_init", "test_launcher", "test_launcher_pty", "test_locks",
+    "test_merged_at", "test_models", "test_orca", "test_orca_workspace", "test_output", "test_paths",
+    "test_publish", "test_report", "test_review", "test_runs", "test_secrets", "test_shared_verification",
+    "test_snapshot", "test_state", "test_sync", "test_system", "test_telemetry", "test_terminal_choice",
+    "test_terminals", "test_trial", "test_verify", "test_verify_locks", "test_verify_runs", "test_workspaces",
 }
 
 
@@ -109,6 +108,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real_which = shutil.which  # an installed swfactory is never the one a test's hooks or launcher run
     monkeypatch.setattr("swfactory.agents.shutil.which",
                         lambda name, *args, **kw: None if name == "swfactory" else real_which(name, *args, **kw))
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)  # CI's `-m platform` is not for the pytest a test runs
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
     monkeypatch.delenv("APPDATA", raising=False)  # on Windows Orca's real files are there, whatever the home is
     gitconfig = tmp_path / "gitconfig"
