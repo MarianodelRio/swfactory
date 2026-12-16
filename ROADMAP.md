@@ -10,7 +10,7 @@ Each theme links to its issue; 👍 it or comment there. "help wanted" marks the
 ## Next
 - **[Lighter process for small tasks](https://github.com/MarianodelRio/swfactory/issues/5)** — less ceremony when a change is small.
 - **[Debugging and test-first evidence](https://github.com/MarianodelRio/swfactory/issues/6)** — workflows that record proof for fixes.
-- **[Platform polish](https://github.com/MarianodelRio/swfactory/issues/7)** — macOS and Windows details. (help wanted)
+- **[Windows, macOS and other terminals](https://github.com/MarianodelRio/swfactory/issues/17)** — try them for real and fix what comes up. (help wanted)
 
 ## Later
 - **[Run in CI](https://github.com/MarianodelRio/swfactory/issues/8)** — check evidence and reviews on pull requests.
