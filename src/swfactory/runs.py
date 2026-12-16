@@ -31,7 +31,7 @@ Run = dict[str, Any]
 
 SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer")
-PROVIDERS = ("claude", "codex")
+PROVIDERS = ("claude", "codex", "antigravity")
 AGENT_STATES = ("starting", "working", "waiting", "idle", "limited", "error", "ended")
 END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed",
                "setup_failed")

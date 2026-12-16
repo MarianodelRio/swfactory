@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import system
+from swfactory.config import AGENT_PROGRAMS
 
 TRUSTED, UNTRUSTED, UNREADABLE = "trusted", "not_trusted", "unreadable"
 CLAUDE_FILE = ".claude.json"
@@ -53,7 +54,7 @@ class Target:
 
 
 def installed(agent: str) -> bool:
-    return which(agent) is not None
+    return which(AGENT_PROGRAMS.get(agent, agent)) is not None
 
 
 def _env_dir(variable: str) -> Path | None:

@@ -14,7 +14,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import socket
 import socketserver
@@ -48,6 +47,7 @@ from swfactory import (
     sync,
     system,
     tasks,
+    trust,
     verification,
 )
 from swfactory.output import (
@@ -188,7 +188,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
-        "providers": {"installed": [a for a in config.AGENT_NAMES if shutil.which(a)] or list(config.AGENT_NAMES),
+        "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
     }
 
