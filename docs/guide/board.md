@@ -40,7 +40,7 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 ## Development
 
 **Development** is a kanban of the tasks you sent:
-- **Needs you**, on top: a blocked task (its question), a closed lead terminal, a changed design, a
+- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
   workspace deleted, a PR closed without merging, and work ready to merge.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
@@ -53,10 +53,13 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 - **Done**: merged this week, the most recent first, with a button for older ones.
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
-  models, every criterion and how it is verified, review findings, the history (checkpoints,
-  reviews, changes requested) and technical details. The address with `#CHG-1.1` opens that task.
-  For a blocked task, **Open terminal** brings its agent's terminal to the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it shows the command to run again), to answer
-  it there.
+  models, the **Agents** section (each agent's state, last activity, **Open terminal**, **Stop**,
+  **Open again** for an unstarted run, **Resume** when it can continue, and its folded
+  **Conversation**), every criterion and how it is verified, review findings, the history
+  (checkpoints, reviews, changes requested) and technical details. The address with `#CHG-1.1`
+  opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
+  the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it
+  shows the command to run again), to answer it there.
 
 ## On a phone
 
@@ -71,8 +74,10 @@ copying a command, technical details and keyboard shortcuts are on the desktop o
 ## Running, closing and snapshots
 
 The board refreshes itself while it is visible: every 3 seconds while an agent works or a review
-runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. It
-shows light or dark like your system.
+runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The
+tab's title always shows how many tasks need you; turning on **Alerts** in the header notifies you
+once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
+tab is hidden. It shows light or dark like your system.
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close

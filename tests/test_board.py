@@ -1041,3 +1041,24 @@ def test_can_continue_reflects_interrupted_resumable_state(working, home):
     design_file = working.root / ".factory/changes/CHG-0012/design.md"
     design_file.write_text(design_file.read_text() + "\nedit\n")
     assert task_in(collect(working, home))["can_continue"] is False
+
+
+def test_page_agent_controls_conversation_and_notifications(tmp_path):
+    import shutil
+    import subprocess
+
+    page = board.page()
+    assert ".innerHTML" not in page
+    script = page.split("<script>")[1].split("</script>")[0]
+    if shutil.which("node"):
+        js = tmp_path / "board.js"
+        js.write_text(script, encoding="utf-8")
+        subprocess.run(["node", "--check", str(js)], check=True)
+
+    # Needs you, Agents section, Conversation, Notifications and tab title
+    assert 'kind === "needs_you"' in page and "attentionText(task)" in page
+    assert "api/runs/stop" in page and "api/runs/open" in page and "api/tasks/resume" in page
+    assert "api/conversation?run=" in page and "X-Swfactory-Token" in page
+    assert "conv-person" in page and "conv-agent" in page and "conv-tool" in page
+    assert "Terminals" not in page
+    assert "localStorage" in page and "Notification.requestPermission" in page and "document.title" in page
