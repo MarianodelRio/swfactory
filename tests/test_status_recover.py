@@ -2,7 +2,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import FOLDER, TASK, cli
+from conftest import FOLDER, TASK, build_once, cli
 from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
@@ -13,9 +13,12 @@ from swfactory.tasks import transition
 
 
 @pytest.fixture
-def working(project, capsys):  # noqa: F811
-    assert main(["task", "claim", TASK]) == 0
-    assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "claude"]) == 0
+def working(project, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
+    def build():
+        assert main(["task", "claim", TASK]) == 0
+        assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "claude"]) == 0
+
+    build_once(snapshots, "working-recover", tmp_path, monkeypatch, project.root, build)
     capsys.readouterr()
     state = project.root / ".factory" / "state"
     set_liveness(state, TaskStore(state).read_task(TASK)["attempts"][-1]["run"], "alive")  # its launcher runs
