@@ -1,4 +1,6 @@
 import copy
+import os
+import sys
 
 import pytest
 from conftest import load_fixture, orca_error
@@ -133,3 +135,28 @@ def test_check_short_version_is_padded(repo, fake_orca):
 def test_check_unexpected_status_shape(repo, fake_orca):
     fake_orca.respond("status", {"ok": True, "result": {"something": "else"}})
     assert failure(orca.check, "1.4.229").code == "orca_failed"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the screen reader is a Linux program")
+def test_the_screen_reader_called_orca_is_never_run(repo, monkeypatch, tmp_path):
+    """GNOME's `/usr/bin/orca` starts talking whatever its arguments are (#149)."""
+    def program(folder, text):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "orca").write_text(text, encoding="utf-8")
+        (tmp_path / folder / "orca").chmod(0o755)
+        return str(tmp_path / folder)
+
+    talked = tmp_path / "talked"
+    reader = program("gnome", f"#!/usr/bin/python3\n#\n# Orca\n#\n# Copyright 2010-2012 The Orca Team\n"
+                              f"open({str(talked)!r}, 'w').close()\n")
+    real = program("app", "#!/bin/sh\necho '{\"ok\": true, \"result\": {\"mine\": true}}'\n")
+    monkeypatch.delenv("SWFACTORY_ORCA", raising=False)
+    monkeypatch.setenv("PATH", reader)
+    orca.reset_ready()
+    assert orca.installed() is False and orca.ready() is False
+    with pytest.raises(FactoryError) as error:
+        orca.run(["status"])
+    assert error.value.code == "orca_unavailable"
+    monkeypatch.setenv("PATH", os.pathsep.join([reader, real]))  # the real one after it is found
+    assert orca.installed() is True and orca.run(["status"]) == {"mine": True}
+    assert not talked.exists()

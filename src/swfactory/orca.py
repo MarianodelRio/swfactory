@@ -63,12 +63,39 @@ def unavailable(code: str, message: str) -> FactoryError:
     return FactoryError(code, message, EXIT_UNAVAILABLE)
 
 
+def _is_screen_reader(program: Path) -> bool:
+    """Whether `program` is GNOME's screen reader, also called `orca` (Ubuntu installs it in /usr/bin): a Python
+    script with its authors' header. Running it, with any argument, makes the computer talk."""
+    try:
+        with program.open("rb") as file:
+            head = file.read(8192)
+    except OSError:
+        return False
+    return head.startswith(b"#!") and b"python" in head.split(b"\n", 1)[0] and (
+        b"The Orca Team" in head or b"atspi" in head.lower())
+
+
+def _command() -> list[str] | None:
+    """How to run Orca's CLI: `SWFACTORY_ORCA`, or the first `orca` on PATH that is not the screen reader;
+    None when there is none."""
+    command = system.tool_command("orca", "SWFACTORY_ORCA")
+    if command != ["orca"]:
+        return command if shutil.which(command[0]) else None
+    for folder in os.get_exec_path():
+        found = shutil.which("orca", path=folder) if folder else None
+        if found and not _is_screen_reader(Path(found)):
+            return [found]
+    return None
+
+
 def _exec(args: list[str], cwd: Path | None, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     """Run orca. `timeout=None` is the default bound (`TIMEOUT`, a plain OrcaError on expiry); an
     explicit `timeout` is a caller's own bound and raises OrcaTimeout."""
-    command = system.tool_command("orca", "SWFACTORY_ORCA")
-    system.check_batch_arguments(command, args)
+    command = _command()
     try:
+        if command is None:
+            raise FileNotFoundError("orca")
+        system.check_batch_arguments(command, args)
         return subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=TIMEOUT if timeout is None else timeout)
     except FileNotFoundError as exc:
@@ -162,9 +189,10 @@ def check(min_version: str, timeout: float | None = None) -> dict[str, Any]:
 
 
 def installed() -> bool:
-    """Whether an `orca` program can be found (on PATH, or `SWFACTORY_ORCA`). Runs nothing."""
+    """Whether an `orca` program can be found (on PATH, or `SWFACTORY_ORCA`), other than GNOME's
+    screen reader of the same name. Runs nothing."""
     try:
-        return shutil.which(system.tool_command("orca", "SWFACTORY_ORCA")[0]) is not None
+        return _command() is not None
     except FactoryError:
         return False
 
