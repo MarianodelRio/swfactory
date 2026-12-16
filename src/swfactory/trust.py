@@ -105,6 +105,7 @@ def targets(main: Path, accounts: dict[str, Any] | None = None, agents: tuple[st
             found += [Target(agent, f, claude_key(main)) for f in claude_files(homes)]
         elif agent == "codex":
             found += [Target(agent, f, codex_key(main)) for f in codex_files(homes)]
+        # Antigravity: none. swfactory gives it the folder's trust per launch (`--add-dir`), so nothing is written.
     return found
 
 

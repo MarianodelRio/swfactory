@@ -58,7 +58,7 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   "do you approve CHG-1?" ("¿apruebas CHG-1?").
 - The agent shows what you are approving (criteria, tasks, risks and the first characters of the
   design's digest). Then **your client asks you for permission** to run the approval: in Claude
-  Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`. If you
+  Code through `.claude/settings.json`, in Codex through `.codex/rules/factory.rules`, in Antigravity through a hook in `.agents/hooks.json`. If you
   decline, nothing is approved.
 - The approval is a commit on the base branch that contains only the change folder
   (`approval.json` with your literal message, and `tasks.yaml`). Before committing, swfactory

@@ -49,8 +49,8 @@ take extra turns. That is the trade for evidence; small changes can skip it with
 
 ## Which agents can build and review?
 
-Claude Code and Codex, in any combination: for example, Codex builds a task and Claude reviews it
-(`/factory-build CHG-1.1 with codex, review claude`).
+Claude Code, Codex and Antigravity, in any combination: for example, Codex builds a task and Claude reviews it
+(`/factory-build CHG-1.1 with codex, review claude`). "gemini", "antigravity" and "agy" all name Antigravity.
 
 ## How is it different from Spec Kit, OpenSpec or Superpowers?
 

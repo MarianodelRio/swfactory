@@ -107,7 +107,7 @@ and recovering an interrupted task with `/factory-status`. Ideas, groups and the
   state (*starting*, *working*, *waiting for you*, *idle*, *usage limit*, *error*, *ended*), last
   message and subagents. A task with an agent that waits for you (a permission, a question), hit a
   usage limit or failed is marked **Needs you**;
-- the agents' own session folders, for Claude's subagent descriptions and Codex sessions.
+- the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's are not read yet).
 
 The board never reads Orca's files or asks Orca which agents run. The session folders are internal
 formats of Claude Code and Codex: if one can't be read, the header marks it *unavailable* and the

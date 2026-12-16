@@ -10,7 +10,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 - Linux, macOS or Windows, with Git (see [platform support](limits.md#platforms)).
 - Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it, with `~/.local/bin` on your
   `PATH`; `uv tool update-shell` adds it).
-- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex).
+- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex) and/or [Antigravity](https://antigravity.google/) (`agy`).
 - Optional: [`gh`](https://cli.github.com/), authenticated, to open pull requests. Without it
   swfactory pushes the task branch and leaves the PR to you.
 - Optional: [Orca](https://github.com/stablyai/orca) **1.4.244** or later, running locally (remote
@@ -38,6 +38,36 @@ If something does not work, `swfactory report` prints a redacted block to paste 
 (see [When something goes wrong](troubleshooting.md#reporting-a-bug)).
 
 Then, in each repository, run `/factory-init` (see [Preparing a repository](init.md)).
+
+### Install with your agent
+
+Paste this into Claude Code or Codex, at the root of your repository:
+
+```text
+Install swfactory (https://github.com/MarianodelRio/swfactory) for this repository:
+1. Run `uv tool install swfactory && swfactory install-skill` (if uv is missing, tell me how to
+   install it and stop; if `swfactory` is not found afterwards, run `uv tool update-shell`).
+2. Run `swfactory doctor` and explain what it reports, including how to fix any problem.
+3. If doctor reports no problems (warnings are fine), run /factory-init and show me its plan; if
+   the skill is not available yet, tell me to restart this session. Do not apply the plan until
+   I confirm.
+Never approve a design or merge anything on my behalf.
+```
+
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `/factory-init` | Prepare or update a repository |
+| `/factory-design` | Design a change, with acceptance criteria and tasks, for your approval |
+| `/factory-build` | Build approved tasks, each in its own workspace |
+| `/factory-quick` | A small change, without a design |
+| `/factory-status` | How everything is going: notes, pauses, recovery, sync, cleanup |
+| `/factory-board` | The live board: Planning and Development tabs |
+| `/factory-deploy` | Check readiness and queue a review-gated deploy |
+| `/factory-swarm` | Fan research or a review out to parallel subagents |
+| `/factory-improve` | Evidence-based improvements to swfactory itself, from past sessions |
+| `/factory-help` | How it all works and what to do next |
 
 ## Upgrading
 

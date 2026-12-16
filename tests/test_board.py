@@ -80,7 +80,7 @@ def test_board_shows_columns_and_agents(working, home):
     assert (data["ideas"], data["groups"]) == ([], [])
     providers = data["providers"]  # nothing configured: the page offers the installed ones
     assert (providers["agent"], providers["reviewer"]) == (None, None)
-    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex"}
+    assert providers["installed"] and set(providers["installed"]) <= {"claude", "codex", "antigravity"}
     assert "activity" not in data
     assert "orca" not in data["sources"] and "hooks" not in data["sources"] and "orca_error" not in data
 
@@ -272,6 +272,13 @@ def test_phone_layout_rules(working, home):
     inputs = phone_rule(css, "body.phone input")  # 16 px keeps iOS from zooming on focus
     assert "font-size: 16px" in inputs and "min-height: 44px" in inputs
     assert "grid-template-columns: minmax(0, 1fr)" in phone_rule(css, "body.phone .columns")  # one column
+
+
+def test_page_has_an_icon_for_each_agent():
+    page = board.page()
+    for agent, name in (("claude", "Claude"), ("codex", "Codex"), ("antigravity", "Antigravity")):
+        assert f'  {agent}: {{ name: "{name}",' in page
+    assert 'color: "#4285F4"' in page and 'viewBox: "0 0 24 24"' in page
 
 
 def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_path, capsys):
