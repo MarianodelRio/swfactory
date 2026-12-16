@@ -610,10 +610,13 @@ def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
 
 
 def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
-    """Bring a task's lead terminal (or the terminal designing an idea) to the front, where the person
+    """Bring a run's terminal (or that of a task's lead, or of an idea's designer) to the front, where the person
     answers the agent in its own conversation. The terminal is the one the run was opened in; a record
     from before runs has its handle."""
-    if body.get("idea") is not None:
+    if body.get("run") is not None:
+        subject = _text(body, "run")
+        holder = {"run": subject}
+    elif body.get("idea") is not None:
         idea_id = _text(body, "idea")
         idea = next((i for i in planning.read(ctx.store.root).get("ideas") or []
                      if str(i.get("id")).lower() == idea_id.lower()), None)

@@ -906,10 +906,8 @@ function attentionAction(task) {
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (kind === "needs_you") {
     if (task.can_continue) return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
-    const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting" && r.active);
-    if (waiting || (task.lead_run && task.liveness === "alive"))
-      return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
-    return null;
+    const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && ["waiting", "limited", "error"].includes(r.state));
+    return asking ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null;
   }
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_run && task.liveness === "alive")
     return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
@@ -1187,8 +1185,8 @@ function agentsSection(task) {
     const actions = [];
     if (canAct()) {
       if (r.active) {
-        actions.push(button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + r.run,
-          onclick: () => focusTerminal({ task: task.id }, "term:" + r.run) }));
+        if (r.status !== "created") actions.push(button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + r.run,
+          onclick: () => focusTerminal({ run: r.run }, "term:" + r.run) }));
         actions.push(armedButton("stop:" + r.run, "Stop", "Stop agent?",
           () => act("stop:" + r.run, "api/runs/stop", { run: r.run }, () => toast(`${cap(r.role || "agent")} stopped`)), "sm"));
       }
@@ -1492,7 +1490,7 @@ function notifyNeeded(prevTasks) {
   if (!notifyActive()) return;
   for (const task of data.tasks || []) {
     const kind = task.attention && task.attention.kind;
-    if (!kind) continue;
+    if (!kind || kind === "ci_pending") continue;  // nothing to do yet
     const prev = prevTasks.get(task.id);
     if (kind === (prev && prev.attention && prev.attention.kind)) continue;
     const note = new Notification(`${shortId(task.id)}: ${task.title}`, { body: attentionText(task), tag: `${task.id}:${kind}` });
