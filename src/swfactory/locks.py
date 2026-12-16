@@ -15,7 +15,8 @@ are not expected to hold secrets.
 `task verify` uses OS locks instead (`system.try_lock`), which a killed process cannot leave
 behind: `verify-<task>.lock` so a task's verify never overlaps itself, and `verify.lock` so that
 with `[verify] exclusive` only one task verifies at a time. Who holds each is written next to it,
-in `<name>.holder`, only to name them in messages.
+in `<name>.holder`, only to name them in messages. `landing.lock` is the turn to merge a pull
+request: one per repository, so what is merged was tested on top of the base as it is.
 
 Raises FactoryError with these codes:
 - invalid_environment (EXIT_USAGE): the name is not a plain file name ([A-Za-z0-9._-], no
@@ -139,6 +140,19 @@ def shared_verify(root: Path, task_id: str) -> Iterator[None]:
             print(mask_secrets(f"waiting for the verify of {who}"), file=sys.stderr, flush=True)
             notice = current + VERIFY_NOTICE_SECONDS
         _sleep(VERIFY_POLL_SECONDS)
+
+
+@contextlib.contextmanager
+def landing_turn(root: Path, who: str) -> Iterator[tuple[bool, dict[str, Any]]]:
+    """Take the turn to land a pull request without waiting. Yields (True, {}) and holds it for the
+    block, or (False, the holder as `_holding` wrote it, {} when unknown)."""
+    path = root / "locks" / "landing.lock"
+    with system.try_lock(path) as held:
+        if not held:
+            yield False, _holder(path)
+            return
+        with _holding(path, who):
+            yield True, {}
 
 
 @contextlib.contextmanager

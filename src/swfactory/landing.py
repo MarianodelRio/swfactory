@@ -1,0 +1,220 @@
+"""Merging one pull request so that what is merged is what was tested.
+
+A green CI proves the branch on top of the base it had when it ran. If the base moved since, two
+green pull requests can break it together. `land` therefore takes the repository's turn
+(`<state>/locks/landing.lock`), compares the branch with the remote base (`origin/<base>`, never
+the local one, which may hold the person's own unpushed commits), merges the base into the branch
+and pushes if it moved, waits for the CI of the pushed commit, and only then merges the pull request,
+and only if its head is still that commit. If the base moves during the wait it goes round again,
+within the time it was given.
+
+It knows nothing about tasks' records: it takes the branch, the folder of its worktree and the
+pull request number, and returns whether it merged or why not, with the next step in the text.
+Whatever stops it leaves the pull request open and the branch intact; running it again resumes.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from swfactory import git, locks
+from swfactory.output import FactoryError
+
+CI_TIMEOUT = 30.0
+CI_POLL_SECONDS = 30
+TURN_POLL_SECONDS = 5
+# Right after a push GitHub may not have registered the PR's checks yet: "no checks" this soon is
+# treated as still pending, so a fresh push is never merged before its CI starts.
+CI_GRACE_SECONDS = 90
+
+
+@dataclass
+class Result:
+    merged: bool
+    reason: str | None = None  # why it did not merge, ending with what to do next
+    conflicts: list[str] = field(default_factory=list)
+    ci: dict[str, Any] | None = None  # the last CI answer
+    updated: str | None = None  # the commit made by merging the base into the branch, if it did
+    commit: str | None = None  # the head that was merged (or the last one tested)
+
+
+def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base: str, main_checkout: Path,
+         state_root: Path, task_id: str | None = None, deferred: str = "",
+         proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None) -> Result:
+    """Merge pull request `number` of `branch` into `base`. `minutes` is the most it waits in total
+    (the turn and the CI together; 0 waits for nothing). `worktree` is where the branch is checked
+    out. `deferred` names what the task left to CI. A pull request without CI is merged as it is only
+    at the commit `proven` (the one its checks already passed on); at any other, such as the base just
+    merged in now or in an earlier try, `checks(folder)` runs the project checks in the worktree first
+    (`{"passed": bool, "checks": {...}}`). The task's verify lock is held while the worktree changes."""
+    started = time.monotonic()
+    deadline = started + minutes * 60
+    who = task_id or branch
+    again = f"swfactory task publish {task_id}" if task_id else "the publish command"
+    while True:
+        with locks.landing_turn(state_root, who) as (held, holder):
+            if held:
+                return _land(branch, worktree, number, base, main_checkout, state_root, task_id, deferred,
+                             proven, checks, started, deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            by = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
+            return Result(False, f"PR #{number} was not merged: {by} is being merged, and only one is merged at a "
+                          f"time; run {again} again once it ends, or wait with --wait-ci <minutes>")
+        time.sleep(min(TURN_POLL_SECONDS, remaining))
+
+
+def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path, state_root: Path,
+          task_id: str | None, deferred: str, proven: str | None,
+          checks: Callable[[Path], dict[str, Any]] | None, pushed: float, deadline: float) -> Result:
+    upstream = f"origin/{base}"
+    updated: str | None = None
+    while True:
+        try:
+            git.fetch(main)
+        except FactoryError as exc:
+            return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
+                          "publish again", updated=updated)
+        tip = git.commit_of(f"refs/heads/{branch}", main)
+        if tip is None or not git.ref_exists(upstream, main):
+            return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here",
+                          updated=updated)
+        if not git.is_ancestor(upstream, tip, main):
+            outcome = _update(branch, worktree, number, upstream, task_id, state_root)
+            if isinstance(outcome, Result):
+                outcome.updated = updated
+                return outcome
+            tip, updated, pushed = outcome, outcome, time.monotonic()
+        ci, error = _wait_for_ci(number, tip, deadline, main, pushed)
+        blocker = _ci_blocker(number, ci, error, deferred)
+        if blocker:
+            return Result(False, blocker, ci=ci, updated=updated, commit=tip)
+        if ci is not None and ci["status"] == "none" and checks is not None and tip != proven:
+            if stop := _check(number, tip, worktree, checks, task_id, state_root):
+                return Result(False, stop, ci=ci, updated=updated, commit=tip)
+            proven = tip
+        try:
+            git.fetch(main)
+            moved = not git.is_ancestor(upstream, tip, main)
+        except FactoryError as exc:
+            return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
+                          "publish again", ci=ci, updated=updated, commit=tip)
+        if moved:
+            if time.monotonic() >= deadline:
+                return Result(False, f"PR #{number} was not merged: {upstream} moved meanwhile, so what was tested is "
+                              "no longer what would be merged; publish again (add --wait-ci <minutes> to wait "
+                              "for the new CI)", ci=ci, updated=updated, commit=tip)
+            continue
+        try:
+            git.pr_merge(number, main, tip)
+        except FactoryError as exc:
+            return Result(False, f"PR #{number} could not be merged ({exc.message}); it stays open for the person",
+                          ci=ci, updated=updated, commit=tip)
+        return Result(True, ci=ci, updated=updated, commit=tip)
+
+
+def _verify_lock(state_root: Path, task_id: str | None) -> AbstractContextManager[None]:
+    return locks.task_verify(state_root, task_id) if task_id else contextlib.nullcontext()
+
+
+def _update(branch: str, worktree: Path | None, number: int, upstream: str, task_id: str | None,
+            state_root: Path) -> str | Result:
+    """Merge `upstream` into the branch in its worktree and push it: the new head, or why not."""
+    stop = f"PR #{number} was not merged: {upstream} has commits the branch lacks, and "
+    if worktree is None or not worktree.is_dir():
+        return Result(False, stop + f"its worktree is missing, so they cannot be merged in: merge {upstream} "
+                      f"into {branch} yourself and publish again")
+    try:
+        on = git.current_branch(worktree)
+        if on != branch:
+            return Result(False, stop + f"its worktree is on {on or 'no branch'}, not {branch}: check out {branch} "
+                          "there and publish again")
+        if git.ref_exists("MERGE_HEAD", worktree):
+            return Result(False, stop + "its worktree is in the middle of a merge: finish it (or "
+                          "`git merge --abort`) and publish again")
+        changed, _untracked = git.uncommitted(worktree)
+        if changed:
+            return Result(False, stop + f"its worktree has uncommitted changes ({', '.join(changed[:5])}): commit "
+                          "or discard them and publish again")
+        with _verify_lock(state_root, task_id):
+            conflicts = git.merge(upstream, worktree)
+            if conflicts:
+                git.merge_abort(worktree)  # the worktree is exactly as it was
+                update = f"swfactory task update {task_id}" if task_id else f"git merge {upstream}"
+                verify = f", run swfactory task verify {task_id}" if task_id else ""
+                return Result(False, stop + f"merging them conflicts in {', '.join(conflicts)}: run {update}, "
+                              f"resolve the conflicts{verify} and publish again", conflicts=conflicts)
+            git.push_branch(branch, worktree)
+            return git.run(["rev-parse", "HEAD"], worktree)
+    except FactoryError as exc:
+        return Result(False, stop + f"{exc.message}; fix that and publish again")
+
+
+def _check(number: int, tip: str, worktree: Path | None, checks: Callable[[Path], dict[str, Any]],
+           task_id: str | None, state_root: Path) -> str | None:
+    """Run the project checks on `tip`, for a PR that has no CI. Why they did not pass, or None."""
+    stop = f"PR #{number} was not merged: it has no CI, and the project checks have not run on its last commit; "
+    if worktree is None or not worktree.is_dir():
+        return stop + "its worktree is missing, so they cannot run: check it and merge it yourself"
+    try:
+        if git.head(worktree) != tip or git.uncommitted(worktree)[0]:
+            return stop + ("its worktree has uncommitted changes or is on another commit: leave it at the branch's "
+                           "last commit and publish again")
+        with _verify_lock(state_root, task_id):
+            outcome = checks(worktree)
+    except FactoryError as exc:
+        if exc.code == "checks_missing":
+            return None  # nothing to run
+        return f"PR #{number} was not merged: it has no CI and the project checks could not run ({exc.message})"
+    if outcome["passed"]:
+        return None
+    failed = [name for name, check in outcome["checks"].items() if check["status"] != "passed"]
+    return (f"PR #{number} was not merged: it has no CI, and on its last commit the project checks do not pass "
+            f"({', '.join(failed)}); fix it in the worktree, verify and publish again")
+
+
+def _wait_for_ci(number: int, head: str, deadline: float, cwd: Path,
+                 pushed: float) -> tuple[dict[str, Any] | None, str]:
+    """The CI of commit `head` of the PR, polled while it is pending (or unreadable) until
+    `deadline`. Returns the last answer, or None and why it could not be read. After a push GitHub
+    may still show the previous commit's checks: they only count once the PR's head is `head`.
+    `pushed` is when it was pushed (`time.monotonic()`): no checks within `CI_GRACE_SECONDS` of it
+    counts as pending."""
+    while True:
+        ci, error = None, ""
+        try:
+            if git.pr_head(number, cwd, CI_TIMEOUT) != head:
+                ci = {"status": "pending", "failed": [], "pending": ["(GitHub has not seen the pushed commit yet)"]}
+            else:
+                ci = git.pr_checks(number, cwd, CI_TIMEOUT)
+        except FactoryError as exc:
+            error = exc.message
+        if ci and ci["status"] == "none" and time.monotonic() - pushed < CI_GRACE_SECONDS:
+            ci = {**ci, "status": "pending", "pending": ["(no checks registered yet)"]}
+        remaining = deadline - time.monotonic()
+        if (ci and ci["status"] != "pending") or remaining <= 0:
+            return ci, error
+        time.sleep(min(CI_POLL_SECONDS, remaining))
+
+
+def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str, deferred: str = "") -> str | None:
+    """Why the PR must not be merged given its CI, or None when it may. `deferred` names what the
+    task left to CI: then a PR without checks is not merged, since nothing proved it."""
+    again = f"run swfactory task publish again (it reuses PR #{number}), or wait with --wait-ci <minutes>"
+    if ci is None:
+        return f"PR #{number} was not merged: its CI could not be read ({error}); {again}"
+    if ci["status"] == "failed":
+        return (f"PR #{number} was not merged: CI failed ({', '.join(ci['failed'])}); fix the task, "
+                "do not merge it by hand")
+    if ci["status"] == "pending":
+        return f"PR #{number} was not merged: CI is still running ({', '.join(ci['pending'])}); {again}"
+    if ci["status"] == "none" and deferred:
+        return (f"PR #{number} was not merged: it has no CI checks, but this task left {deferred} to CI; "
+                "check the repository's CI, then publish again")
+    return None
