@@ -268,6 +268,7 @@ def _agent_settings(root: Path, configured: dict[str, Any] | None, installed: di
     cfg = configured or config.DEFAULTS
     used = {cfg["agents"]["lead"], cfg["agents"]["reviewer"], *cfg["models"]}
     providers = [a for a in config.AGENT_NAMES if a in used] or [a for a in config.AGENT_NAMES if installed.get(a)]
+    providers = [a for a in providers if a in AGENT_SETTINGS]  # Antigravity has no settings file per repository
     found: dict[str, Any] = {}
     for agent in providers:
         path, wanted = AGENT_SETTINGS[agent]
@@ -548,6 +549,12 @@ SKILL_ROLES = {"factory-design": ("designer", "design_critic"),
                "factory-quick": ("reviewer",)}
 ASK_RULES = ["Bash(swfactory design approve:*)", "Bash(swfactory design reject:*)"]
 CODEX_RULES = ".codex/rules/factory.rules"  # Codex's equivalent of ASK_RULES
+# Antigravity's equivalent: a hook that makes it ask the person (the engine answers `agent-event`). The file is the
+# team's too, so init merges this one entry and leaves the rest, as it does with `.claude/settings.json`.
+ANTIGRAVITY_HOOKS = ".agents/hooks.json"
+ANTIGRAVITY_HOOK_NAME = "swfactory-approvals"
+ANTIGRAVITY_HOOK: dict[str, Any] = {"PreToolUse": [{"matcher": "run_command", "hooks": [
+    {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": 10}]}]}
 GITIGNORE_LINE = ".factory/state/"
 SMALL_REPO_FILES = 30
 DOCS_SMALL = ("conventions.md",)
@@ -801,6 +808,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     _docs(root, plan)
     _deletions(root, plan, deletes)
     _settings(root, plan, _missing_agent_settings(plan) if use_agent_settings else {})
+    _antigravity_hooks(root, plan)
     gitignore = _read(root, ".gitignore")
     if gitignore is None or GITIGNORE_LINE not in gitignore.splitlines():
         text = (gitignore or "") + ("" if not gitignore or gitignore.endswith("\n") else "\n") + GITIGNORE_LINE + "\n"
@@ -1097,6 +1105,8 @@ def _missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
         return {}
     missing: dict[str, dict[str, Any]] = {}
     for agent, state in found["providers"].items():
+        if agent not in AGENT_SETTINGS:
+            continue
         path, wanted = AGENT_SETTINGS[agent]
         if "invalid" in state:
             plan.warnings.append(f"{path} could not be merged ({state['invalid']}): add the agent settings by hand")
@@ -1108,6 +1118,26 @@ def _missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
     if missing:
         plan.agent_settings = [{"id": AGENT_SETTINGS_ID, "files": [AGENT_SETTINGS[a][0] for a in missing]}]
     return missing
+
+
+def _antigravity_hooks(root: Path, plan: Plan) -> None:
+    """Add Antigravity's approval hook to `.agents/hooks.json`, keeping every other entry and its order. An
+    invalid file is left alone and reported; with the entry already there nothing changes."""
+    current = _read(root, ANTIGRAVITY_HOOKS)
+    try:
+        hooks = json.loads(current) if current and current.strip() else {}
+        if not isinstance(hooks, dict):
+            raise TypeError("the file is not an object")
+    except (json.JSONDecodeError, TypeError) as exc:
+        plan.warnings.append(f"{ANTIGRAVITY_HOOKS} could not be merged ({exc}): add the "
+                             f"{ANTIGRAVITY_HOOK_NAME} hook by hand")
+        plan.respect.append({"path": ANTIGRAVITY_HOOKS, "reason": "not valid hooks JSON"})
+        return
+    if hooks.get(ANTIGRAVITY_HOOK_NAME) == ANTIGRAVITY_HOOK:
+        return
+    hooks[ANTIGRAVITY_HOOK_NAME] = ANTIGRAVITY_HOOK
+    plan.write(root, ANTIGRAVITY_HOOKS, json.dumps(hooks, indent=2, ensure_ascii=False) + "\n",
+               "Antigravity asks before approve/reject")
 
 
 def _settings(root: Path, plan: Plan, missing: dict[str, dict[str, Any]]) -> None:

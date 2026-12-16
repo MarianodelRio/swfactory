@@ -125,6 +125,56 @@ def test_existing_settings_are_preserved(project, capsys):
                                               "Bash(swfactory design reject:*)"]
 
 
+HOOKS = ".agents/hooks.json"
+APPROVALS = {"PreToolUse": [{"matcher": "run_command", "hooks": [
+    {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": 10}]}]}
+
+
+def test_antigravity_approval_hook_is_installed_and_idempotent(project, capsys):
+    data = plan(capsys)
+    assert HOOKS in paths(data["create"])
+    apply(capsys, data["plan_id"])
+    assert json.loads((project.root / HOOKS).read_text()) == {"swfactory-approvals": APPROVALS}
+    again = plan(capsys)
+    assert HOOKS not in paths(again["create"]) | paths(again["modify"])
+
+
+def test_antigravity_hook_is_merged_without_touching_the_teams_hooks(project, capsys):
+    (project.root / ".agents").mkdir()
+    mine = {"zeta": {"PostToolUse": [{"hooks": [{"type": "command", "command": "lint"}]}]}, "alpha": {"x": 1}}
+    (project.root / HOOKS).write_text(json.dumps(mine))
+    data = plan(capsys)
+    assert HOOKS in paths(data["modify"])
+    apply(capsys, data["plan_id"])
+    found = json.loads((project.root / HOOKS).read_text())
+    assert list(found) == ["zeta", "alpha", "swfactory-approvals"] and found["swfactory-approvals"] == APPROVALS
+    assert {k: found[k] for k in mine} == mine
+
+
+def test_antigravity_hook_that_differs_is_replaced(project, capsys):
+    (project.root / ".agents").mkdir()
+    (project.root / HOOKS).write_text(json.dumps({"swfactory-approvals": {"PreToolUse": []}}))
+    data = plan(capsys)
+    apply(capsys, data["plan_id"])
+    assert json.loads((project.root / HOOKS).read_text()) == {"swfactory-approvals": APPROVALS}
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]"])
+def test_invalid_antigravity_hooks_are_left_alone_and_reported(project, capsys, text):
+    (project.root / ".agents").mkdir()
+    (project.root / HOOKS).write_text(text)
+    data = plan(capsys)
+    assert HOOKS in paths(data["respect"]) and HOOKS not in paths(data["modify"])
+    assert any(HOOKS in w for w in data["warnings"])
+    apply(capsys, data["plan_id"])
+    assert (project.root / HOOKS).read_text() == text
+
+
+def test_the_hooks_file_is_not_a_factory_file():
+    from swfactory import file_policy
+    assert file_policy.behavioral(HOOKS, config.DEFAULTS)  # it may hold the team's own hooks: a review sees it
+
+
 def test_existing_agents_md_gets_the_factory_section_and_can_be_restored(project, capsys):
     (project.root / "AGENTS.md").write_text("# Our agents\n\nRun `make test`.\n")
     data = plan(capsys)
@@ -236,7 +286,8 @@ def test_exclude_skips_items(project, capsys):
     data = plan(capsys)
     apply(capsys, data["plan_id"], "--exclude", ".gitignore", "--exclude", ".agents/skills")
     assert not (project.root / ".gitignore").exists()
-    assert not (project.root / ".agents").exists()
+    assert not (project.root / ".agents/skills").exists()
+    assert (project.root / ".agents/hooks.json").exists()  # its own item: only `.agents/skills` was left out
     assert (project.root / ".claude/skills/factory-init/SKILL.md").exists()
 
 

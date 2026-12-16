@@ -21,5 +21,6 @@ body:
       options:
         - Claude Code
         - Codex
+        - Antigravity
         - Other
         - Not agent-specific

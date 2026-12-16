@@ -77,7 +77,7 @@ def test_orca_gh_and_agents(project, capsys, monkeypatch):
     assert report["git"]["base_branch"] == "main"
     assert report["orca"]["external_worktrees_shown"] is False
     assert report["orca"]["orca_skills_installed"] is True
-    assert report["agents"] == {"claude": True, "codex": False}
+    assert report["agents"] == {"claude": True, "codex": False, "antigravity": False}
     assert report["gh"] == {"installed": True, "authenticated": True}
 
 

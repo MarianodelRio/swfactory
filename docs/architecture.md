@@ -33,7 +33,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `activity.py` — what runs in a task workspace (agents, subagents; Orca terminals), read-only.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
-  swfactory itself, from task state + Claude Code/Codex session transcripts.
+  swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
   change's `design.md`; `/api/conversation` serves a run's masked transcript tail behind the action
   token) with two tabs, Planning (ideas, changes as features, their designs and
@@ -53,10 +53,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
-- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore. Orca is optional there:
+- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore (for Antigravity it merges one approval hook into `.agents/hooks.json`; it reads `AGENTS.md` and `.agents/skills/` by itself). Orca is optional there:
   its facts and actions appear only when it is installed (and the terminal setting allows them).
 - `trust.py` — first-time trust: marks the main checkout as trusted in each installed agent's own
-  settings (Claude `.claude.json`, also each Orca account's home; Codex `config.toml`), minimally, with a
+  settings (Claude `.claude.json`, also each Orca account's home; Codex `config.toml`; Antigravity none, since its folder trust is given per launch), minimally, with a
   backup beside the file; also how `doctor` and `report` check it. Reads and writes only those files.
 - `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
   `orca.yaml` hooks and GitHub settings; read-only and masked.
@@ -80,7 +80,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
   where, the launcher's and the agent's processes, how it ended, what the agent is doing (from hook
   events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
-- `agents.py` — the command line of each agent program (`claude`, `codex`), with their hook settings, to start or resume a
+- `agents.py` — the command line of each agent program (`claude`, `codex`, `agy`), with their hook settings, to start or resume a
   session; pure, no process is started.
 - `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it

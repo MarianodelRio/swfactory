@@ -71,6 +71,12 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    is left alone with a warning. Claude rewrites `.claude.json` while it runs, so close Claude
    sessions that use that configuration before applying. Nothing is done for an agent that is not
    installed or that already trusts the repository.
+   Antigravity has no trust item: swfactory gives it the folder's trust on each launch it makes, so
+   nothing is written in its own settings. If you open `agy` by hand, it asks once.
+
+   Init also adds Antigravity's **approval guard**: a `swfactory-approvals` entry in
+   `.agents/hooks.json` (a `PreToolUse` hook that makes it ask before approving or rejecting a
+   design). Your other hooks stay as they are; a file that is not valid JSON is left alone and reported.
    And the **task workspaces** of live tasks whose branch has older swfactory skills: it writes the
    current ones there and commits only those files on the task's branch, so a lead relaunched in
    that workspace (requested changes, recovery) finds `/factory-build`. swfactory's own skill
@@ -99,6 +105,7 @@ in the repository.
   `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=0`, `BASH_MAX_OUTPUT_LENGTH=12000`.
 - Codex, `.codex/config.toml` (loads only in projects Codex trusts): `tool_output_token_limit =
   12000`, `model_reasoning_summary = "none"`, `model_verbosity = "low"`.
+- Antigravity has no such file: nothing is changed for it.
 
 They are merged into what the file already has, with a diff and a backup. A value you set
 differently is kept and reported. Say no and `/factory-init` excludes them (`--exclude

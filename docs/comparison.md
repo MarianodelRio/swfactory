@@ -6,7 +6,7 @@ own documentation, which changes fast, and open an issue if something here is wr
 
 ## In one line each
 
-- **Plain Claude Code or Codex** (with a good `AGENTS.md` / `CLAUDE.md` and plan mode): the
+- **Plain Claude Code, Codex or Antigravity** (with a good `AGENTS.md` / `CLAUDE.md` and plan mode): the
   lightest option. No extra tools; the method lives in your prompts.
 - **[Spec Kit](https://github.com/github/spec-kit)** (GitHub): spec-driven development — a
   constitution, then spec, plan and tasks generated step by step, for many agents.
@@ -45,7 +45,7 @@ swfactory focuses on what happens between your approval and the merge:
 
 - **It is heavier.** Designs, evidence and independent reviews cost time and tokens. That is the
   point for changes that matter; for small ones, use `/factory-quick`.
-- **It supports Claude Code and Codex.** Skill packs and spec tools install
+- **It supports Claude Code, Codex and Antigravity.** Skill packs and spec tools install
   with one command and support many more agents.
 - **It does not replace a spec tool or a skill pack.** You can draft the spec with the tool you
   like, then turn it into a swfactory design for approval, isolated building, proof and review,

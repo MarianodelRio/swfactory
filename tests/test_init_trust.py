@@ -121,7 +121,8 @@ def test_with_another_terminal_there_are_no_orca_actions(project, fake_orca, cap
 # --- Trust ---
 
 
-def test_no_agent_installed_nothing_to_trust(project, no_orca, capsys):
+def test_no_agent_installed_nothing_to_trust(project, no_orca, monkeypatch, capsys):
+    monkeypatch.setattr(trust, "which", lambda name: None)  # not even an `agy` of the machine running the tests
     report = doctor(capsys)
     assert report["trust"] == {}
     assert plan(capsys)["trust"] == []
@@ -129,9 +130,10 @@ def test_no_agent_installed_nothing_to_trust(project, no_orca, capsys):
 
 def test_doctor_reports_trust_per_agent_with_the_fix(project, no_orca, agents, capsys):
     report = doctor(capsys)
-    assert report["agents"] == {"claude": True, "codex": True}
+    assert report["agents"] == {"claude": True, "codex": True, "antigravity": True}
     assert report["trust"]["claude"]["state"] == "not_trusted"
     assert report["trust"]["claude"]["files"][0]["file"] == str(claude_json())
+    assert "antigravity" not in report["trust"]  # its folder trust is given per launch: nothing to check
     assert "/factory-init" in report["trust"]["codex"]["fix"]
     assert str(project.root.as_posix()) in report["trust"]["claude"]["fix"]
     assert any("claude does not trust this repository" in w for w in report["warnings"])
