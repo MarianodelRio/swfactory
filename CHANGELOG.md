@@ -21,6 +21,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Fixed
+- `task publish` in `merge` mode no longer merges commits added after the task was finished, which its review never saw: it says so and leaves the PR open. After a conflict, a finished task is published again without `task verify`, which refused it.
 - On Linux, GNOME's screen reader (`/usr/bin/orca`) is no longer taken for Orca: swfactory used to start it, and the computer began to talk.
 - `task publish` in `merge` mode no longer merges a PR whose green CI ran before the base moved: it merges `origin/<base>` into the branch, pushes, waits for the CI of that commit and merges only it, one task at a time (`landing.lock`); a conflict leaves the worktree untouched and lists the files in `conflicts`.
 - Orca's model catalog is read again: recent versions of Orca keep it in a database. Claude's aliases (`opus`, `sonnet`) are accepted even if the catalog lists only full ids.

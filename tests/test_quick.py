@@ -74,6 +74,11 @@ def test_start_list_and_drop(project, state, capsys):
     assert code == 0 and out["data"] == {"dropped": "Q-1"}
     assert [e["state"] for e in quick.read(state)["entries"]] == ["dropped", "open"]
 
+    store = state / "quick.json"
+    store.write_text(store.read_text(encoding="utf-8").replace('"open"', '"merged"'), encoding="utf-8")
+    code, out = cli(capsys, "quick", "drop", "2")
+    assert code != 0 and out["error"]["code"] == "quick_merged"
+
 
 @pytest.mark.parametrize("text", ["", "   \n ", "x" * 201])
 def test_start_text_is_validated(project, text):

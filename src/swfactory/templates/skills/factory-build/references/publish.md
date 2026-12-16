@@ -10,7 +10,7 @@
   times; then say mergeability could not be confirmed and stop.
 - **`CONFLICTING`**, or publish says the base moved and merging it conflicts (`data.conflicts` lists
   the files): `swfactory task update <task>` (it merges `origin/<base>`, never a rebase), resolve,
-  commit, `swfactory task verify <task> --json`, publish again. Conflicts you cannot resolve with
+  commit, publish again (it tests the result before merging). Conflicts you cannot resolve with
   what the task knows: tell the person instead of guessing.
 - **Base moved** (`merge` mode): publish merges `origin/<base>` into the branch and pushes it,
   waits for the CI of that new commit, and merges only that commit. If it did not finish

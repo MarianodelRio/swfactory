@@ -850,8 +850,9 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if conflicts:
+        then = "publish" if record["state"] == "to_merge" else "verify"  # a finished task is tested by publish
         data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
-                        f"then run swfactory task verify {task_id} again")
+                        f"then run swfactory task {then} {task_id} again")
     return data, warnings
 
 
@@ -1984,7 +1985,13 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         finished_at = (record.get("commits") or [None])[-1]
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
-        if mode == "merge":
+        added = _added_after(finished_at, branch, base, ctx) if mode == "merge" else 0
+        if added:
+            blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
+                       f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
+                       "--feedback \"<what changed>\", or merge the PR yourself")
+            warnings.append(blocker)
+        elif mode == "merge":
             left_checks, left_acceptance = deferred_to_ci(record)
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
             landed = landing.land(
@@ -2016,6 +2023,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def _added_after(finished_at: str | None, branch: str, base: str, ctx: Context) -> int:
+    """Commits of the branch made after the task was finished, other than the base merged in (with its
+    conflicts resolved, which the CI or the checks of `landing` test)."""
+    if not finished_at:
+        return 0
+    cwd, upstream = ctx.main_checkout, f"origin/{base}"
+    skip = [f"^{upstream}"] if git.ref_exists(upstream, cwd) else []
+    return len(git.run(["rev-list", "--no-merges", f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split())
 
 
 def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:

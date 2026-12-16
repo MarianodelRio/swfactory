@@ -325,6 +325,8 @@ def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
 
     def apply(doc: dict[str, Any]) -> dict[str, Any]:
         entry = _find(doc, quick_id)
+        if entry["state"] == "merged":
+            raise FactoryError("quick_merged", f"{entry['id']} is already merged", EXIT_PRECONDITION)
         entry["state"] = "dropped"
         if not entry.get("finished_at"):
             entry["finished_at"] = now()
