@@ -199,6 +199,14 @@
   .more { width: 100%; height: 30px; border: 1px dashed var(--n6); border-radius: 6px; background: none;
           color: var(--n11); cursor: pointer; font-size: 12px; }
   .more:hover { color: var(--n12); border-color: var(--n8); }
+  .qrow { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; flex-wrap: wrap; }
+  .qrow + .qrow, .qrow + .qfold, .qfold + .qrow { border-top: 1px solid var(--n4); }
+  .qrow .grow { flex: 1 1 200px; min-width: 0; }
+  .qmarks { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+  .qmark { padding: 1px 6px; border-radius: 4px; background: var(--n3); color: var(--n11); }
+  .qmark.ok { color: var(--green); }
+  .qmark.bad { color: var(--red); }
+  .qfold { padding: 6px 14px; }
 
   /* Usage of each provider's active account */
   .usage { display: flex; gap: 16px; font-size: 12px; color: var(--n11); white-space: nowrap; }
@@ -877,6 +885,7 @@ function developmentView() {
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
   const groups = (data.groups || []).filter((g) => (data.changes || []).some((c) => c.group === g));
   const attention = visible.filter((t) => t.attention);
+  const quickItems = (data.quick || []).filter((q) => matches(q.id, q.what, q.branch, q.why));
   return h("div", { class: "page" },
     h("div", { class: "head" }, h("div", {}, h("h1", {}, "Development"),
       h("div", { class: "sub" }, [`${working} active task${working === 1 ? "" : "s"}`, agents ? `${agents} agent${agents === 1 ? "" : "s"} running` : null,
@@ -886,7 +895,51 @@ function developmentView() {
         [["", "All"], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value), "data-key": "filter:" + value,
           onclick: () => { ui.group = value; render(); } }, label))) : null),
     attention.length ? attentionBlock(attention) : null,
-    h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))));
+    h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))),
+    quickBlock(quickItems));
+}
+function quickRow(q) {
+  const stateLabel = { open: "Open", published: "Waiting to merge", merged: "Merged" }[q.state] || q.state;
+  const ringKind = q.state === "merged" ? "done" : q.state === "published" ? "waiting" : "working";
+  const marks = [];
+  if (q.checks && q.checks.status) {
+    const ok = q.checks.status === "passed";
+    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "bad") }, ok ? "checks passed" : "checks " + q.checks.status));
+  }
+  if (q.proof && (q.proof.before || q.proof.after)) {
+    const ok = Boolean(q.proof.after && q.proof.after.status === "passed");
+    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "") }, ok ? "fix proven" : "fix not proven yet"));
+  }
+  if (q.review === "passed") marks.push(h("span", { class: "qmark ok" }, "reviewed"));
+  const pr = q.pull_request && q.pull_request.number ? (safeUrl(q.pull_request.url)
+    ? h("a", { class: "tag", href: safeUrl(q.pull_request.url), target: "_blank", rel: "noopener noreferrer" },
+        `PR #${q.pull_request.number}`, ICON.arrow())
+    : h("span", { class: "tag" }, `PR #${q.pull_request.number}`)) : null;
+  return h("div", { class: "qrow" },
+    ring(ringKind),
+    h("div", { class: "grow ell", title: q.why ? `${q.what} — ${q.why}` : q.what }, q.what),
+    marks.length ? h("span", { class: "qmarks" }, marks) : null,
+    h("span", { class: "faint", style: "font-size:12px" }, stateLabel),
+    h("span", { class: "faint", style: "font-size:12px" }, when(q.finished_at || q.started_at)),
+    pr);
+}
+function quickBlock(items) {
+  if (!items.length) return null;
+  const active = items.filter((q) => q.state !== "merged");
+  const merged = items.filter((q) => q.state === "merged");
+  const showMerged = Boolean(ui.quickMerged);
+  return h("section", { class: "block" },
+    h("div", { class: "block-h" },
+      h("span", { class: "label" }, "Quick changes"),
+      h("span", { class: "count" }, items.length)),
+    h("div", { class: "panel" },
+      active.map(quickRow),
+      merged.length ? h("div", { class: "qfold" },
+        h("button", { class: "fold", "aria-expanded": String(showMerged), "data-key": "fold:quick-merged",
+          onclick: () => { ui.quickMerged = !showMerged; render(); } },
+          ICON.chevron(), h("span", { class: "faint", style: "font-size:12px" },
+            `${merged.length} merged`))) : null,
+      showMerged ? merged.map(quickRow) : null));
 }
 const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 86400000;
 const unstarted = (task) => (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "unstarted");

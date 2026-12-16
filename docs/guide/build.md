@@ -272,10 +272,11 @@ add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by han
 
 For a fix, a rename or a small tweak that needs no design: `/factory-quick <what>` ("quick fix …",
 or in Spanish "cambio rápido …"). The agent works in your session, on a new branch `quick/<slug>`
-(or on the base branch if you ask), makes the change, runs the project checks (`swfactory check`),
-commits, and asks whether to push with a PR or merge it right away. There is no design, approval or
-task state, and nothing appears on the board. If the change turns out not to be small, it proposes
-`/factory-design`.
+(or on the base branch if you ask), records the change (`swfactory quick start`, `quick proof` for
+bug fixes, `quick check` which also suggests a review when a sensitive category or many files are
+touched, and `quick finish`), commits, and asks whether to push with a PR or merge it right away.
+Open, published and the last 5 merged quick changes appear on the board's **Development** tab.
+If the change turns out not to be small, it proposes `/factory-design`.
 
 ---
 

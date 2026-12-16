@@ -364,6 +364,8 @@ def record_merges(ctx: Context) -> list[str]:
             warnings.append(f"cannot tell whether {task_id} is merged: {exc.message}")
             continue
         warnings += _apply_merge(task_id, record["state"], merged, when, closed, ctx)
+    from swfactory import quick
+    warnings += quick.record_merges(ctx)
     return warnings
 
 
@@ -1879,16 +1881,17 @@ def _unapproved_categories(task_id: str, record: State, files: list[str], base: 
     return problems
 
 
-def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any]) -> list[str]:
+def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any],
+                        worktree: bool = False) -> list[str]:
     """The sensitive categories (`approvals.categories`) the branch touches: a changed file matches
     its `paths` and, when it has `content_patterns`, an added or removed line of those files matches
-    one of them."""
+    one of them. With `worktree`, uncommitted changes count too."""
     touched = []
     for name, category in cfg["approvals"]["categories"].items():
         matched = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in category["paths"])]
         patterns = category.get("content_patterns") or []
         if matched and patterns:
-            lines = git.changed_lines(base, matched, cwd)
+            lines = git.changed_lines(base, matched, cwd, worktree)
             matched = matched if any(re.search(p, line) for p in patterns for line in lines) else []
         if matched:
             touched.append(name)

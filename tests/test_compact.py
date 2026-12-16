@@ -55,10 +55,12 @@ ARGUMENTS = {
     "task rework": [TASK, "--feedback", "f"], "improve extract": ["--tasks", TASK], "init": ["--plan"],
     "env lock": ["e", "--task", TASK], "env unlock": ["e", "--task", TASK],
     "env heartbeat": ["e", "--task", TASK], "env status": ["e"], "board snapshot": ["f"],
+    "quick start": ["x"], "quick proof": ["Q-1", "--passes"], "quick check": ["Q-1"],
+    "quick finish": ["Q-1", "--why", "w"], "quick drop": ["Q-1"],
 }
-TASKLESS = {"idea list", "task list", "status", "sync", "check", "memory check", "improve audit", "doctor",
-            "report", "models", "install-skill", "board start", "board open", "board status", "board stop",
-            "board serve"}
+TASKLESS = {"idea list", "quick list", "task list", "status", "sync", "check", "memory check", "improve audit",
+            "doctor", "report", "models", "install-skill", "board start", "board open", "board status",
+            "board stop", "board serve"}
 
 
 # Commands whose output is not their data: `agent run` ends with the agent's exit code and

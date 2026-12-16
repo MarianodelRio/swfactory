@@ -1084,3 +1084,31 @@ def test_a_run_the_person_must_start_needs_them(working, home):
     runs.update(state, review["id"], lambda r: r.update(terminal={"opener": "manual", "ref": None}))
     row = task_in(collect(working, home))
     assert row["attention"]["kind"] == "needs_you" and f"agent open {review['id']}" in row["attention"]["text"]
+
+
+def test_board_collects_quick_changes_and_page_renders_them(working, home, capsys):
+    assert collect(working, home)["quick"] == []
+    for i in range(6):
+        _, out = cli(capsys, "quick", "start", f"Merged quick {i}")
+        working.commit(f"m{i}.txt", "x\n", "merged work", cwd=working.root)
+        cli(capsys, "quick", "finish", out["data"]["id"], "--why", "Small fix.")
+    _, pub = cli(capsys, "quick", "start", "Published quick")
+    from swfactory import git as swgit
+    working.commit("q.txt", "x\n", "quick work", cwd=working.root)
+    swgit.run(["switch", "-q", "-c", "quick/pub-board"], working.root)
+    working.commit("q2.txt", "y\n", "quick branch work", cwd=working.root)
+    cli(capsys, "quick", "finish", pub["data"]["id"], "--why", "Published.", "--pr", "99")
+    cli(capsys, "quick", "start", "Open quick")
+    _, dropped = cli(capsys, "quick", "start", "Dropped quick")
+    cli(capsys, "quick", "drop", dropped["data"]["id"])
+
+    items = collect(working, home)["quick"]
+    merged = [q for q in items if q["state"] == "merged"]
+    active = [q for q in items if q["state"] in ("open", "published")]
+    assert len(merged) == 5
+    assert [q["what"] for q in active] == ["Open quick", "Published quick"]
+    assert all(q["state"] != "dropped" for q in items)
+
+    page = board.page()
+    assert ".innerHTML" not in page
+    assert "Quick changes" in page and "quickBlock" in page

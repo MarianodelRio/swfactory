@@ -26,6 +26,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - Launches without Orca no longer warn that Orca's model catalog cannot be read (twice per launch); models are still completed, just silently, unless Orca is where agents open.
 
 ### Added
+- `swfactory quick` (`start`, `proof`, `check`, `finish`, `drop`, `list`) records `/factory-quick` changes in `.factory/state/quick.json`, verifies failing-then-passing bug-fix proofs, suggests reviews for risky changes, and shows them in a read-only **Quick changes** block on the board's **Development** tab.
 - `swfactory agent run --repo <folder>`: the command shown for an agent you start yourself works from any folder, and the board lists that agent in *Needs you* until you start it.
 - The board follows and drives the agents, in any terminal: *Needs you* shows what a waiting agent asks; a task's panel has an **Agents** section with each one's state, its conversation, **Open terminal**, **Stop**, **Open again** and **Resume**; **Alerts** (off by default) notifies you when a task starts to need you; and the tab's title counts them.
 - Board server routes to inspect and drive supervised runs: `GET /api/conversation?run=<id>` (action-token protected, masked tail of the run's transcript without tool outputs), `POST /api/runs/stop` and `POST /api/runs/open`, plus `can_continue` on each board task row.
