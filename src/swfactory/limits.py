@@ -474,7 +474,7 @@ def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str
 
 def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Continue the lead's own session for an interrupted task (or one whose lead run finished),
-    in the same attempt and workspace."""
+    in the same attempt and workspace. A task under review stays so: its reviews go on, as with the lead alive."""
     from swfactory import tasks
 
     task_id = task["id"]
@@ -501,20 +501,27 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
     def apply(state: State) -> State:
         if state["state"] not in ("interrupted", *tasks.WORKING) or state["attempts"][-1]["id"] != attempt_id:
             tasks._reject(state, "resume", "its state changed meanwhile")
-        return tasks.transition(state, "resume")
+        resumed = tasks.transition(state, "resume")
+        if any(r["status"] in UNFINISHED_RUNS for r in state.get("review_runs", [])):
+            resumed["state"] = "in_review"  # it was interrupted there: a report only counts in that state
+        return resumed
 
+    def undo(state: State) -> State:
+        return {**state, "state": previous_state} if state["state"] == updated["state"] else state
+
+    earlier = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id) or lead
     updated = ctx.store.update_task(task_id, apply, "resume")
     try:
         now_run = _continue(ctx, lead["id"], RESUME_INTERRUPTED.format(task=task_id))
-    except FactoryError as exc:
+    except BaseException as exc:  # also Ctrl-C: never a task in progress without its lead
         opened = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id)
-        if isinstance(exc, orca.OrcaError) and exc.orca_code is None and opened and opened["id"] != lead["id"]:
+        if isinstance(exc, orca.OrcaError) and exc.orca_code is None and opened and opened["id"] != earlier["id"]:
             # Orca did not answer: that agent may still start, so it is the lead and nobody opens a second one
             tasks._set_attempt(ctx, task_id, {"run": opened["id"]}, "launch_unconfirmed")
             raise FactoryError("launch_unconfirmed", f"Orca did not confirm the launch ({exc.message}); an agent may "
                                "have started. Check the workspace's terminal; if no agent is there, use swfactory "
                                f"task recover {task_id}", EXIT_UNAVAILABLE) from exc
-        ctx.store.update_task(task_id, lambda state: {**state, "state": previous_state}, "resume_failed")
+        ctx.store.update_task(task_id, undo, "resume_failed")
         raise
     if now_run != lead["id"]:
         tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")

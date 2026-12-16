@@ -60,10 +60,7 @@ def _tool_arg(args: Any) -> str:
             return found
     if isinstance(args.get("action"), dict):
         return _tool_arg(args["action"])
-    for value in args.values():
-        if found := _arg_value(value):
-            return found
-    return ""
+    return ""  # never a value without its name: `password` is what tells that its value is a secret
 
 
 def _tool_line(name: object, args: Any) -> str:

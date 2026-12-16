@@ -105,6 +105,15 @@ def test_codex_sample_filters_noise_and_tool_output(tmp_path: Path) -> None:
     ]
 
 
+def test_a_secret_argument_of_an_unknown_tool_is_not_shown(tmp_path: Path) -> None:
+    claude = write_jsonl(tmp_path / "a.jsonl", [{"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "name": "login", "input": {"password": "my-opaque-value"}}]}}])
+    codex = write_jsonl(tmp_path / "b.jsonl", [{"payload": {
+        "type": "function_call", "name": "login", "arguments": json.dumps({"token": "my-opaque-value"})}}])
+    for provider, path in (("claude", claude), ("codex", codex)):
+        assert [e["text"] for e in conversation.tail(make_run(provider, path))["entries"]] == ["login"]
+
+
 def test_codex_messages_are_not_shown_twice(tmp_path: Path) -> None:
     def message(role: str, text: str) -> dict[str, Any]:
         return {"type": "response_item", "payload": {"type": "message", "role": role,

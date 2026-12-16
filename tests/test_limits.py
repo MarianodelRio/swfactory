@@ -586,11 +586,12 @@ def test_task_resume_continues_interrupted_or_finished_lead(working, capsys, sta
     code, out = cli(capsys, "task", "resume", TASK)
     assert code == 0, out
     data = out["data"]
-    assert data["state"] == "in_progress"
+    expected = "in_review" if state == "in_review" else "in_progress"
+    assert data["state"] == expected
     assert len(data["sent"]) == 1 and data["sent"][0] != old_run
 
     record = store.read_task(TASK)
-    assert record["state"] == "in_progress"
+    assert record["state"] == expected
     assert len(record["attempts"]) == 1 and record["attempts"][-1]["id"] == attempt_before
     assert record["workspace"] == ws_before
     new_run_id = record["attempts"][-1]["run"]
@@ -662,6 +663,36 @@ def test_task_resume_interrupted_rolls_back_when_terminal_fails(working, monkeyp
         limits.resume(TASK, context(working))
     assert exc.value.code == "terminal_unavailable"
     assert store.read_task(TASK) == before
+
+
+def test_task_resume_goes_back_to_the_review_that_was_running(working, monkeypatch):
+    monkeypatch.setattr(tasks, "_card", lambda *a: [])  # it reads more of a review than this sample has
+    store = store_of(working)
+    _finish_lead(working, "sess-abc")
+
+    def reviewing(state):
+        state = tasks.transition(tasks.transition(state, "submit"), "interrupt")
+        return {**state, "review_runs": [{"id": "R1", "type": "review", "status": "running"}]}
+
+    store.update_task(TASK, reviewing, "test")
+    limits.resume(TASK, context(working))
+    assert store.read_task(TASK)["state"] == "in_review"
+
+
+def test_task_resume_is_undone_by_any_failure_and_an_earlier_failed_run_is_not_the_lead(working, monkeypatch):
+    store = store_of(working)
+    old = _finish_lead(working, "sess-abc")
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    failed = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "claude", "p", ".", "t", attempt=1)
+    runs.abandon(store.root, failed["id"])
+    before = store.read_task(TASK)
+    for error in (orca.OrcaError("timed out"), KeyboardInterrupt(), OSError("disk full")):
+        def fail(*args, error=error, **kwargs):
+            raise error
+        monkeypatch.setattr(tasks, "opener", fail)  # before any run is created
+        with pytest.raises(type(error)):
+            limits.resume(TASK, context(working))
+        assert store.read_task(TASK) == before and before["attempts"][-1]["run"] == old
 
 
 def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):

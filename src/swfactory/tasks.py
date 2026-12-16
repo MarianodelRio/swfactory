@@ -104,7 +104,7 @@ TRANSITIONS: dict[tuple[str, str], str] = {
     ("blocked", "recover"): "in_progress",  # a new agent takes over (not for design_changed)
     ("interrupted", "resume"): "in_progress",  # swfactory task resume: continue the lead's session
     ("in_progress", "resume"): "in_progress",  # lead run finished before status marked it interrupted
-    ("in_review", "resume"): "in_progress",  # lead run finished while in review
+    ("in_review", "resume"): "in_review",  # its reviews go on, and count
     ("in_progress", "submit"): "in_review",  # swfactory task review
     ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
     ("in_review", "finish"): "to_merge",

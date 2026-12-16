@@ -121,7 +121,7 @@ diagram (design → approve → build → verify → review → publish → done
    (`--relaunch`). `--relaunch` and `recover --replace` first stop the live runs (`launcher.stop`) and
    check that none is alive. On an interrupted task (or one `in_progress`/`in_review` whose lead run
    finished), `task resume` continues the lead's own session in the same attempt and workspace and
-   moves the task back to `in_progress`.
+   leaves the task `in_progress`, or `in_review` while its reviews run.
 4. Agent states: the launcher gives every start and restart the agent's hooks (`agents.hook_settings`:
    Claude `--settings <json>`; Codex `-c hooks.<Event>=...` plus `--dangerously-bypass-hook-trust`), which
    run `swfactory agent-event <Event>` with `SWFACTORY_RUN`/`SWFACTORY_STATE` in the environment.

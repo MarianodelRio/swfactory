@@ -300,6 +300,17 @@ def test_a_launcher_that_comes_late_cannot_claim_an_abandoned_run(tmp_path):
     assert (state / "runs" / f"{run['id']}.prompt").exists()  # not read by a launcher that was refused
 
 
+def test_stop_also_stops_a_run_that_starts_while_it_is_abandoned(tmp_path, monkeypatch):
+    run = runs.create(tmp_path, {"kind": "task", "id": "CHG-1.1"}, "lead", "claude", "p", str(tmp_path), "t")
+    asked = []
+    monkeypatch.setattr(launcher.runs, "abandon", lambda root, run_id: None)  # its launcher got there first
+    monkeypatch.setattr(launcher.runs, "read", lambda root, run_id, seen=[run]: (
+        seen.pop() if seen else {**run, "status": "running"}))
+    monkeypatch.setattr(launcher.runs, "liveness", lambda found: "alive")
+    monkeypatch.setattr(launcher, "control", lambda found, action: asked.append(action))
+    assert launcher.stop(tmp_path, run["id"]) is False and asked == ["stop"]
+
+
 def test_stop_abandons_a_run_that_has_not_started(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)

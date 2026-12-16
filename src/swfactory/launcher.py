@@ -576,7 +576,7 @@ def stop(root: Path, run_id: str | None) -> bool:
     run = runs.read(root, run_id) if run_id else None
     if run is not None and run["status"] == "created":  # never started: it must not start later
         runs.abandon(root, run["id"])
-        return True
+        run = runs.read(root, run["id"])  # its launcher may have started it just before
     if run is None or runs.liveness(run) != "alive":
         return True
     with contextlib.suppress(FactoryError):
