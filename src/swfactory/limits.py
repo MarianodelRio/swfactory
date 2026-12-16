@@ -32,10 +32,13 @@ TAIL_BYTES = 64 * 1024  # detection reads no more than this of each transcript
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
 NEWEST = 12  # transcripts of one workspace read per provider
 UNFINISHED_RUNS = ("reserved", "running", "launch_unknown")
-NAMES = {"claude": "Claude", "codex": "Codex"}
+NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
 WINDOWS = ("session", "weekly")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
+DURATION_RESET = re.compile(
+    r"resets\s+in\s+(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?", re.IGNORECASE)
+ISO_RESET = re.compile(r"resets\s+at\s+(\S+)", re.IGNORECASE)
 RESET = re.compile(
     r"resets\s+(?:(?P<month>[A-Za-z]{3})\s+(?P<day>\d{1,2}),?\s+(?:at\s+)?)?"
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>[ap]m)?(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
@@ -75,8 +78,16 @@ def zone(name: str | None) -> tzinfo | None:
 
 
 def reset_from_text(text: str, seen: datetime) -> datetime | None:
-    """The reset the limit message announces: "resets 9:40pm (Europe/Madrid)" or, for the weekly
-    window, "resets Nov 23, 9am". The next such time after `seen`; None when it cannot be read."""
+    """The reset the limit message announces: "resets 9:40pm (Europe/Madrid)", "Resets in 143h57m55s",
+    or for the weekly window, "resets Nov 23, 9am". The next such time after `seen`; None when unreadable."""
+    if duration := DURATION_RESET.search(text):
+        if any(duration.group(k) is not None for k in ("hours", "minutes", "seconds")):
+            return seen + timedelta(hours=int(duration.group("hours") or 0),
+                                    minutes=int(duration.group("minutes") or 0),
+                                    seconds=int(duration.group("seconds") or 0))
+    if iso_match := ISO_RESET.search(text):
+        if parsed := parse_time(iso_match.group(1).rstrip(".")):
+            return parsed
     match = RESET.search(text)
     if not match or not (match["half"] or match["minute"]):
         return None
@@ -279,6 +290,19 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
         found.append({"id": path.stem, "provider": provider, "at": at,
                       "limit": said[1] if said[0] == "limit" else None,
                       "review_id": _review_of(path, runs) if runs else None})
+    attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
+    for run in activity.task_runs(record["task"], record, ctx.store.root):
+        if run.get("provider") != "antigravity":
+            continue
+        if attempt is not None and run.get("attempt") is not None and run.get("attempt") != attempt:
+            continue
+        at = parse_time(run.get("last_event_at"))
+        if at is None or at.timestamp() < since:
+            continue
+        limit_text = (run.get("last_message") or run.get("error") or "usage limit"
+                      if run.get("agent_state") == "limited" else None)
+        found.append({"id": run.get("session_id") or run["id"], "provider": "antigravity", "at": at,
+                      "limit": limit_text, "review_id": run.get("review_id")})
     return found
 
 
@@ -311,6 +335,9 @@ def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     reported = parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
+    # Antigravity's message does not say which window it is: only the weekly one resets that late.
+    if session["provider"] == "antigravity" and reported and reported - session["at"] > timedelta(hours=5):
+        window = "weekly"
     return {"window": window, "resets_at": iso(reported.timestamp()) if reported else None}
 
 

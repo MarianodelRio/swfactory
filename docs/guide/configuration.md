@@ -23,8 +23,8 @@ external tools.
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
-| `agents.lead` | `""`, `claude`, `codex` | Provider that implements by default; empty means it asks |
-| `agents.reviewer` | `""`, `claude`, `codex` | Provider that reviews by default; empty means the lead's |
+| `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
+| `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |

@@ -45,6 +45,11 @@ GPT_CODENAMES = ("astra", "sol", "terra", "luna")
 GPT_BARE = re.compile(
     r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
         names="|".join(GPT_CODENAMES)))
+GEMINI_CODENAMES = ("neon", "carbon", "hydrogen")
+GEMINI_ID = re.compile(r"gemini-[a-z0-9]+(?:-[a-z0-9]+)*")
+GEMINI_BARE = re.compile(
+    r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
+        names="|".join(GEMINI_CODENAMES)))
 
 
 def catalog(home: Path) -> dict[str, list[dict[str, Any]]] | None:
@@ -64,11 +69,14 @@ def catalog(home: Path) -> dict[str, list[dict[str, Any]]] | None:
             models = ((entry or {}).get("discovered") or {}).get("models") if isinstance(entry, dict) else None
             if not isinstance(models, list):
                 continue
-            found[str(entry.get("agent"))] = [
+            agent_name = str(entry.get("agent"))
+            found[agent_name] = [
                 {"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "default": bool(m.get("isDefault")),
                  "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e],
                  **({"full_id": str(m["resolvedModel"])} if m.get("resolvedModel") not in (None, m["id"]) else {})}
-                for m in models if isinstance(m, dict) and m.get("id")
+                for m in models
+                if isinstance(m, dict) and m.get("id")
+                and (agent_name != "antigravity" or str(m["id"]).startswith("gemini-"))
             ]
         return found
     return None
@@ -117,7 +125,8 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
         where = ("Orca's model catalog cannot be read" if known is None
                  else f"Orca's model catalog does not list {agent}")
         given = re.sub(r"\s+", "-", wanted.strip())
-        completed = {"claude": _claude_id, "codex": _gpt_id}.get(agent, lambda _: None)(wanted)
+        completer = {"claude": _claude_id, "codex": _gpt_id, "antigravity": _gemini_id}.get(agent, lambda _: None)
+        completed = completer(wanted)
         if completed and completed != given:
             return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"] * orca_used
         return given, [f"{where}: passing the model '{given}' as given"] * orca_used
@@ -128,6 +137,10 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
     alias = _claude_id(wanted) if agent == "claude" else None
     if not matches and alias and CLAUDE_ALIAS.fullmatch(alias):
         return alias, []  # Claude Code takes its aliases whether or not the catalog lists them
+    if not matches and agent == "antigravity" and not effort:
+        wanted_id = wanted.strip()
+        if any(wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}" for m in models for e in m["efforts"]):
+            return wanted_id, []
     if not matches:
         raise FactoryError("model_unknown", f"{agent} has no model '{wanted}'", EXIT_USAGE, listing)
     if len(matches) > 1:
@@ -182,6 +195,18 @@ def _gpt_id(wanted: str) -> str | None:
     if bare is None:
         return None
     return f"gpt-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
+
+
+def _gemini_id(wanted: str) -> str | None:
+    """What the person said as a Gemini id ("Gemini 4 Neon", "neon 4", "4 neon" are all `gemini-4-neon`),
+    or None when it is not a Gemini model."""
+    said = re.sub(r"[\s_]+", "-", wanted.strip().lower())
+    if GEMINI_ID.fullmatch(said):
+        return said
+    bare = GEMINI_BARE.fullmatch(said)
+    if bare is None:
+        return None
+    return f"gemini-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
 
 
 def list_models(home: Path, agent: str | None) -> dict[str, Any]:

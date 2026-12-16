@@ -129,3 +129,19 @@ def test_quiet_variants_are_suggested_never_written(project, capsys):  # noqa: F
     apply(capsys, plan(capsys)["plan_id"])
     checks = tomllib.loads((project.root / ".factory/config.toml").read_text())["checks"]
     assert checks == {"test": "pytest", "lint": "ruff check ."}
+
+
+def test_antigravity_has_no_settings_file_and_nothing_crashes(project, capsys, monkeypatch):  # noqa: F811
+    from swfactory import trust
+    monkeypatch.setattr(trust, "which", lambda name: name if name == "agy" else None)  # only agy is installed
+    data = plan(capsys)
+    assert data["agent_settings"] == [] and data["trust"] == []
+    code, out = cli(capsys, "doctor")
+    assert code == 0, out
+    assert out["data"]["agent_settings"]["providers"] == {} and out["data"]["trust"] == {}
+    put(project.root, ".factory/config.toml", 'schema_version = 1\n[agents]\nlead = "antigravity"\n')
+    monkeypatch.setattr(trust, "which", lambda name: name)
+    data = plan(capsys)
+    assert data["agent_settings"] == []  # nothing proposed for it, and none for providers it does not use
+    assert not any("antigravity" in item["id"] for item in data["trust"])
+    apply(capsys, data["plan_id"])

@@ -10,7 +10,7 @@ Role: `roles/lead.md`. Follow each answer's `next_step` or `next`.
 2. If the task is `blocked`, a recovered attempt, has `record.rework`, or you were resumed or
    relaunched (then check `git status` first; do not start over): read `resume.md`.
 3. With your provider session id:
-   `swfactory task session-attach <task> --provider <claude|codex> --session <id> --role lead --json`
+   `swfactory task session-attach <task> --provider <claude|codex|antigravity> --session <id> --role lead --json`
    (never invent one; separate validation sessions use `--role validation`, with `--parent`).
 
 If you or a reviewer stop at a usage limit, do nothing: no retry, cancel, relaunch or waiting. The

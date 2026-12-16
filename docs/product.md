@@ -2,7 +2,7 @@
 
 ## What it is
 
-A local software factory for coding agents (Claude Code, Codex): a method and the tools that
+A local software factory for coding agents (Claude Code, Codex, Antigravity): a method and the tools that
 enforce it. Every change goes through design → approve → implement in an isolated workspace →
 verify with evidence → review → publish → remember what was learned. It is one system with three
 parts:
@@ -21,7 +21,7 @@ reviews) rather than "the agent said so."
 
 ## What it is not
 
-- Not a coding agent — Claude Code or Codex writes the code; swfactory manages the worktrees,
+- Not a coding agent — Claude Code, Codex or Antigravity writes the code; swfactory manages the worktrees,
   terminals, method and record (task state, evidence, memory).
 - Not for changes too small to deserve a design (`/factory-quick` instead).
 - Not a deployment tool: it never deploys or force-pushes, and only merges tasks designed with

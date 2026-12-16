@@ -30,8 +30,8 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | `swfactory doctor` says the repo's skills are older/newer than swfactory | The CLI and the [repo's skills](init.md) are updated separately | Older or missing: run `/factory-init` from the base branch with no task in progress. Newer: `uv tool upgrade swfactory`. Customized ones are kept: review them by hand |
 | A workspace was deleted outside swfactory | The task shows a broken link | Tell the agent what you want to do with the task |
 | `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know a model or effort of `[models.<provider>]` | Set one of the listed ones (`swfactory models`) |
-| A usage error at `task review --agent` | The agent is not `claude` or `codex` | Pass one of them, or leave `--agent` out for the task's reviewer |
-| `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
+| A usage error at `task review --agent` | The agent is not `claude`, `codex` or `antigravity` | Pass one of them, or leave `--agent` out for the task's reviewer |
+| `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" / "with antigravity" (Spanish: "con claude" / "con codex") |
 | A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or switch accounts (e.g. in Orca) and add `--relaunch` ([usage limits](status.md#usage-limits)) |
 | `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch accounts and `resume --relaunch`, or review with another agent |
 | `terminal_still_open` at `resume --relaunch` | An old agent terminal could not be closed, so nothing was launched | Close it and run it again; if the lead has no recorded terminal, use `recover <task>` |

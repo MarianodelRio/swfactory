@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import system
+from swfactory.config import AGENT_PROGRAMS
 
 TRUSTED, UNTRUSTED, UNREADABLE = "trusted", "not_trusted", "unreadable"
 CLAUDE_FILE = ".claude.json"
@@ -53,7 +54,7 @@ class Target:
 
 
 def installed(agent: str) -> bool:
-    return which(agent) is not None
+    return which(AGENT_PROGRAMS.get(agent, agent)) is not None
 
 
 def _env_dir(variable: str) -> Path | None:
@@ -104,6 +105,7 @@ def targets(main: Path, accounts: dict[str, Any] | None = None, agents: tuple[st
             found += [Target(agent, f, claude_key(main)) for f in claude_files(homes)]
         elif agent == "codex":
             found += [Target(agent, f, codex_key(main)) for f in codex_files(homes)]
+        # Antigravity: none. swfactory gives it the folder's trust per launch (`--add-dir`), so nothing is written.
     return found
 
 

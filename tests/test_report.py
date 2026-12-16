@@ -37,8 +37,9 @@ def use_tool(monkeypatch: pytest.MonkeyPatch, name: str, script: Path | None) ->
 
 @pytest.fixture
 def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """claude, codex and uv present, with fake versions."""
-    for name, version in (("claude", "2.0.1 (Claude Code)"), ("codex", "codex-cli 0.9.0"), ("uv", "uv 0.5.1")):
+    """claude, codex, antigravity and uv present, with fake versions."""
+    for name, version in (("claude", "2.0.1 (Claude Code)"), ("codex", "codex-cli 0.9.0"), ("antigravity", "1.5.32"),
+                          ("uv", "uv 0.5.1")):
         use_tool(monkeypatch, name, write_tool(tmp_path, name, version))
 
 
@@ -151,15 +152,18 @@ def test_orca_remote_is_not_probed(project: Any, monkeypatch: pytest.MonkeyPatch
 
 def test_agents_found(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     agents = data_of(capsys)["agents"]
-    assert agents == {"claude": {"found": True, "version": "2.0.1"}, "codex": {"found": True, "version": "0.9.0"}}
+    assert agents == {"claude": {"found": True, "version": "2.0.1"}, "codex": {"found": True, "version": "0.9.0"},
+                      "antigravity": {"found": True, "version": "1.5.32"}}
 
 
 def test_agents_missing(project: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     use_tool(monkeypatch, "claude", None)
     use_tool(monkeypatch, "codex", None)
+    use_tool(monkeypatch, "antigravity", None)
     use_tool(monkeypatch, "uv", None)
     data = data_of(capsys)
-    assert data["agents"] == {"claude": {"found": False, "version": None}, "codex": {"found": False, "version": None}}
+    none = {"found": False, "version": None}
+    assert data["agents"] == {"claude": none, "codex": none, "antigravity": none}
     assert data["tools"]["uv"] is None
 
 

@@ -19,7 +19,8 @@ FAKE_AGENT = Path(__file__).parent / "fakes" / "agent"
 def fake_environment(state: Path, **extra: str) -> dict[str, str]:
     """An environment where claude and codex are the fake agent and stopping takes one second at most."""
     program = json.dumps([sys.executable, str(FAKE_AGENT)])
-    return {**os.environ, "SWFACTORY_CLAUDE": program, "SWFACTORY_CODEX": program, "SWFACTORY_STATE": str(state),
+    return {**os.environ, "SWFACTORY_CLAUDE": program, "SWFACTORY_CODEX": program,
+            "SWFACTORY_ANTIGRAVITY": program, "SWFACTORY_STATE": str(state),
             "SWFACTORY_STOP_GRACE": "1", "PYTHONIOENCODING": "utf-8", **extra}
 
 
@@ -119,7 +120,7 @@ def without_hooks(argv: list[str]) -> list[str]:
     for index, arg in enumerate(argv):
         if skip:
             skip = False
-        elif arg == "--settings" or (arg == "-c" and argv[index + 1].startswith("hooks.")):
+        elif arg in ("--settings", "--add-dir") or (arg == "-c" and argv[index + 1].startswith("hooks.")):
             skip = True
         elif arg != "--dangerously-bypass-hook-trust":
             kept.append(arg)

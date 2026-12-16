@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from swfactory import agents, runs, system, workspaces
+from swfactory import agents, antigravity, runs, system, workspaces
 from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
@@ -51,6 +51,12 @@ CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 COMMANDS = ("status", "stop", "restart")
 if sys.platform != "win32":
     import termios
+
+
+def _hook_settings(provider: str, root: Path, cwd: str) -> agents.Settings:
+    if provider == "antigravity":
+        antigravity.write_hooks(root, agents.swfactory_program(), system.WINDOWS)
+    return agents.hook_settings(provider, state=root, cwd=cwd)
 
 
 def grace_seconds() -> float:
@@ -320,7 +326,7 @@ class Supervisor:
         try:
             argv = agents.resume_argv(self.provider, run.get("session_id"), ask.prompt or CONTINUE_PROMPT,
                                       run.get("model"), run.get("effort"), self.cwd,
-                                      agents.hook_settings(self.provider))
+                                      _hook_settings(self.provider, self.root, self.cwd))
         except FactoryError as exc:
             ask.error = exc.code
             return
@@ -528,7 +534,7 @@ def run_agent(root: Path, run_id: str) -> int:
         # The real prompt is in a side file the opener left (the record's copy is masked). It is read,
         # once, after the run was claimed: a launcher that is refused leaves it for whoever owns the run.
         prompt = runs.take_prompt(root, run_id) or run["prompt"]
-        hooks = agents.hook_settings(run["provider"])
+        hooks = _hook_settings(run["provider"], root, run["cwd"])
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
                                       run["cwd"], hooks)

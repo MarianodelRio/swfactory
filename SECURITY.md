@@ -19,7 +19,7 @@ Only the latest release on PyPI.
 - Bypassing an approval gate.
 - Command injection: task, branch or file content reaching git, gh, orca or a shell as more than
   an argument.
-- Codex approval rules written broader than documented.
+- Codex approval rules, or Antigravity's approval hook, written broader than documented.
 - Prompt-injection paths where repository or task content makes a shipped skill take an
   unapproved privileged action.
 - The local board accepting actions from another origin, or without its token.
@@ -27,5 +27,5 @@ Only the latest release on PyPI.
 ## Out of scope
 
 - An agent doing what the person's own permissions allow.
-- Vulnerabilities in Claude Code, Codex, Orca, git or gh themselves.
+- Vulnerabilities in Claude Code, Codex, Antigravity, Orca, git or gh themselves.
 - Attacks that need a malicious local user with write access.

@@ -65,7 +65,8 @@ def _defaults() -> dict[str, Any]:
 DEFAULTS = _defaults()  # for readers; `load_config` starts from its own copy
 
 # The coding agents swfactory can drive. Adding one starts here.
-AGENT_NAMES = ("claude", "codex")
+AGENT_NAMES = ("claude", "codex", "antigravity")
+AGENT_PROGRAMS = {"antigravity": "agy"}  # the program of an agent, where it is not its name
 AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
 MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
 # Replaced by `[models.<provider>]` in 3.5; still read, and moved by `init`.

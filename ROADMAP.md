@@ -4,7 +4,7 @@ Themes, not promises: no dates, and the order is intent. Last reviewed: 2026-12.
 Each theme links to its issue; 👍 it or comment there. "help wanted" marks themes where a contribution is welcome.
 
 ## Now
-- **[More coding agents](https://github.com/MarianodelRio/swfactory/issues/3)** — beyond Claude Code and Codex: Antigravity, Grok Build, OpenCode, Pi. (help wanted)
+- **[More coding agents](https://github.com/MarianodelRio/swfactory/issues/3)** — beyond Claude Code, Codex and Antigravity: Grok Build, OpenCode, Pi. (help wanted)
 - **[Easier install](https://github.com/MarianodelRio/swfactory/issues/4)** — as a Claude Code plugin and through skills directories.
 
 ## Next

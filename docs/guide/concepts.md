@@ -4,7 +4,7 @@ What swfactory is, its key ideas, who does what, the life of a change and the ta
 
 ## What it is
 
-swfactory is a local software factory for coding agents (Claude Code, Codex): a method plus the
+swfactory is a local software factory for coding agents (Claude Code, Codex, Antigravity): a method plus the
 tools that enforce it, steered from a live board. Every change goes through the same steps:
 
 **design → approve → implement in an isolated workspace → verify with evidence → review →
