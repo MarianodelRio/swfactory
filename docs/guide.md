@@ -5,7 +5,7 @@ working with it, in short pages you can read on their own. The [README](../READM
 version; read the pages in order the first time, or jump to the question you have.
 
 1. [Getting started](guide/getting-started.md) — what do I need, how do I install and upgrade, and
-   what are the commands for my first change?
+   what are the commands for my first change, and which skills exist?
 2. [Concepts](guide/concepts.md) — what is swfactory, what are changes, tasks, evidence and
    reviews, who does what, and what does each task state mean?
 3. [Preparing a repository](guide/init.md) — what does `/factory-init` analyze, propose and write?
