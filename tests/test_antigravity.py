@@ -186,6 +186,8 @@ def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
     r"C:\Users\me\swfactory.exe design reject CHG-0001",
     "cd /repo && swfactory design approve CHG-0001",
     "uv run swfactory design approve CHG-0001",
+    'bash -c "swfactory design approve CHG-0001"',
+    "python -m swfactory design approve CHG-0001",
 ])
 def test_pre_tool_use_guards_design_approve_and_reject(tmp_path: Path, command: str) -> None:
     payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
@@ -207,7 +209,7 @@ def test_pre_tool_use_guards_design_approve_and_reject(tmp_path: Path, command: 
 
 @pytest.mark.parametrize("payload", [
     {"toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory task show CHG-0001"}}},
-    {"toolCall": {"name": "run_command", "args": {"CommandLine": 'git commit -m "swfactory design approve"'}}},
+    {"toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design show CHG-0001"}}},
     {"toolCall": {"name": "view_file", "args": {"AbsolutePath": "/tmp/a.py"}}},
     {},
 ])
@@ -222,3 +224,14 @@ def test_pre_tool_use_allows_other_commands_outside_a_run(tmp_path: Path, payloa
     )
     assert proc.returncode == 0 and proc.stderr == ""
     assert json.loads(proc.stdout) == {}
+
+
+@pytest.mark.parametrize(("title", "state", "expected"), [
+    ({"agent_state": "idle", "conversation_id": ""}, "starting", None),  # before its first prompt
+    ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "running"}]}, "working", None),
+    ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "running"}]}, "waiting", "PreToolUse"),
+    ({"agent_state": "idle", "conversation_id": "c", "subagents": [{"status": "completed"}]}, "working", "Stop"),
+])
+def test_an_idle_title_is_not_always_an_idle_agent(title: dict[str, object], state: str, expected: str | None) -> None:
+    found = antigravity.translate("Title", title, state)
+    assert (found[0] if found else None) == expected

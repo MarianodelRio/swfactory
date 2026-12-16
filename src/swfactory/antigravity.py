@@ -17,7 +17,8 @@ SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
 IDLE_FROM_STATES = ("starting", "working", "waiting")
 NON_ACTIVE_STATES = ("authenticating", "idle", "error", "ended")
 FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit permission."
-SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+# Anywhere in the command (a path, `bash -c "..."`, after `&&`): asking once too often is harmless.
+DESIGN_DECISION = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
 TRANSCRIPT_TAIL_BYTES = 64 * 1024
 
 
@@ -141,6 +142,13 @@ def _translate_title(payload: dict[str, Any], current_state: str | None) -> tupl
     else:
         agent_state = str(payload.get("agent_state") or "").strip()
         if agent_state == "idle":
+            if not conv_id:  # it has not taken its first prompt yet
+                return None
+            subagents = payload.get("subagents")
+            if isinstance(subagents, list) and any(
+                    isinstance(sub, dict) and sub.get("status") == "running" for sub in subagents):
+                agent_state = "working"  # it waits for its subagents, not for the person
+        if agent_state == "idle":
             if (limit_msg := _quota_limit_message(payload.get("quota"))) is not None:
                 desired = ("StopFailure", "limited",
                            {**base, "error": "rate_limit", "last_assistant_message": limit_msg})
@@ -213,35 +221,6 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
     runs.record_event(root, run_id, mapped_event, mapped_payload)
 
 
-def _segment_tokens(segment: str) -> list[str]:
-    posix = not (system.WINDOWS or bool(re.search(r"[A-Za-z]:\\", segment)))
-    try:
-        tokens = shlex.split(segment, posix=posix)
-    except ValueError:
-        tokens = segment.split()
-    return [tok.strip("\"'") for tok in tokens]
-
-
-def _is_swfactory_design_decision(tokens: list[str]) -> bool:
-    idx = 0
-    while idx < len(tokens) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[idx]):
-        idx += 1
-    if idx + 1 < len(tokens) and tokens[idx] == "uv" and tokens[idx + 1] == "run":
-        idx += 2
-    if idx >= len(tokens):
-        return False
-    prog = Path(tokens[idx].replace("\\", "/")).name.lower().removesuffix(".exe")
-    if prog in ("python", "python3", "py") and idx + 2 < len(tokens) and tokens[idx + 1] == "-m":
-        idx += 2
-        prog = tokens[idx].lower()
-    if prog != "swfactory":
-        return False
-    rest = tokens[idx + 1:]
-    if len(rest) >= 2 and rest[0] == "--root":
-        rest = rest[2:]
-    return len(rest) >= 2 and rest[0] == "design" and rest[1] in ("approve", "reject")
-
-
 def pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
     """Answer `antigravity.PreToolUse` on stdout: guard `swfactory design approve|reject`."""
     tool_call = payload.get("toolCall")
@@ -251,7 +230,4 @@ def pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
     command = args.get("CommandLine") if isinstance(args, dict) else None
     if not isinstance(command, str) or not command.strip():
         return {}
-    for segment in SEGMENT_SPLIT.split(command):
-        if _is_swfactory_design_decision(_segment_tokens(segment)):
-            return {"decision": "force_ask", "reason": FORCE_ASK_REASON}
-    return {}
+    return {"decision": "force_ask", "reason": FORCE_ASK_REASON} if DESIGN_DECISION.search(command) else {}

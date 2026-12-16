@@ -335,7 +335,8 @@ def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     reported = parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
-    if reported is not None and (reported - session["at"]) > timedelta(hours=5):
+    # Antigravity's message does not say which window it is: only the weekly one resets that late.
+    if session["provider"] == "antigravity" and reported and reported - session["at"] > timedelta(hours=5):
         window = "weekly"
     return {"window": window, "resets_at": iso(reported.timestamp()) if reported else None}
 
