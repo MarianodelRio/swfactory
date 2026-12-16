@@ -27,6 +27,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - Launches without Orca no longer warn that Orca's model catalog cannot be read (twice per launch); models are still completed, just silently, unless Orca is where agents open.
 
 ### Added
+- The board has a **Light** / **Dark** button at the top right. Until you choose, it follows your system.
 - Antigravity (`agy`) is a third agent, treated like Claude Code and Codex: `/factory-init` adds its approval hook to `.agents/hooks.json` (your other hooks stay) and suggests Gemini models for it, and the board shows it with its own icon. It reads `AGENTS.md` and `.agents/skills/` by itself. See the [current limits](docs/guide/limits.md#antigravity).
 - A published task or quick change sets a commit status on its PR, `swfactory/evidence`, with what was proven on that commit; a later commit does not have it. It needs no CI setup and is not counted as CI.
 - `swfactory quick` (`start`, `proof`, `check`, `finish`, `drop`, `list`) records `/factory-quick` changes in `.factory/state/quick.json`, verifies failing-then-passing bug-fix proofs, suggests reviews for risky changes, and shows them in a read-only **Quick changes** block on the board's **Development** tab.

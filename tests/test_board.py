@@ -1056,10 +1056,11 @@ def test_page_agent_controls_conversation_and_notifications(tmp_path):
 
     page = board.page()
     assert ".innerHTML" not in page
-    script = page.split("<script>")[1].split("</script>")[0]
+    scripts = [part.split("</script>")[0] for part in page.split("<script>")[1:]]
+    assert len(scripts) == 2  # the theme, before the first paint, and the page
     if shutil.which("node"):
         js = tmp_path / "board.js"
-        js.write_text(script, encoding="utf-8")
+        js.write_text("\n".join(scripts), encoding="utf-8")
         subprocess.run(["node", "--check", str(js)], check=True)
 
     # Needs you, Agents section, Conversation, Notifications and tab title
@@ -1069,6 +1070,14 @@ def test_page_agent_controls_conversation_and_notifications(tmp_path):
     assert "conv-person" in page and "conv-agent" in page and "conv-tool" in page
     assert "Terminals" not in page
     assert "localStorage" in page and "Notification.requestPermission" in page and "document.title" in page
+
+
+def test_page_switches_between_light_and_dark():
+    page = board.page()
+    head, body = page.split("</head>")
+    assert 'id="theme"' in body and "swfactory.theme" in head  # chosen before anything is painted
+    assert ':root[data-theme="dark"] {' in head and "@media (prefers-color-scheme" not in head
+    assert 'savedTheme() || (SYSTEM_DARK.matches ? "dark" : "light")' in head  # the system's, until one is chosen
 
 
 def test_open_terminal_takes_the_run_whose_terminal_it_is(live, monkeypatch):

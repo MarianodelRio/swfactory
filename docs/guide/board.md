@@ -80,7 +80,8 @@ The board refreshes itself while it is visible: every 3 seconds while an agent w
 runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
-tab is hidden, so the board also stays open. It shows light or dark like your system.
+tab is hidden, so the board also stays open. It is light or dark like your
+system until you choose with the **Light** / **Dark** button at the top right.
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
