@@ -109,6 +109,11 @@ If the lead's terminal is closed before the task is done (while in progress or i
 terminal is still running, so a session it can't answer about is shown as **unknown**, never as
 dead.
 
+If the lead left a session id, `swfactory task resume <task>` continues that same session in the
+same attempt and workspace and moves the task back to `in_progress` (it also works when the task is
+still `in_progress` or `in_review` with its lead run finished). If the lead left no session, or you
+want a fresh agent instead, use `swfactory task recover <task>`:
+
 **"recover CHG-1.1"** ("recupera CHG-1.1") shows what the previous attempt left: `git status`,
 commits, the last checkpoint, the criteria still missing and the reviews already recorded. Then:
 

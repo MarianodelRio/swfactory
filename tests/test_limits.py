@@ -561,3 +561,146 @@ def test_a_long_transcripts_head_is_read_once_and_a_growing_one_again(tmp_path, 
     assert limits._review_of(path, ["R1"]) is None  # only the first 50 bytes count
     path.write_text(path.read_text() + "more\n")  # beyond the head: the answer cannot change
     assert limits._review_of(path, ["R1"]) is None and len(reads) == 3
+
+
+def _finish_lead(repo, session_id: str | None = "sess-lead-1") -> str:
+    store = store_of(repo)
+    run_id = store.read_task(TASK)["attempts"][-1]["run"]
+    runs.update(store.root, run_id, lambda r: r.update(
+        status="finished", ended_at=runs.now(), end_reason="exited", session_id=session_id,
+    ))
+    return run_id
+
+
+@pytest.mark.parametrize("state", ["interrupted", "in_progress", "in_review"])
+def test_task_resume_continues_interrupted_or_finished_lead(working, capsys, state):
+    store = store_of(working)
+    old_run = _finish_lead(working, "sess-abc")
+    if state == "interrupted":
+        store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    elif state == "in_review":
+        store.update_task(TASK, lambda s: tasks.transition(s, "submit"), "submit")
+    attempt_before = store.read_task(TASK)["attempts"][-1]["id"]
+    ws_before = store.read_task(TASK)["workspace"]
+
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert code == 0, out
+    data = out["data"]
+    assert data["state"] == "in_progress"
+    assert len(data["sent"]) == 1 and data["sent"][0] != old_run
+
+    record = store.read_task(TASK)
+    assert record["state"] == "in_progress"
+    assert len(record["attempts"]) == 1 and record["attempts"][-1]["id"] == attempt_before
+    assert record["workspace"] == ws_before
+    new_run_id = record["attempts"][-1]["run"]
+    assert new_run_id == data["sent"][0]
+    new_run = runs.read(store.root, new_run_id)
+    assert new_run["resume_session"] == "sess-abc"
+    assert "interrupted" in new_run["prompt"].lower()
+
+
+def test_task_resume_interrupted_refusals_leave_record_unchanged(working, capsys, tmp_path):
+    store = store_of(working)
+    lead_id = _finish_lead(working, "sess-abc")
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+
+    # 1. --relaunch is refused when not at a usage limit.
+    before = store.read_task(TASK)
+    code, out = cli(capsys, "task", "resume", TASK, "--relaunch")
+    assert (code, out["error"]["code"]) == (3, "invalid_transition")
+    assert store.read_task(TASK) == before
+
+    # 2. Lead left no session -> session_unknown, suggests task recover.
+    runs.update(store.root, lead_id, lambda r: r.update(session_id=None))
+    before = store.read_task(TASK)
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "session_unknown")
+    assert f"swfactory task recover {TASK}" in out["error"]["message"]
+    assert store.read_task(TASK) == before
+    runs.update(store.root, lead_id, lambda r: r.update(session_id="sess-abc"))
+
+    # 3. Lead is alive -> session_alive.
+    set_liveness(store.root, lead_id, "alive")
+    before = store.read_task(TASK)
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "session_alive")
+    assert store.read_task(TASK) == before
+    set_liveness(store.root, lead_id, "finished")
+
+    # 4. Design not approved -> approval_not_valid.
+    design_file = working.root / ".factory/changes/CHG-0012/design.md"
+    original_design = design_file.read_text()
+    design_file.write_text(original_design + "\nchanged\n")
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "approval_not_valid")
+    assert store.read_task(TASK)["blocked_reason"] == tasks.DESIGN_CHANGED  # recorded, as by any command
+    assert store.read_task(TASK)["attempts"] == before["attempts"]
+    design_file.write_text(original_design)
+    tasks._started(TASK, context(working))  # the design is valid again: any command unblocks the task
+
+    # 5. Workspace is gone -> workspace_missing.
+    missing_ws = tmp_path / "gone-workspace"
+    store.update_task(TASK, lambda s: {**s, "workspace": {**s["workspace"], "path": str(missing_ws)}}, "test")
+    before = store.read_task(TASK)
+    code, out = cli(capsys, "task", "resume", TASK)
+    assert (code, out["error"]["code"]) == (3, "workspace_missing")
+    assert store.read_task(TASK) == before
+
+
+def test_task_resume_interrupted_rolls_back_when_terminal_fails(working, monkeypatch):
+    store = store_of(working)
+    _finish_lead(working, "sess-abc")
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    before = store.read_task(TASK)
+
+    def boom(*args, **kwargs):
+        raise FactoryError("terminal_unavailable", "no terminal", 5)
+
+    monkeypatch.setattr(limits.spawn, "start", boom)
+    with pytest.raises(FactoryError) as exc:
+        limits.resume(TASK, context(working))
+    assert exc.value.code == "terminal_unavailable"
+    assert store.read_task(TASK) == before
+
+
+def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
+    store = store_of(working)
+    old = _finish_lead(working, "sess-abc")
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+
+    def no_answer(*args, **kwargs):
+        raise orca.OrcaError("timed out")
+
+    monkeypatch.setattr(orca.OrcaTerminal, "open", no_answer)
+    with pytest.raises(FactoryError) as exc:
+        limits.resume(TASK, context(working))
+    assert exc.value.code == "launch_unconfirmed"
+    record, count = store.read_task(TASK), len(runs.list_runs(store.root))
+    assert record["state"] == "in_progress" and record["attempts"][-1]["run"] != old
+    with pytest.raises(FactoryError):  # it may still start: never a second agent on the same session
+        limits.resume(TASK, context(working))
+    assert len(runs.list_runs(store.root)) == count
+
+
+def test_task_resume_interrupted_concurrent_starts_only_one_agent(working):
+    store = store_of(working)
+    _finish_lead(working, "sess-abc")
+    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    before_runs = len(runs.list_runs(store.root))
+    results = []
+
+    def go():
+        try:
+            limits.resume(TASK, context(working))
+            results.append("ok")
+        except FactoryError as exc:
+            results.append(exc.code)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert results.count("ok") == 1 and len(results) == 2
+    assert len(runs.list_runs(store.root)) == before_runs + 1

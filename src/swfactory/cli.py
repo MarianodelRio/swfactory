@@ -185,11 +185,7 @@ def agent_command(args: argparse.Namespace) -> Result:
     if action == "status":
         return launcher.status(agent_root(), args.run_id), []
     if action == "open":
-        from swfactory import spawn
-
-        ctx = task_context()
-        run = spawn.reopen(ctx.store.root, args.run_id, tasks.opener(ctx))
-        return {"run": run["id"], **spawn.receipt(run), "message": spawn.message(run)}, []
+        return tasks.open_run(args.run_id, task_context())
     return launcher.command(agent_root(), args.run_id, action, getattr(args, "prompt", None)), []
 
 
@@ -522,7 +518,8 @@ def build_parser() -> Parser:
     recover.add_argument("--replace", action="store_true",
                          help="the previous session is abandoned even if its terminal is open")
 
-    resume = command(task_cmds, "resume", "task resume", "resume a task stopped by a usage limit")
+    resume = command(task_cmds, "resume", "task resume",
+                     "resume an interrupted task or one stopped by a usage limit")
     resume.add_argument("task", type=task_id)
     resume.add_argument("--relaunch", action="store_true",
                         help="close its agents and launch a new lead on the account active in Orca")
