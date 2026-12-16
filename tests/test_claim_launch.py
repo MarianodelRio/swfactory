@@ -15,9 +15,10 @@ def orca_calls(fake_orca, command):
 
 
 def launched_run(store, fake_orca, index=-1):
-    """The run record behind the n-th `terminal create`: its command names the run it supervises."""
+    """The run record behind the n-th `terminal create`: its command names the run it supervises. Quotes are
+    dropped: on Windows the command is in PowerShell form, `& 'prog' 'arg'`."""
     command = orca_calls(fake_orca, "terminal create")[index]
-    run_id = command[command.index("--command") + 1].split(" --run ")[1].strip("'")
+    run_id = command[command.index("--command") + 1].replace("'", "").split(" --run ")[1]
     return runs.read(store.root, run_id)
 
 
@@ -149,7 +150,7 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     launch = orca_calls(fake_orca, "terminal create")[0]
     assert launch[launch.index("--worktree") + 1] == f"path:{store.read_task(TASK)['workspace']['path']}"
     assert launch[launch.index("--title") + 1] == f"{TASK} · lead" and "--focus" in launch
-    assert f"agent run --run {run['id']}" in launch[launch.index("--command") + 1]
+    assert f"agent run --run {run['id']}" in launch[launch.index("--command") + 1].replace("'", "")
     assert out["data"]["run"] == run["id"] and out["data"]["terminal"] == handle
     assert out["data"]["message"].startswith(f"{TASK} launched")
 

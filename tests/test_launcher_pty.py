@@ -138,7 +138,7 @@ def test_the_agent_ends_by_itself(terminal):
 def test_stop_asks_the_agent_and_the_whole_group_goes(terminal, tmp_path):
     grandchild = tmp_path / "grandchild"
     term, state, run_id, record = terminal(FAKE_AGENT_GRANDCHILD=str(grandchild))
-    wait_for(grandchild.exists, what="the grandchild")
+    wait_for(lambda: grandchild.exists() and grandchild.read_text(), what="the grandchild")  # written, not just created
     pid = int(grandchild.read_text())
     assert launcher.control(runs.read(state, run_id), "stop")["ok"]
     done = runs.read(state, run_id)
