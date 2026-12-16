@@ -19,7 +19,8 @@ own documentation, which changes fast, and open an issue if something here is wr
   (analyst, architect, developer…) with planning documents and a fast lane for small work.
 - **Parallel-agent runners** such as [Orca](https://github.com/stablyai/orca) or
   [Claude Squad](https://github.com/smtg-ai/claude-squad): run many agents in their own worktrees;
-  they bring the workspaces, not a method. swfactory runs on top of Orca.
+  they bring the workspaces, not a method. swfactory manages its own worktrees and terminals, and
+  optionally integrates with Orca when it is running.
 - **Autonomous software factories** such as [Symphony](https://github.com/openai/symphony)
   (OpenAI): an orchestrator gives each ticket on a project board to an agent that works it to the
   end in its own workspace, aiming to run unattended. swfactory is a software factory too, but it
@@ -44,7 +45,7 @@ swfactory focuses on what happens between your approval and the merge:
 
 - **It is heavier.** Designs, evidence and independent reviews cost time and tokens. That is the
   point for changes that matter; for small ones, use `/factory-quick`.
-- **It needs Orca today**, and supports Claude Code and Codex. Skill packs and spec tools install
+- **It supports Claude Code and Codex.** Skill packs and spec tools install
   with one command and support many more agents.
 - **It does not replace a spec tool or a skill pack.** You can draft the spec with the tool you
   like, then turn it into a swfactory design for approval, isolated building, proof and review,

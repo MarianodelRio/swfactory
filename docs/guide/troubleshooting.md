@@ -23,7 +23,7 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | `review_in_flight` | A review of an older commit or design is still running, or a delta is reserved and you asked for `--whole` | `swfactory task review-cancel <task> --review <id> --reason "…"`, then review again |
 | `gates_not_met` at finish | Some closing criterion is missing | The agent fixes each listed item |
 | A review is refused with `manual_evidence_stale` | A `manual` criterion has no evidence, or the code changed after it was taken | The agent [renews it](build.md#manual-criteria) (`--refresh --reason`) or checks it again, asking you if needed |
-| `launch_unconfirmed` | Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
+| `launch_unconfirmed` | When opening in Orca, Orca didn't confirm that the agent started | Check the workspace in Orca; if no agent is there, `recover <task>` (Spanish: `recupera <task>`) |
 | `orca_unavailable`, `orca_not_running` or `orca_outdated` at launch | `[terminal] open = "orca"` and Orca is missing, closed or too old | Open or update Orca, or set `[terminal] open` to `auto`, a terminal or `manual` |
 | `terminal_unavailable` or `no_graphical_session` | `[terminal] open` names a terminal that is not installed, or there is no desktop (SSH) | Install it, set `auto` (falls back to `manual`) or `manual` and run the printed command in any terminal |
 | The PR wasn't opened | `gh` is missing, not logged in, or the remote isn't GitHub | The branch is pushed; open the PR yourself |
@@ -32,9 +32,9 @@ command or action that fixes it) and at most five details; `--full` prints all o
 | `model_unknown`, `model_ambiguous` or `effort_unknown` at launch | Orca's catalog doesn't know a model or effort of `[models.<provider>]` | Set one of the listed ones (`swfactory models`) |
 | A usage error at `task review --agent` | The agent is not `claude` or `codex` | Pass one of them, or leave `--agent` out for the task's reviewer |
 | `agent_missing` at launch | No lead agent was given and `[agents]` sets none | Say it: "with claude" / "with codex" (Spanish: "con claude" / "con codex") |
-| A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or make another account active in Orca and add `--relaunch` ([usage limits](status.md#usage-limits)) |
-| `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch the account in Orca and `resume --relaunch`, or review with another agent |
-| `terminal_still_open` at `resume --relaunch` | An old agent terminal could not be closed, so nothing was launched | Close it in Orca and run it again; if the lead has no recorded terminal, use `recover <task>` |
+| A task is `blocked` with `usage_limit` | Its lead or a reviewer stopped at the provider's usage limit | After the reset, `swfactory task resume <task>`; or switch accounts (e.g. in Orca) and add `--relaunch` ([usage limits](status.md#usage-limits)) |
+| `agent_limited` at resume or review | The provider's active account is still at its limit | Wait for the reset it names, switch accounts and `resume --relaunch`, or review with another agent |
+| `terminal_still_open` at `resume --relaunch` | An old agent terminal could not be closed, so nothing was launched | Close it and run it again; if the lead has no recorded terminal, use `recover <task>` |
 | A command is refused because the task is `blocked` | Its commands wait until it is unblocked | Resolve the reason, then unblock it (the message says how), or hand it to another agent |
 | `workspace_not_clean` at cleanup | The task's workspace has uncommitted files | Commit or discard them in the workspace, or keep it (`--keep`) |
 | `archive_hook_failed` at cleanup | The archive hook (`workspace.archive`, or the one in `orca.yaml`) failed or timed out, so the workspace was kept | Fix what the message shows and run `swfactory task cleanup <task>` again, or remove it anyway with `--ignore-hook-failure` |
