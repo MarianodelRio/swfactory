@@ -1,11 +1,23 @@
-# swfactory
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/logo.svg" alt="" width="72" height="72">
+
+<h1 align="center">swfactory</h1>
+
+**A local software factory for your coding agents**
+
+[![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=claude&logoColor=white)](https://claude.com/claude-code)
+[![Codex](https://img.shields.io/badge/Codex-21201C?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjIgMiAxMiAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIxLjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTQuNSA1LjUgNyA4bC0yLjUgMi41TTguNSAxMC41aDMiLz48L3N2Zz4%3D)](https://developers.openai.com/codex)
+[![Antigravity](https://img.shields.io/badge/Antigravity-4285F4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yMS43NTEgMjIuNjA3YzEuMzQgMS4wMDUgMy4zNS4zMzUgMS41MDgtMS41MDhDMTcuNzMgMTUuNzQgMTguOTA0IDEgMTIuMDM3IDEgNS4xNyAxIDYuMzQyIDE1Ljc0LjgxNSAyMS4xYy0yLjAxIDIuMDA5LjE2NyAyLjUxMSAxLjUwNyAxLjUwNiA1LjE5Mi0zLjUxNyA0Ljg1Ny05LjcxNCA5LjcxNS05LjcxNCA0Ljg1NyAwIDQuNTIyIDYuMTk3IDkuNzE0IDkuNzE1eiIvPjwvc3ZnPg%3D%3D)](https://antigravity.google/)
 
 [![PyPI](https://img.shields.io/pypi/v/swfactory?cacheSeconds=3600)](https://pypi.org/project/swfactory/)
 [![CI](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml/badge.svg)](https://github.com/MarianodelRio/swfactory/actions/workflows/ci.yml)
+[![Linux, macOS and Windows](https://img.shields.io/badge/Linux_%7C_macOS_%7C_Windows-lightgrey)](https://github.com/MarianodelRio/swfactory#getting-started)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)
 
-**A local software factory for Claude Code, Codex and Antigravity.** You approve the design, the agents build it
-task by task, test it and review it, and you merge.
+</div>
+
+You approve the design; the agents build it task by task, test it and review it; and you merge.
 
 Nothing is approved without you, and nothing is merged without you unless you turn on automatic
 merging, for one task or for the repository.
