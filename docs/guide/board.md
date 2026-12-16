@@ -4,8 +4,8 @@ The live board of the repository: its Planning and Development tabs, what it doe
 where its information comes from.
 
 **`/factory-board`**, or "open the board" (or "abre el tablero"; `swfactory board open`), opens a
-live board of the repository in an Orca browser tab. The same address works in any browser on your
-machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
+live board of the repository in your browser, or in an Orca browser tab. The same address works in any
+browser on your machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
 `swfactory board status` prints it). It has two tabs: **Planning**, about what to build, and
 **Development**, about the tasks being built. Press `1`/`2` to switch, `/` to search.
 
