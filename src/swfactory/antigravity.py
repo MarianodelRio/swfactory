@@ -81,7 +81,7 @@ def title_command(program: list[str], windows: bool, home: Path | None = None) -
     ours = _command([*program, "agent-event", "antigravity.Title"], windows=False)
     if theirs is None:
         return ours
-    return f'payload=$(cat); printf %s "$payload" | {ours}; printf %s "$payload" | {{ {theirs}; }}'
+    return f'payload=$(cat); printf %s "$payload" | {ours}; printf %s "$payload" | {{ {theirs}\n}}'
 
 
 def launch_settings(program: list[str], windows: bool, hooks_folder: Path, cwd: str | None = None,

@@ -1,6 +1,6 @@
 """`swfactory agent run --run <id>`: supervise one interactive agent in the terminal it was started in.
 
-The only module that runs agent programs (claude, codex). The agent inherits the terminal (no pipes),
+The only module that starts agent sessions (claude, codex, agy). The agent inherits the terminal (no pipes),
 so the person talks to it directly; this wrapper only watches it. It records the wrapper and child
 processes in the run's record (`runs.py`), serves a small control channel on 127.0.0.1 (one JSON line
 per request: `status`, `stop`, `restart`, each with the run's random token) and tells how the agent
@@ -309,7 +309,7 @@ class Supervisor:
         run = runs.read(self.root, self.run_id) or {}
         state = run.get("agent_state")
         self.patch(status="finished", ended_at=runs.now(), end_reason=reason, **exit_fields(self.child.returncode),
-                   agent_state=state if state == "error" else "ended")
+                   agent_state=state if state in ("error", "limited") else "ended")
 
     def terminal_alive(self) -> bool:
         if sys.platform == "win32" or not self.interactive:
@@ -486,7 +486,7 @@ class Supervisor:
                                    EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
             current.update(status="starting", wrapper=wrapper, child=None, control={"port": self.port,
                            "token": self.token}, ended_at=None, end_reason=None, exit_code=None, signal=None,
-                           error=None, session_id=self.session or current.get("session_id"))
+                           error=None, session_id=self.session)
 
         runs.update(self.root, self.run_id, claim)
         if sys.stdout.isatty():

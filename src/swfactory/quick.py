@@ -251,7 +251,7 @@ def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any],
     def apply(doc: dict[str, Any]) -> dict[str, Any]:
         entry = _find(doc, quick_id)
         entry["checks"] = recorded
-        return {**result, "id": entry["id"], "checks": recorded, "suggest_review": suggest_review}
+        return {**result, "id": entry["id"], "suggest_review": suggest_review}
 
     return _update(ctx.store.root, apply), warnings
 
@@ -325,6 +325,8 @@ def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
 
     def apply(doc: dict[str, Any]) -> dict[str, Any]:
         entry = _find(doc, quick_id)
+        if entry["state"] == "merged":
+            raise FactoryError("quick_merged", f"{entry['id']} is already merged", EXIT_PRECONDITION)
         entry["state"] = "dropped"
         if not entry.get("finished_at"):
             entry["finished_at"] = now()

@@ -93,6 +93,7 @@ def test_new_task_ids_and_what_the_person_types():
     assert any("id must be CHG-12.N" in e for e in errors_of(design.replace("CHG-12.1", "CHG-12.01"), "CHG-12"))
     assert [full_id(t) for t in ("12", "12.1", "chg-12.1", "CHG-0012-01", "x")] == \
         ["CHG-12", "CHG-12.1", "CHG-12.1", "CHG-0012-01", "x"]
+    assert slugify("Añadir café") == "anadir-cafe"
     assert slugify("Add the recurrence model and validation") == "add-recurrence-model-validation"
 
 

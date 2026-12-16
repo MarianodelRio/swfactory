@@ -7,7 +7,7 @@ in [Building a task § Reviews](../guide/build.md#reviews).
 ## Durable review delivery
 
 Every review has a `review_id`, a fixed target commit and a design digest. `task review` reserves it
-and launches an Orca agent of the task's reviewer provider (`--agent` picks another), with that
+and launches an agent of the task's reviewer provider (`--agent` picks another), with that
 provider's reviewer model. The first review of an `in_progress` task also delivers the pending
 person notes (a pause note blocks the task instead and reserves nothing) and moves it to
 `in_review`. No review starts unless the task's checks are proven for the current code, by the

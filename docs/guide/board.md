@@ -28,7 +28,7 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 
 ## Usage
 
-The header shows each signed-in provider's usage of the account active in Orca, for example
+When Orca is running, the header shows each signed-in provider's usage of the account active there, for example
 `Claude 41 % · resets 13:50 · week 32 %` (amber from 80 %, red at 100 %), read at most once a
 minute. Starting a task whose lead's provider is at 90 % or more warns you; it does not block.
 
@@ -51,8 +51,8 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
   back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
   commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
 - **Done**: merged this week, the most recent first, with a button for older ones.
-- **Quick changes** (under the columns, when there are any): read-only list of open, waiting-to-merge
-  and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
+- **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
+  waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
@@ -78,9 +78,10 @@ copying a command, technical details and keyboard shortcuts are on the desktop o
 
 The board refreshes itself while it is visible: every 3 seconds while an agent works or a review
 runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The
-tab's title always shows how many tasks need you; turning on **Alerts** in the header notifies you
+tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
-tab is hidden, so the board also stays open. It shows light or dark like your system.
+tab is hidden, so the board also stays open. It is light or dark like your
+system until you choose with the **Light** / **Dark** button at the top right.
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
@@ -96,8 +97,8 @@ single-user machine.
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
 marks the tasks whose agents stopped at a usage limit. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
-Merging stays on GitHub, deploying with `/factory-deploy`, and cancelling an agent, notes, pauses
-and recovering an interrupted task with `/factory-status`. Ideas, groups and the To do list live in
+Merging stays on GitHub and deploying with `/factory-deploy`; notes, pauses and recovering an
+interrupted task are for `/factory-status`. Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).
 
 ## Where the information comes from

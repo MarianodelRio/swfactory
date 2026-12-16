@@ -32,7 +32,8 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
    acceptance criteria, split into tasks (three, in the example).
 5. **Read the design and press Approve.**
 6. **Send a task to To do and press Start** in Development. Choose who implements and who
-   reviews. Each task gets its own branch and workspace.
+   reviews. Each task gets its own branch and workspace, and each agent opens in a terminal: in
+   [Orca](https://github.com/stablyai/orca) if you use it, else in your system's.
 7. The task moves through In progress and In review, then lands in **Needs you** with its pull
    request and its evidence. Open the PR and merge it.
 

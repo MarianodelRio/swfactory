@@ -34,7 +34,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    data (a public repository, content gates in CI, a rule in the docs) is handled with changes to
    your repository, such as a local check, an approval category or a rule in `AGENTS.md`.
 4. **One plan**, with the agreed configuration values and repository changes (Makefile targets,
-   scripts, `orca.yaml` hooks, rules), and these lists (plus, for a repository already prepared,
+   scripts, workspace hooks, rules), and these lists (plus, for a repository already prepared,
    the config changes below):
    - **Create**: skills, `AGENTS.md`, a minimal `CLAUDE.md`, `docs/` adapted to the repo size,
      `.factory/config.toml`, the approval permission rules, a `.gitignore` entry.

@@ -39,7 +39,7 @@ body:
   - type: input
     id: orca-version
     attributes:
-      label: Orca version
+      label: Orca version (only if you use it)
   - type: checkboxes
     id: worked
     attributes:

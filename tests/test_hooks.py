@@ -46,8 +46,8 @@ def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, prov
                                            else "/fake/transcript.jsonl")
         assert done["last_message"] == "done, all green" and done["last_event"] == "Stop"
     finally:
-        wrapper.kill()
-        wrapper.wait()
+        wrapper.terminate()  # not `kill`: the launcher then ends its agent too
+        wrapper.wait(timeout=30)
 
 
 def test_claude_notifications_subagents_and_a_usage_limit_reach_the_record(tmp_path):
@@ -67,8 +67,8 @@ def test_claude_notifications_subagents_and_a_usage_limit_reach_the_record(tmp_p
         assert records[3]["subagents"][0]["type"] == "Explore" and records[3]["subagents"][0]["last"] == "3 files"
         assert records[4]["agent_state"] == "limited" and records[4]["error"] == "rate_limit"
     finally:
-        wrapper.kill()
-        wrapper.wait()
+        wrapper.terminate()  # not `kill`: the launcher then ends its agent too
+        wrapper.wait(timeout=30)
 
 
 def test_a_hook_that_cannot_record_stays_silent_and_succeeds(tmp_path):

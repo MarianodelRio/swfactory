@@ -107,8 +107,9 @@ warns about docs that still name an old skill or command (`/factory-implement`),
 3. New workspaces are in `<repo>-worktrees/` next to the repository (`[workspace] root` changes it),
    and their branches no longer have the `user/` prefix.
 4. Scripts that read `--json`: `task launch` and `task review` give `run` / `agent_run` instead of
-   `operation_id`, `terminal` can be null, and `task claim` gives the workspace as its path. See the
-   [changelog](../../CHANGELOG.md).
+   `operation_id`, and so does `idea design` (`run`); `terminal` can be null, and `task claim` gives the
+   workspace as its path. The board's rows have `lead_run` instead of `lead_terminal`, and
+   `sources.orca`, `sources.hooks` and `orca_error` are gone. See the [changelog](../../CHANGELOG.md).
 
 **From 3.4 to 3.5** (it has breaking changes: reviews, models and the CLI's output):
 

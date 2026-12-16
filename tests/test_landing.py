@@ -333,15 +333,34 @@ def test_publish_merges_the_base_into_a_task_and_reports_it(finished, fake_gh, c
 
 def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(finished, fake_gh, capsys, clock):  # noqa: F811
     repo, work = finished["repo"], finished["workspace"]
-    repo.commit("shared.txt", "mine\n", "my change", cwd=work)
+    shared = git("diff", "--name-only", "main...HEAD", cwd=work).split()[0]
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     set_git(repo, integrate="merge")
     fake_gh.set_pr(1, checks=GREEN)
-    repo.commit("shared.txt", "theirs\n", "base moved")
+    repo.commit(shared, "theirs\n", "base moved")
     git("push", "-q", "origin", "main", cwd=repo.root)
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0, out
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
-    assert out["data"]["conflicts"] == ["shared.txt"]
+    assert out["data"]["conflicts"] == [shared]
     assert f"swfactory task update {TASK}" in out["data"]["next_step"]
     assert git("status", "--porcelain", cwd=work) == ""
+
+    code, out = cli(capsys, "task", "update", TASK)  # what it said: resolve, commit and publish again
+    assert code == 0 and f"swfactory task publish {TASK}" in out["data"]["next"]
+    (work / shared).write_text("both\n", encoding="utf-8")
+    git("commit", "-qam", "Merge main", cwd=work)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0 and out["data"]["merged"], out
+
+
+def test_a_commit_added_after_the_review_is_not_merged_automatically(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, work = finished["repo"], finished["workspace"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("late.txt", "late\n", "one more thing", cwd=work)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
+    assert "1 commit(s) were added after" in out["data"]["next_step"] and "task rework" in out["data"]["next_step"]

@@ -3,6 +3,8 @@ for real by the Windows CI job."""
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -40,6 +42,58 @@ def test_on_windows_the_native_exe_wins_over_a_cmd_shim(monkeypatch):
     assert system.tool_command("orca", "SWFACTORY_ORCA") == [r"C:\Orca\bin\orca.exe"]
     del found["orca.exe"]
     assert system.tool_command("orca", "SWFACTORY_ORCA") == [r"C:\npm\orca.cmd"]
+
+
+NPM_CMD = r"""@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+)
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\tool\bin\tool.js" %*
+"""
+
+
+@pytest.fixture
+def npm_tool(tmp_path):
+    """`tool`, installed as npm does on Windows; it prints its arguments."""
+    script = tmp_path / "node_modules" / "tool" / "bin" / "tool.js"
+    script.parent.mkdir(parents=True)
+    script.write_text("console.log(JSON.stringify(process.argv.slice(2)))", encoding="utf-8")
+    shim = tmp_path / "tool.cmd"
+    shim.write_bytes(NPM_CMD.replace("\n", "\r\n").encode())
+    return shim, script
+
+
+def test_an_npm_shim_is_replaced_by_what_it_runs(monkeypatch, npm_tool):
+    shim, script = npm_tool
+    monkeypatch.setattr(system.shutil, "which", lambda name: "/bin/node" if name == "node" else None)
+    assert system.npm_program(str(shim)) == ["/bin/node", str(script)]
+    shim.with_name("node.exe").touch()
+    assert system.npm_program(str(shim)) == [str(shim.with_name("node.exe")), str(script)]
+    shim.write_text(r'"%~dp0\node_modules\tool\bin\tool.exe"   %*', encoding="utf-8")
+    assert system.npm_program(str(shim)) == [str(shim)]  # what it names is not there: left as it is
+    script.with_suffix(".exe").touch()
+    assert system.npm_program(str(shim)) == [str(script.with_suffix(".exe"))]
+    shim.write_text("@python tool.py %*", encoding="utf-8")  # not npm's
+    assert system.npm_program(str(shim)) == [str(shim)]
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("node"), reason="runs a real .cmd with node")
+def test_a_program_installed_with_npm_gets_its_arguments_whole(monkeypatch, npm_tool):
+    monkeypatch.setenv("PATH", str(npm_tool[0].parent) + os.pathsep + os.environ["PATH"])
+    said = ["--settings", '{"a": "b & c"}', "50% | more\nlines"]
+    command = system.tool_command("tool", "SWFACTORY_TOOL")
+    system.check_batch_arguments(command, said)
+    done = subprocess.run([*command, *said], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == said
 
 
 @pytest.mark.parametrize("arg", ['say "hi"', "a & b", "50%", "line\nbreak", "a | b", "a > b"])

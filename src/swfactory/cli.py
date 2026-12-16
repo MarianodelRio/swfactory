@@ -357,7 +357,7 @@ def build_parser() -> Parser:
         "--full", action="store_true", default=argparse.SUPPRESS,
         help="print everything, not the compact output")
 
-    description = "swfactory: build software with coding agents on Orca."
+    description = "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity)."
     parser = Parser(prog="swfactory", description=description, parents=[json_flag])
     parser.add_argument("--version", action=_Version, nargs=0, help="show the version and exit")
     groups = parser.add_subparsers(dest="group", required=True, metavar="<command>")
@@ -370,7 +370,7 @@ def build_parser() -> Parser:
     command(groups, "install-skill", "install-skill", "install /factory-init for this user (once per machine)")
     command(groups, "doctor", "doctor", "analyze the repository without changing it")
     command(groups, "report", "report", "a redacted block to paste into a bug report (not doctor)")
-    command(groups, "models", "models", "models Orca knows for each agent").add_argument(
+    command(groups, "models", "models", "the models in Orca's catalog, per agent").add_argument(
         "--agent", choices=config.AGENT_NAMES)
 
     init_cmd = command(groups, "init", "init", "prepare the repository for the Factory")

@@ -24,8 +24,8 @@ reviews) rather than "the agent said so."
 - Not a coding agent — Claude Code, Codex or Antigravity writes the code; swfactory manages the worktrees,
   terminals, method and record (task state, evidence, memory).
 - Not for changes too small to deserve a design (`/factory-quick` instead).
-- Not a deployment tool: it never deploys or force-pushes, and only merges tasks designed with
-  `integrate: merge`.
+- Not a deployment tool: it never deploys or force-pushes, and merges only what you chose to
+  merge (a task with `integrate: merge`, or a quick change).
 
 ## Main flows
 
