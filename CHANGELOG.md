@@ -21,6 +21,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Fixed
+- Clearer answers when something is missing: a repository without `[checks]`, no agent installed, a `[git] base` that does not exist, a lead agent that ended. Accents no longer disappear from branch names (`Añadir` is `anadir`).
 - Windows: `claude`, `codex` and other programs installed with npm (a `.cmd`) can be launched: swfactory runs what the `.cmd` points to, so `cmd.exe` never touches the quotes of hooks and prompts.
 - `task publish` in `merge` mode no longer merges commits added after the task was finished, which its review never saw: it says so and leaves the PR open. After a conflict, a finished task is published again without `task verify`, which refused it.
 - On Linux, GNOME's screen reader (`/usr/bin/orca`) is no longer taken for Orca: swfactory used to start it, and the computer began to talk.

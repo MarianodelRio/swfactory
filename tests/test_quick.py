@@ -147,7 +147,7 @@ def test_proof_whose_test_changed(project, capsys):
     assert any("test_changed.py" in w for w in out["warnings"])
 
 
-def test_check_and_suggest_review(configured, capsys):
+def test_check_and_suggest_review(configured, state, capsys):
     cfg = configured.root / ".factory" / "config.toml"
     cfg.write_text(
         cfg.read_text(encoding="utf-8")
@@ -161,8 +161,11 @@ def test_check_and_suggest_review(configured, capsys):
 
     code, out = cli(capsys, "quick", "check", qid)
     assert code == 0, out
-    assert out["data"]["checks"]["status"] == "passed"
+    assert out["data"]["passed"] and quick.read(state)["entries"][-1]["checks"]["status"] == "passed"
     assert out["data"]["suggest_review"] == []
+    assert main(["quick", "check", qid, "--json"]) == 0  # compact, as the skill runs it
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert shown["passed"] and all(set(c) == {"status", "seconds"} for c in shown["checks"].values())
 
     # Touch sensitive category
     configured.commit("auth/login.py", "def login(): pass\n", "touch auth", cwd=configured.root)

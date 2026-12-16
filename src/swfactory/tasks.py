@@ -1051,7 +1051,9 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     def mark(state: State) -> State:
         """Take the attempt for this launch inside the task lock, so two launches never both start."""
         if state["state"] != "in_progress":
-            _reject(state, "launch", f"it is {state['state']}; claim it first")
+            how = (f"swfactory task recover {task_id} --confirm, then launch" if state["state"] == "interrupted"
+                   else "only a task in progress is launched")
+            _reject(state, "launch", f"it is {state['state']}; {how}")
         attempt = state["attempts"][-1]
         if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
@@ -1843,7 +1845,10 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
     checks = record.get("checks") or {}
     if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
         problems.append("memory/freshness policy changed: verify again")
-    if checks.get("status", "not_run") != "passed":
+    if not cfg["checks"]:
+        problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
+                        ".factory/config.toml (for example test = \"pytest\")")
+    elif checks.get("status", "not_run") != "passed":
         problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
     elif checks.get("dirty"):
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
@@ -2132,6 +2137,8 @@ def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
     warnings = sync_repo(ctx)
     base = ctx.base()
     data: dict[str, Any] = {"base": base, "head": None}
+    if base and not git.ref_exists(base, ctx.main_checkout):
+        warnings.append(f"the base branch {base} does not exist here: set [git] base in .factory/config.toml")
     if base and git.ref_exists(base, ctx.main_checkout):
         data["head"] = git.run(["rev-parse", base], ctx.main_checkout)
     return data, warnings
@@ -2252,6 +2259,10 @@ def _next_step(
     if state == "pending":
         return str(row["reason"])
     if state == "in_progress":
+        run_id = last_attempt(record).get("run") if record else None
+        lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
+        if lead and runs.liveness(lead) == "finished":
+            return f"its lead agent ended: swfactory task resume {task['id']}, or recover it"
         return (card_detail(record) or "") if record else ""
     if state == "in_review":
         if statuses is None:
@@ -2432,5 +2443,5 @@ def _recovery_report(
         report["proposal"] = ("swfactory cannot say whether the previous session is alive; if it is gone, confirm "
                               "to launch a new agent in the same workspace")
     else:
-        report["proposal"] = "launch a new agent in the same workspace (confirm first)"
+        report["proposal"] = "launch a new agent in the same workspace (confirm first, with --confirm)"
     return report

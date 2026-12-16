@@ -22,6 +22,7 @@ import json
 import re
 import shlex
 import shutil
+import unicodedata
 from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
@@ -126,7 +127,8 @@ FILLER = {"a", "an", "the", "and", "or", "of", "to", "for", "with", "in", "on", 
 
 def slugify(text: str, words: int = 4, length: int = 32) -> str:
     """A short kebab-case slug of `text` for folder and branch names."""
-    parts = [w for w in re.sub(r"[^a-z0-9]+", " ", text.lower()).split() if w not in FILLER][:words]
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()  # "Añadir" -> "Anadir"
+    parts = [w for w in re.sub(r"[^a-z0-9]+", " ", plain.lower()).split() if w not in FILLER][:words]
     while len(parts) > 1 and len("-".join(parts)) > length:  # whole words only
         parts.pop()
     slug = "-".join(parts)[:length]
