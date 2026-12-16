@@ -10,10 +10,11 @@
    and stop. Several: show which launch and which not, warn on overlapping `scope`, ask once.
 3. For each (mention warnings): `swfactory task claim <task> --json`, then
    `swfactory task launch <task> [--agent <lead>] [--reviewer <reviewer>] --json`. On a model or effort
-   error, show `details` and ask. If Orca refuses the agent, ask for another: never replace it
-   silently. On `launch_unconfirmed`, never launch again: the person checks Orca and uses
-   `/factory-status`.
-4. Report "<task> launched; open it from the Orca sidebar" (and failures) and stop. Uncommitted
+   error, show `details` and ask. If the agent cannot be launched, ask for another: never replace it
+   silently. On `launch_unconfirmed`, never launch again: the person checks whether its terminal opened
+   and uses `/factory-status`.
+4. Report each launch's `message` (where the agent is) and failures, and stop. With a `command` in the
+   answer no terminal was opened: give it complete, to run in any terminal. Uncommitted
    changes in the main checkout do not reach workspaces.
 
 **Changes to a finished task** ("12.1: cambia X", "request changes on 12.1"):

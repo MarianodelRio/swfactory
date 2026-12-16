@@ -9,15 +9,16 @@ another agent or provider to take over ("relaunch CHG-12.1 with claude opus" / "
    `broken_link` and a `proposal`.
 2. Compare the acceptance criteria with the evidence and summarize what is missing.
 3. Decide with the person:
-   - `liveness: alive` → propose continuing in that session (open it from the Orca sidebar). If the
+   - `liveness: alive` → propose continuing in its terminal (**Open terminal** on the board). If the
      person says it is abandoned (out of quota, stuck, they want another agent), confirm with
-     `--replace` in step 4 and tell them to close its terminal in Orca.
-   - `liveness: finished` or the task is `interrupted` → propose launching a new agent in the same
-     workspace.
-   - `liveness: unknown` → say that Orca cannot tell; the person decides whether the previous
+     `--replace` in step 4, which stops it.
+   - `liveness: finished` or the task is `interrupted` → propose `swfactory task resume <task> --json`:
+     the same agent continues its conversation, and nothing below is needed. If it answers
+     `session_unknown`, or they want another agent, launch a new one in the same workspace.
+   - `liveness: unknown` → say that swfactory cannot tell; the person decides whether the previous
      session is gone.
    - `broken_link: true` → the workspace was deleted outside the Factory: ask the person what to do.
-   - If more context is needed and Orca's session search is enabled, add excerpts with
+   - If more context is needed and, in Orca, its session search is enabled, add excerpts with
      `orca search "<task>" --json`.
 4. Only after the person confirms: `swfactory task recover <task> --confirm --json` (plus
    `--replace` when they said the live session is abandoned). It closes the previous attempt, opens

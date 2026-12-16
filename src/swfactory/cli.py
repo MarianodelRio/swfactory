@@ -410,7 +410,7 @@ def build_parser() -> Parser:
     command(task_cmds, "list", "task list", "list tasks and their states")
     for name, help_text in (
         ("show", "show a task"),
-        ("claim", "claim a task and create its Orca workspace"),
+        ("claim", "claim a task and create its workspace"),
         ("unblock", "return a blocked task to its previous state"),
         ("update", "merge the base branch into the task branch"),
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),

@@ -49,10 +49,11 @@ person resumes the task.
 
 ## Review
 
-One Orca-launched reviewer judges conformance and quality; only `review_status` = `passed` covers
+One reviewer, launched by swfactory, judges conformance and quality; only `review_status` = `passed` covers
 the current code and design. Do not change code while it runs.
 
-1. `swfactory task review <task> --json`; never launch the reviewer or relay its report yourself.
+1. `swfactory task review <task> --json`; never launch the reviewer or relay its report yourself. With a
+   `command` in the answer no terminal was opened: ask the person to run it in one, then wait.
 2. `swfactory task wait <task> --review <id> --json` (up to 300 s: give your shell longer). While
    `pending`, wait on the same id (no relaunch or scheduled wakeups); silence or a timeout is never
    a verdict. Read `review-stuck.md` when:
