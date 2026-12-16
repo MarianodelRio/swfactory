@@ -21,12 +21,16 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Fixed
+- Clearer answers when something is missing: a repository without `[checks]`, no agent installed, a `[git] base` that does not exist, a lead agent that ended. Accents no longer disappear from branch names (`Añadir` is `anadir`).
+- Windows: `claude`, `codex` and other programs installed with npm (a `.cmd`) can be launched: swfactory runs what the `.cmd` points to, so `cmd.exe` never touches the quotes of hooks and prompts.
+- `task publish` in `merge` mode no longer merges commits added after the task was finished, which its review never saw: it says so and leaves the PR open. After a conflict, a finished task is published again without `task verify`, which refused it.
 - On Linux, GNOME's screen reader (`/usr/bin/orca`) is no longer taken for Orca: swfactory used to start it, and the computer began to talk.
 - `task publish` in `merge` mode no longer merges a PR whose green CI ran before the base moved: it merges `origin/<base>` into the branch, pushes, waits for the CI of that commit and merges only it, one task at a time (`landing.lock`); a conflict leaves the worktree untouched and lists the files in `conflicts`.
 - Orca's model catalog is read again: recent versions of Orca keep it in a database. Claude's aliases (`opus`, `sonnet`) are accepted even if the catalog lists only full ids.
 - Launches without Orca no longer warn that Orca's model catalog cannot be read (twice per launch); models are still completed, just silently, unless Orca is where agents open.
 
 ### Added
+- The board has a **Light** / **Dark** button at the top right. Until you choose, it follows your system.
 - Antigravity (`agy`) is a third agent, treated like Claude Code and Codex: `/factory-init` adds its approval hook to `.agents/hooks.json` (your other hooks stay) and suggests Gemini models for it, and the board shows it with its own icon. It reads `AGENTS.md` and `.agents/skills/` by itself. See the [current limits](docs/guide/limits.md#antigravity).
 - A published task or quick change sets a commit status on its PR, `swfactory/evidence`, with what was proven on that commit; a later commit does not have it. It needs no CI setup and is not counted as CI.
 - `swfactory quick` (`start`, `proof`, `check`, `finish`, `drop`, `list`) records `/factory-quick` changes in `.factory/state/quick.json`, verifies failing-then-passing bug-fix proofs, suggests reviews for risky changes, and shows them in a read-only **Quick changes** block on the board's **Development** tab.

@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import TASK, cli
+from conftest import TASK, build_once, cli
 from review_support import commit_work, deliver_review, prove, report_data
 from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
@@ -13,9 +13,13 @@ from swfactory.state import TaskStore
 
 
 @pytest.fixture
-def working(project, capsys):  # noqa: F811
-    assert main(["task", "claim", TASK]) == 0
-    assert main(["task", "launch", TASK, "--agent", "codex", "--reviewer", "claude"]) == 0
+def working(project, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
+    """The task claimed and launched; the first test of a worker builds it, the others copy it."""
+    def build():
+        assert main(["task", "claim", TASK]) == 0
+        assert main(["task", "launch", TASK, "--agent", "codex", "--reviewer", "claude"]) == 0
+
+    build_once(snapshots, "working-review", tmp_path, monkeypatch, project.root, build)
     capsys.readouterr()
     return project
 

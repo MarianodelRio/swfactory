@@ -45,8 +45,9 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 
 It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow run, but only
 when GitHub itself still requires a different human to approve it before anything reaches
-production — triggering that wait is never the same as deploying. It merges only tasks you
-designed with `integrate: merge`, and it only deletes merged branches and, if you agree, merged
+production — triggering that wait is never the same as deploying. It merges only what you
+chose to merge (a task with `integrate: merge`, in its design or in the configuration, or a quick
+change you answer *Merge* to), and it only deletes merged branches and, if you agree, merged
 workspaces. It never approves a design without your explicit message. It never deletes or
 overwrites your files without showing you first and keeping a backup.
 
@@ -99,7 +100,7 @@ overwrites your files without showing you first and keeping a backup.
 
 | State | Meaning | What to do |
 |---|---|---|
-| `pending` | Approved, but a dependency is not `done` yet | Finish and merge the dependency |
+| `pending` | A dependency is not `done` yet, or the design waits for your approval again | Finish and merge the dependency, or approve |
 | `ready` | Can start | `/factory-build <task>` |
 | `in_progress` | The lead agent is working | Watch, leave notes, or wait |
 | `in_review` | Implemented; the review is running | Wait for its result (`task wait`), fix and re-review if needed, then `finish` |

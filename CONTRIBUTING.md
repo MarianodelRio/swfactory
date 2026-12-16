@@ -58,7 +58,7 @@ and the maintainer squash-merges.
 
 - Title the PR `type(area): summary`, for example `fix(board): show the task status once in the
   drawer` or `test(board): cover the agent source indicators`. Types: `feat`, `fix`, `docs`, `test`,
-  `refactor`, `perf`, `build`, `ci`, `chore`. The title becomes the commit on `main`, and a check
+  `refactor`, `perf`, `build`, `ci`, `chore`, `release`. The title becomes the commit on `main`, and a check
   enforces the form; if it fails, edit the title, no new commit needed.
 - Link the issue with exactly `Closes #N` (GitHub does not link "Closes issue #N").
 - Fill in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md): what and why, and how you

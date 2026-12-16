@@ -6,6 +6,15 @@
 <meta name="color-scheme" content="light dark">
 <title>swfactory board</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%2321201c%22/%3E%3Crect%20x%3D%228%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23eeeeec%22/%3E%3Crect%20x%3D%2214%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2211%22%20rx%3D%222%22%20fill%3D%22%23b5b3ad%22/%3E%3Crect%20x%3D%2220%22%20y%3D%228%22%20width%3D%224%22%20height%3D%226%22%20rx%3D%222%22%20fill%3D%22%237c7b74%22/%3E%3C/svg%3E">
+<script>
+  // Before the first paint: the person's choice, else the system's setting.
+  const THEME_KEY = "swfactory.theme", SYSTEM_DARK = matchMedia("(prefers-color-scheme: dark)");
+  function savedTheme() {
+    try { const saved = localStorage.getItem(THEME_KEY); return saved === "dark" || saved === "light" ? saved : null; }
+    catch (e) { return null; }  // storage unavailable
+  }
+  document.documentElement.dataset.theme = savedTheme() || (SYSTEM_DARK.matches ? "dark" : "light");
+</script>
 <style>
   /* Tokens: a warm neutral ramp (steps 1-12) and four semantic hues, light and dark from one set. */
   :root {
@@ -21,18 +30,16 @@
     --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
     color-scheme: light;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --n1: #111110; --n2: #191918; --n3: #222221; --n4: #2a2a28; --n5: #31312e; --n6: #3b3a37;
-      --n7: #494844; --n8: #62605b; --n9: #6f6d66; --n10: #7c7b74; --n11: #b5b3ad; --n12: #eeeeec;
-      --surface: #1b1b1a; --overlay: rgba(0, 0, 0, .5);
-      --blue: #70b8ff; --blue-bg: rgba(0, 144, 255, .14);
-      --green: #3dd68c; --green-bg: rgba(48, 164, 108, .15);
-      --amber: #ffca16; --amber-bg: rgba(255, 197, 61, .1); --amber-line: rgba(255, 202, 22, .28);
-      --red: #ff9592; --red-bg: rgba(229, 72, 77, .14); --red-line: rgba(255, 149, 146, .3);
-      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px -8px rgba(0, 0, 0, .6);
-      color-scheme: dark;
-    }
+  :root[data-theme="dark"] {
+    --n1: #111110; --n2: #191918; --n3: #222221; --n4: #2a2a28; --n5: #31312e; --n6: #3b3a37;
+    --n7: #494844; --n8: #62605b; --n9: #6f6d66; --n10: #7c7b74; --n11: #b5b3ad; --n12: #eeeeec;
+    --surface: #1b1b1a; --overlay: rgba(0, 0, 0, .5);
+    --blue: #70b8ff; --blue-bg: rgba(0, 144, 255, .14);
+    --green: #3dd68c; --green-bg: rgba(48, 164, 108, .15);
+    --amber: #ffca16; --amber-bg: rgba(255, 197, 61, .1); --amber-line: rgba(255, 202, 22, .28);
+    --red: #ff9592; --red-bg: rgba(229, 72, 77, .14); --red-line: rgba(255, 149, 146, .3);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px -8px rgba(0, 0, 0, .6);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--n1); color: var(--n12); font: 400 14px/20px var(--sans);
@@ -50,7 +57,7 @@
   header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 24px; height: 52px;
            padding: 0 24px; background: var(--n1); border-bottom: 1px solid var(--n4); }
   .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .brand b { font-weight: 600; }
+  .brand b { font-weight: 600; } .brand svg { flex: none; }
   .brand .sep { color: var(--n7); }
   .branch { font-family: var(--mono); font-size: 11px; color: var(--n11); border: 1px solid var(--n5);
             border-radius: 4px; padding: 0 5px; line-height: 18px; }
@@ -298,6 +305,8 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
+  @media (max-width: 1360px) { header { gap: 14px; } .live span { display: none; } }
+  @media (max-width: 1120px) { .usage { display: none; } .search { width: 180px; } }
   @media (max-width: 820px) {
     header { gap: 14px; padding: 0 14px; } .search, .live span, .usage { display: none; }
     main { padding: 20px 14px 48px; }
@@ -312,6 +321,7 @@
   body.phone kbd, body.phone .desk, body.phone .seg, body.phone details.tech, body.phone .trow.static { display: none; }
   body.phone .col[data-col="done"], body.phone .card .card-foot .tag, body.phone .acs { display: none; }
   body.phone #repo { display: none; } body.phone .brand { flex: 1; } body.phone nav { gap: 6px; }
+  body.phone #theme { padding: 0 8px; } body.phone #theme span { display: none; }
   body.phone .tab { min-height: 44px; padding: 0 8px; }
   body.phone main { padding: 14px 12px 40px; } body.phone .page { gap: 20px; }
   body.phone .banner { margin: 10px 12px 0; }
@@ -354,6 +364,7 @@
   </label>
   <button class="btn sm ghost desk" type="button" id="notify" hidden></button>
   <div class="live" id="live"><i></i><span id="updated">Loading…</span></div>
+  <button class="btn sm ghost" type="button" id="theme"></button>
 </header>
 <div class="banner" id="banner" hidden></div>
 <main id="main"></main>
@@ -435,6 +446,8 @@ const ICON = {
   plus: () => svg("0 0 16 16", "M8 3.5v9M3.5 8h9", { stroke: true, size: 14 }),
   terminal: () => svg("0 0 16 16", ["M4.5 6 7 8l-2.5 2", "M8.5 10.5h3"], { stroke: true, size: 14 }),
   bell: () => svg("0 0 16 16", ["M4 6.5a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4H2.5S4 9.5 4 6.5Z", "M6.5 12.5a1.5 1.5 0 0 0 3 0"], { stroke: true, size: 14 }),
+  moon: () => svg("0 0 16 16", "M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3Z", { stroke: true, size: 14 }),
+  sun: () => svg("0 0 16 16", ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z", "M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"], { stroke: true, size: 14 }),
 };
 // A status ring: empty (to do), half (working), full with a check (done), dashed (being designed).
 function ring(kind) {
@@ -1512,6 +1525,20 @@ function tick() {
   live.className = "live" + (failing ? " stale" : "");
   $("updated").textContent = failing ? "Board unreachable" : `Updated ${ago(new Date(fetchedAt).toISOString())}`;
 }
+// The button names the theme it switches to. Until the person chooses, the page follows the system.
+let theme = document.documentElement.dataset.theme;
+function setTheme(wanted) {
+  theme = wanted;
+  document.documentElement.dataset.theme = theme;
+  const other = theme === "dark" ? "Light" : "Dark";
+  $("theme").title = `Switch to ${other.toLowerCase()}`;
+  $("theme").replaceChildren(theme === "dark" ? ICON.sun() : ICON.moon(), h("span", {}, other));
+}
+function toggleTheme() {
+  setTheme(theme === "dark" ? "light" : "dark");
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable: until the page closes */ }
+}
+SYSTEM_DARK.addEventListener("change", () => { if (!savedTheme()) setTheme(SYSTEM_DARK.matches ? "dark" : "light"); });
 const NOTIFY_KEY = "swfactory.notify";
 let notifyOn = false;
 try { notifyOn = localStorage.getItem(NOTIFY_KEY) === "1"; } catch (e) { notifyOn = false; }
@@ -1666,6 +1693,8 @@ window.addEventListener("hashchange", () => {  // the hash was edited by hand; s
 function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; if (data) render(); }
 phoneQuery.addEventListener("change", setPhone);
 document.body.classList.toggle("phone", phone);
+setTheme(theme);
+$("theme").addEventListener("click", toggleTheme);
 $("notify").addEventListener("click", toggleNotify);
 renderNotify();
 if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }

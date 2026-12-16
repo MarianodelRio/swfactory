@@ -92,6 +92,10 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "factory": {"installed": configured is not None},
         "detected_adr_location": _adr_location(root, configured),
     }
+    if not any(report["agents"].values()):
+        warnings.append("no agent was found (claude, codex or agy): install one, or check that it is on PATH")
+    if configured is not None and not configured["checks"]:
+        warnings.append("[checks] is empty in .factory/config.toml: a task needs at least one to finish")
     report["trust"] = _trust(main_checkout, terminal, warnings)
     report["agent_settings"] = _agent_settings(root, configured, report["agents"])
     report["quiet_checks"] = {kind: {"command": command, "quiet": quiet}

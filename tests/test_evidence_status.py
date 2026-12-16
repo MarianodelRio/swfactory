@@ -47,7 +47,8 @@ def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  
     fake_gh.set_pr(1, checks=[MARK])
     assert swgit.pr_checks(1, finished["repo"].root)["status"] == "none"
     set_git(finished["repo"], integrate="merge")
-    finished["repo"].commit("late.txt", "x\n", "never tested", cwd=finished["workspace"])
+    finished["repo"].commit("late.txt", "x\n", "base moved")  # merged into the branch: a commit never tested
+    git("push", "-q", "origin", "main", cwd=finished["repo"].root)
     monkeypatch.setattr("swfactory.tasks.run_checks", lambda cwd, ctx: (
         {"passed": False, "checks": {"test": {"status": "failed"}}, "skipped": []}, []))
     _, out = cli(capsys, "task", "publish", TASK)

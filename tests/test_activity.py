@@ -74,14 +74,14 @@ def test_runs_come_from_the_run_records_with_their_hook_states(tmp_path):
                       (reviewer, "reviewer", "idle", "LGTM")]
     assert found[0]["last_activity"] == "2026-12-13T10:00:00Z" and found[0]["provider"] == "claude"
     needing = activity.task_needing("CHG-0012-01", record(lead, 2), state)
-    assert activity.needs_you(found) and needing and needing["state"] == "waiting"
+    assert needing and needing["state"] == "waiting"
 
 
 def test_an_agent_that_is_gone_is_ended_stopped_or_not_started_never_waiting(tmp_path):
     state = tmp_path / "state"
     lead = make(state, liveness="finished", agent_state="waiting")
     [found] = activity.runs("CHG-0012-01", record(lead), tmp_path, state)
-    assert found["state"] == "ended" and not activity.needs_you([found])
+    assert found["state"] == "ended" and activity.needing([found]) is None
     runs.update(state, lead, lambda r: r.update(end_reason="stopped"))
     assert activity.runs("CHG-0012-01", record(lead), tmp_path, state)[0]["state"] == "stopped"
     runs.update(state, lead, lambda r: r.update(end_reason="launch_failed"))
@@ -94,7 +94,7 @@ def test_which_states_need_you(tmp_path, state_name, needs):
     state = tmp_path / "state"
     make(state, agent_state=state_name)
     found = activity.runs("CHG-0012-01", record(), tmp_path, state)
-    assert activity.needs_you(found) is needs
+    assert (activity.needing(found) is not None) is needs
 
 
 def test_subagents_from_hooks_merge_with_claudes_own_files(tmp_path):

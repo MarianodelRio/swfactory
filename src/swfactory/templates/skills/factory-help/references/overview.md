@@ -57,10 +57,12 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 
 `[checks]` test, lint, typecheck, build · `[review]` `mode` (`auto`/`always`/`never`),
 `max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`), `integrate` (`pr`/`merge`),
-`cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[models.<provider>]` model and
+`cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[terminal]` `open` (`auto`, `orca`, `manual` or a terminal)
+· `[workspace]` `root`, `copy`, `setup`, `archive` · `[models.<provider>]` model and
 effort per role · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]` ·
 `[[environments]]`; also `[verify]`, `[review] instructions`, `[approvals.categories]`,
-`[memory]` and a check's `ci` and `cwd`: see `docs/guide/configuration.md`.
+`[memory]` and a check's `ci` and `cwd`: see
+https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/configuration.md
 
 ## Updating the Factory
 

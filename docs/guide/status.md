@@ -141,7 +141,7 @@ Spanish "cómo mejorar la factory"), it investigates the whole adoption: a swarm
 errors and verifies, installed skills against the repository's rules, git history and CI, `.factory`
 state), with no cap on transcripts, ending in one merged list of swfactory issues and repository
 fixes, each with its evidence. It never edits this project's code, skills, docs or task state; a
-proposal becomes a `design_<slug>.md` only after you confirm it.
+proposal becomes a `design_<slug>.md` only after you confirm it. Antigravity sessions are not read yet.
 
 It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
 the window) or `--tasks CHG-N.M,…`. Besides each task's lifecycle, extract gives the `repo` block

@@ -272,6 +272,8 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
     kind = str(payload.get("notification_type", "")) if name == "notification" else ""
 
     def apply(run: Run) -> None:
+        if run["status"] == "finished":  # a hook that arrives after the end must not change the run
+            return
         run["last_event"], run["last_event_at"] = event, now()
         if not run.get("session_id") and isinstance(payload.get("session_id"), str):
             run["session_id"] = payload["session_id"]
@@ -293,8 +295,6 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             state = None  # a helper or a idle reminder says nothing about an agent that waits or failed
         if name == "sessionend":  # Claude fires it on /clear and on resume: the launcher says when it ended
             state = "idle"
-        if run["status"] == "finished":  # a hook that arrives after the end must not revive the agent
-            return
         if state:
             run["agent_state"] = state
         if name == "stop" and payload.get("last_assistant_message"):

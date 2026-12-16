@@ -850,8 +850,9 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if conflicts:
+        then = "publish" if record["state"] == "to_merge" else "verify"  # a finished task is tested by publish
         data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
-                        f"then run swfactory task verify {task_id} again")
+                        f"then run swfactory task {then} {task_id} again")
     return data, warnings
 
 
@@ -1050,7 +1051,9 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     def mark(state: State) -> State:
         """Take the attempt for this launch inside the task lock, so two launches never both start."""
         if state["state"] != "in_progress":
-            _reject(state, "launch", f"it is {state['state']}; claim it first")
+            how = (f"swfactory task recover {task_id} --confirm, then launch" if state["state"] == "interrupted"
+                   else "only a task in progress is launched")
+            _reject(state, "launch", f"it is {state['state']}; {how}")
         attempt = state["attempts"][-1]
         if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
@@ -1842,7 +1845,10 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
     checks = record.get("checks") or {}
     if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
         problems.append("memory/freshness policy changed: verify again")
-    if checks.get("status", "not_run") != "passed":
+    if not cfg["checks"]:
+        problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
+                        ".factory/config.toml (for example test = \"pytest\")")
+    elif checks.get("status", "not_run") != "passed":
         problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
     elif checks.get("dirty"):
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
@@ -1984,7 +1990,13 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         finished_at = (record.get("commits") or [None])[-1]
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
-        if mode == "merge":
+        added = _added_after(finished_at, branch, base, ctx) if mode == "merge" else 0
+        if added:
+            blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
+                       f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
+                       "--feedback \"<what changed>\", or merge the PR yourself")
+            warnings.append(blocker)
+        elif mode == "merge":
             left_checks, left_acceptance = deferred_to_ci(record)
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
             landed = landing.land(
@@ -2016,6 +2028,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def _added_after(finished_at: str | None, branch: str, base: str, ctx: Context) -> int:
+    """Commits of the branch made after the task was finished, other than the base merged in (with its
+    conflicts resolved, which the CI or the checks of `landing` test)."""
+    if not finished_at:
+        return 0
+    cwd, upstream = ctx.main_checkout, f"origin/{base}"
+    skip = [f"^{upstream}"] if git.ref_exists(upstream, cwd) else []
+    return len(git.run(["rev-list", "--no-merges", f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split())
 
 
 def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:
@@ -2115,6 +2137,8 @@ def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
     warnings = sync_repo(ctx)
     base = ctx.base()
     data: dict[str, Any] = {"base": base, "head": None}
+    if base and not git.ref_exists(base, ctx.main_checkout):
+        warnings.append(f"the base branch {base} does not exist here: set [git] base in .factory/config.toml")
     if base and git.ref_exists(base, ctx.main_checkout):
         data["head"] = git.run(["rev-parse", base], ctx.main_checkout)
     return data, warnings
@@ -2235,6 +2259,10 @@ def _next_step(
     if state == "pending":
         return str(row["reason"])
     if state == "in_progress":
+        run_id = last_attempt(record).get("run") if record else None
+        lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
+        if lead and runs.liveness(lead) == "finished":
+            return f"its lead agent ended: swfactory task resume {task['id']}, or recover it"
         return (card_detail(record) or "") if record else ""
     if state == "in_review":
         if statuses is None:
@@ -2415,5 +2443,5 @@ def _recovery_report(
         report["proposal"] = ("swfactory cannot say whether the previous session is alive; if it is gone, confirm "
                               "to launch a new agent in the same workspace")
     else:
-        report["proposal"] = "launch a new agent in the same workspace (confirm first)"
+        report["proposal"] = "launch a new agent in the same workspace (confirm first, with --confirm)"
     return report

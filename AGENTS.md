@@ -2,8 +2,8 @@
 
 ## Project
 
-swfactory is a local software factory for coding agents (Claude Code, Codex, Antigravity) on Orca: agent
-skills, a live board in the browser and the `swfactory` CLI underneath, to design, approve,
+swfactory is a local software factory for coding agents (Claude Code, Codex, Antigravity), in any
+terminal or in Orca: agent skills, a live board in the browser and the `swfactory` CLI underneath, to design, approve,
 implement, review and publish with recorded evidence. This repository is swfactory's own source. It is not developed with swfactory itself: changes go through ordinary
 branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-pull-requests.md`).
 
