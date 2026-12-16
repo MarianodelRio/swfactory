@@ -9,7 +9,7 @@ repository — designs, commits, PRs, docs, memory — follows `[language] artif
 |---|---|
 | `/factory-init` | Prepare or update the repository: investigate, ask each decision, apply one confirmed plan with backups, try the checks. |
 | `/factory-design <what>` | Design a change: outline, then acceptance criteria and tasks. Approve with "approve CHG-12" ("apruebo CHG-12"). |
-| `/factory-build <task>` | Build approved tasks, each in its own Orca workspace ("with claude, review codex" / "con claude, revisa codex"). Several: "12.1 12.2", "CHG-12", "todas las ready". |
+| `/factory-build <task>` | Build approved tasks, each in its own workspace ("with claude, review codex" / "con claude, revisa codex"). Several: "12.1 12.2", "CHG-12", "todas las ready". |
 | `/factory-quick <what>` | A small change without design or workspace. |
 | `/factory-status` | Progress, what needs you, notes and pauses, recovery, merges, cleanup, memory. |
 | `/factory-board` | The live board: planning and development. |

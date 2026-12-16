@@ -889,11 +889,18 @@ function developmentView() {
     h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))));
 }
 const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 86400000;
+const unstarted = (task) => (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "unstarted");
+// Opens a terminal for a run nobody has started; one the person starts shows its command in the task's panel.
+const openRun = (task, run) => act("open:" + run, "api/runs/open", { run }, (d) => {
+  if (d.command) { ui.commands[run] = d.command; openTask(task.id); }
+  toast(d.command ? "Run the command in any terminal" : d.message || "Terminal opened");
+});
 function attentionText(task) {
   if (!task.attention) return "";
   if (task.attention.kind === "needs_you") {
     const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting");
     if (waiting && waiting.detail) return waiting.detail;
+    if (unstarted(task)) return `The ${unstarted(task).role || "agent"} waits for you to start it in a terminal`;
   }
   return task.attention.text;
 }
@@ -906,6 +913,8 @@ function attentionAction(task) {
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (kind === "needs_you") {
     if (task.can_continue) return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
+    const waits = unstarted(task);
+    if (waits) return button("Show command", { cls: "sm", key: "open:" + waits.run, onclick: () => openRun(task, waits.run) });
     const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && ["waiting", "limited", "error"].includes(r.state));
     return asking ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null;
   }
@@ -984,7 +993,7 @@ function startAll(tasks) {
       h("button", { class: "btn primary", type: "submit" }, "Start all"))));
 }
 // What an agent's run record says it is doing (from swfactory's own hooks).
-const AGENT_STATES = { starting: "starting", working: "working", waiting: "waiting for you", idle: "idle", limited: "usage limit",
+const AGENT_STATES = { unstarted: "waiting for you to start it", starting: "starting", working: "working", waiting: "waiting for you", idle: "idle", limited: "usage limit",
   error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start", setup_failed: "setup failed" };
 function card(task) {
   const change = changeOf(task.change) || {};
@@ -1155,7 +1164,7 @@ function taskDrawer(task) {
 }
 function agentTone(state) {
   if (["working", "starting"].includes(state)) return "blue";
-  if (["waiting", "limited"].includes(state)) return "amber";
+  if (["unstarted", "waiting", "limited"].includes(state)) return "amber";
   if (["error", "launch_failed", "setup_failed", "stopped"].includes(state)) return "red";
   return "grey";
 }
@@ -1190,11 +1199,8 @@ function agentsSection(task) {
           () => act("stop:" + r.run, "api/runs/stop", { run: r.run }, () => toast(`${cap(r.role || "agent")} stopped`)), "sm"));
       }
       if (r.status === "created") {
-        actions.push(button("Open again", { cls: "sm", key: "open:" + r.run,
-          onclick: () => act("open:" + r.run, "api/runs/open", { run: r.run }, (d) => {
-            if (d.command) { ui.commands[r.run] = d.command; renderDrawer(); }
-            toast(d.message || "Terminal opened");
-          }) }));
+        actions.push(button(r.state === "unstarted" ? "Show command" : "Open again", { cls: "sm", key: "open:" + r.run,
+          onclick: () => openRun(task, r.run) }));
       }
       if (r.role === "lead" && !r.active && task.can_continue) {
         actions.push(button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }));

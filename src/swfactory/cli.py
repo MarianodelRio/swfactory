@@ -181,7 +181,8 @@ def agent_command(args: argparse.Namespace) -> Result:
 
     action = args.command.removeprefix("agent ")
     if action == "run":
-        return {"exit_code": launcher.run_agent(agent_root(), args.run)}, []
+        root = paths.state_dir(args.repo) if args.repo else agent_root()
+        return {"exit_code": launcher.run_agent(root, args.run)}, []
     if action == "status":
         return launcher.status(agent_root(), args.run_id), []
     if action == "open":
@@ -410,7 +411,7 @@ def build_parser() -> Parser:
     command(task_cmds, "list", "task list", "list tasks and their states")
     for name, help_text in (
         ("show", "show a task"),
-        ("claim", "claim a task and create its Orca workspace"),
+        ("claim", "claim a task and create its workspace"),
         ("unblock", "return a blocked task to its previous state"),
         ("update", "merge the base branch into the task branch"),
         ("merged", "mark a finished task as merged (when the Factory cannot see it)"),
@@ -567,8 +568,9 @@ def build_parser() -> Parser:
 
     agent_group = groups.add_parser("agent", help="(internal) run and control the agents swfactory supervises")
     agent_cmds = agent_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    command(agent_cmds, "run", "agent run", "(internal) supervise the agent of a run in this terminal").add_argument(
-        "--run", required=True, help="run id")
+    run = command(agent_cmds, "run", "agent run", "(internal) supervise the agent of a run in this terminal")
+    run.add_argument("--run", required=True, help="run id")
+    run.add_argument("--repo", type=Path, help="a folder of its repository (default: the current one)")
     for name, help_text in (("status", "a run's record and whether it is alive"),
                             ("stop", "stop the agent of a run"),
                             ("open", "open a terminal again for a run nobody has started"),

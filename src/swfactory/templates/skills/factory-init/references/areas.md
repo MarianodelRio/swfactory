@@ -12,8 +12,8 @@ Never read secrets' values (`.env`, keys): their names and where they are used a
 ## Running commands
 
 Only when reading is not enough, for example to learn what a target really does or how long the
-suite takes. Create a throwaway Orca workspace for it (`swfactory-probe-<area>`, from the base
-branch), give the worker its path and remove it afterwards. Commands run only there: never in the
+suite takes. Create a throwaway Git worktree for it outside the checkout (`swfactory-probe-<area>`, from the
+base branch), give the worker its path and remove it afterwards. Commands run only there: never in the
 main checkout, never a deploy, a publish or anything against a shared or production system. A
 service may be started only after telling the person why; check first whether it is already
 running, and stop only what you started.

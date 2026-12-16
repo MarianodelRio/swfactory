@@ -7,16 +7,17 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 
 ## Requirements
 
-- Linux, macOS or Windows, with Git.
-- Orca **1.4.244** or later, running locally (remote hosts are refused), with its `orca` CLI on
-  your `PATH`.
-- [Claude Code](https://claude.com/claude-code) and/or Codex, available as agents in Orca.
-- [uv](https://docs.astral.sh/uv/) (it provides Python 3.11+), with `~/.local/bin` on your `PATH`
-  (`uv tool update-shell` adds it).
+- Linux, macOS or Windows, with Git (see [platform support](limits.md#platforms)).
+- Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it, with `~/.local/bin` on your
+  `PATH`; `uv tool update-shell` adds it).
+- [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex).
 - Optional: [`gh`](https://cli.github.com/), authenticated, to open pull requests. Without it
   swfactory pushes the task branch and leaves the PR to you.
+- Optional: [Orca](https://github.com/stablyai/orca) **1.4.244** or later, running locally (remote
+  hosts are refused), with its `orca` CLI on your `PATH`, for sidebar task cards, in-window
+  terminals and board tab, account switching, header usage, and model catalog lookup.
 
-If `orca` or `gh` is not on your `PATH`, point `SWFACTORY_ORCA` or `SWFACTORY_GH` at the program
+If `gh` or `orca` is not on your `PATH`, point `SWFACTORY_GH` or `SWFACTORY_ORCA` at the program
 (see [Configuration](configuration.md#environment-variables-and-commands)). On Windows, Orca's
 installer does not add `orca` to it: it is usually in `%LOCALAPPDATA%\Programs\orca\resources\bin`.
 
@@ -126,7 +127,7 @@ In an agent terminal at the root of your repository:
    /factory-build CHG-1.1 with claude, review claude
    ```
 
-   Orca creates the task's workspace and branch and launches the lead agent there
+   swfactory creates the task's workspace and branch and launches the lead agent there
    ([Building a task](build.md)).
 5. **Follow it** with `/factory-status` or `/factory-board` ([Following the work](status.md),
    [The board](board.md)).

@@ -4,7 +4,6 @@ Themes, not promises: no dates, and the order is intent. Last reviewed: 2026-12.
 Each theme links to its issue; 👍 it or comment there. "help wanted" marks themes where a contribution is welcome.
 
 ## Now
-- **[Works without Orca](https://github.com/MarianodelRio/swfactory/issues/2)** — plain git worktrees, tmux, or any terminal or IDE; Orca stays the richest experience.
 - **[More coding agents](https://github.com/MarianodelRio/swfactory/issues/3)** — beyond Claude Code and Codex: Antigravity, Grok Build, OpenCode, Pi. (help wanted)
 - **[Easier install](https://github.com/MarianodelRio/swfactory/issues/4)** — as a Claude Code plugin and through skills directories.
 

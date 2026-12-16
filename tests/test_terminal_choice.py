@@ -12,6 +12,7 @@ import pytest
 from conftest import TASK, cli
 
 from swfactory import orca, planning, runs, spawn, tasks, terminals
+from swfactory.cli import main
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 
@@ -182,7 +183,7 @@ def test_a_manual_run_shows_its_command_and_does_not_expire(tmp_path: Path) -> N
     run = start(tmp_path, terminals.Manual(), tmp_path)
     assert run["terminal"] == {"opener": "manual", "ref": None}
     shown = spawn.receipt(run)
-    assert shown["command"].replace(Q, "").endswith(f"agent run --run {run['id']}") and shown["opener"] == "manual"
+    assert f"agent run --run {run['id']} --repo " in shown["command"].replace(Q, "") and shown["opener"] == "manual"
     assert spawn.message(run).startswith("run this in any terminal: ")
     soon = datetime.now(UTC) + timedelta(seconds=runs.CREATED_GRACE_SECONDS + 60)
     assert runs.liveness(run, soon) == "unknown"  # still waiting for the person
@@ -352,7 +353,7 @@ def test_launch_manual_without_orca(project: Any, no_orca: None, capsys: Any) ->
     assert code == 0, out
     data = out["data"]
     assert data["opener"] == "manual" and data["terminal"] is None
-    assert data["command"].replace(Q, "").endswith(f"agent run --run {data['run']}")
+    assert f"agent run --run {data['run']} --repo " in data["command"].replace(Q, "")
     assert data["message"].startswith(f"{TASK} launched; run this in any terminal: ")
     store = TaskStore(project.root / ".factory/state")
     assert runs.read(store.root, data["run"])["terminal"] == {"opener": "manual", "ref": None}
@@ -413,3 +414,13 @@ def test_resuming_a_session_uses_the_runs_own_opener(project: Any, fake_orca: An
     context = tasks.Context(project.root, store)
     new_id = limits._continue(context, run_id, "go on")
     assert runs.read(store.root, new_id)["terminal"]["opener"] == "manual"
+
+
+def test_the_command_of_a_manual_run_works_from_any_folder(project: Any, tmp_path_factory: pytest.TempPathFactory,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr("swfactory.launcher.run_agent", lambda root, run_id: seen.append((root, run_id)) or 0)
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))  # not a repository
+    assert main(["agent", "run", "--run", "r-1", "--repo", str(project.root)]) == 0
+    [(root, run_id)] = seen
+    assert root.resolve() == (project.root / ".factory/state").resolve() and run_id == "r-1"

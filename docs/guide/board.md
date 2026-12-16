@@ -4,8 +4,8 @@ The live board of the repository: its Planning and Development tabs, what it doe
 where its information comes from.
 
 **`/factory-board`**, or "open the board" (or "abre el tablero"; `swfactory board open`), opens a
-live board of the repository in an Orca browser tab. The same address works in any browser on your
-machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
+live board of the repository in your browser, or in an Orca browser tab. The same address works in any
+browser on your machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
 `swfactory board status` prints it). It has two tabs: **Planning**, about what to build, and
 **Development**, about the tasks being built. Press `1`/`2` to switch, `/` to search.
 
@@ -40,7 +40,7 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 ## Development
 
 **Development** is a kanban of the tasks you sent:
-- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
+- **Needs you**, on top: a waiting agent (what it asks, with **Open terminal**; or the command of one you start yourself), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
   workspace deleted, a PR closed without merging, and work ready to merge.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.

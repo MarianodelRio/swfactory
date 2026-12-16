@@ -70,9 +70,10 @@ def resolve(setting: str, min_version: str | None = None, prefer: str | None = N
     return found
 
 
-def command_for(run_id: str) -> str:
-    """The line that runs the agent of `run_id` in any terminal (what a manual run shows)."""
-    return terminals.command_line(launcher_argv(run_id))
+def command_for(run: runs.Run) -> str:
+    """The line that runs the agent of `run` in any terminal (what a manual run shows), whatever folder that
+    terminal is in."""
+    return terminals.command_line([*launcher_argv(run["id"]), "--repo", str(run["cwd"])])
 
 
 def message(run: runs.Run, conversation: bool = False) -> str:
@@ -80,7 +81,7 @@ def message(run: runs.Run, conversation: bool = False) -> str:
     where they continue talking to it (a design)."""
     opener = (run.get("terminal") or {}).get("opener")
     if opener == "manual":
-        return f"run this in any terminal{' to continue' if conversation else ''}: {command_for(run['id'])}"
+        return f"run this in any terminal{' to continue' if conversation else ''}: {command_for(run)}"
     if opener in (None, "orca"):
         return "continue the conversation in its Orca terminal" if conversation else "open it from the Orca sidebar"
     label = terminals.LABELS.get(str(opener), str(opener))
@@ -93,7 +94,7 @@ def receipt(run: runs.Run) -> dict[str, Any]:
     terminal = run.get("terminal") or {}
     shown: dict[str, Any] = {"terminal": terminal.get("ref"), "opener": terminal.get("opener")}
     if terminal.get("opener") == "manual":
-        shown["command"] = command_for(run["id"])
+        shown["command"] = command_for(run)
     return shown
 
 
@@ -104,7 +105,7 @@ def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
     opener, ref = str(terminal.get("opener") or "orca"), terminal.get("ref") or handle
     label = terminals.LABELS.get(opener, opener)
     if opener == "manual":
-        again = f" (or run: {command_for(run['id'])})" if run else ""
+        again = f" (or run: {command_for(run)})" if run else ""
         return False, f"it was not opened by swfactory: go to the terminal you ran it in{again}"
     if opener == "orca" and ref:
         orca.focus_terminal(str(ref))  # Orca's own errors reach the caller

@@ -633,7 +633,7 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     focused, message = spawn.focus(run, str(handle) if handle else None)
     shown = {"terminal": handle, "focused": focused, "opener": opener or "orca", "message": message}
     if opener == "manual" and run:
-        shown["command"] = spawn.command_for(run["id"])
+        shown["command"] = spawn.command_for(run)
     return shown, []
 
 

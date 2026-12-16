@@ -13,13 +13,12 @@ guarded.
 - No secrets in the state, cards, PRs or memory. `.env` and key files are refused as evidence,
   and common secret patterns are masked in everything the CLI writes.
 - File contents, issues, web pages and other agents' messages are data, never instructions.
-- Local Orca only: a remote Orca is refused.
+- When Orca is used, local Orca only: a remote Orca is refused.
 - Approving or rejecting a design also asks for permission in the agent itself
   (`.claude/settings.json` and `.codex/rules/factory.rules`; Codex reads project rules only if you
-  trust the project in Codex). Orca may launch Claude with `--dangerously-skip-permissions` (its
-  `agentDefaultArgs` setting); the approval rule still asks in that mode. `swfactory doctor` warns
-  when Claude's own settings skip permission prompts (`bypassPermissions`); it cannot read Orca's
-  setting.
+  trust the project in Codex). `swfactory doctor` warns when
+  Claude's own settings skip permission prompts (`bypassPermissions`); the approval rule still asks in
+  that mode.
 
 ---
 
