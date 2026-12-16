@@ -7,7 +7,7 @@ import pytest
 from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
-from swfactory import __version__, config, init
+from swfactory import __version__, config, init, trust
 from swfactory.cli import main
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
@@ -17,6 +17,7 @@ SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "f
 @pytest.fixture
 def project(repo, fake_orca, fake_gh, monkeypatch):
     monkeypatch.chdir(repo.root)
+    monkeypatch.setattr(trust, "which", lambda name: name)  # both agents installed (their trust goes to the tmp home)
     (repo.root / "pyproject.toml").write_text('[project]\nname = "x"\n[tool.pytest.ini_options]\n[tool.ruff]\n')
     return repo
 
@@ -612,7 +613,7 @@ artifacts = "es"
 """
 
 MISSING_KEYS = {
-    "orca.min_version", "review.mode", "git.pr_on_done", "git.cleanup",
+    "orca.min_version", "terminal.open", "review.mode", "git.pr_on_done", "git.cleanup",
     "board.port", "board.idle_minutes", "agents.lead", "agents.reviewer", "verify.exclusive",
     "verify.timeout_minutes", "verify.ci_checks",
 }

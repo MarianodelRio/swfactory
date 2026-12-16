@@ -282,7 +282,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if not agent:
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     # Always the reviewer's model, never the lead's.
-    model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home())
+    model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), tasks.orca_in_use(ctx))
     if not any(r["status"] in limits.UNFINISHED_RUNS for r in _runs(record)):  # reusing one launches nothing
         limits.check_reviewer(str(agent), ctx)
     cwd = tasks.workspace_path(record)

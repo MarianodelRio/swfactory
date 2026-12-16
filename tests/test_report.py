@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from conftest import set_home
 
-from swfactory import report
+from swfactory import report, trust
 from swfactory.cli import main
 
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
@@ -64,7 +64,8 @@ def data_of(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 
 def test_json_shape(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
     data = data_of(capsys)
-    assert list(data) == ["report_version", "swfactory", "tools", "orca", "agents", "repo", "doctor", "redacted"]
+    assert list(data) == ["report_version", "swfactory", "tools", "orca", "terminal", "agents", "repo", "trust",
+                         "doctor", "redacted"]
     assert data["report_version"] == 1
     assert set(data["swfactory"]) == {"version", "install", "python", "os"}
     assert set(data["swfactory"]["os"]) == {"system", "release", "machine"}
@@ -91,8 +92,46 @@ def test_orca_missing_exits_zero(project: Any, monkeypatch: pytest.MonkeyPatch,
     data = data_of(capsys)
     assert data["orca"]["installed"] is False
     assert data["orca"]["running"] is None
-    assert data["doctor"]["problems_count"] == 1
-    assert data["doctor"]["problems"][0].startswith("Orca: ")
+    assert data["doctor"]["problems_count"] == 0  # Orca is optional
+    assert data["terminal"] == {"setting": "auto", "opener": "manual"}
+
+
+def use_terminal(project: Any, setting: str) -> None:
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(f'schema_version = 1\n[terminal]\nopen = "{setting}"\n')
+
+
+def test_orca_missing_is_a_problem_when_it_is_the_terminal(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("SWFACTORY_ORCA", "/nonexistent/orca")
+    use_terminal(project, "orca")
+    data = data_of(capsys)
+    assert data["doctor"]["problems"] == ["Orca: Orca is not installed"]
+    assert data["terminal"] == {"setting": "orca", "opener": None}
+
+
+def test_the_terminal_is_orca_when_it_runs_and_the_setting_allows_it(project: Any,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    assert data_of(capsys)["terminal"] == {"setting": "auto", "opener": "orca"}
+    use_terminal(project, "manual")
+    assert data_of(capsys)["terminal"] == {"setting": "manual", "opener": "manual"}
+    use_terminal(project, "konsole")  # not here (conftest): doctor says the same
+    assert data_of(capsys)["terminal"] == {"setting": "konsole", "opener": None}
+    use_terminal(project, "nonsense; rm -rf")
+    assert data_of(capsys)["terminal"] == {"setting": "other", "opener": "manual"}
+
+
+def test_trust_is_a_state_per_installed_agent(project: Any, monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    assert data_of(capsys)["trust"] == {}  # no agent installed (conftest)
+    monkeypatch.setattr(trust, "which", lambda name: name)
+    (Path.home() / ".codex").mkdir()
+    (Path.home() / ".codex/config.toml").write_text(
+        f'[projects.{json.dumps(trust.codex_key(project.root))}]\ntrust_level = "trusted"\n', encoding="utf-8")
+    (Path.home() / ".claude.json").write_text("{broken")
+    code, text = run_report(capsys)
+    assert code == 0 and "[trust]" in text and "claude: unreadable" in text and "codex: trusted" in text
+    assert str(Path.home()) not in text and "broken" not in text
 
 
 def test_orca_not_running(project: Any, fake_orca: Any,
@@ -356,6 +395,8 @@ def test_orca_stderr_and_exceptions_never_reach_the_report(project: Any, tmp_pat
     home = tmp_path / "home" / "planted_user"
     home.mkdir(parents=True)
     set_home(monkeypatch, home)
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[terminal]\nopen = "orca"\n')
     fake_orca.fail("status", "boom", f"cannot reach {home}/orca token={FAKE_TOKEN}")
     data = leaks(capsys, str(home), "planted_user", FAKE_TOKEN, "cannot reach")
     assert data["orca"]["running"] is False

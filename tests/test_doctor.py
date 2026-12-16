@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import init
+from swfactory import init, trust
 from swfactory.cli import main
 
 
@@ -68,7 +68,8 @@ def test_empty_repo(project, capsys):
                                       "skills": [], "other": [], "migrate": []}
 
 
-def test_orca_gh_and_agents(project, capsys):
+def test_orca_gh_and_agents(project, capsys, monkeypatch):
+    monkeypatch.setattr(trust, "which", lambda name: "/bin/claude" if name == "claude" else None)
     report = doctor(capsys)
     assert report["orca"]["ok"] is True
     assert report["orca"]["version"] == "1.4.244"
@@ -81,6 +82,8 @@ def test_orca_gh_and_agents(project, capsys):
 
 
 def test_orca_problems_are_reported_not_raised(project, fake_orca, capsys):
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[terminal]\nopen = "orca"\n')
     fake_orca.fail("status", code="runtime_unavailable", message="Orca is not running")
     report = doctor(capsys)
     assert report["orca"]["ok"] is False
