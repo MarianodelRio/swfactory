@@ -8,15 +8,13 @@ Each theme links to its issue; 👍 it or comment there. "help wanted" marks the
 - **[Easier install](https://github.com/MarianodelRio/swfactory/issues/4)** — as a Claude Code plugin and through skills directories.
 
 ## Next
-- **[Lighter process for small tasks](https://github.com/MarianodelRio/swfactory/issues/5)** — less ceremony when a change is small.
-- **[Debugging and test-first evidence](https://github.com/MarianodelRio/swfactory/issues/6)** — workflows that record proof for fixes.
 - **[Windows, macOS and other terminals](https://github.com/MarianodelRio/swfactory/issues/17)** — try them for real and fix what comes up. (help wanted)
 
 ## Later
 - **[Run in CI](https://github.com/MarianodelRio/swfactory/issues/8)** — check evidence and reviews on pull requests.
 - **[Less rework, fewer tokens](https://github.com/MarianodelRio/swfactory/issues/9)** — use past task data to trim the process.
 - **[Work in teams](https://github.com/MarianodelRio/swfactory/issues/10)** — more than one person on a repository.
-- **[Board on your phone](https://github.com/MarianodelRio/swfactory/issues/18)** — approve, unblock and review from Orca mobile.
+- **[The factory on a remote machine](https://github.com/MarianodelRio/swfactory/issues/146)** — an open discussion: tell us what you would use it for.
 
 ## Not planned
 - Running or sandboxing agents (the agents and the environment do that).
