@@ -311,7 +311,13 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         entry["pull_request"] = pr_data
         return entry, warnings
 
-    return _update(ctx.store.root, apply)
+    entry, warnings = _update(ctx.store.root, apply)
+    if entry["pull_request"] and commit and not warnings:
+        proof = entry.get("proof") or {}
+        words = ["checks passed", *(["fix proven by a test"] if proof.get("after") else []),
+                 *(["reviewed"] if entry["review"] == "passed" else [])]
+        warnings = tasks.mark_proven(commit, ", ".join(words), ctx)
+    return entry, warnings
 
 
 def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:

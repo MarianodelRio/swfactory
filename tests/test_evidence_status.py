@@ -1,0 +1,68 @@
+"""The commit status swfactory sets on what it publishes."""
+
+import json
+
+from conftest import TASK, cli, git
+from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
+from test_integrate import set_git
+from test_publish import done as finished  # noqa: F401
+
+from swfactory import git as swgit
+from swfactory import landing
+
+MARK = {"name": "swfactory/evidence", "bucket": "pass"}
+
+
+def statuses(fake_gh):
+    path = fake_gh.state / "statuses.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_publishing_marks_the_commit_the_task_was_finished_on(finished, fake_gh, capsys):  # noqa: F811
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    [mark] = statuses(fake_gh)
+    assert mark["sha"] == git("rev-parse", "HEAD", cwd=finished["workspace"])
+    assert (mark["state"], mark["context"]) == ("success", "swfactory/evidence")
+    assert mark["description"] == "2/2 criteria, checks passed, reviewed"
+
+
+def test_a_later_commit_is_not_marked(finished, fake_gh, capsys):  # noqa: F811
+    finished["repo"].commit("late.txt", "x\n", "after finishing", cwd=finished["workspace"])
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    assert statuses(fake_gh) == []
+
+
+def test_a_mark_that_cannot_be_set_is_only_a_warning(finished, fake_gh, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(swgit, "set_evidence_status",
+                        lambda *a: (_ for _ in ()).throw(swgit.FactoryError("gh_failed", "HTTP 403", 1)))
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0 and out["data"]["pull_request"]["number"] == 1
+    assert any("HTTP 403" in w for w in out["warnings"])
+
+
+def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
+    cli(capsys, "task", "publish", TASK)
+    fake_gh.set_pr(1, checks=[MARK])
+    assert swgit.pr_checks(1, finished["repo"].root)["status"] == "none"
+    set_git(finished["repo"], integrate="merge")
+    finished["repo"].commit("late.txt", "x\n", "never tested", cwd=finished["workspace"])
+    monkeypatch.setattr("swfactory.tasks.run_checks", lambda cwd, ctx: (
+        {"passed": False, "checks": {"test": {"status": "failed"}}, "skipped": []}, []))
+    _, out = cli(capsys, "task", "publish", TASK)
+    assert not out["data"]["merged"] and "project checks do not pass" in out["data"]["next_step"]
+
+
+def test_a_quick_change_is_marked_only_when_its_checks_hold(project, fake_gh, capsys, monkeypatch):
+    monkeypatch.setattr("swfactory.tasks.run_checks", lambda cwd, ctx: (
+        {"passed": True, "checks": {"test": {"status": "passed"}}, "skipped": []}, []))
+    git("switch", "-q", "-c", "quick/a", cwd=project.root)
+    cli(capsys, "quick", "start", "A")
+    sha = project.commit("a.txt", "1\n", "a", cwd=project.root)
+    cli(capsys, "quick", "finish", "1", "--why", "Because.", "--pr", "7")
+    assert statuses(fake_gh) == []  # never checked
+    cli(capsys, "quick", "check", "1")
+    cli(capsys, "quick", "finish", "1", "--why", "Because.", "--pr", "7", "--review", "passed")
+    [mark] = statuses(fake_gh)
+    assert (mark["sha"], mark["description"]) == (sha, "checks passed, reviewed")
