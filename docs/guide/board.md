@@ -53,7 +53,7 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
 - **Done**: merged this week, the most recent first, with a button for older ones.
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
-  models, the **Agents** section (each agent's state, last activity, **Open terminal**, **Stop**,
+  models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded
   **Conversation**), every criterion and how it is verified, review findings, the history
   (checkpoints, reviews, changes requested) and technical details. The address with `#CHG-1.1`
@@ -68,7 +68,7 @@ tabs, colours and actions, and only moves and trims: the columns stack into one 
 design opens as a sheet from the bottom with its main action pinned, and the buttons and fields are
 large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
 running, what is next, and their actions, plus approving designs and ideas in Planning). Search,
-groups, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
+groups, alerts, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
 copying a command, technical details and keyboard shortcuts are on the desktop only.
 
 ## Running, closing and snapshots
@@ -77,7 +77,7 @@ The board refreshes itself while it is visible: every 3 seconds while an agent w
 runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
-tab is hidden. It shows light or dark like your system.
+tab is hidden, so the board also stays open. It shows light or dark like your system.
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close

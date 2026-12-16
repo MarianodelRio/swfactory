@@ -344,7 +344,7 @@
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     <span class="sr">Search</span><input id="search" placeholder="Search features and tasks" autocomplete="off"><kbd>/</kbd>
   </label>
-  <button class="btn sm ghost" type="button" id="notify" hidden></button>
+  <button class="btn sm ghost desk" type="button" id="notify" hidden></button>
   <div class="live" id="live"><i></i><span id="updated">Loading…</span></div>
 </header>
 <div class="banner" id="banner" hidden></div>
@@ -1022,7 +1022,7 @@ function card(task) {
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
           task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null,
           h("span", { class: "spacer" }),
-          stopped && canAct() ? limitButtons(task) : null,
+          task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
           task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null)]);
   if (draggable) {
     node.addEventListener("dragstart", (e) => { ui.dragging = task.id; node.classList.add("dragging"); e.dataTransfer.setData("text/plain", task.id); });
@@ -1180,7 +1180,6 @@ function agentsSection(task) {
   return h("div", { class: "sec" }, h("h3", {}, "Agents"), h("div", { class: "agent-list" }, agents.map((r) => {
     const stateLabel = AGENT_STATES[r.state] || r.state;
     const tone = agentTone(r.state);
-    const activityAt = r.last_activity || r.since;
     const cmd = r.status === "created" ? ui.commands[r.run] : null;
     const actions = [];
     if (canAct()) {
@@ -1228,7 +1227,7 @@ function agentsSection(task) {
           h("div", { class: "agent-meta" },
             h("span", { class: `st ${tone}`, style: "font-size:12px" },
               h("i", { class: "dot", style: `background:${toneColor(tone)}` }), stateLabel),
-            activityAt ? ["·", when(activityAt)] : null)),
+            r.since ? ["· started ", when(r.since)] : null)),
         actions.length ? h("div", { class: "agent-acts" }, actions) : null),
       r.detail ? h("div", { class: "dim", style: "font-size:12px;word-break:break-word" }, r.detail) : null,
       cmd ? h("div", { class: "agent-cmd" }, h("code", { class: "mono" }, cmd), button("Copy", { cls: "sm", onclick: () => copy(cmd) })) : null,
@@ -1493,7 +1492,9 @@ function notifyNeeded(prevTasks) {
     if (!kind || kind === "ci_pending") continue;  // nothing to do yet
     const prev = prevTasks.get(task.id);
     if (kind === (prev && prev.attention && prev.attention.kind)) continue;
-    const note = new Notification(`${shortId(task.id)}: ${task.title}`, { body: attentionText(task), tag: `${task.id}:${kind}` });
+    let note;
+    try { note = new Notification(`${shortId(task.id)}: ${task.title}`, { body: attentionText(task), tag: `${task.id}:${kind}` }); }
+    catch (e) { return; }  // some mobile browsers only notify from a service worker
     note.onclick = () => {
       window.focus();
       ui.view = task.column === "planning" ? "planning" : "development";
@@ -1517,12 +1518,12 @@ function use(next) {
     // The open design stays on screen until its new text arrives.
     if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
   }
-  if (!EMBEDDED && ui.drawer && ui.drawer.kind === "task") {
-    const open = taskOf(ui.drawer.id);
-    for (const r of (open && open.runs) || []) {
-      if (r.kind !== "subagent" && r.active && ui.open.has("conv:" + r.run)) fetchConversation(r.run);
-    }
-  }
+}
+// Each poll refreshes the conversations on screen, also when the board itself has not changed.
+function refreshConversations() {
+  const task = !document.hidden && ui.drawer && ui.drawer.kind === "task" && taskOf(ui.drawer.id);
+  for (const r of (task && task.runs) || [])
+    if (r.kind !== "subagent" && r.active && ui.open.has("conv:" + r.run)) fetchConversation(r.run);
 }
 function banner(parsed) {
   const problems = [parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
@@ -1539,7 +1540,7 @@ async function fetchBoard() {
       headers: etag ? { "If-None-Match": etag } : {} });
     if (reply.status === 304) {  // nothing changed: nothing to parse or render
       if (failing) banner(data);
-      failing = false; fetchedAt = Date.now(); tick(); return;
+      failing = false; fetchedAt = Date.now(); tick(); refreshConversations(); return;
     }
     const parsed = JSON.parse(await reply.text());
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
@@ -1548,6 +1549,7 @@ async function fetchBoard() {
     const key = semantic(parsed);
     use(parsed);
     if (key !== lastKey) { lastKey = key; render(); } else tick();
+    refreshConversations();
   } catch (error) {
     failing = true; etag = ""; tick();
     $("banner").hidden = false;

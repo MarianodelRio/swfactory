@@ -1062,3 +1062,16 @@ def test_page_agent_controls_conversation_and_notifications(tmp_path):
     assert "conv-person" in page and "conv-agent" in page and "conv-tool" in page
     assert "Terminals" not in page
     assert "localStorage" in page and "Notification.requestPermission" in page and "document.title" in page
+
+
+def test_open_terminal_takes_the_run_whose_terminal_it_is(live, monkeypatch):
+    url, token, state = live
+    made = [runs.create(state, {"kind": "task", "id": TASK}, role, "claude", "p", ".", "t")
+            for role in ("lead", "reviewer")]
+    for n, run in enumerate(made):
+        runs.update(state, run["id"], lambda r, n=n: r.update(terminal={"opener": "orca", "ref": f"term-{n}"}))
+    shown = []
+    monkeypatch.setattr(board.spawn, "focus", lambda run, handle: (shown.append((run["id"], handle)) or True, "ok"))
+    assert post(url + "api/terminal", {"run": made[1]["id"]}, token)[0] == 200
+    assert shown == [(made[1]["id"], "term-1")]
+    assert post(url + "api/terminal", {"run": "CHG-9-lead-1"}, token)[0] == 409
