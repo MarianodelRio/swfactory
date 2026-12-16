@@ -8,6 +8,7 @@ from test_claim_launch import launched_run
 
 from swfactory import models, orca
 from swfactory.cli import main
+from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
 CATALOG = {"version": 3, "entries": [
@@ -185,6 +186,13 @@ def test_without_orca_a_missing_catalog_is_silent(tmp_path):
     assert models.resolve("codex", "sol 6.1", None, tmp_path, orca_used=False) == ("gpt-6.1-sol", [])
     assert models.resolve("claude", "Opus 5.5", None, tmp_path, orca_used=False) == ("claude-opus-5-5", [])
     assert models.resolve("claude", "my model", None, tmp_path, orca_used=False) == ("my-model", [])
+
+
+def test_without_orca_a_catalog_left_behind_is_not_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "catalog", lambda home: {"claude": [{"id": "old", "label": "Old", "efforts": []}]})
+    assert models.resolve("claude", "Opus 5.5", None, tmp_path, orca_used=False) == ("claude-opus-5-5", [])
+    with pytest.raises(FactoryError):
+        models.resolve("claude", "Opus 5.5", None, tmp_path)
 
 
 def test_a_launch_without_orca_does_not_warn_about_the_catalog(claimed, monkeypatch, tmp_path, capsys):

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime
@@ -37,7 +38,6 @@ TRUSTED, UNTRUSTED, UNREADABLE = "trusted", "not_trusted", "unreadable"
 CLAUDE_FILE = ".claude.json"
 CODEX_FILE = "config.toml"
 BACKUP_INFIX = ".swfactory-bak-"
-PRIVATE_MODE = 0o600
 which = shutil.which  # a seam for the tests: whether an agent is installed
 
 
@@ -109,7 +109,7 @@ def targets(main: Path, accounts: dict[str, Any] | None = None, agents: tuple[st
 
 def _read(file: Path) -> str | None:
     try:
-        return file.read_text(encoding="utf-8")
+        return file.read_bytes().decode("utf-8")  # bytes: its line ends are kept
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
@@ -202,13 +202,14 @@ def set_codex_trust(text: str | None, key: str, file: Path) -> str | None:
     if _codex_trusted(data, key):
         return None
     body = text or ""
+    line_end = "\r\n" if "\r\n" in body else "\n"
     expected = copy.deepcopy(data)
     found = _codex_entry(data, key)
     if found is None:
-        sep = ("" if body.endswith("\n") else "\n") + "\n" if body.strip() else ""
-        new = f'{body}{sep}[projects.{_toml_key(key)}]\ntrust_level = "trusted"\n'
+        sep = ("" if body.endswith("\n") else line_end) + line_end if body.strip() else ""
+        new = f'{body}{sep}[projects.{_toml_key(key)}]{line_end}trust_level = "trusted"{line_end}'
     else:
-        new = _set_level(body, found, file)
+        new = _set_level(body, found, file, line_end)
     entry = expected.setdefault("projects", {}).setdefault(found if found is not None else key, {})
     if not isinstance(entry, dict):
         raise TrustError(f"{file} has an unexpected value for the project {found}")
@@ -218,24 +219,23 @@ def set_codex_trust(text: str | None, key: str, file: Path) -> str | None:
     return new
 
 
-def _set_level(body: str, found: str, file: Path) -> str:
+def _set_level(body: str, found: str, file: Path, line_end: str) -> str:
     spellings = {f"[projects.{_toml_key(found)}]"}
     if "'" not in found:
         spellings.add(f"[projects.'{found}']")
     lines = body.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines)
-                  if line.strip().split("#")[0].strip() in spellings), None)
+    start = next((i for i, line in enumerate(lines) for s in spellings
+                  if line.strip().startswith(s) and line.strip()[len(s):].lstrip()[:1] in ("", "#")), None)
     if start is None:  # an inline table or dotted keys: not edited by text
         raise TrustError(f"{file} writes the project {found} in a form that is not edited safely")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
     level = next((i for i in range(start + 1, end) if re.match(r"\s*trust_level\s*=", lines[i])), None)
     if level is not None:
-        newline = "\n" if lines[level].endswith("\n") else ""
-        lines[level] = f'trust_level = "trusted"{newline}'
+        lines[level] = f'trust_level = "trusted"{line_end if lines[level].endswith(chr(10)) else ""}'
     else:
         if not lines[start].endswith("\n"):
-            lines[start] += "\n"
-        lines.insert(start + 1, 'trust_level = "trusted"\n')
+            lines[start] += line_end
+        lines.insert(start + 1, f'trust_level = "trusted"{line_end}')
     return "".join(lines)
 
 
@@ -247,9 +247,43 @@ def _edit(target: Target, text: str | None) -> str | None:
     return setter(text, target.key, target.file)
 
 
+def _has_folder(target: Target) -> None:
+    """Claude's folder is never invented: it must have run with it once. Codex's is made."""
+    if target.agent == "claude" and not target.file.parent.is_dir():
+        raise TrustError(f"{target.file.parent} does not exist: claude has not been used with it yet")
+
+
+def _private_copy(folder: Path, text: str, like: Path | None) -> Path:
+    """A new file in `folder` holding `text`, readable only by the person from the start, then with the
+    permissions of `like`."""
+    fd, name = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(text.encode("utf-8"))
+            out.flush()
+            os.fsync(out.fileno())
+        if like is not None:
+            shutil.copymode(like, tmp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def _put(folder: Path, text: str, like: Path | None, place: Path) -> None:
+    tmp = _private_copy(folder, text, like)
+    try:
+        system.replace(tmp, place)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def check(target: Target) -> tuple[str, str | None]:
     """(`trusted`, `not_trusted` or `unreadable`, and why it is unreadable). Reads only."""
     try:
+        _has_folder(target)
         return (TRUSTED if _edit(target, _read(target.file)) is None else UNTRUSTED), None
     except TrustError as exc:
         return UNREADABLE, str(exc)
@@ -272,33 +306,23 @@ def apply(target: Target, when: str) -> str | None:
     """Trust the repository in `target.file`: read it again, change that one key and replace the file
     atomically with its permissions, after copying it next to itself once (`<file>.swfactory-bak-<when>`).
     Returns the backup's name, or None when nothing had to change. Raises TrustError."""
-    file = target.file.resolve() if target.file.is_symlink() else target.file
+    _has_folder(target)
+    try:
+        file = target.file.resolve() if target.file.is_symlink() else target.file  # a dotfiles link stays a link
+    except (OSError, RuntimeError) as exc:  # a loop
+        raise TrustError(f"{target.file} cannot be read: {type(exc).__name__}") from exc
     text = _read(file)
     new = _edit(target, text)
     if new is None:
         return None
     backup = None
-    if text is not None:
-        backup = file.with_name(file.name + BACKUP_INFIX + when)
-        try:
-            shutil.copy2(file, backup)
-        except OSError as exc:
-            raise TrustError(f"{file} was not changed: its backup failed ({type(exc).__name__})") from exc
-    elif target.agent == "claude" and not file.parent.is_dir():
-        raise TrustError(f"{file.parent} does not exist: claude has not been used with it yet")
-    else:
-        file.parent.mkdir(parents=True, exist_ok=True)  # Codex's folder exists once it has run; it reads this one
     try:
-        tmp = system.temp_file(file.parent, new)
-        try:
-            if text is not None:
-                shutil.copymode(file, tmp)
-            else:
-                tmp.chmod(PRIVATE_MODE)
-            system.replace(tmp, file)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        file.parent.mkdir(parents=True, exist_ok=True)  # Codex's folder exists once it has run
+        if text is not None:
+            backup = file.with_name(file.name + BACKUP_INFIX + when)
+            if not backup.exists():  # two in one second: the first one holds the original
+                _put(file.parent, text, file, backup)
+        _put(file.parent, new, file if text is not None else None, file)
     except OSError as exc:
         raise TrustError(f"{file} could not be written ({type(exc).__name__})") from exc
     return backup.name if backup else file.name

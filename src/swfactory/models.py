@@ -78,7 +78,7 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
     open) there is no catalog to read, and the name is completed or passed as given without a warning."""
     if not wanted:
         return None, []
-    known = catalog(home)
+    known = catalog(home) if orca_used else None  # the file of an Orca no longer used is stale
     models = (known or {}).get(agent)
     if not models:
         where = ("Orca's model catalog cannot be read" if known is None

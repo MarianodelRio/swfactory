@@ -150,8 +150,13 @@ def _terminal(setting: str, snapshot: Any) -> dict[str, Any]:
             opener = spawn.detect().name
         except FactoryError:
             opener = "manual"
+    elif setting == "manual":
+        opener = "manual"
     else:
-        opener = setting
+        try:
+            opener = spawn.resolve(setting, "0").name
+        except FactoryError:
+            opener = None  # that terminal is not here
     return {"setting": setting, "opener": opener}
 
 

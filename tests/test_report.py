@@ -115,6 +115,8 @@ def test_the_terminal_is_orca_when_it_runs_and_the_setting_allows_it(project: An
     assert data_of(capsys)["terminal"] == {"setting": "auto", "opener": "orca"}
     use_terminal(project, "manual")
     assert data_of(capsys)["terminal"] == {"setting": "manual", "opener": "manual"}
+    use_terminal(project, "konsole")  # not here (conftest): doctor says the same
+    assert data_of(capsys)["terminal"] == {"setting": "konsole", "opener": None}
     use_terminal(project, "nonsense; rm -rf")
     assert data_of(capsys)["terminal"] == {"setting": "other", "opener": "manual"}
 

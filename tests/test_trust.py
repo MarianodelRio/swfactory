@@ -110,8 +110,56 @@ def test_the_backup_is_made_once_per_run_even_if_apply_is_repeated(tmp_path: Pat
 
 
 def test_claude_matches_the_spelling_already_in_the_file() -> None:
-    data = {"projects": {"/work/repo": {"hasTrustDialogAccepted": True}}}
-    assert trust.set_claude_trust(json.dumps(data), "/work/repo", Path("x")) is None
+    data = {"projects": {"/work/repo/": {"hasTrustDialogAccepted": False}}}
+    new = trust.set_claude_trust(json.dumps(data), "/work/repo", Path("x"))
+    assert json.loads(new or "") == {"projects": {"/work/repo/": {"hasTrustDialogAccepted": True}}}
+
+
+def test_a_second_repository_in_the_same_second_keeps_the_original_backup(tmp_path: Path) -> None:
+    file = claude_file(tmp_path, "{}")
+    trust.apply(target("claude", file, "/work/a"), "T1")
+    trust.apply(target("claude", file, "/work/b"), "T1")
+    assert (file.parent / ".claude.json.swfactory-bak-T1").read_text() == "{}"
+    assert set(json.loads(file.read_text())["projects"]) == {"/work/a", "/work/b"}
+
+
+def test_a_missing_claude_folder_is_not_offered_as_something_to_fix(tmp_path: Path) -> None:
+    state, why = trust.check(target("claude", tmp_path / "nowhere" / ".claude.json", "/work/repo"))
+    assert state == trust.UNREADABLE and "does not exist" in (why or "")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX links and permissions")
+def test_a_linked_file_stays_a_link_and_a_loop_is_reported(tmp_path: Path) -> None:
+    real = tmp_path / "dotfiles.json"
+    real.write_text("{}")
+    file = claude_file(tmp_path)
+    file.symlink_to(real)
+    trust.apply(target("claude", file, "/work/repo"), "T1")
+    assert file.is_symlink() and "/work/repo" in json.loads(real.read_text())["projects"]
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(trust.TrustError):
+        trust.apply(target("codex", loop, "/work/repo"), "T1")
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="permissions")
+def test_a_folder_that_cannot_be_made_is_reported(tmp_path: Path) -> None:
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o500)
+    with pytest.raises(trust.TrustError, match="could not be written"):
+        trust.apply(target("codex", closed / ".codex" / "config.toml", "/work/repo"), "T1")
+
+
+def test_the_backup_is_never_readable_by_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = claude_file(tmp_path, "{}")
+    modes = []
+    real = trust.shutil.copymode
+    monkeypatch.setattr(trust.shutil, "copymode",
+                        lambda a, b: (modes.append(stat.S_IMODE(os.stat(b).st_mode)), real(a, b)))
+    trust.apply(target("claude", file, "/work/repo"), "T1")
+    assert len(modes) == 2
+    if os.name != "nt":
+        assert modes == [0o600, 0o600]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
@@ -188,6 +236,19 @@ def test_codex_inline_form_is_not_edited() -> None:
     text = 'projects = { "/work/repo" = { trust_level = "untrusted" } }\n'
     with pytest.raises(trust.TrustError):
         trust.set_codex_trust(text, CODEX_KEY, Path("x"))
+
+
+def test_codex_keeps_windows_line_ends(tmp_path: Path) -> None:
+    file = tmp_path / "config.toml"
+    file.write_bytes(b'model = "x"\r\n')
+    trust.apply(target("codex", file, "/work/repo"), "T1")
+    assert file.read_bytes() == b'model = "x"\r\n\r\n[projects."/work/repo"]\r\ntrust_level = "trusted"\r\n'
+
+
+def test_codex_path_with_a_hash_is_found() -> None:
+    text = '[projects."/work/c#app"] # mine\ntrust_level = "untrusted"\n'
+    assert trust.set_codex_trust(text, "/work/c#app", Path("x")) == (
+        '[projects."/work/c#app"] # mine\ntrust_level = "trusted"\n')
 
 
 def test_codex_edit_that_would_change_another_value_is_refused() -> None:
