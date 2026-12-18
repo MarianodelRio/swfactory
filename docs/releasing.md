@@ -10,7 +10,8 @@ tagging, not after.
 
 ## Each release
 
-1. **Check `main`**: clean and equal to `origin/main`, CI green for its latest commit, the last tag,
+1. **Check `main`**: clean and equal to `origin/main`, CI green for its latest commit on
+   Linux, macOS and Windows (pull requests only require Linux), the last tag,
    `pyproject.toml` and the newest `CHANGELOG.md` section on the same version, and entries under
    `## [Unreleased]`.
 2. **Choose the version** from those entries: major if one breaks the public interface (below),
