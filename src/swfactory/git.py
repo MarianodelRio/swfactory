@@ -316,13 +316,25 @@ def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any] | None = None) ->
 
     cfg = cfg if cfg is not None else config.load_config(cwd / ".factory/config.toml")
     start = merge_base(base, cwd)
-    # One Git call for the whole range, including merge parents and rename sources.
-    history = run(["log", "-m", "--format=%x00%H", "--name-only", "--no-renames", f"{start}..HEAD"], cwd)
+    # One Git call for the whole range, including rename sources. A merge lists what it brought in
+    # against its first parent (the task branch): foreign code counts, the branch's own files do not
+    # (`-m` also listed those against the second parent, so merging in a base with only docs made the
+    # proof stale). Needs git 2.31.
+    history = run(["log", "--diff-merges=first-parent", "--format=%x00%H", "--name-only", "--no-renames",
+                   f"{start}..HEAD"], cwd)
     for entry in history.split("\0"):
         lines = [line for line in entry.splitlines() if line]
         if lines and any(file_policy.behavioral(p, cfg) for p in lines[1:]):
             return lines[0]
     return start
+
+
+def changed_by_branch_since(commit: str, base: str, cwd: Path) -> list[str]:
+    """Files the branch itself changed after `commit`: its own commits, and what a merge resolved by hand
+    (`--cc`). What only came in from the base (commits of `base` and the clean part of merging it) is left out."""
+    ref = base_ref(base, cwd)
+    return sorted({p for p in run(["log", "--cc", "--format=", "--name-only", "--no-renames",
+                                   f"{commit}..HEAD", f"^{ref}"], cwd).splitlines() if p})
 
 
 def has_diff(old: str, new: str, cwd: Path) -> bool:

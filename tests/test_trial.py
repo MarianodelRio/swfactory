@@ -88,6 +88,8 @@ def test_copies_pending_changes_and_runs_every_check(project, fake_orca, capsys)
     assert code == EXIT_OK, out
     data = out["data"]
     assert data["passed"] is True, data
+    assert data["branch"] == "main"
+    assert data["commit"] == git("rev-parse", "main", cwd=root)
     assert data["workspace"].startswith("swfactory-trial-")
     assert data["setup"] == {"status": "none"}
     assert data["ready"] is None
@@ -275,3 +277,74 @@ def test_a_setup_past_its_limit_failed(project, fake_orca, capsys, monkeypatch, 
 def test_flag_usage(project, capsys, argv):
     code = main([*argv, "--json", *([] if argv[:2] == ("task", "review") else ["--full"])])
     assert (code, json.loads(capsys.readouterr().out)["error"]["code"]) == (EXIT_USAGE, "usage_error")
+
+
+def test_trial_from_linked_worktree_uses_its_head_config_and_changes(project, fake_orca, capsys, monkeypatch, tmp_path):
+    # Main checkout has an old config that would fail, plus an untracked .env to copy.
+    configure(project, {"test": 'python -c "raise SystemExit(1)"'})
+    project.commit(".factory/config.toml", (project.root / ".factory/config.toml").read_text(), "old config")
+    (project.root / ".env").write_text("SECRET=1\n")
+
+    wt = project.add_worktree("feat-trial")
+    wt_head = project.commit("feature.txt", "from-wt\n", "feature commit", cwd=wt)
+    (wt / ".factory").mkdir(exist_ok=True)
+    env_seen = tmp_path / "env_root"
+    hook_script = tmp_path / "wt_setup.py"
+    hook_script.write_text(
+        f"import os\nopen({str(env_seen)!r}, 'w').write(os.environ['SWFACTORY_ROOT_PATH'])\n")
+    setup_cmd = f'"{sys.executable}" "{hook_script}"'
+    (wt / ".factory/config.toml").write_text(
+        "schema_version = 1\n"
+        "[workspace]\n"
+        'copy = [".env"]\n'
+        f"setup = {json.dumps(setup_cmd)}\n"
+        "[checks]\n"
+        'test = "python wt_check.py"\n'
+    )
+    (wt / "wt_check.py").write_text(
+        "from pathlib import Path\n"
+        "assert Path('feature.txt').read_text() == 'from-wt\\n'\n"
+        "assert Path('wt_dirty.txt').read_text() == 'dirty\\n'\n"
+        "assert Path('.env').read_text() == 'SECRET=1\\n'\n"
+    )
+    (wt / "wt_dirty.txt").write_text("dirty\n")
+
+    monkeypatch.chdir(wt)
+    code, out = run_trial(capsys)
+
+    assert code == EXIT_OK, out
+    data = out["data"]
+    assert data["passed"] is True, data
+    assert data["branch"] == "feat-trial"
+    assert data["commit"] == wt_head
+    assert out["warnings"] == []
+    assert set(data["copied"]) == {".factory/config.toml", "wt_check.py", "wt_dirty.txt"}
+    assert env_seen.read_text() == str(project.root.resolve())
+    assert worktree_paths(project.root) == {project.root.resolve(), wt.resolve()}
+    assert git("branch", "--list", "swfactory-trial-*", cwd=project.root) == ""
+    folder = project.root.parent / "project-worktrees"
+    assert not folder.exists() or not list(folder.glob("*"))
+
+
+def test_main_checkout_off_base_branch_still_warns_and_tests_base(project, fake_orca, capsys):
+    base_commit = git("rev-parse", "main", cwd=project.root)
+    configure(project, {"test": PASS})
+    git("checkout", "-q", "-b", "other", cwd=project.root)
+    project.commit("other.txt", "x\n", "on other")
+
+    code, out = run_trial(capsys)
+
+    assert code == EXIT_OK, out
+    assert out["data"]["branch"] == "main"
+    assert out["data"]["commit"] == base_commit
+    assert any("main checkout is on other, not main" in w for w in out["warnings"])
+    assert_nothing_left(project, fake_orca)
+
+
+def test_human_output_shows_branch_and_commit(project, fake_orca, capsys):
+    configure(project, {"test": PASS})
+    code = main(["init", "--trial"])
+    out = capsys.readouterr().out
+    assert code == EXIT_OK, out
+    assert "branch: main" in out
+    assert f"commit: {git('rev-parse', 'main', cwd=project.root)}" in out

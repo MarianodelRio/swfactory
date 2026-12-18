@@ -7,7 +7,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 
 ## Requirements
 
-- Linux, macOS or Windows, with Git (see [platform support](limits.md#platforms)).
+- Linux, macOS or Windows, with Git 2.31+ (see [platform support](limits.md#platforms)).
 - Python 3.11+ (or [uv](https://docs.astral.sh/uv/), which provides it, with `~/.local/bin` on your
   `PATH`; `uv tool update-shell` adds it).
 - [Claude Code](https://claude.com/claude-code) and/or [Codex](https://developers.openai.com/codex) and/or [Antigravity](https://antigravity.google/) (`agy`).

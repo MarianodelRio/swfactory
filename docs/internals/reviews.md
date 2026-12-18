@@ -43,7 +43,8 @@ report (it delivers a valid saved file first). An agent that waits for a permiss
 `task show`, `status` and the board show as "the reviewer ended without a result"; no task state is
 added. A mistyped `--review` answers `review_not_found` with the open review's id in `next`. `task show`, status and the board expose
 `review_status`, including stale passes. Finish uses that same freshness check: a pass goes stale
-with a later code or project memory commit, or when the design, the task, its checks or the memory
+with a later code or project memory commit (what only came in from the base by a merge does not count, unless
+a conflict was resolved by hand), or when the design, the task, its checks or the memory
 policy change. A review of a branch that changes nothing against its base is refused
 (`review_empty_diff`); `--allow-empty-diff` reserves it anyway, records `empty_diff: true` on the
 run and asks the reviewer to check the tree at the target commit against the requirements.

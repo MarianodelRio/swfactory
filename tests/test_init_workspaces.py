@@ -64,3 +64,12 @@ def test_the_factorys_own_files_never_make_a_review_stale():
     for path in (BUILD, ".agents/skills/factory-status/SKILL.md", ".codex/rules/factory.rules"):
         assert not file_policy.behavioral(path, {})
     assert file_policy.behavioral(".claude/skills/my-own-skill/SKILL.md", {})
+
+
+def test_the_workspace_commit_is_in_the_language_of_the_artifacts(finished, capsys):  # noqa: F811
+    workspace = finished["workspace"]
+    old_skills(workspace)
+    config = finished["repo"].root / ".factory" / "config.toml"
+    config.write_text((config.read_text() if config.exists() else "") + '\n[language]\nartifacts = "es"\n')
+    apply(capsys, plan(capsys)["plan_id"])
+    assert git("log", "-1", "--format=%s", cwd=workspace).startswith("Actualiza las skills de la Factory")

@@ -73,7 +73,7 @@ def test_state_without_any_session_is_missing_but_keeps_lifecycle(tmp_path):
     seed(store, TASK, workspace)
     [task] = improve.extract([TASK], store, tmp_path / "home")["tasks"]
     assert task["coverage"] == "missing"
-    assert "no resolvable Claude or Codex session" in task["coverage_gaps"][0]
+    assert "no resolvable Claude, Codex or Antigravity session" in task["coverage_gaps"][0]
     assert task["lifecycle"]["attempts"] == 1
 
 

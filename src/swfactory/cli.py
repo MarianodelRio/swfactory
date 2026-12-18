@@ -91,7 +91,7 @@ def report_command(args: argparse.Namespace) -> Result:
 def models_command(args: argparse.Namespace) -> Result:
     from swfactory import models
 
-    return models.list_models(Path.home(), args.agent), []
+    return models.list_models(Path.home(), args.agent)
 
 
 def install_skill_command(args: argparse.Namespace) -> Result:
@@ -167,7 +167,7 @@ def init_command(args: argparse.Namespace) -> Result:
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
     if args.trial:
-        return trial.run_trial(paths.main_checkout(), args.timeout_minutes)
+        return trial.run_trial(paths.repo_root(), paths.main_checkout(), args.timeout_minutes)
     deletes = list(zip(args.delete, args.reason, strict=True))
     if args.plan:
         return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
@@ -452,7 +452,7 @@ def build_parser() -> Parser:
     publish = command(task_cmds, "publish", "task publish", "push the task branch and open a PR")
     publish.add_argument("task", type=task_id)
     publish.add_argument("--wait-ci", type=int, default=0, metavar="MINUTES",
-                         help="with integrate = merge, wait up to this long for the PR's pending checks")
+                         help="wait up to this long for the PR's CI (merge mode: then merge; pr mode: just report it)")
 
     todo = command(task_cmds, "todo", "task todo", "put an approved task on the to-do list")
     todo.add_argument("task", type=task_id)

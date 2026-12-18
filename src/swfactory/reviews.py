@@ -81,7 +81,12 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
     if (run["verification_digest"] != current_plan or run["policy_digest"] != file_policy.digest(cfg)
             or run["task_definition"] != design.definition(task)):
         return False
-    changed = git.run(["diff", "--name-only", run["commit"], "HEAD"], workspace_path(record)).splitlines()
+    cwd = workspace_path(record)
+    base = ctx.base()
+    # Memory that only came in from the base is not the task's change; one the branch edited, or a merge
+    # resolved by hand, is.
+    changed = (git.changed_by_branch_since(run["commit"], base, cwd) if base
+               else git.run(["diff", "--name-only", run["commit"], "HEAD"], cwd).splitlines())
     return not any(file_policy.memory(p, cfg) for p in changed)
 
 

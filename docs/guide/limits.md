@@ -9,7 +9,8 @@ What swfactory cannot do, and the assumptions it works under.
   `-c hooks.*` with `--dangerously-bypass-hook-trust`); an agent you start yourself has none. Codex
   replaces your own hooks for the same event in those launches. It has no notification event: it shows *waiting for you* only for permission requests.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
-  are resolved with Orca's model catalog, an internal file; without it, Claude and GPT names are
+  are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
+  that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read); without it, Claude and GPT names are
   completed to their provider's id scheme and any other name is passed as you wrote it.
 - **One task per workspace and one lead per task.** `/factory-build` launches several tasks at once,
   but nothing chains them: a task that depends on another starts when you launch it, once the
@@ -22,7 +23,8 @@ What swfactory cannot do, and the assumptions it works under.
 - Its usage-limit detection follows the message people report; it has not been seen for real.
 - On Windows, if you have your own title command for `agy`, the board cannot show that it waits for a
   permission.
-- `/factory-improve` does not analyze its sessions yet, and the board does not read its session folders.
+- `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
+  (a session you opened by hand is not found), and the board does not read its session folders.
 - Only Gemini models are offered for it, although `agy` also lists Claude ones. swfactory passes no
   permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
   is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.

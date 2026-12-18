@@ -18,6 +18,7 @@ Raises FactoryError with these codes (EXIT_USAGE):
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from swfactory import orca
 from swfactory.output import EXIT_USAGE, FactoryError
 
 CATALOG_DIRS = (".config/orca", "Library/Application Support/orca", "AppData/Roaming/orca")
@@ -55,57 +57,115 @@ GEMINI_BARE = re.compile(
 def catalog(home: Path) -> dict[str, list[dict[str, Any]]] | None:
     """Agent -> its models ({id, label, default, efforts}, and full_id when the id is an alias of it), or None
     when the catalog is unreadable."""
+    return read_catalog(home)[0]
+
+
+def read_catalog(home: Path) -> tuple[dict[str, list[dict[str, Any]]] | None, list[str]]:
+    """(`catalog`, the agents whose newest entry cannot be read). An agent that cannot be read from the file
+    is asked of Orca's CLI (once per process); one that cannot be read at all is never replaced by an older
+    entry. The catalog is None when no agent could be read."""
     folders = [home / d for d in CATALOG_DIRS]
     if os.environ.get("APPDATA"):
         folders.append(Path(os.environ["APPDATA"]) / "orca")
     for folder in folders:
-        entries = _db_entries(folder / CATALOG_DB)
-        if entries is None:
-            entries = _json_entries(folder / CATALOG_FILE)
-        if entries is None:
+        rows = _db_entries(folder / CATALOG_DB)
+        if rows is None:
+            rows = _json_entries(folder / CATALOG_FILE)
+        if rows is None:
             continue
         found: dict[str, list[dict[str, Any]]] = {}
-        for entry in entries:  # an agent's newest entry comes last, and wins
-            models = ((entry or {}).get("discovered") or {}).get("models") if isinstance(entry, dict) else None
+        unreadable: list[str] = []
+        for agent_name, entry in rows.items():
+            models = ((entry or {}).get("discovered") or {}).get("models") if entry is not None else None
+            if models is None:
+                models = _orca_models(agent_name)
             if not isinstance(models, list):
+                unreadable.append(agent_name)
                 continue
-            agent_name = str(entry.get("agent"))
-            found[agent_name] = [
-                {"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "default": bool(m.get("isDefault")),
-                 "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e],
-                 **({"full_id": str(m["resolvedModel"])} if m.get("resolvedModel") not in (None, m["id"]) else {})}
-                for m in models
-                if isinstance(m, dict) and m.get("id")
-                and (agent_name != "antigravity" or str(m["id"]).startswith("gemini-"))
-            ]
-        return found
-    return None
+            found[agent_name] = _normalized(agent_name, models)
+        return (found or None) if unreadable else found, unreadable
+    return None, []
 
 
-def _db_entries(path: Path) -> list[Any] | None:
-    """The catalog's entries, oldest first, from Orca's database (opened read-only); None if unreadable."""
+def _normalized(agent_name: str, models: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "default": bool(m.get("isDefault")),
+         "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e],
+         **({"full_id": str(m["resolvedModel"])} if m.get("resolvedModel") not in (None, m["id"]) else {})}
+        for m in models
+        if isinstance(m, dict) and m.get("id")
+        and (agent_name != "antigravity" or str(m["id"]).startswith("gemini-"))
+    ]
+
+
+_orca_asked: dict[str, list[Any] | None] = {}  # agent -> what Orca's CLI answered, once per process
+
+
+def _orca_models(agent_name: str) -> list[Any] | None:
+    """The agent's models from `orca agent models`, when Orca is installed and running; else None."""
+    if agent_name not in _orca_asked:
+        found = None
+        if orca.installed() and orca.ready():
+            try:
+                answer = orca.agent_models(agent_name)
+                found = answer["models"] if isinstance(answer.get("models"), list) else None
+            except (FactoryError, OSError, KeyError, AttributeError):
+                found = None
+        _orca_asked[agent_name] = found
+    return _orca_asked[agent_name]
+
+
+def _decoded(value: Any) -> Any:
+    """One row's value: plain JSON, or `z1:` + base64 of zstd (recent Orca). Raises ValueError when it
+    cannot be read here (no zstd before Python 3.14, or damaged)."""
+    if isinstance(value, str) and value.startswith("z1:"):
+        try:
+            from compression import zstd  # type: ignore[import-not-found,unused-ignore]  # Python 3.14+
+        except ImportError as exc:
+            raise ValueError("zstd is not available") from exc
+        try:
+            value = zstd.decompress(base64.b64decode(value[3:])).decode("utf-8")
+        except Exception as exc:  # noqa: BLE001 - whatever the decoder says, the row is unreadable
+            raise ValueError("damaged row") from exc
+    return json.loads(value)
+
+
+def _db_entries(path: Path) -> dict[str, Any] | None:
+    """Agent -> its newest entry from Orca's database (opened read-only); the value is None when that row
+    cannot be read. None if the database is unreadable. A row is the agent's name, a NUL and a fingerprint."""
     if not path.is_file():
         return None
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=1)) as db:
-            values = [value for (value,) in db.execute("SELECT value FROM rows ORDER BY seq")]
+            rows = list(db.execute("SELECT key, value FROM rows ORDER BY seq"))
     except sqlite3.Error:
         return None
-    entries = []
-    for value in values:
+    newest: dict[str, Any] = {}
+    for key, value in rows:
+        named = str(key).split("\0", 1)[0] if "\0" in str(key) else None
         try:
-            entries.append(json.loads(value))
+            entry = _decoded(value)
         except (TypeError, ValueError):
+            if named:
+                newest[named] = None  # never skipped in favour of an older entry
             continue  # not every row is an agent's entry
-    return entries
+        agent_name = named or (str(entry.get("agent")) if isinstance(entry, dict) else None)
+        if agent_name and isinstance(entry, dict):
+            newest[agent_name] = entry
+    return newest
 
 
-def _json_entries(path: Path) -> list[Any] | None:
+def _json_entries(path: Path) -> dict[str, Any] | None:
     try:
         entries = json.loads(path.read_text(encoding="utf-8")).get("entries", [])
     except (OSError, ValueError, AttributeError):
         return None
-    return entries if isinstance(entries, list) else []
+    newest: dict[str, Any] = {}
+    for entry in entries if isinstance(entries, list) else []:  # an agent's newest entry comes last, and wins
+        models = ((entry or {}).get("discovered") or {}).get("models") if isinstance(entry, dict) else None
+        if isinstance(models, list):
+            newest[str(entry.get("agent"))] = entry
+    return newest
 
 
 def _key(text: str) -> str:
@@ -119,10 +179,10 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
     open) there is no catalog to read, and the name is completed or passed as given without a warning."""
     if not wanted:
         return None, []
-    known = catalog(home) if orca_used else None  # the file of an Orca no longer used is stale
+    known, unreadable = read_catalog(home) if orca_used else (None, [])  # the file of an Orca no longer used is stale
     models = (known or {}).get(agent)
     if not models:
-        where = ("Orca's model catalog cannot be read" if known is None
+        where = ("Orca's model catalog cannot be read" if known is None or agent in unreadable
                  else f"Orca's model catalog does not list {agent}")
         given = re.sub(r"\s+", "-", wanted.strip())
         completer = {"claude": _claude_id, "codex": _gpt_id, "antigravity": _gemini_id}.get(agent, lambda _: None)
@@ -209,9 +269,15 @@ def _gemini_id(wanted: str) -> str | None:
     return f"gemini-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
 
 
-def list_models(home: Path, agent: str | None) -> dict[str, Any]:
-    """`swfactory models`: what Orca's catalog lists, per agent."""
-    known = catalog(home)
+def list_models(home: Path, agent: str | None) -> tuple[dict[str, Any], list[str]]:
+    """`swfactory models`: what Orca's catalog lists, per agent, and warnings for what cannot be read."""
+    known, unreadable = read_catalog(home)
+    wanted = [a for a in unreadable if agent is None or a == agent]
     if known is None:
-        return {"available": False, "agents": {}}
-    return {"available": True, "agents": {a: m for a, m in known.items() if agent is None or a == agent}}
+        why = (f"Orca's model catalog cannot be read for {', '.join(wanted)}: its newest entry is compressed "
+               "with zstd (needs Python 3.14 or newer) and `orca agent models` gave no answer"
+               if wanted else "Orca's model catalog was not found or is not readable")
+        return {"available": False, "agents": {}}, [why]
+    warnings = [f"Orca's model catalog cannot be read for {', '.join(wanted)}: left out (zstd needs Python 3.14 "
+                "or newer, and `orca agent models` gave no answer)"] if wanted else []
+    return {"available": True, "agents": {a: m for a, m in known.items() if agent is None or a == agent}}, warnings

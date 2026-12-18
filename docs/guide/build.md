@@ -150,7 +150,8 @@ same one, so merging it never counts other tasks' work as this task's.
 never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
 leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
 neither the task's state nor the design's approval. Code that arrives with the merge makes the
-evidence and the review stale, so verify and review again.
+evidence and the review stale, so verify and review again. A merge that only brings docs, project
+memory or `.factory/` files leaves them valid. A conflict resolved by hand in code, or in a memory document, counts as your change.
 
 The lead agent does this before verifying and before finishing. If the task is still behind at
 `finish`, it finishes anyway with a warning.
@@ -251,6 +252,11 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
   away only at the commit the task was finished on; otherwise the project checks run in the
   worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR stays
   open for you. After any stop, publishing again resumes.
+
+With `integrate = "pr"`, `swfactory task publish <task> --wait-ci <minutes>` waits up to that long for
+the CI of the pushed commit and reports it (`ci`, `next_step`); it never merges, and a failed or
+still running CI is not an error: the PR is published. A repository without CI answers soon after
+GitHub's grace period for checks to appear. If you merge the PR meanwhile, the task is recorded as merged.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`).

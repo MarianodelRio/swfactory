@@ -20,7 +20,7 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, git, memory, orca, spawn, system, terminals, trust, workspaces
+from swfactory import config, facts, git, language, memory, orca, spawn, system, terminals, trust, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
@@ -891,7 +891,8 @@ def _update_workspaces(plan: Plan, excluded: Any) -> tuple[list[dict[str, Any]],
             for path in item["delete"]:
                 (workspace / safe_path(workspace, path)).unlink(missing_ok=True)
                 _remove_empty_parents(workspace, Path(path).parent)
-            commit = git.commit_paths(item["write"] + item["delete"], WORKSPACE_COMMIT, workspace)
+            commit = git.commit_paths(item["write"] + item["delete"],
+                                     language.text(plan.language, WORKSPACE_COMMIT), workspace)
             results.append({"task": item["task"], "ok": True, "commit": commit})
         except (FactoryError, OSError) as exc:
             message = exc.message if isinstance(exc, FactoryError) else str(exc)

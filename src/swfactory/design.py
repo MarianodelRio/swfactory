@@ -27,7 +27,7 @@ from collections.abc import Callable, Hashable
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, sync, system, tasks, verification, workspaces
+from swfactory import config, git, language, sync, system, tasks, verification, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 
@@ -592,7 +592,8 @@ def approve(
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
     removed = _removed_tasks(text, folder)
-    checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
+    cfg = config.load_config(changes_dir.parent / "config.toml")
+    checks = cfg["checks"]
     try:
         parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
     except FactoryError as exc:
@@ -629,7 +630,7 @@ def approve(
         "approval.json": json.dumps(approval, indent=2, ensure_ascii=False) + "\n",
         "tasks.yaml": yaml.safe_dump(tasks_yaml, sort_keys=False, allow_unicode=True),
     }
-    commit = _write_and_commit(folder, files, f"Approve {change_id}")
+    commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
     tasks.sync_with_design(approved_task_ids(folder), True, store)
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
@@ -642,6 +643,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
+    cfg = config.load_config(changes_dir.parent / "config.toml")
     email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, state_dir, base)
     rejection = {
@@ -653,7 +655,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
         "reason": reason,
     }
     files = {"rejection.json": json.dumps(rejection, indent=2, ensure_ascii=False) + "\n"}
-    commit = _write_and_commit(folder, files, f"Reject {change_id}")
+    commit = _write_and_commit(folder, files, _message(cfg, "Reject {change}", change_id))
     warnings += sync.push_approvals(main_checkout, base)
     return {"change": change_id, "commit": commit}, warnings
 
@@ -697,6 +699,11 @@ def _ready_to_commit(change_id: str, folder: Path, main_checkout: Path) -> tuple
     if not email:
         raise FactoryError("git_identity_missing", "set `git config user.email` first", EXIT_PRECONDITION)
     return email, base
+
+
+def _message(cfg: dict[str, Any], english: str, change_id: str) -> str:
+    """A commit message in `[language] artifacts`."""
+    return language.text(cfg["language"]["artifacts"], english, change=change_id)
 
 
 def _write_and_commit(folder: Path, files: dict[str, str], message: str) -> str:

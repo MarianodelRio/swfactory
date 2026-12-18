@@ -32,7 +32,7 @@ external tools.
 | `orca.min_version` | `1.4.244` | Oldest Orca swfactory accepts |
 | `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `deploy_command`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
 | `[approvals.categories.<name>]` | `description`, `paths`, `content_patterns` | A change touching these paths (and, if given, matching one of these content patterns) blocks `task finish` until `task approve-category` records this specific category's approval, independent of the task's design approval |
-| `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions |
+| `language.artifacts` | `en`, or another language code or name | Language of what agents write: commits, PR titles and bodies, designs (headings stay in English), docs, memory, decisions and card comments. `task show --full` reports it as `language`, and `/factory-init` names it in `AGENTS.md`. Code identifiers and comments follow the repository's conventions. swfactory itself writes in Spanish (`es`, `es-ES`, `Spanish`, `español`) the approval and rejection commits, the skills-update commit and the PR description; any other language gets English |
 | `[docs.adr]` | `dir`, `filename_regex`, `superseded_marker` | Where this repository's own architecture decision records live and how to recognize/supersede them; defaults to `docs/decisions/` when unset. Read by `memory check`, reported by `task show --full` as `adr` (agents write new records there, following the existing ones), and followed by `/factory-init`, which then plans no `docs/decisions/index.md` and never deletes the records |
 | `init.swfactory_version` | a version | Written by `/factory-init`: the swfactory that last applied; don't edit |
 | `init.agent_settings` | `propose` (default), `applied`, `declined` | The answer to [quieter agent sessions](init.md): `declined` stops `/factory-init` proposing them |
@@ -161,7 +161,8 @@ verify blocks nothing.
 With `exclusive = true` the verifies of different tasks also run one at a time, for tests that
 share a database server or slow each other down. A waiting `verify` says on stderr which task it
 waits for and since when (then every minute), and gives up after 60 minutes with `verify_busy`.
-`swfactory check` does not wait.
+`swfactory check` does not wait, and neither does a `verify` that reuses every result and runs
+nothing.
 
 `ready` says whether the environment your checks need is up. It follows the [rules of a
 check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)

@@ -140,6 +140,87 @@ def test_usage_limit_detected_accounts_are_parsed_and_optional(working, fake_orc
     assert claude["session"] == {"used_percent": 41, "resets_at": resets.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
+def test_accounts_parses_antigravity_without_accounts_block(working, fake_orca):
+    session_reset = ahead(hours=2).replace(microsecond=0)
+    weekly_reset = ahead(days=3).replace(microsecond=0)
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {
+        "claude": {"accounts": [], "activeAccountId": None},
+        "codex": {"accounts": [], "activeAccountId": None},
+        "rateLimits": {
+            "antigravity": {
+                "provider": "antigravity",
+                "status": "ok",
+                "error": None,
+                "session": {"usedPercent": 92, "windowMinutes": 300,
+                            "resetsAt": int(session_reset.timestamp() * 1000)},
+                "weekly": {"usedPercent": 35, "windowMinutes": 10080,
+                           "resetsAt": int(weekly_reset.timestamp() * 1000)},
+                "buckets": [],
+            },
+        },
+    }})
+    parsed = orca.accounts()
+    ag = parsed["antigravity"]
+    assert ag == {
+        "accounts": [],
+        "session": {"used_percent": 92, "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
+        "weekly": {"used_percent": 35, "resets_at": weekly_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
+    }
+    assert limits.active_account(parsed, "antigravity") is None
+    assert limits.used_percent(parsed, "antigravity") == (92.0, session_reset.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    record = {
+        "state": "blocked",
+        "blocked_reason": limits.REASON,
+        "attempts": [{"id": 1, "agent": "antigravity"}],
+        "limit": {"provider": "antigravity", "window": "session", "account": None,
+                  "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
+    }
+    assert limits.can_resume(record, parsed) is True
+    assert limits.can_relaunch(record, parsed) is False
+
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {
+        "rateLimits": {
+            "antigravity": {
+                "provider": "antigravity",
+                "status": "ok",
+                "session": {"usedPercent": 100, "windowMinutes": 300,
+                            "resetsAt": int(session_reset.timestamp() * 1000)},
+                "weekly": {"usedPercent": 35, "windowMinutes": 10080,
+                           "resetsAt": int(weekly_reset.timestamp() * 1000)},
+            },
+        },
+    }})
+    at_limit = orca.accounts()
+    assert limits.can_resume(record, at_limit) is False
+    assert limits.can_relaunch(record, at_limit) is False
+    with pytest.raises(FactoryError) as exc:
+        limits.check_reviewer("antigravity", context(working))
+    assert exc.value.code == "agent_limited"
+
+
+@pytest.mark.parametrize("bad", [
+    {"status": "unavailable", "error": "not signed in", "session": {"usedPercent": 0, "resetsAt": None}},
+    {"status": "unavailable", "error": None, "session": None, "weekly": None},
+    {"status": "ok", "session": None, "weekly": None},
+])
+def test_accounts_leaves_out_a_provider_without_figures(working, fake_orca, bad):
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {
+        "rateLimits": {"claude": bad, "codex": bad, "antigravity": bad},
+    }})
+    parsed = orca.accounts()
+    for provider in ("claude", "codex", "antigravity"):
+        assert parsed[provider]["session"] is None
+        assert parsed[provider]["weekly"] is None
+        assert limits.used_percent(parsed, provider) is None
+
+
+def test_accounts_keeps_the_last_figures_after_a_passing_error(working, fake_orca):
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {"rateLimits": {
+        "claude": {"status": "error", "error": "timed out", "session": {"usedPercent": 91}}}}})
+    assert orca.accounts()["claude"]["session"] == {"used_percent": 91, "resets_at": None}
+
+
 # --- Detection and blocking -----------------------------------------------------------------------
 
 
