@@ -15,6 +15,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
+- Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
+- Running `swfactory` in a sandbox that cannot see the project's state now fails with `state_unreachable` (or `not_a_git_repo` with a hint, when not even Git is visible) and says to run it outside the sandbox (in Antigravity, `BypassSandbox: true`) instead of `task_not_found`; the Antigravity lead is told so when it starts. (#158)
 - `swfactory models` and model names read Orca's catalog again when its recent entries are compressed: on Python 3.14 or newer they are decoded, and otherwise swfactory asks `orca agent models` once; an agent that still cannot be read is named in a warning instead of silently showing an older list (#157)
 - With `[language] artifacts = "es"`, the approval and rejection commits (`Aprueba CHG-3`), the commit that updates skills in task workspaces and the pull request description are written in Spanish; other languages stay in English (#157)
 - `swfactory init --trial` run from a linked worktree now tests that worktree's configuration, `HEAD`, and uncommitted changes instead of the main checkout's base branch, and reports `branch` and `commit` (#166)
@@ -525,6 +528,7 @@ Run `/factory-init` in each repository after upgrading: it updates the skills an
 `## Software Factory` section of `AGENTS.md`.
 
 ### Fixed
+
 - A reviewer's `verdict` is honored: a `fail` is recorded even without blocker or major findings
   (with a warning to ask the reviewer what must change), and a `pass` with `blocker` or `major`
   findings is recorded as `fail`, with a warning. `verdict` (`pass` or `fail`)

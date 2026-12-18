@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from conftest import Repo
 
-from swfactory import paths
+from swfactory import git, paths
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 
 
@@ -82,3 +82,20 @@ def test_main_checkout_asks_git_once_per_directory(repo: Repo, monkeypatch: pyte
         assert paths.main_checkout(worktree) == repo.root.resolve()
         assert paths.state_dir(worktree) == repo.root.resolve() / ".factory" / "state"
     assert len(calls) == 1
+
+
+def test_a_worktree_whose_repository_cannot_be_seen_says_so(tmp_path: Path) -> None:
+    worktree = tmp_path / "task"
+    worktree.mkdir()
+    (worktree / ".git").write_text(f"gitdir: {(tmp_path / 'hidden' / '.git' / 'worktrees' / 'task').as_posix()}\n")
+    with pytest.raises(FactoryError) as caught:
+        paths.repo_root(worktree)
+    assert caught.value.code == "not_a_git_repo" and "BypassSandbox" in (caught.value.next or "")
+
+
+def test_a_lost_worktree_is_told_from_its_git_file_whatever_git_says(tmp_path: Path, repo: Repo) -> None:
+    nested = tmp_path / "task" / "src"
+    nested.mkdir(parents=True)
+    (tmp_path / "task" / ".git").write_text("gitdir: ../hidden/.git/worktrees/task\n")
+    assert git._lost_worktree(nested)
+    assert not git._lost_worktree(repo.root) and not git._lost_worktree(repo.add_worktree("here"))
