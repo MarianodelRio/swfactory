@@ -22,7 +22,8 @@ What swfactory cannot do, and the assumptions it works under.
 - Its usage-limit detection follows the message people report; it has not been seen for real.
 - On Windows, if you have your own title command for `agy`, the board cannot show that it waits for a
   permission.
-- `/factory-improve` does not analyze its sessions yet, and the board does not read its session folders.
+- `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
+  (a session you opened by hand is not found), and the board does not read its session folders.
 - Only Gemini models are offered for it, although `agy` also lists Claude ones. swfactory passes no
   permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
   is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.

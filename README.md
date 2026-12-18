@@ -26,7 +26,7 @@ merging, for one task or for the repository.
 
 ## Getting started
 
-You need Python 3.11+, Git, [uv](https://docs.astral.sh/uv/), and
+You need Python 3.11+, Git 2.31+, [uv](https://docs.astral.sh/uv/), and
 at least one agent: [Claude Code](https://claude.com/claude-code),
 [Codex](https://developers.openai.com/codex) or [Antigravity](https://antigravity.google/).
 [`gh`](https://cli.github.com/) is optional, to open pull requests.
