@@ -214,6 +214,15 @@ def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tm
         wrapper.wait()
 
 
+def resumed_argv(seen):
+    """The arguments of the resumed agent; None while it has not written them whole."""
+    try:
+        argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
+    except (OSError, ValueError):
+        return None
+    return argv if argv[:1] == ["--resume"] else None
+
+
 def test_restart_resumes_the_session_with_the_prompt(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -228,8 +237,7 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
         assert second["restarts"] == 1 and second["status"] == "running"
         assert second["child"]["pid"] != first["child"]["pid"]
         assert not system.process_alive(first["child"]["pid"], first["child"]["start"])
-        argv = wait_for(lambda: seen.exists() and json.loads(seen.read_text())["argv"][:1] == ["--resume"]
-                        and json.loads(seen.read_text())["argv"], what="the resumed agent")
+        argv = wait_for(lambda: resumed_argv(seen), what="the resumed agent")
         assert "--settings" in argv  # the restart gets the hooks too
         assert without_hooks(argv) == [
             "--resume", first["session_id"], "--model", "opus", "--effort", "high", "keep going"]
