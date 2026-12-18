@@ -1953,15 +1953,55 @@ def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) 
 def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
     reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
-    CI failed or is still running after `wait_ci` minutes. Without a usable `gh` the PR (and the
-    merge) is left to the person."""
+    CI failed or is still running after `wait_ci` minutes. With `pr` (the person merges) `wait_ci`
+    waits for the CI of the pushed commit and reports it, never merging. Without a usable `gh` the PR
+    (and the merge) is left to the person."""
     if wait_ci < 0:
         raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
     with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
         if not free:
             raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
                                next=f"once it ends, read the result: swfactory task show {task_id}")
-        return _publish(task_id, ctx, wait_ci)
+        data, warnings = _publish(task_id, ctx, wait_ci)
+    if wait_ci and data["integrate"] != "merge" and data["pull_request"] and not data["merged"]:
+        warnings += _wait_pr_ci(task_id, data, ctx, wait_ci)  # the lock is released: nothing is held while waiting
+    return data, warnings
+
+
+def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) -> list[str]:
+    """`pr` mode with `--wait-ci`: wait for the CI of the pushed commit and put it in `data["ci"]` with what to do
+    next. Never merges, never updates the branch; a PR the person merged meanwhile is recorded as merged."""
+    number, branch = data["pull_request"]["number"], data["branch"]
+    head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+    if head is None:
+        return []
+    ci, error = landing.wait_for_ci(number, head, minutes, ctx.main_checkout)
+    warnings: list[str] = []
+    try:
+        pr = git.pr_state(number, ctx.main_checkout)
+    except FactoryError:
+        pr = {}
+    if pr.get("state") == "MERGED":  # the person merged it while swfactory waited
+        warnings += sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base_or_raise())
+        warnings += _apply_merge(task_id, "to_merge", True, pr.get("mergedAt") or now(), False, ctx)
+        data.update(merged=True, state="done", ci=ci)
+        return warnings
+    data["ci"] = ci
+    again = f"swfactory task publish {task_id} --wait-ci <minutes>"
+    if ci is None:
+        warning = f"PR #{number} is published, but its CI could not be read ({error})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or check the CI yourself"
+    elif ci["status"] == "failed":
+        warning = f"PR #{number} is published, but its CI failed ({', '.join(ci['failed'])})"
+        data["next_step"] = (f"{warning}; fix the task: swfactory task rework {task_id} "
+                             f"--feedback \"<failing checks: {', '.join(ci['failed'])}>\"")
+    elif ci["status"] == "pending":
+        warning = f"PR #{number} is published, but its CI is still running ({', '.join(ci['pending'])})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or tell the person"
+    else:
+        data["next_step"] = f"CI {ci['status']}: the person merges PR #{number}"
+        return warnings
+    return [*warnings, warning]
 
 
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:

@@ -15,6 +15,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- `swfactory task publish --wait-ci <minutes>` now also waits for the PR's CI when the person merges (`integrate = "pr"`, the default): it reports the result in `ci` and in `next_step` (failed: what to rework; still running: publish again; passed: ready to merge) and never merges. (#164)
 - `swfactory improve extract` says what a verify reused and its result instead of an empty list, and no longer blames the first swfactory command of a compound command for an error: those go to `swfactory_errors_ambiguous` (#170)
 - The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
 - With `[verify] exclusive = true`, a `task verify` that reuses every result no longer waits for another task's verify; it waits only when it has a check to run (#163).
