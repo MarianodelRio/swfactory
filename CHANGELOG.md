@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- `swfactory task publish --wait-ci <minutes>` now also waits for the PR's CI when the person merges (`integrate = "pr"`, the default): it reports the result in `ci` and in `next_step` (failed: what to rework; still running: publish again; passed: ready to merge) and never merges. (#164)
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any

@@ -203,6 +203,14 @@ def _wait_for_ci(number: int, head: str, deadline: float, cwd: Path,
         time.sleep(min(CI_POLL_SECONDS, remaining))
 
 
+def wait_for_ci(number: int, head: str, minutes: int, cwd: Path) -> tuple[dict[str, Any] | None, str]:
+    """The CI of commit `head` of the PR, waiting up to `minutes` while it is pending (or unreadable);
+    `head` is taken as pushed just now. Returns the last answer, or None and why it could not be read.
+    It takes no lock and changes nothing."""
+    started = time.monotonic()
+    return _wait_for_ci(number, head, started + minutes * 60, cwd, started)
+
+
 def _ci_blocker(number: int, ci: dict[str, Any] | None, error: str, deferred: str = "") -> str | None:
     """Why the PR must not be merged given its CI, or None when it may. `deferred` names what the
     task left to CI: then a PR without checks is not merged, since nothing proved it."""
