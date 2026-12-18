@@ -9,6 +9,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+
+- `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
+
+### Fixed
+
+- `swfactory improve extract` says what a verify reused and its result instead of an empty list, and no longer blames the first swfactory command of a compound command for an error: those go to `swfactory_errors_ambiguous` (#170)
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any

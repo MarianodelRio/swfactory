@@ -3,10 +3,10 @@ swfactory itself.
 
 Read-only, no LLM calls. `extract` reads `.factory/state/` (reused via `TaskStore`, already
 authoritative for attempts and reviews) and, for each task's workspace, the matching Claude Code /
-Codex session files on disk — the same matching primitives `activity.py` already uses
-(`activity.claude_project_dir`, `system.path_key`), read at full depth instead of the live board's
-thin slice. `audit` extends `memory.py`'s pattern of plain structural checks to swfactory's own
-shipped `templates/skills/*`.
+Codex session files on disk (and the Antigravity transcripts its run records point to) — the same
+matching primitives `activity.py` already uses (`activity.claude_project_dir`, `system.path_key`),
+read at full depth instead of the live board's thin slice. `audit` extends `memory.py`'s pattern of
+plain structural checks to swfactory's own shipped `templates/skills/*`.
 
 Every field from an agent's session file is read defensively: a key that is missing or
 differently shaped is a coverage gap, never assumed to be zero (Codex's schema drifts across
@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib import resources
@@ -29,7 +29,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, git, init, sessions, system, telemetry
+from swfactory import activity, config, git, init, runs, sessions, system, telemetry
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
@@ -122,27 +122,50 @@ def _tasks_in_window(store: TaskStore, since: datetime, until: datetime | None) 
     return found
 
 
+def _tasks_span(store: TaskStore, task_ids: list[str]) -> tuple[datetime | None, datetime | None]:
+    """From the first to the last event of the tasks, as a window (its end is exclusive); (None, None)
+    when they have no events."""
+    stamps: list[datetime] = []
+    for task_id in task_ids:
+        try:
+            lines = (store.root / f"{task_id}.events.jsonl").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for line in lines:
+            try:
+                moment = _when(json.loads(line).get("at"))
+            except (ValueError, AttributeError):
+                continue
+            if moment:
+                stamps.append(moment)
+    return (min(stamps), max(stamps) + timedelta(seconds=1)) if stamps else (None, None)
+
+
 def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime | None = None,
             until: datetime | None = None, main: Path | None = None) -> dict[str, Any]:
     """One evidence record per task id, plus a coverage summary. A task id is never dropped, even
     with no resolvable state or session. With `since`, also the tasks that started in the window and
-    a `repo` block with the sessions of the main checkout `main` in it."""
+    a `repo` block with the sessions of the main checkout `main` in it. Without `since`, that block
+    covers the span of the requested tasks' events."""
     index = sessions.codex_index(home)
     folders = activity.claude_roots(home)
     if since is not None:
         task_ids = list(dict.fromkeys([*task_ids, *_tasks_in_window(store, since, until)]))
-    tasks = [_extract_one(task_id, store, home, index, folders) for task_id in task_ids]
+    span = (since, until) if since is not None else _tasks_span(store, task_ids)
+    task_runs = runs.by_subject(store.root)
+    tasks = [_extract_one(task_id, store, home, index, folders, task_runs.get(("task", task_id), []))
+             for task_id in task_ids]
     missing = [t["task"] for t in tasks if t["coverage"] == "missing"]
     summary = {"requested": len(task_ids), "resolvable": len(task_ids) - len(missing), "missing": missing}
     result: dict[str, Any] = {"tasks": tasks, "coverage_summary": summary}
-    if since is not None and main is not None:
-        result["repo"] = _repo_sessions(main, home, index, folders, since, until)
+    if span[0] is not None and main is not None:
+        result["repo"] = _repo_sessions(main, home, index, folders, span[0], span[1])
     safe: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
     return safe
 
 
-def _extract_one(task_id: str, store: TaskStore, home: Path,
-                 index: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
+def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[str, Any]], folders: list[Path],
+                 task_runs: list[runs.Run]) -> dict[str, Any]:
     record = store.read_task(task_id)
     if record is None:
         return {"task": task_id, "coverage": "missing", "coverage_gaps": ["no task state recorded for this task"]}
@@ -153,23 +176,25 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         gaps.append("no workspace recorded for this task")
         claude: dict[str, Any] = dict(EmptyEvidence)
         codex: dict[str, Any] = dict(EmptyEvidence)
+        antigravity: dict[str, Any] = dict(EmptyEvidence)
     else:
         registered = record.get("sessions", [])
         claude = _claude_evidence(home, workspace, gaps, registered, folders)
         selected = sessions.select_codex(index, workspace, registered, gaps)
         codex = telemetry.codex(selected, home, gaps)
+        antigravity = _antigravity_evidence(task_runs, gaps)
         has_antigravity = (
             any(s.get("provider") == "antigravity" for s in registered)
             or any(a.get("agent") == "antigravity" or a.get("reviewer") == "antigravity"
                    for a in record.get("attempts") or [])
             or any(r.get("agent") == "antigravity" for r in record.get("review_runs") or [])
         )
-        if has_antigravity:
-            gaps.append("Antigravity session analysis is not supported yet; Antigravity sessions are not included")
-        if not (claude["sessions"] or claude["subagents"] or codex["sessions"]):
-            gaps.append("no resolvable Claude or Codex session for this task's workspace")
+        if has_antigravity and not any(r.get("provider") == "antigravity" for r in task_runs):
+            gaps.append("this task used Antigravity but has no run record of it; its sessions are not included")
+        if not (claude["sessions"] or claude["subagents"] or codex["sessions"] or antigravity["sessions"]):
+            gaps.append("no resolvable Claude, Codex or Antigravity session for this task's workspace")
         for provider, data in (("claude", claude), ("codex", codex)):
-            _label_sources(data.get("sources", []), provider, record)
+            _label_sources(data.get("sources", []), provider, record, task_runs)
         registered_ids = {(s["provider"], s["id"]) for s in registered}
         inferred_roots = any((provider, source["id"]) not in registered_ids and not source.get("parent")
                              for provider, data in (("claude", claude), ("codex", codex))
@@ -184,7 +209,8 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
     if not lifecycle["event_coverage"]["available"]:
         gaps.append("task event history is unavailable; event-derived lifecycle counts are unknown")
     gaps = list(dict.fromkeys(gaps))
-    if workspace is None or not (claude["sessions"] or claude["subagents"] or codex["sessions"]):
+    if workspace is None or not (claude["sessions"] or claude["subagents"] or codex["sessions"]
+                                 or antigravity["sessions"]):
         coverage = "missing"
     else:
         coverage = "partial" if gaps else "full"
@@ -197,7 +223,8 @@ def _extract_one(task_id: str, store: TaskStore, home: Path,
         "session_membership": "registered_and_discovered" if record.get("sessions") else "inferred",
         "verifies": verifies,
         "swfactory_errors": claude.get("swfactory_errors"),
-        "evidence": {"claude": claude, "codex": codex},
+        "swfactory_errors_ambiguous": claude.get("swfactory_errors_ambiguous"),
+        "evidence": {"claude": claude, "codex": codex, "antigravity": antigravity},
     }
 
 
@@ -261,23 +288,27 @@ def _lifecycle(record: State, store: TaskStore) -> dict[str, Any]:
 
 
 def _verify_entry(event: dict[str, Any], seen: dict[Any, Any]) -> dict[str, Any]:
-    """One `verify` event: when, on which commit, and the executions it ran (a result carried over
-    from an earlier verify is not repeated). Fields an older event lacks are None, not zero."""
+    """One `verify` event: when, on which commit, its result, the executions it ran and the ids of
+    the results it carried over from an earlier verify (not repeated). Fields an older event lacks
+    are None, not zero."""
     state: dict[str, Any] = event["state"] if isinstance(event.get("state"), dict) else {}
     checks: dict[str, Any] = state["checks"] if isinstance(state.get("checks"), dict) else {}
-    runs = state.get("verification_runs")
+    carried = state.get("verification_runs")
     ran = []
-    for run in runs if isinstance(runs, list) else []:
+    reused = []
+    for run in carried if isinstance(carried, list) else []:
         if not isinstance(run, dict):
             continue
         mark = (run.get("commit"), run.get("evidence"), run.get("status"), run.get("seconds"))
         if seen.get(run.get("id")) == mark:
+            reused.append(run.get("id"))
             continue
         seen[run.get("id")] = mark
         ran.append({"id": run.get("id"), "status": run.get("status"), "commit": run.get("commit"),
                     "seconds": run.get("seconds"), "exit_code": run.get("exit_code"),
                     "timed_out": run.get("timed_out")})
-    return {"at": event.get("at"), "commit": checks.get("commit"), "executions": ran}
+    return {"at": event.get("at"), "commit": checks.get("commit"), "status": checks.get("status"),
+            "executions": ran, "reused": reused}
 
 
 def _windows(record: State) -> list[tuple[str, datetime | None, datetime | None]]:
@@ -288,16 +319,27 @@ def _windows(record: State) -> list[tuple[str, datetime | None, datetime | None]
     return [*reviews, *attempts]  # a reviewer starts while the attempt is still open: reviews win
 
 
-def _label_sources(sources: list[dict[str, Any]], provider: str, record: State) -> None:
-    """Give each session a `role` and an `attribution`: `registered` (session-attach), `time_window`
-    (it started during a review run or an attempt) or `unknown`. A subagent follows its parent."""
+def _run_roles(task_runs: Sequence[runs.Run], provider: str) -> dict[str, str]:
+    """The role of each session a run record of `provider` knows (`reviewer` is called `review`)."""
+    return {r["session_id"]: "review" if r.get("role") == "reviewer" else r["role"]
+            for r in task_runs if r.get("provider") == provider and r.get("session_id") and r.get("role")}
+
+
+def _label_sources(sources: list[dict[str, Any]], provider: str, record: State,
+                   task_runs: Sequence[runs.Run] = ()) -> None:
+    """Give each session a `role` and an `attribution`: `registered` (session-attach), `run_record` (the
+    run that launched it), `time_window` (it started during a review run or an attempt) or `unknown`.
+    A subagent follows its parent."""
     registered = {s["id"]: s.get("role") for s in record.get("sessions") or [] if s.get("provider") == provider}
+    launched = _run_roles(task_runs, provider)
     windows = _windows(record)
     by_id = {source["id"]: source for source in sources}
     for source in sources:
         known = registered.get(source["id"]) or registered.get(source["id"].removeprefix("agent-"))
         if known:
             source["role"], source["attribution"] = known, "registered"
+        elif source["id"] in launched:
+            source["role"], source["attribution"] = launched[source["id"]], "run_record"
         elif source.get("parent"):
             source["role"], source["attribution"] = "subagent", "unknown"  # Codex says `descendant`: not ours
         else:
@@ -316,6 +358,123 @@ def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict
     return [{"command": c, "count": count, "failures": fails} for c, count, fails in triples[:REPEATED_LIMIT]]
 
 
+# --- Antigravity sessions --------------------------------------------------------------------------
+
+
+ANTIGRAVITY_TOKENS = ("input_tokens", "cache_read_tokens", "output_tokens")
+
+
+def _antigravity_evidence(task_runs: list[runs.Run], gaps: list[str]) -> dict[str, Any]:
+    """The Antigravity sessions of a task, from the `transcript_path` of its run records: the
+    `transcript_full.jsonl` beside it when there is one (the short one cuts tool arguments). A run without a
+    readable transcript is a coverage gap. A `PLANNER_RESPONSE` row has the model, its tokens and its tool
+    calls; the `GENERIC` rows after it are their results, in order, with the exit code of a command."""
+    chosen: dict[Path, runs.Run] = {}
+    for run in task_runs:
+        if run.get("provider") != "antigravity":
+            continue
+        raw = run.get("transcript_path")
+        if not isinstance(raw, str) or not raw.strip():
+            gaps.append(f"Antigravity run {run.get('id')} has no transcript recorded; its session is not included")
+            continue
+        path = Path(raw)
+        full = path.with_name("transcript_full.jsonl")
+        chosen.setdefault(full if full.is_file() else path, run)
+
+    tally = _Tally(damaged=gaps)
+    tokens: dict[str, float] = {}
+    models: Counter[str] = Counter()
+    subagents = pending = 0
+    sources: list[dict[str, Any]] = []
+    for path, run in chosen.items():
+        try:
+            rows = list(jsonl(path))
+        except OSError:
+            gaps.append(f"Antigravity transcript of run {run.get('id')} cannot be read; its session is not included")
+            continue
+        start = end = None
+        calls: list[tuple[str, str | None]] = []  # the calls of the last response still waiting for a result
+        cut = had_tokens = False
+
+        def unanswered(waiting: list[tuple[str, str | None]]) -> int:
+            """Commands whose result never came: counted, with no outcome."""
+            lost = 0
+            for _, command in waiting:
+                if command:
+                    tally.command_counts[command] += 1
+                    lost += 1
+            waiting.clear()
+            return lost
+
+        for row in rows:
+            if row is BAD:
+                gaps.append(f"malformed line in Antigravity transcript of run {run.get('id')}")
+                continue
+            if not isinstance(row, dict):
+                continue
+            if isinstance(row.get("created_at"), str):
+                start, end = start or row["created_at"], row["created_at"]
+            kind = row.get("type")
+            if kind == "GENERIC" and calls:
+                name, command = calls.pop(0)
+                if command:
+                    tally.command_counts[command] += 1
+                    code = row.get("exit_code")
+                    if type(code) is int and code != 0:
+                        tally.command_failures[command] += 1
+                    elif type(code) is not int:
+                        tally.unknown_results += 1
+                    _note_errors(command, row.get("content"), tally.errors, tally.ambiguous)
+                continue
+            pending += unanswered(calls)
+            if kind != "PLANNER_RESPONSE":
+                continue
+            cut = cut or bool(row.get("truncated_fields"))
+            for key in ANTIGRAVITY_TOKENS:
+                if type(row.get(key)) in (int, float) and row[key] >= 0:
+                    tokens[key] = tokens.get(key, 0) + row[key]
+                    had_tokens = True
+            if isinstance(row.get("model"), str):
+                models[row["model"]] += 1
+            planned = row.get("tool_calls")
+            for call in planned if isinstance(planned, list) else []:
+                if not isinstance(call, dict):
+                    continue
+                name = str(call.get("name") or "unknown")
+                tally.tool_calls[name] += 1
+                subagents += name == "invoke_subagent"
+                args = call.get("args")
+                line = args.get("CommandLine") if isinstance(args, dict) else None
+                calls.append((name, mask_secrets(line) if name == "run_command" and isinstance(line, str) else None))
+        pending += unanswered(calls)
+        if path.name != "transcript_full.jsonl" and cut:
+            gaps.append(f"no transcript_full.jsonl beside the transcript of run {run.get('id')}; "
+                        "its tool arguments (commands) are cut")
+        if not had_tokens:
+            gaps.append(f"no token fields found in the Antigravity transcript of run {run.get('id')}")
+        role = "review" if run.get("role") == "reviewer" else run.get("role")
+        sources.append({"path": str(path), "id": run.get("session_id") or run.get("id"), "parent": None,
+                        "start": start, "end": end, "role": role or "unknown", "attribution": "run_record",
+                        "run": run.get("id")})
+    if pending:
+        gaps.append(f"{pending} Antigravity commands have no recorded result")
+    failures = sum(tally.command_failures.values())
+    total = sum(tally.command_counts.values())
+    return {
+        "command_outcomes": {"success": total - pending - failures - tally.unknown_results, "failure": failures,
+                             "unknown": tally.unknown_results, "pending": pending},
+        "sources": sources,
+        "swfactory_errors": {c: dict(codes) for c, codes in tally.errors.items()} if sources else None,
+        "swfactory_errors_ambiguous": {c: dict(codes) for c, codes in tally.ambiguous.items()} if sources else None,
+        "sessions": len(sources),
+        "tool_calls": dict(tally.tool_calls),
+        "repeated_failing_commands": _repeated_failing(tally.command_counts, tally.command_failures),
+        "tokens": {**tokens, "models": dict(models),
+                   "scope": "summed over the model responses of the runs' transcripts"} if tokens else {},
+        "subagents": subagents,  # `invoke_subagent` calls
+    }
+
+
 # --- Claude Code sessions --------------------------------------------------------------------------
 
 
@@ -332,6 +491,8 @@ class _Tally:
     seen_usage: dict[tuple[str, str], dict[str, float]] = field(default_factory=dict)
     pending: dict[str, str] = field(default_factory=dict)
     errors: dict[str, Counter[str]] = field(default_factory=dict)
+    ambiguous: dict[str, Counter[str]] = field(default_factory=dict)
+    unknown_results: int = 0
 
 
 def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
@@ -420,6 +581,8 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
                          **({"continues": continues[p].stem} if p in continues else {})})}
                     for p in [*roots, *subagent_files]],
         "swfactory_errors": {command: dict(codes) for command, codes in errors.items()} if roots else None,
+        "swfactory_errors_ambiguous": ({command: dict(codes) for command, codes in tally.ambiguous.items()}
+                                       if roots else None),
         "coverage": {"calls": {"raw": sum(raw_calls.values()), "unique": sum(tool_calls.values()),
                                "status": "partial" if damaged else "observed"},
                      "command_results": {"known": sum(command_counts.values()) - len(pending),
@@ -548,14 +711,24 @@ def _accumulate_user_result(event: dict[str, Any], tally: _Tally, family: str) -
         tally.command_counts[command] += 1
         if block.get("is_error"):
             tally.command_failures[command] += 1
-        if named := SWFACTORY_COMMAND.search(command):
-            text = block.get("content")
-            if isinstance(text, list):
-                text = " ".join(str(b.get("text", "")) for b in text if isinstance(b, dict))
-            if not isinstance(text, str) or not ('"code":' in text or "error (" in text):
-                continue  # both ERROR_CODE alternatives need one of these literals
-            for code in {m[1] or m[2] for m in ERROR_CODE.finditer(text)}:
-                tally.errors.setdefault(" ".join(named[1].split()), Counter())[code] += 1
+        text = block.get("content")
+        if isinstance(text, list):
+            text = " ".join(str(b.get("text", "")) for b in text if isinstance(b, dict))
+        _note_errors(command, text, tally.errors, tally.ambiguous)
+
+
+def _note_errors(command: str, text: Any, errors: dict[str, Counter[str]],
+                 ambiguous: dict[str, Counter[str]]) -> None:
+    """Count the error codes in a command's result under the swfactory command it ran. A compound
+    command that calls several different ones does not say which failed: its codes go to `ambiguous`,
+    under the names of all of them, never to one of them."""
+    names = {" ".join(m[1].split()) for m in SWFACTORY_COMMAND.finditer(command)}
+    if not names or not isinstance(text, str) or not ('"code":' in text or "error (" in text):
+        return  # both ERROR_CODE alternatives need one of these literals
+    found = errors if len(names) == 1 else ambiguous
+    key = next(iter(names)) if len(names) == 1 else " | ".join(sorted(names))
+    for code in {m[1] or m[2] for m in ERROR_CODE.finditer(text)}:
+        found.setdefault(key, Counter())[code] += 1
 
 
 def _prompt(text: str) -> str:
