@@ -51,16 +51,31 @@ def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) 
         raise FactoryError("git_unavailable", message, EXIT_UNAVAILABLE) from error
     if result.returncode != 0:
         stderr = result.stderr.strip()
-        if "not a git repository" in stderr.lower():
-            where = cwd or Path.cwd()
-            # git names the folder only when a worktree points to a repository that is not there.
-            lost = "not a git repository: " in stderr.lower()
+        where = cwd or Path.cwd()
+        lost = _lost_worktree(where)  # git words this case differently in each version
+        if lost or "not a git repository" in stderr.lower():
             raise FactoryError("not_a_git_repo", f"not inside a Git repository: {where}", EXIT_PRECONDITION,
                                next="this worktree's repository cannot be seen: in an agent's sandbox, run the command "
                                     "outside it (in Antigravity: BypassSandbox: true); if the repository was moved, "
                                     "run `git worktree repair` in it" if lost else None)
         raise FactoryError("git_failed", f"{' '.join(command)} failed: {stderr}", EXIT_ERROR)
     return result.stdout.strip()
+
+
+def _lost_worktree(cwd: Path) -> bool:
+    """Whether `cwd` is in a worktree whose `.git` file points to a repository that is not there."""
+    cwd = cwd.resolve()
+    for folder in (cwd, *cwd.parents):
+        link = folder / ".git"
+        if link.is_dir():
+            return False
+        if link.is_file():
+            try:
+                target = link.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+            except (OSError, ValueError):
+                return False
+            return bool(target) and not (folder / target).exists()
+    return False
 
 
 def version(timeout: float | None = None) -> str:
