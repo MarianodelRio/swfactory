@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 PROMPT_LIMIT = 24 * 1024
 # This many re-reviews of only the new change before the whole diff is reviewed again.
 DELTA_MAX_CHAIN = 3
-WAIT_MAX_SECONDS = 600
+WAIT_MAX_SECONDS = 3600
 
 LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
 STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
@@ -417,7 +417,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     data = {"task": task_id, "agent": selected["agent"], "model": selected["model"],
             "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected,
             "notes": delivered, "paused": False,
-            "next_step": f"swfactory task wait {task_id} --review {selected['id']} --json"}
+            "next_step": f"swfactory task wait {task_id} --review {selected['id']} --timeout 1800 --json"}
     if since:
         data["delta"] = since
     if selected["id"] != run["id"]:
@@ -557,7 +557,7 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
             pending = not report and run["status"] not in ("cancelled", "launch_failed")
             data = {"task": task_id, "run": run, "review": report, "open": _open(record), "pending": pending}
             if pending:
-                data["next_step"] = f"swfactory task wait {task_id} --review {run_id} --json"
+                data["next_step"] = f"swfactory task wait {task_id} --review {run_id} --timeout 1800 --json"
                 if waiting:
                     data["waiting_for_person"] = waiting
             return data

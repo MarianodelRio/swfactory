@@ -180,7 +180,7 @@ agent fixes them, verifies again and reviews again. Each finding has a `kind`: `
 `conformance` or `rule` (a repository rule was broken).
 
 The lead never reads the reviewer's terminal: it waits with `swfactory task wait <task> [--review ID]
-[--timeout SECONDS]` (up to 600, default 300), which answers `pending` (run it again) or the verdict
+[--timeout SECONDS]` (up to 3600, default 300), which answers `pending` (run it again) or the verdict
 with the finding counts and the blocker and major ones still open. The first `task review` can come
 straight from `in_progress`. Whether a task is reviewed at all follows `[review] mode =
 "auto" | "always" | "never"`, and `[review] instructions` lists repository files (a checklist,

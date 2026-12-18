@@ -17,10 +17,10 @@ destinations; a lesson outside the product scope is not reverted for that alone)
 2. Minimal, with its reason and origin; one destination per entry, none if none fits.
 3. ADRs are for technologies, architecture patterns, public contracts, data models and security or
    performance trade-offs. Follow the existing records (`adr.filename_regex`: format, numbering,
-   index, `adr.superseded_marker`); only with none, use `adr-template.md`, take the next number and
-   add it to the folder's index.md.
-   An accepted ADR is immutable except its `Status` line: a changed decision is a new ADR that
-   supersedes it (the old one only says `superseded by NNNN`).
+   index, `adr.superseded_marker`) and any repository rule in its decisions index or
+   conventions; only with none, use `adr-template.md`, take the next number, add it to the
+   folder's index.md, and keep an accepted ADR immutable except its `Status` line (a changed
+   decision is a new ADR that supersedes it, with the old one only saying `superseded by NNNN`).
 4. Working agreements are one line with date and origin. Propose them and
    save them only if the person accepts.
 5. Prefer summarizing a document that grows too much (`AGENTS.md` stays within 120 lines).

@@ -70,8 +70,8 @@ reviewer = "sol 6.1"
 
 - `lead`: the agent that implements a task (and the one that designs an idea from the board).
 - `reviewer`: the review, when that provider runs it. Never the lead's model.
-- `advisor`: a stronger model the lead consults after planning, when a problem has failed twice and
-  before asking for the review.
+- `advisor`: a stronger model the lead consults on the plan in `complex` tasks, when a problem has
+  failed twice, or when it has a real doubt it cannot settle with the code.
 - `worker`: subagents for wide reading (`/factory-swarm`).
 
 Every key is optional: empty means the agent's own default, and an effort only counts next to its

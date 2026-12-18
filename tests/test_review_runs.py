@@ -325,7 +325,7 @@ def test_wait_takes_the_newest_unfinished_review_and_answers_compact(ctx, tmp_pa
     cancelled = reserve(ctx)
     reviews.cancel(TASK, cancelled["review_id"], "gone", ctx)
     run = reserve(ctx)
-    again = f"swfactory task wait {TASK} --review {run['review_id']} --json"
+    again = f"swfactory task wait {TASK} --review {run['review_id']} --timeout 1800 --json"
     assert json.loads(waited(capsys, "--json"))["data"] == {"pending": True, "next_step": again}
     assert waited(capsys) == "review pending\n"
     full = json.loads(waited(capsys, "--json", "--full"))["data"]
@@ -355,18 +355,18 @@ def test_wait_without_a_review_says_what_to_do(ctx, capsys):
     assert out["error"]["next"] == f"swfactory task review {TASK}"
 
 
-@pytest.mark.parametrize("timeout", ["-1", "601"])
+@pytest.mark.parametrize("timeout", ["-1", "3601"])
 def test_wait_timeout_is_bounded(timeout, capsys):
     code, out = cli(capsys, "task", "wait", TASK, "--timeout", timeout)
     assert (code, out["error"]["code"]) == (EXIT_USAGE, "usage_error")
 
 
-def test_wait_waits_up_to_600_seconds_and_300_by_default():
+def test_wait_waits_up_to_3600_seconds_and_300_by_default():
     parser = build_parser()
     assert parser.parse_args(["task", "wait", TASK]).timeout == 300
-    assert parser.parse_args(["task", "wait", TASK, "--timeout", "600"]).timeout == 600
+    assert parser.parse_args(["task", "wait", TASK, "--timeout", "3600"]).timeout == 3600
 
 
 def test_a_started_review_says_how_to_wait_for_it(ctx):
     run = reserve(ctx)
-    assert run["next_step"] == f"swfactory task wait {TASK} --review {run['review_id']} --json"
+    assert run["next_step"] == f"swfactory task wait {TASK} --review {run['review_id']} --timeout 1800 --json"

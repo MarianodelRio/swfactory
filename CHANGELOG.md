@@ -12,9 +12,12 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Changed
 
 - `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
+- The lead waits once for a whole review or a long verify, in the background in Claude Code, instead of waking up every few minutes: `task wait --timeout` accepts up to 3600 seconds (300 by default) and the `next_step` of a review asks for 1800 (#171)
+- The lead consults the advisor on the plan only in `complex` tasks, and in any task when it is stuck; no longer before every review (#172)
 
 ### Fixed
 
+- Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
 - A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
 - Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
 - Running `swfactory` in a sandbox that cannot see the project's state now fails with `state_unreachable` (or `not_a_git_repo` with a hint, when not even Git is visible) and says to run it outside the sandbox (in Antigravity, `BypassSandbox: true`) instead of `task_not_found`; the Antigravity lead is told so when it starts. (#158)
