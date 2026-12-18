@@ -67,7 +67,7 @@ def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
 
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
-    return improve.extract(args.tasks or [], TaskStore(paths.state_dir()), Path.home(), since, until, main)
+    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main)
 
 
 def improve_audit(args: argparse.Namespace) -> Result:
@@ -103,13 +103,13 @@ def install_skill_command(args: argparse.Namespace) -> Result:
 def design_register(args: argparse.Namespace) -> Result:
     if args.change is None:
         reserved = design.reserve_change(paths.changes_dir(), args.slug)
-        warnings = planning.retire_idea(paths.state_dir(), args.idea, reserved["change"]) if args.idea else []
+        warnings = planning.retire_idea(state_dir(), args.idea, reserved["change"]) if args.idea else []
         return reserved, warnings
     return design.register(args.change, paths.changes_dir())
 
 
 def design_show(args: argparse.Namespace) -> Result:
-    store = TaskStore(paths.state_dir())
+    store = TaskStore(state_dir())
     return design.show(args.change, paths.changes_dir(), store, paths.main_checkout() / ".factory" / "changes"), []
 
 
@@ -126,12 +126,18 @@ def design_approve(args: argparse.Namespace) -> Result:
         message, method = input(), "terminal"
     else:
         message, method = args.message, "chat"
-    store = TaskStore(paths.state_dir())
+    store = TaskStore(state_dir())
     return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store)
 
 
+def state_dir() -> Path:
+    """The shared state folder, after checking that this process can reach it (see `paths.require_state`)."""
+    paths.require_state()
+    return paths.state_dir()
+
+
 def task_context() -> tasks.Context:
-    return tasks.Context(paths.main_checkout(), TaskStore(paths.state_dir()))
+    return tasks.Context(paths.main_checkout(), TaskStore(state_dir()))
 
 
 def task_show(args: argparse.Namespace) -> Result:
@@ -152,7 +158,7 @@ def review_complete(args: argparse.Namespace) -> Result:
 
 def session_attach(args: argparse.Namespace) -> Result:
     return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
-                           TaskStore(paths.state_dir())), []
+                           TaskStore(state_dir())), []
 
 
 def init_command(args: argparse.Namespace) -> Result:
@@ -173,7 +179,7 @@ def agent_root() -> Path:
     """Where the runs live: the folder an agent's launcher passed on, else the repository's state."""
     from swfactory import runs
 
-    return runs.root_from_env() or paths.state_dir()
+    return runs.root_from_env() or state_dir()
 
 
 def agent_command(args: argparse.Namespace) -> Result:
@@ -226,7 +232,7 @@ def memory_check(args: argparse.Namespace) -> Result:
 
 
 def env_lock(args: argparse.Namespace) -> Result:
-    root = paths.state_dir()
+    root = state_dir()
     if not locks.acquire(root, args.environment, args.task, args.ttl):
         held = locks.status(root, args.environment) or {}
         message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
@@ -237,13 +243,13 @@ def env_lock(args: argparse.Namespace) -> Result:
 
 
 def env_unlock(args: argparse.Namespace) -> Result:
-    released = locks.release(paths.state_dir(), args.environment, args.task)
+    released = locks.release(state_dir(), args.environment, args.task)
     warnings = [] if released else [f"{args.task} does not hold {args.environment}; nothing released"]
     return {"environment": args.environment, "released": released}, warnings
 
 
 def env_heartbeat(args: argparse.Namespace) -> Result:
-    root = paths.state_dir()
+    root = state_dir()
     if not locks.heartbeat(root, args.environment, args.task):
         message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
         raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
@@ -266,10 +272,10 @@ HANDLERS: dict[str, Handler] = {
     "design show": design_show,
     "design approve": design_approve,
     "design reject": lambda a: design.reject(a.change, paths.changes_dir(), a.reason, paths.main_checkout(),
-                                             paths.state_dir()),
-    "idea list": lambda _: ({"ideas": planning.read(paths.state_dir())["ideas"]}, []),
-    "idea add": lambda a: planning.add_idea(paths.state_dir(), a.text),
-    "idea drop": lambda a: planning.drop_idea(paths.state_dir(), a.idea),
+                                             state_dir()),
+    "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
+    "idea add": lambda a: planning.add_idea(state_dir(), a.text),
+    "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
     "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
     "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context()),
     "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
@@ -278,7 +284,7 @@ HANDLERS: dict[str, Handler] = {
     "quick finish": lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr,
                                            paths.repo_root(), task_context()),
     "quick drop": lambda a: quick.drop(a.id, task_context()),
-    "quick list": lambda a: quick.list_entries(paths.state_dir(), full=a.full),
+    "quick list": lambda a: quick.list_entries(state_dir(), full=a.full),
     "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
     "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
     "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
@@ -316,7 +322,7 @@ HANDLERS: dict[str, Handler] = {
     "env unlock": env_unlock,
     "env heartbeat": env_heartbeat,
     "env status": lambda a: ({"environment": a.environment,
-                              "lock": locks.status(paths.state_dir(), a.environment)}, []),
+                              "lock": locks.status(state_dir(), a.environment)}, []),
     "doctor": doctor_command,
     "report": report_command,
     "models": models_command,

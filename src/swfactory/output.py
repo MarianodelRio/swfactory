@@ -142,9 +142,11 @@ def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
 def _wait(data: dict[str, Any]) -> dict[str, Any]:
     """`task wait` without `--full`."""
     if data["pending"]:
-        return {"pending": True, **({"next_step": data["next_step"]} if "next_step" in data else {})}
+        return {"pending": True, **{key: data[key] for key in ("waiting_for_person", "next_step") if key in data}}
     if "limited" in data:
         return {key: data[key] for key in ("pending", "limited", "next_step")}
+    if "stalled" in data:
+        return {key: data[key] for key in ("pending", "stalled", "next_step")}
     review = data["review"]
     if not review:
         return {"pending": False, "status": data["run"]["status"]}
@@ -158,7 +160,9 @@ def wait_line(data: dict[str, Any]) -> str:
     """`task wait` for a person: one line."""
     summary = _wait(data)
     if summary.get("pending"):
-        return "review pending"
+        return "review pending" + (f": {summary['waiting_for_person']}" if "waiting_for_person" in summary else "")
+    if "stalled" in summary:
+        return f"review stalled: {summary['stalled']}; {summary['next_step']}"
     if "limited" in summary:
         stopped = summary["limited"]
         return (f"reviewer limited ({stopped['provider']}, resets {stopped['resets_at'] or 'unknown'}): "
@@ -285,7 +289,7 @@ COMPACT: dict[str, Compact] = {
     "task verify": Compact(_verify, ("failed",)),
     "task review": Compact(_review_started, ("findings", "notes")),
     "task review-complete": Compact(_review_completed, ("findings",)),
-    "task wait": Compact(_wait, ("findings", "open", "limited", "next_step")),
+    "task wait": Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
     "improve extract": Compact(_improve_extract, ("tasks", "repo", "coverage_summary")),

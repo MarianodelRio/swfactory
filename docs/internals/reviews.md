@@ -21,8 +21,27 @@ newest unfinished review (`--review` names another), waits up to `--timeout` sec
 default, at most 600) and answers `{pending: true}` while there is no result; then `verdict`,
 `round`, the `findings` count and `open`, the unresolved blocker and major findings
 (`--full` returns the run and the whole report). A reviewer stopped at a usage limit is answered
-as `limited`. Use `task review-cancel` with a reason to abandon a launch explicitly; it does not
-terminate the agent. Late results remain in history. `task show`, status and the board expose
+as `limited`. Use `task review-cancel` with a reason to abandon a launch explicitly; it closes the
+reviewer's agent through its launcher (never a lead). Late results remain in history.
+
+The prompt gives the reviewer a fixed file for its report, `<state>/antigravity/reports/<review id>.json`
+(one folder for every provider: it is the one folder an Antigravity sandbox can write besides its
+workspace; created at launch). The reviewer writes it and runs `review-complete` with it; when that
+fails (in a sandbox it answers `state_unreachable`) it just ends its turn. The reviewer's launcher
+(`swfactory agent run`, outside the sandbox) looks about once a second: once the agent has been idle for
+a few seconds (`SWFACTORY_DELIVERY_GRACE`, default 5) and the review is still open, `reviews.deliver`
+reads the file and completes the review through the same `complete()` as the reviewer would. A file that
+is missing or refused is not an error of the launcher: why is kept in the review run (`delivery`), and
+the file is read again only if it changes (the agent may be spoken to and go idle later). A review that
+is completed or cancelled is never recorded again. When the review is over for the same few seconds the
+launcher stops its agent and ends without waiting for Enter.
+
+`task wait` returns early, with `pending: false`, a `stalled` reason and a `next_step` that cancels the
+review and requests another, when the reviewer's agent has been idle or ended for 45 s without a valid
+report (it delivers a valid saved file first). An agent that waits for a permission is not stalled:
+`pending` stays true and `waiting_for_person` says so. `review_status` is then `reviewer_ended`, which
+`task show`, `status` and the board show as "the reviewer ended without a result"; no task state is
+added. A mistyped `--review` answers `review_not_found` with the open review's id in `next`. `task show`, status and the board expose
 `review_status`, including stale passes. Finish uses that same freshness check: a pass goes stale
 with a later code or project memory commit (what only came in from the base by a merge does not count, unless
 a conflict was resolved by hand), or when the design, the task, its checks or the memory

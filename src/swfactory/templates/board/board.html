@@ -819,6 +819,7 @@ function waitWords(task) {
 }
 function reviewWords(task) {
   const status = (task.review_status || {}).review;
+  if (status === "reviewer_ended") return "The reviewer ended without a result";
   if (status === "running" || status === "pending")
     return `Review · round ${(task.review_details || []).filter((r) => r.type === "review").length + 1}`;
   return status === "failed" ? "Fixing review findings" : null;
