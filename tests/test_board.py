@@ -864,6 +864,35 @@ def test_usage_is_not_shown_without_account_list(working, home):
     assert (task_in(data)["limit"], task_in(data)["can_resume"]) == (None, False)
 
 
+def test_antigravity_usage_on_the_board(working, home, fake_orca):
+    session_reset = ahead(hours=2).replace(microsecond=0)
+    weekly_reset = ahead(days=3).replace(microsecond=0)
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {
+        "claude": {"accounts": [], "activeAccountId": None},
+        "codex": {"accounts": [], "activeAccountId": None},
+        "rateLimits": {
+            "antigravity": {
+                "provider": "antigravity",
+                "status": "ok",
+                "error": None,
+                "session": {"usedPercent": 95, "windowMinutes": 300,
+                            "resetsAt": int(session_reset.timestamp() * 1000)},
+                "weekly": {"usedPercent": 20, "windowMinutes": 10080,
+                           "resetsAt": int(weekly_reset.timestamp() * 1000)},
+                "buckets": [],
+            },
+            "claude": {"provider": "claude", "status": "unavailable", "session": None, "weekly": None},
+            "codex": {"provider": "codex", "status": "unavailable", "error": "not signed in"},
+        },
+    }})
+    data = collect(working, home)
+    assert data["usage"] == [{
+        "provider": "antigravity",
+        "session": {"used_percent": 95, "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
+        "weekly": {"used_percent": 20, "resets_at": weekly_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
+    }]
+
+
 @pytest.mark.parametrize("relaunch", [False, True])
 def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
     seen = []
