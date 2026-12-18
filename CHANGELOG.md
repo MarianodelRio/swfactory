@@ -59,7 +59,6 @@ repository. Tasks in flight keep working; nothing in `.factory/` is migrated.
 - The real prompt reaches the launcher through a private side file, so a prompt that merely looks like a secret is not altered by the record's masking.
 
 ### Fixed
-
 - On Linux, GNOME's screen reader (`/usr/bin/orca`) is no longer taken for Orca: swfactory used to start it, and the computer began to talk.
 - `task publish` in `merge` mode no longer merges a PR whose green CI ran before the base moved: it merges `origin/<base>` into the branch, pushes, waits for the CI of that commit and merges only it, one task at a time (`landing.lock`); a conflict leaves the worktree untouched and lists the files in `conflicts`.
 - Orca's model catalog is read again: recent versions of Orca keep it in a database. Claude's aliases (`opus`, `sonnet`) are accepted even if the catalog lists only full ids.
@@ -273,7 +272,6 @@ repository. Tasks in flight need one new `task review`; nothing in `.factory/` i
 - `task finish`, `task review`, `status` and `task list` run fewer git commands (finish 30 → 22, review 18 → 14, status 22 → 15 on a small repository), and task commands no longer re-read each change to sync it.
 
 ### Fixed
-
 - On Windows, the error for a missing `orca` says where Orca's installer usually leaves it (#27).
 - A design with `- AC-01:` and no text, or `- AC-01 : text`, was approved and then refused by `task review`; the design check now refuses the empty one and both read the same lines. A repeated key in a task's `acceptance` is refused instead of keeping the last, and `\"` inside a double-quoted AC command no longer reads as a pipe.
 - `/factory-init` left a top-level `review.quality = …` in place and added `review.mode = "auto"` over it; it now moves it, and `doctor` warns about the old keys. It no longer escapes non-ASCII text in `.claude/settings.json`, and `--apply` warns about what is left, not what it just fixed. The seeded default is `review.max_failed_rounds` (`max_rounds` still works).
@@ -450,7 +448,6 @@ Run `/factory-init` in each repository after upgrading to install the updated sk
 Existing bare conformance passes remain in history but need a new covered review before closing.
 
 ### Fixed
-
 - The board honors an authenticated stop even if the client disconnects while its response is
   being sent. The CLI reads that response completely before closing the connection.
 
@@ -486,7 +483,6 @@ Existing bare conformance passes remain in history but need a new covered review
 ## [3.1.0] - 2026-10-29
 
 ### Fixed
-
 - `swfactory improve extract`: a Claude session/subagent file with no `cost-state` entry is no
   longer silently excluded from the Claude cost total just because another file for the same task
   had one — its usage is now reported separately under `tokens.usage_only_tokens`, with
@@ -518,7 +514,6 @@ Run `/factory-init` in each repository after upgrading: it updates the skills an
 `## Software Factory` section of `AGENTS.md`.
 
 ### Fixed
-
 - A reviewer's `verdict` is honored: a `fail` is recorded even without blocker or major findings
   (with a warning to ask the reviewer what must change), and a `pass` with `blocker` or `major`
   findings is recorded as `fail`, with a warning. `verdict` (`pass` or `fail`)
@@ -638,7 +633,6 @@ Upgrade notes are in the user guide (section 14, *Upgrading*).
 - Output of `git`, `orca`, `gh` and the check commands is read as UTF-8, and the CLI writes UTF-8.
 
 ### Fixed
-
 - The board's `board.json` could be read half-written while the board started (an intermittent
   test failure); it is now written atomically.
 - On Windows, a check command's backslashes are no longer eaten, and `orca.cmd` shims never get
