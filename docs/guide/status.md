@@ -24,7 +24,7 @@ step. `--full` (next to `--json`, on every command) returns everything.
 | Command | Compact output |
 |---|---|
 | `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, and for a claimed, unfinished task its models and `behind` (base commits the branch lacks), an open rework, the usage limit that blocks it |
-| `status` | summary counts; each task's id, state, next step and, when there is something, attention |
+| `status` | summary counts; each task's id, state, next step and, when there is something, attention (`--full` adds `lingering_agents`: agents still running for a done task) |
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |
 | `init --plan` | the plan without diffs (same plan id) |

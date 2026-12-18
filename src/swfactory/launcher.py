@@ -33,6 +33,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_UNAVAILABLE, Factor
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
 DEFAULT_GRACE = 5.0
 POLL_SECONDS = 0.2
+REVIEW_LOOK_SECONDS = 1.0  # how often a reviewer's launcher asks whether its review is over
 CONTINUE_PROMPT = "Continue where you left off."
 RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alternate screen, no bracketed paste
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
@@ -114,6 +116,8 @@ class Supervisor:
     def __init__(self, root: Path, run: runs.Run, grace: float) -> None:
         self.root, self.run_id, self.grace = root, run["id"], grace
         self.provider, self.cwd = run["provider"], run["cwd"]
+        self.reviewer = run["role"] == "reviewer"
+        self.review_look = 0.0
         self.token = secrets.token_hex(16)
         self.requests: queue.Queue[Request] = queue.Queue()
         self.child: subprocess.Popen[bytes] | None = None
@@ -344,6 +348,19 @@ class Supervisor:
                        error=mask_secrets(exc.message))
             self.ended = True
 
+    def review_over(self, ended: bool = False, now: bool = False) -> bool:
+        """For a reviewer's run: let `reviews.supervise` deliver the report its agent saved and say whether
+        the review is over, so that the agent is closed. It never fails the launcher."""
+        if not self.reviewer or (not now and time.monotonic() < self.review_look):
+            return False
+        self.review_look = time.monotonic() + REVIEW_LOOK_SECONDS
+        try:
+            from swfactory import reviews
+
+            return reviews.supervise(self.root, runs.read(self.root, self.run_id) or {}, ended)
+        except Exception:  # noqa: BLE001 - delivering is a courtesy: the agent's own result stands
+            return False
+
     def poll_enter(self) -> bool:
         """Whether the person pressed Enter (or closed the input). Only read while no agent owns the terminal."""
         if sys.platform == "win32":
@@ -394,11 +411,20 @@ class Supervisor:
                     return self.reason
                 continue
             if self.running():
+                if self.review_over():  # recorded or cancelled: close the agent, nobody waits for Enter
+                    self.out("\r\n[swfactory] the review is over: closing the reviewer\r\n")
+                    self.reason = "stopped"
+                    self.stop_child()
+                    self.after_child()
+                    self.finish(self.reason)
+                    return self.reason
                 continue
             self.reason = "exited"
             self.after_child()
             self.finish("exited")
             self.ended = True
+            if self.review_over(ended=True, now=True):  # it delivered or its review was over: nothing to read
+                return self.reason
             if self.interactive:
                 code = shell_code(runs.read(self.root, self.run_id) or {})
                 self.out(f"\r\nagent ended (exit {code}) — press Enter to close\r\n")

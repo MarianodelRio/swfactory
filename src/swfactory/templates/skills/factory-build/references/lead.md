@@ -13,6 +13,9 @@ Role: `roles/lead.md`. Follow each answer's `next_step` or `next`.
    `swfactory task session-attach <task> --provider <claude|codex|antigravity> --session <id> --role lead --json`
    (never invent one; separate validation sessions use `--role validation`, with `--parent`).
 
+In Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox (`BypassSandbox: true`) from the
+start. `state_unreachable` means a command ran inside it: run it again outside.
+
 If you or a reviewer stop at a usage limit, do nothing: no retry, cancel, relaunch or waiting. The
 person resumes the task.
 
@@ -57,7 +60,7 @@ the current code and design. Do not change code while it runs.
 2. `swfactory task wait <task> --review <id> --json` (up to 300 s: give your shell longer). While
    `pending`, wait on the same id (no relaunch or scheduled wakeups); silence or a timeout is never
    a verdict. Read `review-stuck.md` when:
-   - it is `limited`;
+   - it is `limited` or `stalled`, or `review_status` is `reviewer_ended`;
    - the launch fails;
    - 30 minutes pass, or the task blocks as not converging.
 3. Fix the blocker and major findings in `open` (id, problem, file, line) of the answer, commit, verify and review again; use `task show --full` only for details or the minor ones,

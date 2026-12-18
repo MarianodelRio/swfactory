@@ -9,6 +9,12 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
+- Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
+- Running `swfactory` in a sandbox that cannot see the project's state now fails with `state_unreachable` (or `not_a_git_repo` with a hint, when not even Git is visible) and says to run it outside the sandbox (in Antigravity, `BypassSandbox: true`) instead of `task_not_found`; the Antigravity lead is told so when it starts. (#158)
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any
@@ -510,6 +516,7 @@ Run `/factory-init` in each repository after upgrading: it updates the skills an
 `## Software Factory` section of `AGENTS.md`.
 
 ### Fixed
+
 - A reviewer's `verdict` is honored: a `fail` is recorded even without blocker or major findings
   (with a warning to ask the reviewer what must change), and a `pass` with `blocker` or `major`
   findings is recorded as `fail`, with a warning. `verdict` (`pass` or `fail`)

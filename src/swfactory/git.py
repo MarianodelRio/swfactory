@@ -53,7 +53,12 @@ def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) 
         stderr = result.stderr.strip()
         if "not a git repository" in stderr.lower():
             where = cwd or Path.cwd()
-            raise FactoryError("not_a_git_repo", f"not inside a Git repository: {where}", EXIT_PRECONDITION)
+            # git names the folder only when a worktree points to a repository that is not there.
+            lost = "not a git repository: " in stderr.lower()
+            raise FactoryError("not_a_git_repo", f"not inside a Git repository: {where}", EXIT_PRECONDITION,
+                               next="this worktree's repository cannot be seen: in an agent's sandbox, run the command "
+                                    "outside it (in Antigravity: BypassSandbox: true); if the repository was moved, "
+                                    "run `git worktree repair` in it" if lost else None)
         raise FactoryError("git_failed", f"{' '.join(command)} failed: {stderr}", EXIT_ERROR)
     return result.stdout.strip()
 

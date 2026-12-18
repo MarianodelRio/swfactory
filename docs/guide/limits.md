@@ -26,6 +26,10 @@ What swfactory cannot do, and the assumptions it works under.
 - Only Gemini models are offered for it, although `agy` also lists Claude ones. swfactory passes no
   permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
   is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.
+- Its terminal commands run in a sandbox that sees only the task's workspace, so `swfactory`, `git commit`
+  and `gh` must run outside it (`BypassSandbox: true`); inside it `swfactory` answers `state_unreachable`.
+  The lead is told so when it starts. A reviewer saves its report in a folder the sandbox can write and
+  swfactory delivers it itself.
 - Its approval guard is the `swfactory-approvals` hook in `.agents/hooks.json`; the file may also hold
   your own hooks, which init leaves as they are.
 - Some users report that Google suspended their accounts when using Antigravity through other tools.

@@ -1066,6 +1066,9 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
 
     record = ctx.store.update_task(task_id, mark, "launch")
     prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
+    if agent == "antigravity":
+        prompt += ("\nIn Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox "
+                   "(BypassSandbox: true) from the start: inside it they cannot see the project's state.")
     if note:
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
@@ -2180,7 +2183,22 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     for row in rows:
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     summary = {"awaiting_approval": awaiting, "tasks": counts}
-    return {"summary": summary, "tasks": rows, "attention": attention}, synced
+    lingering = _lingering_agents(rows, run_index)
+    if lingering:
+        done = ", ".join(dict.fromkeys(agent["task"] for agent in lingering))
+        attention.append(f"1 agent of finished tasks is still open ({done}): close its terminal when you no longer "
+                         "need it" if len(lingering) == 1 else
+                         f"{len(lingering)} agents of finished tasks are still open ({done}): close their terminals "
+                         "when you no longer need them")
+    return {"summary": summary, "tasks": rows, "attention": attention, "lingering_agents": lingering}, synced
+
+
+def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], list[runs.Run]]
+                      ) -> list[dict[str, Any]]:
+    """The agents still alive whose task is done (nothing stops them but the person)."""
+    return [{"task": row["id"], "run": run["id"], "role": run["role"], "provider": run["provider"]}
+            for row in rows if row["state"] == "done"
+            for run in index.get(("task", row["id"]), []) if runs.liveness(run) == "alive"]
 
 
 def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
@@ -2267,6 +2285,9 @@ def _next_step(
     if state == "in_review":
         if statuses is None:
             statuses = reviews.gates(task, record, cfg, ctx) if record else {}
+        if statuses.get(review_policy.REVIEW) == "reviewer_ended":
+            return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
+                    f"{task['id']} --review <id>) and request another")
         return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
     if state == "blocked" and row["reason"] == limits.REASON:
         return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
