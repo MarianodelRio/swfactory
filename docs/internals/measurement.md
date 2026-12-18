@@ -23,15 +23,31 @@ Lifecycle counts distinguish attempts, recovery events, unblocks and recorded re
 
 `improve extract --since` selects tasks whose first event or first attempt is in the window, and
 lists the main checkout's own sessions under `repo`. A task session's `role` is the registered one
-(`attribution: registered`); otherwise `review` when it started during a review run, `lead` when
+(`attribution: registered`), else the role of the run record that launched it (`run_record`, for every
+provider); otherwise `review` when it started during a review run, `lead` when
 during an attempt (`time_window`), else `unknown`; a subagent takes its parent's attribution. Claude
 sessions that start with the same first message ids are one conversation resumed: the later one is
 marked `continues`, its copied calls and usage are not counted again, and only the last one's
-cost state is added (it already holds what came before). `swfactory_errors` is read from Claude
-transcripts only; Codex has none yet. `verifies` lists each task's `task verify` runs (with `seconds`, `exit_code`, `timed_out`) and
+cost state is added (it already holds what came before). `swfactory_errors` is read from Claude and
+Antigravity transcripts; Codex has none yet. A tool result that covers a command line with several
+different swfactory commands is counted under `swfactory_errors_ambiguous` (key: their names joined
+by ` | `), not under the first one. With `--tasks` and no `--since`, `repo` covers from the first to
+the last event of those tasks. `verifies` lists each task's `task verify` runs (with `seconds`,
+`exit_code`, `timed_out`), the ids of the results it `reused` and its `status`, and
 `durations` the attempts and review runs, in seconds. `improve audit --installed` is not
 session data: it compares the installed skills with this swfactory's templates. A value a
 transcript does not give is `null`, never `0`.
+
+### Antigravity sessions
+
+Antigravity keeps no session index swfactory can match by folder, so `evidence.antigravity` is built from
+the run records in `<state>/runs/` (provider `antigravity`): each one's `transcript_path`, or the
+`transcript_full.jsonl` beside it, which keeps the tool arguments the short one cuts (the gap says so when
+only the short one exists). `PLANNER_RESPONSE` rows give the model, `input_tokens`, `cache_read_tokens`,
+`output_tokens` (summed per response) and the tool calls; the `GENERIC` rows after one are their results in
+order, and the `exit_code` of a command decides its outcome (no code: `unknown`). `subagents` counts
+`invoke_subagent` calls. A run with no transcript, or one that cannot be read, is a coverage gap and no
+session, never a zero.
 
 ---
 

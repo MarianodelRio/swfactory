@@ -141,14 +141,17 @@ Spanish "cómo mejorar la factory"), it investigates the whole adoption: a swarm
 errors and verifies, installed skills against the repository's rules, git history and CI, `.factory`
 state), with no cap on transcripts, ending in one merged list of swfactory issues and repository
 fixes, each with its evidence. It never edits this project's code, skills, docs or task state; a
-proposal becomes a `design_<slug>.md` only after you confirm it. Antigravity sessions are not read yet.
+proposal becomes a `design_<slug>.md` only after you confirm it.
 
 It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
-the window) or `--tasks CHG-N.M,…`. Besides each task's lifecycle, extract gives the `repo` block
-(the Claude and Codex sessions of the main checkout: first prompt, skills used, Factory files
-edited), each task session's `role` and `attribution` (`registered`, `time_window` or `unknown`),
-`continues` for a resumed session, `swfactory_errors` (error codes seen, per command), `verifies`
-and durations. The answer is compact (no file paths); `--full` adds them.
+the window) or `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
+event). Besides each task's lifecycle, extract gives the `repo` block (the Claude and Codex sessions
+of the main checkout: first prompt, skills used, Factory files edited), the Claude, Codex and
+Antigravity sessions of each task with their `role` and `attribution` (`registered`, `run_record`,
+`time_window` or `unknown`), `continues` for a resumed session, `swfactory_errors` (error codes
+seen, per command; a command line that calls several swfactory commands does not say which failed,
+so its codes are under `swfactory_errors_ambiguous`), `verifies` (what each ran, the ids it reused
+from an earlier one, and its result) and durations. The answer is compact (no file paths); `--full` adds them.
 `swfactory improve audit --installed` checks the skills installed in the repository: `drifted`,
 `customized`, `missing` and `unknown` files, size and duplicate checks, and the `rules` lines
 (must/never/always) of the skills, `AGENTS.md` and `docs/conventions.md`.

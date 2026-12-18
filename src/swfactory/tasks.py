@@ -1294,10 +1294,20 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
-    shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
-              else contextlib.nullcontext())
-    with locks.task_verify(ctx.store.root, task_id), shared:
-        return _run_verify(task_id, ctx, only, force)
+    with locks.task_verify(ctx.store.root, task_id):
+        if not cfg["verify"]["exclusive"]:
+            return _run_verify(task_id, ctx, only, force, shared=True)
+        try:  # a verify with nothing to run does not wait for another task's suite
+            return _run_verify(task_id, ctx, only, force, shared=False)
+        except _NeedsSharedLock:
+            pass
+        with locks.shared_verify(ctx.store.root, task_id):
+            return _run_verify(task_id, ctx, only, force, shared=True)
+
+
+class _NeedsSharedLock(Exception):
+    """Raised before anything is run or written: the verify has a check to run and must wait for the
+    shared lock first."""
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1307,8 +1317,9 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
 
 
 def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
-                force: bool) -> tuple[dict[str, Any], list[str]]:
-    """`verify` once its locks are held: everything is read again, as the wait may have been long."""
+                force: bool, shared: bool) -> tuple[dict[str, Any], list[str]]:
+    """`verify` once its locks are held: everything is read again, as the wait may have been long.
+    Without `shared` (the shared lock is not held) it refuses to run anything: `_NeedsSharedLock`."""
     started = time.monotonic()
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
@@ -1361,6 +1372,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     to_defer = [(number, entry) for number, entry in numbered
                 if entry["id"] in deferrable - running
                 and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
+    if to_run and not shared:
+        raise _NeedsSharedLock
     if to_run:
         _require_ready(cfg, cwd, evidence_of_ready)
     reasons: dict[str, str] = {}  # why each execution run now did not pass

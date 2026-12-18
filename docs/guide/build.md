@@ -150,7 +150,8 @@ same one, so merging it never counts other tasks' work as this task's.
 never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
 leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
 neither the task's state nor the design's approval. Code that arrives with the merge makes the
-evidence and the review stale, so verify and review again.
+evidence and the review stale, so verify and review again. A merge that only brings docs, project
+memory or `.factory/` files leaves them valid. A conflict resolved by hand in code, or in a memory document, counts as your change.
 
 The lead agent does this before verifying and before finishing. If the task is still behind at
 `finish`, it finishes anyway with a warning.

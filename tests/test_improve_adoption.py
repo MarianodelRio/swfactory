@@ -255,7 +255,8 @@ def test_verifies_come_from_the_verify_events(tmp_path):
     assert second["executions"][0] == {"id": "check:unit", "status": "failed", "commit": "c2", "seconds": 4.2,
                                        "exit_code": 1, "timed_out": False}
     assert second["executions"][1]["timed_out"] is True and second["executions"][1]["seconds"] == 600.0
-    assert third["executions"] == []
+    assert third["executions"] == [] and third["reused"] == ["check:unit", "ac:AC1"]
+    assert second["reused"] == [] and second["status"] is None
 
 
 def test_compact_extract_keeps_the_summary_without_paths_or_raw_counts(tmp_path):
