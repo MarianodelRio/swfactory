@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- `swfactory init --trial` run from a linked worktree now tests that worktree's configuration, `HEAD`, and uncommitted changes instead of the main checkout's base branch, and reports `branch` and `commit` (#166)
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any
