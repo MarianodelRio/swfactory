@@ -58,6 +58,7 @@ from swfactory import (
     file_policy,
     git,
     landing,
+    language,
     launcher,
     limits,
     locks,
@@ -2016,8 +2017,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     pull_request = None
     try:
         git.gh_version(ctx.main_checkout)
+        lang = _config(ctx)["language"]["artifacts"]
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record)), ctx.main_checkout
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang)), ctx.main_checkout
         )
     except FactoryError as exc:
         if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
@@ -2111,32 +2113,38 @@ def _proven_words(record: State) -> str:
                       *(["reviewed"] if record["reviews"] else [])])
 
 
-def pr_body(task: dict[str, Any], record: State) -> str:
+def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
     """PR description from the task: change, AC with evidence, reviews with every finding, memory
-    and what remains pending."""
-    lines = [f"Task {task['id']} of change {task['change']} "
-             f"(design: `{task['design']}`).", "", "## Acceptance criteria", ""]
+    and what remains pending, in `[language] artifacts` (`lang`)."""
+    def say(english: str, **fields: object) -> str:
+        return language.text(lang, english, **fields)
+
+    lines = [say("Task {task} of change {change} (design: `{design}`).",
+                 task=task["id"], change=task["change"], design=task["design"]),
+             "", f"## {say('Acceptance criteria')}", ""]
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
-        evidence = Path(entry["evidence"]).name if entry.get("evidence") else "no evidence"
-        lines.append(f"- {ac} ({verification.describe(how)}): {entry.get('status', 'pending')} — evidence `{evidence}`")
+        evidence = Path(entry["evidence"]).name if entry.get("evidence") else say("no evidence")
+        lines.append("- " + say("{ac} ({how}): {status} — evidence `{evidence}`", ac=ac, how=verification.describe(how),
+                                status=entry.get("status", "pending"), evidence=evidence))
     checks = record.get("checks") or {}
-    lines += ["", f"Project checks: {checks.get('status', 'not run')}."]
+    lines += ["", say("Project checks: {status}.", status=checks.get("status", "not run"))]
     left_checks, left_acceptance = deferred_to_ci(record)
     if left_checks:
-        lines += ["", f"**Proven by this PR's CI** ({_named_deferred(left_checks, left_acceptance)}), not run "
-                      "locally: do not merge it on red."]
-    lines += ["", "## Reviews", ""]
+        lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
+                          named=_named_deferred(left_checks, left_acceptance))]
+    lines += ["", f"## {say('Reviews')}", ""]
     if not record["reviews"]:
-        lines.append("- none required")
+        lines.append(f"- {say('none required')}")
     for review in record["reviews"]:
-        lines.append(f"- {review['type']} by {review['reviewer']}, round {review['round']}: {review['verdict']}")
+        lines.append("- " + say("{type} by {reviewer}, round {round}: {verdict}", type=review["type"],
+                                reviewer=review["reviewer"], round=review["round"], verdict=review["verdict"]))
         for finding in review["findings"]:
             where = f"{finding.get('file', '')}:{finding.get('line', '')}".strip(":")
             lines.append(f"  - {finding['severity']} {where}: {finding['problem']}")
-    lines += ["", "## Memory", "", str(record.get("memory") or "none"), "", "## Pending", ""]
-    pending = [f"changed outside the task scope: `{p}`" for p in record.get("scope_warnings") or []]
-    lines += [f"- {p}" for p in pending] or ["- nothing"]
+    lines += ["", f"## {say('Memory')}", "", str(record.get("memory") or say("none")), "", f"## {say('Pending')}", ""]
+    pending = [say("changed outside the task scope: `{path}`", path=p) for p in record.get("scope_warnings") or []]
+    lines += [f"- {p}" for p in pending] or [f"- {say('nothing')}"]
     return "\n".join(lines) + "\n"
 
 

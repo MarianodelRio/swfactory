@@ -91,7 +91,7 @@ def report_command(args: argparse.Namespace) -> Result:
 def models_command(args: argparse.Namespace) -> Result:
     from swfactory import models
 
-    return models.list_models(Path.home(), args.agent), []
+    return models.list_models(Path.home(), args.agent)
 
 
 def install_skill_command(args: argparse.Namespace) -> Result:

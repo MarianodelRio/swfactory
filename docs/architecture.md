@@ -66,7 +66,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
   holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
-- `models.py` — Orca's model catalog; turns what a person says ("opus 5.5") into a model id.
+- `language.py` — the few texts swfactory writes in `[language] artifacts` (commits, PR body): English, and Spanish.
+- `models.py` — Orca's model catalog (its database, then `orca agent models`); turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `quick.py` — short local record of `/factory-quick` changes (`<state_dir>/quick.json`), bug-fix proof checks, review suggestions and merge tracking.
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always

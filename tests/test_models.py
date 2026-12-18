@@ -1,7 +1,10 @@
 """Choosing models: names as the person says them, Orca's catalog, and the config's defaults."""
 
+import base64
 import json
 import sqlite3
+import sys
+import types
 from contextlib import closing
 
 import pytest
@@ -191,7 +194,8 @@ def test_without_orca_a_missing_catalog_is_silent(tmp_path):
 
 
 def test_without_orca_a_catalog_left_behind_is_not_read(monkeypatch, tmp_path):
-    monkeypatch.setattr(models, "catalog", lambda home: {"claude": [{"id": "old", "label": "Old", "efforts": []}]})
+    monkeypatch.setattr(models, "read_catalog",
+                        lambda home: ({"claude": [{"id": "old", "label": "Old", "efforts": []}]}, []))
     assert models.resolve("claude", "Opus 5.5", None, tmp_path, orca_used=False) == ("claude-opus-5-5", [])
     with pytest.raises(FactoryError):
         models.resolve("claude", "Opus 5.5", None, tmp_path)
@@ -283,3 +287,82 @@ def test_without_a_catalog_antigravity_completes_gemini_ids(tmp_path, said, mode
     model, warnings = models.resolve("antigravity", said, None, tmp_path)
     assert model == model_id
     assert "cannot be read" in warnings[0]
+
+
+# --- Recent Orca compresses its rows (`z1:` + base64 of zstd) ---
+
+
+def keyed_db(home, *rows):
+    """rows: (agent, seq, value); the key is the agent, a NUL and a fingerprint, as Orca writes it."""
+    path = home / ".config/orca/agent-model-catalog.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE rows(key TEXT PRIMARY KEY, seq INTEGER NOT NULL, value TEXT NOT NULL)")
+        db.executemany("INSERT INTO rows VALUES (?, ?, ?)", [(f"{a}\0fp{s}", s, v) for a, s, v in rows])
+
+
+def compressed(text):
+    return "z1:" + base64.b64encode(text.encode()).decode()
+
+
+@pytest.fixture
+def fake_zstd(monkeypatch):
+    """A `compression.zstd` whose "compression" is the identity, so the tests need no Python 3.14."""
+    package, module = types.ModuleType("compression"), types.ModuleType("compression.zstd")
+    module.decompress = lambda data: data
+    package.zstd = module
+    monkeypatch.setitem(sys.modules, "compression", package)
+    monkeypatch.setitem(sys.modules, "compression.zstd", module)
+
+
+@pytest.fixture
+def no_zstd(monkeypatch):
+    monkeypatch.setitem(sys.modules, "compression.zstd", None)
+
+
+def test_compressed_rows_are_read_when_zstd_is_available(home, fake_zstd):
+    keyed_db(home, ("claude", 1, claude_entry("opus")), ("claude", 2, compressed(claude_entry("claude-opus-5-5"))))
+    found = models.catalog(home)
+    assert found is not None and [m["id"] for m in found["claude"]] == ["claude-opus-5-5"]
+
+
+def test_an_unreadable_newest_row_is_not_replaced_by_an_older_one(home, no_zstd, fake_orca):
+    keyed_db(home, ("claude", 1, claude_entry("opus")), ("claude", 2, compressed(claude_entry("claude-opus-5-5"))))
+    found, unreadable = models.read_catalog(home)
+    assert found is None and unreadable == ["claude"]  # Orca's CLI has no answer (the fake knows no such command)
+    _, warnings = models.resolve("claude", "opus 5.5", None, home)
+    assert "cannot be read" in warnings[0]
+
+
+def test_an_agent_that_cannot_be_read_is_asked_of_orca(home, no_zstd, fake_orca):
+    keyed_db(home, ("claude", 1, compressed(claude_entry("x"))), ("codex", 2, json.dumps(CATALOG["entries"][1])))
+    fake_orca.respond("agent models", {"ok": True, "result": {"agent": "claude", "origin": "probe", "models": [
+        {"id": "opus", "resolvedModel": "claude-opus-5-5", "label": "Opus 5.5", "isDefault": True,
+         "efforts": [{"value": "low", "label": "Low"}]}]}})
+    found, unreadable = models.read_catalog(home)
+    assert unreadable == [] and found is not None
+    assert found["claude"] == [{"id": "opus", "label": "Opus 5.5", "default": True, "efforts": ["low"],
+                                "full_id": "claude-opus-5-5"}]
+    assert [m["id"] for m in found["codex"]] == ["sol-6.1"]
+    models.read_catalog(home)  # once per process
+    asked = [c for c in fake_orca.calls() if c[:2] == ["agent", "models"]]
+    assert len(asked) == 1 and asked[0][:4] == ["agent", "models", "--agent", "claude"]
+
+
+def test_models_command_names_the_agents_it_cannot_read(home, no_zstd, fake_orca, capsys):
+    keyed_db(home, ("claude", 1, compressed(claude_entry("x"))), ("codex", 2, json.dumps(CATALOG["entries"][1])))
+    code, out = cli(capsys, "models")
+    assert code == 0 and out["data"]["available"] is True and list(out["data"]["agents"]) == ["codex"]
+    assert "claude" in out["warnings"][0]
+
+
+def test_models_command_says_why_when_no_agent_can_be_read(home, no_zstd, fake_orca, capsys):
+    keyed_db(home, ("claude", 1, compressed(claude_entry("x"))))
+    code, out = cli(capsys, "models")
+    assert code == 0 and out["data"] == {"available": False, "agents": {}}
+    assert "claude" in out["warnings"][0] and "zstd" in out["warnings"][0]
+
+
+def test_without_orca_installed_nothing_is_asked(home, no_zstd, monkeypatch):
+    monkeypatch.setenv("SWFACTORY_ORCA", "/nonexistent/orca")
+    keyed_db(home, ("claude", 1, compressed(claude_entry("x"))))
+    assert models.read_catalog(home) == (None, ["claude"])
