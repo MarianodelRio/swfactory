@@ -9,10 +9,20 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+
+- `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
+
 ### Fixed
 
 - `swfactory models` and model names read Orca's catalog again when its recent entries are compressed: on Python 3.14 or newer they are decoded, and otherwise swfactory asks `orca agent models` once; an agent that still cannot be read is named in a warning instead of silently showing an older list (#157)
 - With `[language] artifacts = "es"`, the approval and rejection commits (`Aprueba CHG-3`), the commit that updates skills in task workspaces and the pull request description are written in Spanish; other languages stay in English (#157)
+- `swfactory init --trial` run from a linked worktree now tests that worktree's configuration, `HEAD`, and uncommitted changes instead of the main checkout's base branch, and reports `branch` and `commit` (#166)
+- `swfactory task publish --wait-ci <minutes>` now also waits for the PR's CI when the person merges (`integrate = "pr"`, the default): it reports the result in `ci` and in `next_step` (failed: what to rework; still running: publish again; passed: ready to merge) and never merges. (#164)
+- `swfactory improve extract` says what a verify reused and its result instead of an empty list, and no longer blames the first swfactory command of a compound command for an error: those go to `swfactory_errors_ambiguous` (#170)
+- The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
+- With `[verify] exclusive = true`, a `task verify` that reuses every result no longer waits for another task's verify; it waits only when it has a check to run (#163).
+- Merging the base branch into a task (`task update`) no longer makes the verification and the review stale when it only brings docs, project memory or `.factory/` files; code that comes in, or a conflict you resolve by hand, still does (#162)
 
 ## [4.0.0] - 2026-12-16
 

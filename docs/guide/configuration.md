@@ -161,7 +161,8 @@ verify blocks nothing.
 With `exclusive = true` the verifies of different tasks also run one at a time, for tests that
 share a database server or slow each other down. A waiting `verify` says on stderr which task it
 waits for and since when (then every minute), and gives up after 60 minutes with `verify_busy`.
-`swfactory check` does not wait.
+`swfactory check` does not wait, and neither does a `verify` that reuses every result and runs
+nothing.
 
 `ready` says whether the environment your checks need is up. It follows the [rules of a
 check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)

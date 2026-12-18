@@ -147,6 +147,83 @@ def test_verify_exclusive_gives_up_after_the_limit(claimed, store, capsys, monke
     assert store.read_task(TASK)["checks"] is None
 
 
+def forbid_waiting(monkeypatch):
+    def fail(_seconds):
+        raise AssertionError("waited for the shared verify lock with nothing to run")
+
+    monkeypatch.setattr(locks, "_sleep", fail)
+
+
+def test_verify_exclusive_with_everything_proven_does_not_wait(claimed, store, capsys, monkeypatch):  # noqa: F811
+    configure(claimed, exclusive=True)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    holder = held_by_other(claimed)
+    forbid_waiting(monkeypatch)
+    try:
+        code, out = cli(capsys, "task", "verify", TASK)
+    finally:
+        holder.__exit__(None, None, None)
+    assert code == 0, out
+    assert out["data"]["ran"] == [] and out["data"]["reused"]
+
+
+def test_verify_exclusive_waits_when_a_check_has_to_run(claimed, store, capsys, monkeypatch, tmp_path):  # noqa: F811
+    configure(claimed, exclusive=True)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    ran = tmp_path / "ran"
+    configure(claimed, check=marking(ran), exclusive=True)  # a changed check is not proven
+    holder = held_by_other(claimed)
+    waits = []
+
+    def release(seconds):
+        waits.append(seconds)
+        assert not ran.exists()
+        holder.__exit__(None, None, None)
+
+    monkeypatch.setattr(locks, "_sleep", release)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    assert len(waits) == 1 and ran.exists()
+
+
+def test_verify_exclusive_force_waits_even_when_proven(claimed, store, capsys, monkeypatch):  # noqa: F811
+    configure(claimed, exclusive=True)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    holder = held_by_other(claimed)
+    waits = []
+
+    def release(seconds):
+        waits.append(seconds)
+        holder.__exit__(None, None, None)
+
+    monkeypatch.setattr(locks, "_sleep", release)
+    code, out = cli(capsys, "task", "verify", TASK, "--force")
+    assert code == 0, out
+    assert len(waits) == 1 and out["data"]["ran"]
+
+
+def test_verify_exclusive_never_runs_a_check_without_the_lock(claimed, store, capsys, monkeypatch):  # noqa: F811
+    configure(claimed, exclusive=True)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    holder = held_by_other(claimed)
+    holders = state_dir(claimed) / "locks" / "verify.holder"
+    real = tasks.runner.run
+    seen = []
+
+    def checking(*args, **kwargs):
+        seen.append(json.loads(holders.read_text())["task"])  # who holds the shared lock when it runs
+        return real(*args, **kwargs)
+
+    def change_then_release(_seconds):
+        configure(claimed, check='python -c "print(1)"', exclusive=True)  # changed while waiting
+        holder.__exit__(None, None, None)
+
+    monkeypatch.setattr(tasks.runner, "run", checking)
+    monkeypatch.setattr(locks, "_sleep", change_then_release)
+    configure(claimed, check='python -c "pass  "', exclusive=True)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    assert seen and set(seen) == {TASK}
+
+
 def test_verify_exclusive_off_ignores_the_shared_lock(claimed, capsys):  # noqa: F811
     configure(claimed)
     holder = held_by_other(claimed)

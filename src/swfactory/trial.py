@@ -1,8 +1,9 @@
 """`swfactory init --trial`: how a task's workspace will behave, tried in a throwaway one.
 
-A workspace is created from the base branch as for a task (`workspaces.py`), its setup hook runs, the main
-checkout's uncommitted changes are copied into it, `[verify] ready` and every check run there, its archive
-hook runs and it is removed. Nothing is recorded, and Orca is not needed.
+A workspace is created from the base branch (or the current worktree's HEAD when run from a linked
+worktree), its setup hook runs, the checkout's uncommitted changes are copied into it, `[verify] ready`
+and every check run there, its archive hook runs and it is removed. Nothing is recorded, and Orca is
+not needed.
 """
 
 from __future__ import annotations
@@ -24,10 +25,11 @@ READY_MINUTES = 2  # `[verify] ready` has a fixed limit
 OUTPUT_CHARS = 3000
 
 
-def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[dict[str, Any], list[str]]:
-    """Try the setup and the checks of `main_checkout`'s config in a throwaway workspace, which is
+def run_trial(checkout: Path, main_checkout: Path,
+              timeout_minutes: int | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Try the setup and the checks of `checkout`'s config in a throwaway workspace, which is
     always removed. A failed check is data; `timeout_minutes` replaces every check's own limit."""
-    path = main_checkout / ".factory" / "config.toml"
+    path = checkout / ".factory" / "config.toml"
     if not path.is_file():
         raise FactoryError("config_missing", f"there is no {path}: run /factory-init first", EXIT_PRECONDITION,
                            next="/factory-init")
@@ -35,34 +37,46 @@ def run_trial(main_checkout: Path, timeout_minutes: int | None = None) -> tuple[
     if not cfg["checks"]:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
                            next="add them under [checks] in .factory/config.toml")
+    in_worktree = not workspaces.same_folder(checkout.resolve(), main_checkout.resolve())
     base = workspaces.base_branch(main_checkout, cfg["git"].get("base"))
-    pending = [p for p in git.pending_paths(main_checkout)
+    if in_worktree:
+        branch: str | None = git.current_branch(checkout) or None
+        commit = git.head(checkout)
+        start_ref = commit or "HEAD"
+    else:
+        start_ref = git.base_ref(base, main_checkout)
+        branch = start_ref
+        commit = git.commit_of(start_ref, main_checkout)
+    pending = [p for p in git.pending_paths(checkout)
                if not p.startswith(".factory/state/") and p not in git.LOCAL_FILES]
-    warnings = _base_warnings(main_checkout, base, pending)
+    warnings = _base_warnings(main_checkout, base, in_worktree)
     name = f"{NAME_PREFIX}{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
 
     with system.exit_on_termination():
         try:
-            workspace = workspaces.create(name, git.base_ref(base, main_checkout), main_checkout, cfg)
+            workspace = workspaces.create(name, start_ref, main_checkout, cfg)
         except BaseException:
-            _discard_partial(name, main_checkout, cfg)
+            _discard_partial(name, checkout, main_checkout, cfg)
             raise
         try:
             root = Path(workspace["path"])
             # The hook runs before the copy, so it never sees half the changes.
-            setup = _run_setup(main_checkout, cfg, workspace, timeout_minutes or cfg["verify"]["timeout_minutes"])
-            copied = _copy(pending, main_checkout, root, warnings)
+            setup = _run_setup(checkout, main_checkout, cfg, workspace,
+                               timeout_minutes or cfg["verify"]["timeout_minutes"])
+            copied = _copy(pending, checkout, root, warnings)
             ready, checks = _run_checks(cfg, root, timeout_minutes)
         finally:
-            warnings += _remove(name, workspace, main_checkout, cfg)
+            warnings += _remove(name, workspace, checkout, main_checkout, cfg)
 
     passed = (setup["status"] != "failed" and (ready is None or ready["status"] == "passed")
               and all(check["status"] == "passed" for check in checks.values()))
-    return {"workspace": name, "setup": setup, "copied": copied, "ready": ready, "checks": checks,
-            "passed": passed}, warnings
+    return {"workspace": name, "branch": branch, "commit": commit, "setup": setup, "copied": copied,
+            "ready": ready, "checks": checks, "passed": passed}, warnings
 
 
-def _base_warnings(main_checkout: Path, base: str, pending: list[str]) -> list[str]:
+def _base_warnings(main_checkout: Path, base: str, in_worktree: bool) -> list[str]:
+    if in_worktree:
+        return []
     warnings = []
     branch = git.current_branch(main_checkout)
     if branch != base:
@@ -71,10 +85,11 @@ def _base_warnings(main_checkout: Path, base: str, pending: list[str]) -> list[s
     return warnings
 
 
-def _run_setup(main_checkout: Path, cfg: dict[str, Any], workspace: dict[str, str], minutes: int) -> dict[str, Any]:
+def _run_setup(checkout: Path, main_checkout: Path, cfg: dict[str, Any], workspace: dict[str, str],
+               minutes: int) -> dict[str, Any]:
     """How the workspace's setup hook ended: `ran`, `failed` (with the end of its output) or `none`
     (the repo has no setup hook)."""
-    command = workspaces.hook(main_checkout, cfg, "setup")
+    command = workspaces.hook(checkout, cfg, "setup")
     if not command:
         return {"status": "none"}
     _announce("trial: running the setup hook")
@@ -140,12 +155,13 @@ def _announce(line: str) -> None:
     print(mask_secrets(line), file=sys.stderr, flush=True)
 
 
-def _remove(name: str, workspace: dict[str, str], main_checkout: Path, cfg: dict[str, Any]) -> list[str]:
+def _remove(name: str, workspace: dict[str, str], checkout: Path, main_checkout: Path,
+            cfg: dict[str, Any]) -> list[str]:
     """Remove the throwaway workspace and its branch; what could not be removed is a warning."""
     warnings = []
     path = Path(workspace["path"])
     try:
-        if (command := workspaces.hook(main_checkout, cfg, "archive")) and workspaces.exists(path):
+        if (command := workspaces.hook(checkout, cfg, "archive")) and workspaces.exists(path):
             env = workspaces.hook_env(main_checkout, path, workspace["branch"])
             if workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT).exit_code != 0:
                 warnings.append("the archive hook failed and was ignored: what it should have removed "
@@ -159,9 +175,9 @@ def _remove(name: str, workspace: dict[str, str], main_checkout: Path, cfg: dict
     return warnings
 
 
-def _discard_partial(name: str, main_checkout: Path, cfg: dict[str, Any]) -> None:
+def _discard_partial(name: str, checkout: Path, main_checkout: Path, cfg: dict[str, Any]) -> None:
     """After a creation that failed, remove the workspace if Git made it anyway."""
     path = workspaces.root(main_checkout, cfg).resolve() / name
     if path in git.worktree_paths(main_checkout):
-        for warning in _remove(name, {"path": str(path), "branch": name}, main_checkout, cfg):
+        for warning in _remove(name, {"path": str(path), "branch": name}, checkout, main_checkout, cfg):
             _announce(f"trial: {warning}")

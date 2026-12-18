@@ -24,7 +24,8 @@ default, at most 600) and answers `{pending: true}` while there is no result; th
 as `limited`. Use `task review-cancel` with a reason to abandon a launch explicitly; it does not
 terminate the agent. Late results remain in history. `task show`, status and the board expose
 `review_status`, including stale passes. Finish uses that same freshness check: a pass goes stale
-with a later code or project memory commit, or when the design, the task, its checks or the memory
+with a later code or project memory commit (what only came in from the base by a merge does not count, unless
+a conflict was resolved by hand), or when the design, the task, its checks or the memory
 policy change. A review of a branch that changes nothing against its base is refused
 (`review_empty_diff`); `--allow-empty-diff` reserves it anyway, records `empty_diff: true` on the
 run and asks the reviewer to check the tree at the target commit against the requirements.
