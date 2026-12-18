@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+
+- `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)
+
 ### Fixed
 
 - Merging the base branch into a task (`task update`) no longer makes the verification and the review stale when it only brings docs, project memory or `.factory/` files; code that comes in, or a conflict you resolve by hand, still does (#162)

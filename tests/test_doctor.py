@@ -351,3 +351,65 @@ def test_skill_drift_each_warning_counts_all_and_lists_five(project, capsys):
     for warning in warnings:
         assert warning.startswith("7 Factory skill")
         assert warning.count(", shipped @") == 5
+
+
+def _write_catalog(home, entries):
+    folder = home / ".config/orca"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "agent-model-catalog.json").write_text(json.dumps({"version": 3, "entries": entries}), encoding="utf-8")
+
+
+def test_doctor_warns_about_unlisted_models_with_closest_match(project, tmp_path, monkeypatch, capsys):
+    from conftest import set_home
+
+    home = tmp_path / "home"
+    set_home(monkeypatch, home)
+    _write_catalog(home, [
+        {"agent": "claude", "discovered": {"models": [
+            {"id": "claude-opus-4-6", "label": "Opus 4.6", "efforts": [{"value": "high"}]},
+            {"id": "claude-sonnet-4-6", "label": "Sonnet 4.6", "efforts": [{"value": "medium"}]},
+        ]}},
+        {"agent": "antigravity", "discovered": {"models": [
+            {"id": "gemini-4-neon", "label": "Gemini 4 Neon", "efforts": []},
+            {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "efforts": []},
+        ]}},
+    ])
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n'
+        '[agents]\nlead = "claude"\nlead_model = "claude-opus-4-5"\n'
+        '[models.claude]\nreviewer = "opus"\nworker = "totally-unknown-xyz"\n'
+        '[models.antigravity]\nlead = "gemini-4-noen"\n'
+        '[models.codex]\nlead = "gpt-5.4"\n',
+        encoding="utf-8",
+    )
+    report = doctor(capsys)
+    assert report["problems"] == []
+    model_warnings = [w for w in report["warnings"] if "catalog" in w]
+    assert len(model_warnings) == 3
+    assert any("models.claude.lead" in w and "claude-opus-4-5" in w and "claude-opus-4-6" in w for w in model_warnings)
+    assert any("models.claude.worker" in w and "totally-unknown-xyz" in w and "closest" not in w
+               for w in model_warnings)
+    assert any("models.antigravity.lead" in w and "gemini-4-noen" in w and "gemini-4-neon" in w
+               for w in model_warnings)
+    # `opus` is a Claude alias accepted by resolve -> no warning; `codex` has no catalog -> no warning
+    assert not any("reviewer" in w or "codex" in w for w in model_warnings)
+    # `init --plan` inherits those warnings too
+    assert main(["init", "--plan", "--json"]) == 0
+    plan_warnings = json.loads(capsys.readouterr().out)["data"]["warnings"]
+    assert all(w in plan_warnings for w in model_warnings)
+    monkeypatch.setenv("SWFACTORY_ORCA", str(tmp_path / "no-orca"))  # the catalog an uninstalled Orca left behind
+    assert not any("catalog" in w for w in doctor(capsys)["warnings"])
+
+
+def test_doctor_skips_model_warnings_without_catalog(project, tmp_path, monkeypatch, capsys):
+    from conftest import set_home
+
+    set_home(monkeypatch, tmp_path / "empty-home")
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[models.claude]\nlead = "claude-opus-4-5"\n', encoding="utf-8"
+    )
+    report = doctor(capsys)
+    assert report["problems"] == []
+    assert not any("catalog" in w for w in report["warnings"])

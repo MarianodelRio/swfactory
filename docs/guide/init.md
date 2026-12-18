@@ -26,7 +26,7 @@ no friction. Your feedback drives it, and every change it proposes comes with it
 3. **Decisions.** It asks all of them, every time, each with what it found, its recommendation,
    the alternatives and what the answer changes: language; each check (folder, time limit); what
    CI proves; `ready`, `exclusive` and worktree isolation; how work is integrated and merged; PR
-   title and commit conventions; providers, and the model and effort of each role; review modes; deploy
+   title and commit conventions; providers, and the model and effort of each role; where agents open; review modes; deploy
    environments; approval categories; sensitive data; where decision records live; and quieter, cheaper agent
    sessions. For checks it also suggests quieter forms of the commands (`pytest -q --no-header -rN
    --tb=short`, `ruff check --output-format=concise`, `mypy --no-pretty --hide-error-context`,
@@ -94,7 +94,9 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    it could not confirm, and ends with the decisions, the durations, what only CI checks and the
    remaining risks.
 9. **Nothing is committed.** Review the diff and commit it **on the base branch** (usually `main`),
-   or ask the agent to. Approvals and task workspaces start from that branch.
+   or on a branch and a pull request if the base branch requires pull requests (or ask the agent to).
+   Approvals and task workspaces start from the base branch, so with a pull request, start
+   `/factory-design` once it is merged.
 
 **Quieter, cheaper agent sessions.** Tool output and agent chatter are most of an agent's context,
 so the plan proposes these settings for the providers you use. They also apply to your own sessions
