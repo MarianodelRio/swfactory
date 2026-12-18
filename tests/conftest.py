@@ -26,9 +26,9 @@ import pytest
 from test_design_parse import VALID
 
 from swfactory import git as swgit
+from swfactory import models, terminals, trust
 from swfactory import orca as sworca
 from swfactory import spawn as swspawn
-from swfactory import terminals, trust
 from swfactory.cli import main
 from swfactory.state import TaskStore, now
 
@@ -115,6 +115,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
         monkeypatch.setattr(terminals, "spawn", guarded_spawn)
         monkeypatch.setattr(terminals, "run", guarded_run)
         monkeypatch.setattr(swspawn, "detect", lambda preferred=None: terminals.Manual())
+    models._orca_asked.clear()  # what Orca said about the models, once per process
     sworca.reset_ready()  # one answer of "is Orca running" per test
     for name in list(os.environ):
         if name.startswith("ORCA_"):

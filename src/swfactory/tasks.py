@@ -58,6 +58,7 @@ from swfactory import (
     file_policy,
     git,
     landing,
+    language,
     launcher,
     limits,
     locks,
@@ -1294,10 +1295,20 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
-    shared = (locks.shared_verify(ctx.store.root, task_id) if cfg["verify"]["exclusive"]
-              else contextlib.nullcontext())
-    with locks.task_verify(ctx.store.root, task_id), shared:
-        return _run_verify(task_id, ctx, only, force)
+    with locks.task_verify(ctx.store.root, task_id):
+        if not cfg["verify"]["exclusive"]:
+            return _run_verify(task_id, ctx, only, force, shared=True)
+        try:  # a verify with nothing to run does not wait for another task's suite
+            return _run_verify(task_id, ctx, only, force, shared=False)
+        except _NeedsSharedLock:
+            pass
+        with locks.shared_verify(ctx.store.root, task_id):
+            return _run_verify(task_id, ctx, only, force, shared=True)
+
+
+class _NeedsSharedLock(Exception):
+    """Raised before anything is run or written: the verify has a check to run and must wait for the
+    shared lock first."""
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1307,8 +1318,9 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
 
 
 def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
-                force: bool) -> tuple[dict[str, Any], list[str]]:
-    """`verify` once its locks are held: everything is read again, as the wait may have been long."""
+                force: bool, shared: bool) -> tuple[dict[str, Any], list[str]]:
+    """`verify` once its locks are held: everything is read again, as the wait may have been long.
+    Without `shared` (the shared lock is not held) it refuses to run anything: `_NeedsSharedLock`."""
     started = time.monotonic()
     task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
@@ -1361,6 +1373,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     to_defer = [(number, entry) for number, entry in numbered
                 if entry["id"] in deferrable - running
                 and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
+    if to_run and not shared:
+        raise _NeedsSharedLock
     if to_run:
         _require_ready(cfg, cwd, evidence_of_ready)
     reasons: dict[str, str] = {}  # why each execution run now did not pass
@@ -1940,15 +1954,55 @@ def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) 
 def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
     reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
-    CI failed or is still running after `wait_ci` minutes. Without a usable `gh` the PR (and the
-    merge) is left to the person."""
+    CI failed or is still running after `wait_ci` minutes. With `pr` (the person merges) `wait_ci`
+    waits for the CI of the pushed commit and reports it, never merging. Without a usable `gh` the PR
+    (and the merge) is left to the person."""
     if wait_ci < 0:
         raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
     with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
         if not free:
             raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
                                next=f"once it ends, read the result: swfactory task show {task_id}")
-        return _publish(task_id, ctx, wait_ci)
+        data, warnings = _publish(task_id, ctx, wait_ci)
+    if wait_ci and data["integrate"] != "merge" and data["pull_request"] and not data["merged"]:
+        warnings += _wait_pr_ci(task_id, data, ctx, wait_ci)  # the lock is released: nothing is held while waiting
+    return data, warnings
+
+
+def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) -> list[str]:
+    """`pr` mode with `--wait-ci`: wait for the CI of the pushed commit and put it in `data["ci"]` with what to do
+    next. Never merges, never updates the branch; a PR the person merged meanwhile is recorded as merged."""
+    number, branch = data["pull_request"]["number"], data["branch"]
+    head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+    if head is None:
+        return []
+    ci, error = landing.wait_for_ci(number, head, minutes, ctx.main_checkout)
+    warnings: list[str] = []
+    try:
+        pr = git.pr_state(number, ctx.main_checkout)
+    except FactoryError:
+        pr = {}
+    if pr.get("state") == "MERGED":  # the person merged it while swfactory waited
+        warnings += sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base_or_raise())
+        warnings += _apply_merge(task_id, "to_merge", True, pr.get("mergedAt") or now(), False, ctx)
+        data.update(merged=True, state="done", ci=ci)
+        return warnings
+    data["ci"] = ci
+    again = f"swfactory task publish {task_id} --wait-ci <minutes>"
+    if ci is None:
+        warning = f"PR #{number} is published, but its CI could not be read ({error})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or check the CI yourself"
+    elif ci["status"] == "failed":
+        warning = f"PR #{number} is published, but its CI failed ({', '.join(ci['failed'])})"
+        data["next_step"] = (f"{warning}; fix the task: swfactory task rework {task_id} "
+                             f"--feedback \"<failing checks: {', '.join(ci['failed'])}>\"")
+    elif ci["status"] == "pending":
+        warning = f"PR #{number} is published, but its CI is still running ({', '.join(ci['pending'])})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or tell the person"
+    else:
+        data["next_step"] = f"CI {ci['status']}: the person merges PR #{number}"
+        return warnings
+    return [*warnings, warning]
 
 
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
@@ -1963,8 +2017,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     pull_request = None
     try:
         git.gh_version(ctx.main_checkout)
+        lang = _config(ctx)["language"]["artifacts"]
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record)), ctx.main_checkout
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang)), ctx.main_checkout
         )
     except FactoryError as exc:
         if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
@@ -2058,32 +2113,38 @@ def _proven_words(record: State) -> str:
                       *(["reviewed"] if record["reviews"] else [])])
 
 
-def pr_body(task: dict[str, Any], record: State) -> str:
+def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
     """PR description from the task: change, AC with evidence, reviews with every finding, memory
-    and what remains pending."""
-    lines = [f"Task {task['id']} of change {task['change']} "
-             f"(design: `{task['design']}`).", "", "## Acceptance criteria", ""]
+    and what remains pending, in `[language] artifacts` (`lang`)."""
+    def say(english: str, **fields: object) -> str:
+        return language.text(lang, english, **fields)
+
+    lines = [say("Task {task} of change {change} (design: `{design}`).",
+                 task=task["id"], change=task["change"], design=task["design"]),
+             "", f"## {say('Acceptance criteria')}", ""]
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
-        evidence = Path(entry["evidence"]).name if entry.get("evidence") else "no evidence"
-        lines.append(f"- {ac} ({verification.describe(how)}): {entry.get('status', 'pending')} — evidence `{evidence}`")
+        evidence = Path(entry["evidence"]).name if entry.get("evidence") else say("no evidence")
+        lines.append("- " + say("{ac} ({how}): {status} — evidence `{evidence}`", ac=ac, how=verification.describe(how),
+                                status=entry.get("status", "pending"), evidence=evidence))
     checks = record.get("checks") or {}
-    lines += ["", f"Project checks: {checks.get('status', 'not run')}."]
+    lines += ["", say("Project checks: {status}.", status=checks.get("status", "not run"))]
     left_checks, left_acceptance = deferred_to_ci(record)
     if left_checks:
-        lines += ["", f"**Proven by this PR's CI** ({_named_deferred(left_checks, left_acceptance)}), not run "
-                      "locally: do not merge it on red."]
-    lines += ["", "## Reviews", ""]
+        lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
+                          named=_named_deferred(left_checks, left_acceptance))]
+    lines += ["", f"## {say('Reviews')}", ""]
     if not record["reviews"]:
-        lines.append("- none required")
+        lines.append(f"- {say('none required')}")
     for review in record["reviews"]:
-        lines.append(f"- {review['type']} by {review['reviewer']}, round {review['round']}: {review['verdict']}")
+        lines.append("- " + say("{type} by {reviewer}, round {round}: {verdict}", type=review["type"],
+                                reviewer=review["reviewer"], round=review["round"], verdict=review["verdict"]))
         for finding in review["findings"]:
             where = f"{finding.get('file', '')}:{finding.get('line', '')}".strip(":")
             lines.append(f"  - {finding['severity']} {where}: {finding['problem']}")
-    lines += ["", "## Memory", "", str(record.get("memory") or "none"), "", "## Pending", ""]
-    pending = [f"changed outside the task scope: `{p}`" for p in record.get("scope_warnings") or []]
-    lines += [f"- {p}" for p in pending] or ["- nothing"]
+    lines += ["", f"## {say('Memory')}", "", str(record.get("memory") or say("none")), "", f"## {say('Pending')}", ""]
+    pending = [say("changed outside the task scope: `{path}`", path=p) for p in record.get("scope_warnings") or []]
+    lines += [f"- {p}" for p in pending] or [f"- {say('nothing')}"]
     return "\n".join(lines) + "\n"
 
 

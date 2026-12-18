@@ -132,6 +132,12 @@ def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) 
     return answer.get("result", answer)
 
 
+def agent_models(agent: str, timeout: float = 15.0) -> dict[str, Any]:
+    """`orca agent models`: the models Orca finds for an agent (`claude`, `codex`, `antigravity`)."""
+    answer = run(["agent", "models", "--agent", agent], timeout=timeout)
+    return answer if isinstance(answer, dict) else {}
+
+
 def run_plain(args: list[str], cwd: Path | None = None) -> str:
     """Run an `orca` command that must not get `--json` (e.g. `skills install`)."""
     require_local()
@@ -397,8 +403,9 @@ class OrcaTerminal:
 
 
 def accounts() -> dict[str, Any]:
-    """Orca's Claude and Codex accounts and the active one's usage, per provider:
-    `{"accounts": [{id, home, active}], "session": {used_percent, resets_at}|None, "weekly": ...}`.
+    """Orca's Claude, Codex and Antigravity accounts and the active one's usage, per provider:
+    `{"accounts": [{id, home, active}], "session": {used_percent, resets_at}|None, "weekly": ...}`
+    (Antigravity has no `accounts` block in Orca, so its `accounts` list is empty).
     Optional: {} when Orca is not installed, has no `account list` or cannot answer. Not in REQUIRED."""
     if not installed():
         return {}
@@ -406,14 +413,16 @@ def accounts() -> dict[str, Any]:
         result = run(["account", "list"], timeout=ACCOUNTS_TIMEOUT)
         usage = result.get("rateLimits") or {}
         found = {}
-        for provider in ("claude", "codex"):
+        for provider in ("claude", "codex", "antigravity"):
             block = result.get(provider) or {}
             active = block.get("activeAccountId")
             listed = [{"id": str(a["id"]), "home": a.get("home"), "active": a["id"] == active}
                       for a in block.get("accounts") or []]
             windows = usage.get(provider) or {}
-            found[provider] = {"accounts": listed,
-                               **{name: _window(windows.get(name)) for name in ("session", "weekly")}}
+            # After a passing error Orca keeps the last figures: only a provider it cannot read is left out.
+            known = windows.get("status") != "unavailable"
+            found[provider] = {"accounts": listed, **{name: _window(windows.get(name)) if known else None
+                                                      for name in ("session", "weekly")}}
         return found
     except (FactoryError, KeyError, TypeError, AttributeError):
         return {}

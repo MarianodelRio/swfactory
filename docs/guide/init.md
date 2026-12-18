@@ -145,16 +145,19 @@ do instead; they are suggestions and nothing is rewritten. Applying records the 
 `/factory-init` runs it after applying; you can also run it yourself, with checks configured. The
 init changes need not be committed.
 
-1. It creates a workspace `swfactory-trial-<timestamp>` from the base branch (Orca is not needed) and
-   runs the setup hook there, as for a task.
-2. It copies in the main checkout's uncommitted changes (modified and untracked files that are not
-   ignored; deleted ones are removed). The setup hook runs before this copy, so it sees the committed files.
+1. It creates a workspace `swfactory-trial-<timestamp>` from the base branch (or from the current
+   worktree's `HEAD` when run in a linked worktree; Orca is not needed) and runs the setup hook
+   there, as for a task.
+2. It copies in the current checkout's uncommitted changes (modified and untracked files that are not
+   ignored; deleted ones are removed). `[workspace] copy` files still come from the main checkout.
+   The setup hook runs before this copy, so it sees the committed files.
 3. It runs `[verify] ready`, if set, and then every check, including `ci = true` ones, each with its
    time limit (`--timeout-minutes N` replaces them all). If `ready` fails, the checks are `not_run`.
 4. It always removes the workspace (running the archive hook, whose failure is only a warning) and
    its branch. Nothing is recorded.
 
-With `--json` you get the workspace name, `setup` (`ran`, `failed` with the end of its output,
+With `--json` you get the workspace name, `branch` and `commit` (the start point that was tested,
+before uncommitted changes were copied in), `setup` (`ran`, `failed` with the end of its output,
 or `none` without a hook), the `copied` paths,
 `ready`, each check's `command`, `ci`, `status` (`passed`, `failed`, `not_run` or `timed_out`),
 `seconds` and, unless it passed, the end of its output, and `passed` overall. A failed check or

@@ -253,6 +253,11 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
   worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR stays
   open for you. After any stop, publishing again resumes.
 
+With `integrate = "pr"`, `swfactory task publish <task> --wait-ci <minutes>` waits up to that long for
+the CI of the pushed commit and reports it (`ci`, `next_step`); it never merges, and a failed or
+still running CI is not an error: the PR is published. A repository without CI answers soon after
+GitHub's grace period for checks to appear. If you merge the PR meanwhile, the task is recorded as merged.
+
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
 The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
