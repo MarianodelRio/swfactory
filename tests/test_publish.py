@@ -145,3 +145,25 @@ def test_publish_with_a_gh_that_prints_no_pr_url_leaves_the_pr_to_the_person(don
     code, out = publish(capsys)
     assert code == 0, out
     assert any("open the PR" in w for w in out["warnings"])
+
+
+def test_pr_body_is_in_spanish_when_artifacts_are_in_spanish(done, fake_gh, capsys):
+    config = done["repo"].root / ".factory" / "config.toml"
+    config.write_text(config.read_text() + '\n[language]\nartifacts = "es"\n' if config.exists()
+                      else '[language]\nartifacts = "es"\n')
+    publish(capsys)
+    body = fake_gh.prs()[0]["body"]
+    for text in ("Tarea ", "## Criterios de aceptación", "AC-01", "verified", "evidencia",
+                 "Comprobaciones del proyecto:", "## Revisiones", "- review de", "ronda 1", "name is vague",
+                 "## Memoria", "Added ADR 0003", "## Pendiente", "- nada"):
+        assert text in body, text
+    assert "## Acceptance criteria" not in body and "## Reviews" not in body
+
+
+def test_pr_body_stays_in_english_for_other_languages(done, fake_gh, capsys):
+    config = done["repo"].root / ".factory" / "config.toml"
+    config.write_text(config.read_text() + '\n[language]\nartifacts = "fr"\n' if config.exists()
+                      else '[language]\nartifacts = "fr"\n')
+    publish(capsys)
+    body = fake_gh.prs()[0]["body"]
+    assert "## Acceptance criteria" in body and "## Pending" in body

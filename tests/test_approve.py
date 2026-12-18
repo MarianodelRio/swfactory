@@ -242,3 +242,33 @@ def test_a_remote_orca_does_not_block_approval(project, capsys, monkeypatch):
     monkeypatch.setenv("ORCA_PAIRING_CODE", "orca://pair?x")
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
     assert code == 0, out
+
+
+# --- Commit messages in `[language] artifacts` ---
+
+
+def set_language(repo, language):
+    (repo.root / ".factory" / "config.toml").write_text(f'[language]\nartifacts = "{language}"\n')
+
+
+def last_subject(repo):
+    return git("log", "-1", "--format=%s", cwd=repo.root)
+
+
+@pytest.mark.parametrize(("language", "subject"), [
+    ("en", "Approve CHG-0012"), ("fr", "Approve CHG-0012"), ("es", "Aprueba CHG-0012"),
+    ("es-ES", "Aprueba CHG-0012"), ("Spanish", "Aprueba CHG-0012"), ("español", "Aprueba CHG-0012"),
+])
+def test_the_approval_commit_follows_the_language(project, capsys, language, subject):
+    set_language(project, language)
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
+    assert code == 0, out
+    assert last_subject(project) == subject
+
+
+@pytest.mark.parametrize(("language", "subject"), [("en", "Reject CHG-0012"), ("es", "Rechaza CHG-0012")])
+def test_the_rejection_commit_follows_the_language(project, capsys, language, subject):
+    set_language(project, language)
+    code, out = cli(capsys, "design", "reject", CHANGE, "--reason", "no")
+    assert code == 0, out
+    assert last_subject(project) == subject

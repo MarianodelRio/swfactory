@@ -9,6 +9,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- `swfactory models` and model names read Orca's catalog again when its recent entries are compressed: on Python 3.14 or newer they are decoded, and otherwise swfactory asks `orca agent models` once; an agent that still cannot be read is named in a warning instead of silently showing an older list (#157)
+- With `[language] artifacts = "es"`, the approval and rejection commits (`Aprueba CHG-3`), the commit that updates skills in task workspaces and the pull request description are written in Spanish; other languages stay in English (#157)
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any

@@ -9,7 +9,8 @@ What swfactory cannot do, and the assumptions it works under.
   `-c hooks.*` with `--dangerously-bypass-hook-trust`); an agent you start yourself has none. Codex
   replaces your own hooks for the same event in those launches. It has no notification event: it shows *waiting for you* only for permission requests.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
-  are resolved with Orca's model catalog, an internal file; without it, Claude and GPT names are
+  are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
+  that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read); without it, Claude and GPT names are
   completed to their provider's id scheme and any other name is passed as you wrote it.
 - **One task per workspace and one lead per task.** `/factory-build` launches several tasks at once,
   but nothing chains them: a task that depends on another starts when you launch it, once the

@@ -132,6 +132,12 @@ def run(args: list[str], cwd: Path | None = None, timeout: float | None = None) 
     return answer.get("result", answer)
 
 
+def agent_models(agent: str, timeout: float = 15.0) -> dict[str, Any]:
+    """`orca agent models`: the models Orca finds for an agent (`claude`, `codex`, `antigravity`)."""
+    answer = run(["agent", "models", "--agent", agent], timeout=timeout)
+    return answer if isinstance(answer, dict) else {}
+
+
 def run_plain(args: list[str], cwd: Path | None = None) -> str:
     """Run an `orca` command that must not get `--json` (e.g. `skills install`)."""
     require_local()
