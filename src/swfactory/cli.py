@@ -161,7 +161,7 @@ def init_command(args: argparse.Namespace) -> Result:
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
     if args.trial:
-        return trial.run_trial(paths.main_checkout(), args.timeout_minutes)
+        return trial.run_trial(paths.repo_root(), paths.main_checkout(), args.timeout_minutes)
     deletes = list(zip(args.delete, args.reason, strict=True))
     if args.plan:
         return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
