@@ -12,6 +12,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Fixed
 
 - The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
+- With `[verify] exclusive = true`, a `task verify` that reuses every result no longer waits for another task's verify; it waits only when it has a check to run (#163).
+- Merging the base branch into a task (`task update`) no longer makes the verification and the review stale when it only brings docs, project memory or `.factory/` files; code that comes in, or a conflict you resolve by hand, still does (#162)
 
 ## [4.0.0] - 2026-12-16
 
