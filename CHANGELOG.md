@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
+
 ## [4.0.0] - 2026-12-16
 
 Orca is now optional: swfactory creates the workspaces with Git, opens the agents in Orca or in any
