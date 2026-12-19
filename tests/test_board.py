@@ -90,6 +90,18 @@ def test_board_shows_columns_and_agents(working, home):
     assert "orca" not in data["sources"] and "hooks" not in data["sources"] and "orca_error" not in data
 
 
+def test_the_task_opens_with_an_introduction_from_its_brief_or_the_changes_goal(working, home):
+    data = collect(working, home)
+    first, second = task_in(data), task_in(data, "CHG-0012-02")
+    assert (first["intro_source"], first["intro"]) == ("brief", "Add the rule. Read src/bookings/model.py first.")
+    assert first["scope"] == ["src/bookings/**", "tests/bookings/**"] and first["needs"] == []
+    assert second["needs"] == ["CHG-0012-01"] and second["scope"] == []
+    snapshot = next((working.root / ".factory" / "changes").glob("CHG-0012*/tasks.yaml"))  # a design without briefs
+    snapshot.write_text(re.sub(r"  brief: .*\n(    .*\n)?", "", snapshot.read_text()))
+    task = task_in(collect(working, home))
+    assert (task["intro_source"], task["intro"]) == ("goal", "Weekly recurrence.")
+
+
 def test_board_only_reads(working, home, fake_orca):
     set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")  # its terminal was closed
     before, cards = state_files(working), len(orca_calls(fake_orca, "worktree set"))

@@ -274,6 +274,9 @@
   .callout .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .sec { display: flex; flex-direction: column; gap: 8px; }
   .sec h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--n10); }
+  .intro { font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
+  .intro-kv { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--n10); }
+  .intro-kv .mono { color: var(--n11); overflow-wrap: anywhere; }
   .crit { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 13px; }
   .crit .how { color: var(--n11); font-family: var(--mono); font-size: 12px; word-break: break-word; }
   .timeline { display: flex; flex-direction: column; }
@@ -1454,6 +1457,17 @@ function howText(how) {
   const names = named[2].split(/\s*,\s*/);
   return `${named[1] === "check" ? "Check" : "Verification"}${names.length > 1 ? "s" : ""}: ${names.join(", ")}`;
 }
+// The task's introduction: its brief (or the change's goal), what it touches and what it depends on.
+function taskIntro(task) {
+  const scope = task.scope || [], needs = task.needs || [];
+  if (!task.intro && !scope.length && !needs.length) return null;
+  return h("div", { class: "sec" }, h("h3", {}, task.intro_source === "brief" ? "Brief" : "About"),
+    task.intro ? h("div", { class: "intro" }, task.intro) : null,
+    scope.length ? h("div", { class: "intro-kv" }, "Touches", scope.map((g) => h("span", { class: "mono" }, g))) : null,
+    needs.length ? h("div", { class: "intro-kv" }, "Depends on", needs.map((id) => taskOf(id)
+      ? h("button", { class: "link", onclick: () => openTask(id) }, `${shortId(id)} ${taskOf(id).title}`)
+      : h("span", { class: "mono" }, shortId(id)))) : null);
+}
 function taskDrawer(task) {
   if (!task) return null;
   const change = changeOf(task.change) || {};
@@ -1469,6 +1483,7 @@ function taskDrawer(task) {
       button("", { cls: "ghost icon", aria: "Close", icon: ICON.close(), onclick: closeDrawer })),
     h("div", {}, h("h2", { class: "d-title" }, task.title),
       h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text)),
+    taskIntro(task),
     task.agent ? h("div", { class: "people" },
       h("div", { class: "person" }, avatar(task.agent, { lg: true }), h("div", {}, h("small", {}, "Builds"), [agentName(task.agent), task.model].filter(Boolean).join(" · "))),
       task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,

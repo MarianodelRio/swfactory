@@ -190,6 +190,15 @@ def skill(path):
     return resources.files("swfactory").joinpath(f"templates/skills/{path}").read_text(encoding="utf-8")
 
 
+def test_the_lead_starts_from_the_brief_and_the_designer_writes_one():
+    lead = skill("factory-build/references/lead.md")
+    assert "`brief`" in lead and "`design_sections`" in lead and "only if they are not enough" in lead
+    assert "Read the design at `design_path`" not in lead
+    assert "`brief`" in skill("factory-design/SKILL.md")
+    assert "brief:" in resources.files("swfactory").joinpath("templates/design/design.md").read_text(encoding="utf-8")
+    assert "`brief`" in resources.files("swfactory").joinpath("templates/roles/designer.md").read_text(encoding="utf-8")
+
+
 def test_skills_describe_the_advisor_worker_and_the_models_decision():
     lead = skill("factory-build/references/lead.md")
     for words in ("advisor", "models.advisor", "failed twice", "only in `complex` tasks", "trivial"):

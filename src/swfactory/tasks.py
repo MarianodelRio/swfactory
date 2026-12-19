@@ -655,6 +655,18 @@ def _task(task_id: str, ctx: Context) -> dict[str, Any]:
     return all_tasks[task_id]
 
 
+def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
+    """What the lead reads first: the task's brief and the design parts that concern it (see
+    `design.task_sections`), masked; `design_path` has the rest. Nothing if the design file is gone."""
+    path = Path(task["design_path"])
+    sections = {}
+    if path.is_file():
+        found = design.task_sections(path.read_text(encoding="utf-8"), task)
+        sections = {title: mask_secrets(body) for title, body in found.items()}
+    return {"brief": mask_secrets(task["brief"]).strip() if task.get("brief") else None,
+            "design_sections": sections, "design_path": task["design_path"]}
+
+
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
@@ -671,7 +683,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         mode, why = ci_mode(task, record, cfg, ctx)
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
-    return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
+    return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
@@ -708,6 +720,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
                "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
                else "open"} if pull_request else None,
         "last_checkpoint": stored.get("last_checkpoint"),
+        **_brief_parts(task),
     }
     if record and unfinished:
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)

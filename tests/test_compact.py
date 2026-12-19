@@ -174,8 +174,26 @@ def test_task_show_has_the_compact_shape(project, store, capsys):  # noqa: F811
     assert swfactory_cli.main(["task", "show", TASK, "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
     assert set(data) == {"id", "title", "state", "reason", "branch", "workspace_path", "setup", "next_step",
-                         "acceptance", "review_status", "checks", "pr", "last_checkpoint"}
+                         "acceptance", "review_status", "checks", "pr", "last_checkpoint", "brief", "design_sections",
+                         "design_path"}
     assert data["acceptance"]["verified"] == 0 and data["acceptance"]["pending"]
+
+
+def test_task_show_gives_the_brief_and_the_design_parts_that_concern_the_task(project, capsys):  # noqa: F811
+    for extra in ([], ["--full"]):
+        assert swfactory_cli.main(["task", "show", TASK, "--json", *extra]) == 0
+        data = json.loads(capsys.readouterr().out)["data"]
+        assert data["brief"].strip() == "Add the rule. Read src/bookings/model.py first."
+        assert data["design_path"].endswith("design.md")
+        sections = data["design_sections"]
+        assert sections["Goal and scope"] == "Weekly recurrence."
+        assert [line[:6] for line in sections["Acceptance criteria"].splitlines()] == ["- AC-0"] * 2
+        assert "AC-03" not in sections["Acceptance criteria"]  # that one is the other task's
+        assert sections["Implementation notes"] == "`src/bookings/`."  # names this task's scope
+    assert swfactory_cli.main(["task", "show", "CHG-0012-02", "--json"]) == 0
+    other = json.loads(capsys.readouterr().out)["data"]
+    criteria = other["design_sections"]["Acceptance criteria"]
+    assert "AC-03" in criteria and "AC-01" not in criteria
 
 
 def test_status_looks_for_merges_at_most_once_a_minute_unless_full(project, monkeypatch, capsys):  # noqa: F811

@@ -270,6 +270,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
     def compute() -> dict[str, Any]:
         row = tasks.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
         row.update(_details(task, record))
+        row.update(_intro(task, ctx))
         return row
 
     if record is None:  # no git calls, and it depends on other tasks
@@ -458,6 +459,20 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                   for n in notes[-5:]],
         "unread_notes": sum(1 for n in notes if not n["read"]),
     }
+
+
+def _intro(task: dict[str, Any], ctx: tasks.Context) -> dict[str, Any]:
+    """How the task panel opens: the task's brief, or the change's goal when it has none, and what it
+    touches (its `scope`)."""
+    text: str | None = str(task["brief"]).strip() if task.get("brief") else None
+    source = "brief" if text else None
+    if not text:
+        path = ctx.main_checkout / task["design"]
+        text = _summary(design.normalize(path.read_text(encoding="utf-8"))) if path.is_file() else None
+        source = "goal" if text else None
+    return {"intro": mask_secrets(text) if text else None, "intro_source": source,
+            "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
+            "needs": [str(d) for d in task.get("depends_on") or []]}
 
 
 def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, str],
