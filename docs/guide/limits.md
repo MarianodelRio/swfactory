@@ -8,6 +8,13 @@ What swfactory cannot do, and the assumptions it works under.
   Agent states come from hooks swfactory gives each agent it starts (Claude `--settings`, Codex
   `-c hooks.*` with `--dangerously-bypass-hook-trust`); an agent you start yourself has none. Codex
   replaces your own hooks for the same event in those launches. It has no notification event: it shows *waiting for you* only for permission requests.
+- **What an agent says it needs from you.** *Asks you* comes from the agent's question tool when its hook reports it
+  (Claude Code's `AskUserQuestion` and Codex's `request_user_input`, through the permission hook; not checked against
+  real agents: where the hook does not fire for them, the question is found by its words) and, for every provider, from the last message of a turn: its last paragraph
+  (or the one before a list of options) has a question mark. That is a heuristic that errs towards warning: a rhetorical
+  question can raise it and a question without a question mark can be missed (*Finished*). Antigravity exposes no question
+  event, only the words, and *waiting for you* only while a tool asks for confirmation. A reviewer that ends with a question
+  is not *asks you*: the review handles it. The same states mark the agent that designs an idea in Planning.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
   are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes
   that on Python 3.14 or newer and otherwise asks `orca agent models`; `swfactory models` warns about an agent it cannot read); without it, Claude and GPT names are

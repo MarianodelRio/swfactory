@@ -32,7 +32,7 @@ Run = dict[str, Any]
 SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer")
 PROVIDERS = ("claude", "codex", "antigravity")
-AGENT_STATES = ("starting", "working", "waiting", "idle", "limited", "error", "ended")
+AGENT_STATES = ("starting", "working", "waiting", "asking", "idle", "limited", "error", "ended")
 END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed",
                "setup_failed")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
@@ -116,7 +116,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
             "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
-            "last_message": None, "notification": None, "error": None, "terminal": None,
+            "last_message": None, "question": None, "notification": None, "error": None, "terminal": None,
             "resume_session": resume_session, "setup": setup, "subagents": [],
         }
         _write(root, run)
@@ -261,9 +261,41 @@ EVENT_STATES: dict[str, str] = {
     "permissionrequest": "waiting", "stop": "idle", "interrupt": "idle", "stopfailure": "error",
     "sessionend": "idle",  # the session ended, not the run (/clear, resume): the launcher ends the run
 }
-NEEDS_PERSON = ("waiting", "limited", "error")
+NEEDS_PERSON = ("waiting", "asking", "limited", "error")
+QUESTION_TOOLS = ("askuserquestion", "request_user_input")  # tools that put a question to the person
+QUESTION_ROLES = ("lead", "designer")  # a reviewer's turn that ends with a question is not one for the person
 WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")
 WORKING_NOTIFICATIONS = ("quota_auto_resume_fired",)  # Claude went on by itself after a usage limit
+
+
+def asks_question(text: object) -> bool:
+    """Whether the last message of a turn puts a question to the person. A simple heuristic that errs towards
+    warning: its last paragraph (or, when that is a list of options, the one before) has a question mark."""
+    paragraphs = [p.strip() for p in str(text or "").split("\n\n") if p.strip()]
+    if not paragraphs:
+        return False
+    last = paragraphs[-1]
+    if len(paragraphs) > 1 and all(re.match(r"([-*+]|\d+[.)])\s", line.strip()) for line in last.splitlines()):
+        last = paragraphs[-2] + "\n" + last
+    return "?" in last or "¿" in last
+
+
+def question_of(text: object) -> str:
+    """The part of a message that asks: its last paragraph, masked and short."""
+    paragraphs = [p.strip() for p in str(text or "").split("\n\n") if p.strip()]
+    return short(" ".join(paragraphs[-1].split()), 200) if paragraphs else ""
+
+
+def _asked_by_tool(payload: dict[str, Any]) -> str | None:
+    """The question of a question-tool event (its `tool_input.questions[0].question`), "" if it has no
+    text, None when the event is not about a question tool."""
+    if str(payload.get("tool_name", "")).lower() not in QUESTION_TOOLS:
+        return None
+    given = payload.get("tool_input")
+    listed = given.get("questions") if isinstance(given, dict) else None
+    first = listed[0] if isinstance(listed, list) and listed else None
+    text = first.get("question") if isinstance(first, dict) else None
+    return " ".join(str(text).split()) if text else ""
 
 
 def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -> None:
@@ -289,7 +321,16 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             state = None  # the agent's own helpers (prompt suggestions, side questions) say nothing
         else:
             state = EVENT_STATES.get(name)
+        question = _asked_by_tool(payload) if name in ("permissionrequest", "pretooluse") else None
+        if question is not None:  # the agent put a question to the person through its question tool
+            state = "asking"
+            run["question"] = short(question, 200) or None
+        elif name == "stop" and run["role"] in QUESTION_ROLES and asks_question(payload.get("last_assistant_message")):
+            state = "asking"
+            run["question"] = question_of(payload["last_assistant_message"])
         current = run.get("agent_state")
+        if current == "asking" and name == "notification" and state == "waiting":
+            state = None  # the dialog of a question already known says nothing more
         if current in NEEDS_PERSON and (state == "idle" and name == "notification"
                                         or name in ("subagentstart", "subagentstop")):
             state = None  # a helper or a idle reminder says nothing about an agent that waits or failed
@@ -297,6 +338,8 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             state = "idle"
         if state:
             run["agent_state"] = state
+            if state != "asking":
+                run["question"] = None
         if name == "stop" and payload.get("last_assistant_message"):
             run["last_message"] = short(payload["last_assistant_message"])
         if name == "stopfailure":

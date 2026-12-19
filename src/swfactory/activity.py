@@ -23,7 +23,7 @@ CODEX_DAYS = 3  # Codex sessions older than this are not scanned
 INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
 LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
 CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
-NEEDS_YOU = ("unstarted", "waiting", "limited", "error", "setup_failed")  # live, and waiting for the person
+NEEDS_YOU = ("unstarted", "waiting", "asking", "limited", "error", "setup_failed")  # live, and waiting for the person
 # by the run's end reason; else "ended"
 ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed", "setup_failed": "setup_failed"}
 ENDED_LIKE = ("ended", *ENDED_STATES.values())  # a run in one of these states is not live
@@ -140,6 +140,8 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
     live = state not in ENDED_LIKE
     if state == "waiting":
         detail = run.get("notification")
+    elif state == "asking":
+        detail = run.get("question") or run.get("last_message")
     elif state in ("limited", "error", "setup_failed"):
         detail = run.get("error") or run.get("last_message")
     else:
@@ -152,9 +154,25 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
 
 
 def task_needing(task_id: str, record: State, state_root: Path,
-                 index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> dict[str, Any] | None:
+                 index: dict[tuple[str, str], list[run_records.Run]] | None = None,
+                 reviewing: bool = False) -> dict[str, Any] | None:
     """`needing` for the task's runs, without the subagents (cheap enough for `swfactory status`)."""
-    return needing([_agent(run) for run in task_runs(task_id, record, state_root, index)])
+    found = [_agent(run) for run in task_runs(task_id, record, state_root, index)]
+    return needing(wait_for_review(found) if reviewing else found)
+
+
+def wait_for_review(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A lead that ended its turn while its review runs waits for the review: it neither finished nor asks."""
+    for agent in found:
+        if agent["kind"] == "agent" and agent["role"] == "lead" and agent["state"] in ("idle", "asking"):
+            agent["state"] = "waiting_review"
+    return found
+
+
+def designer(index: dict[tuple[str, str], list[run_records.Run]], idea_id: str | None) -> dict[str, Any] | None:
+    """The agent that designs an idea (its last designer run), or None when none was recorded."""
+    mine = [r for r in index.get(("idea", str(idea_id)), []) if r["role"] == "designer"]
+    return _agent(mine[-1]) if mine else None
 
 
 def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -168,7 +186,9 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     if agent["state"] == "unstarted":
         return f"{who} waits for you to start it: run `swfactory agent open {agent['run']}` to see its command"
     if agent["state"] == "waiting":
-        return f"{who} is waiting for you: open its terminal and answer it"
+        return f"{who} is waiting for you in its terminal: open it and answer"
+    if agent["state"] == "asking":
+        return f"{who} asks you: {agent.get('detail') or 'open its terminal and answer it'}"
     if agent["state"] == "limited":
         return f"{who} stopped at a usage limit"
     if agent["state"] == "setup_failed":

@@ -2232,11 +2232,15 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         if observe:
             record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
-        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index)
+        reviewing = record is not None and row["state"] == "in_review" and (
+            row["review_status"].get("review") in ("running", "pending"))
+        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
                    if record and record["state"] in ACTIVE else None)
         row["needs_you"] = needing is not None
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
+            else f"{task['id']} asks you: {needing.get('detail') or 'answer its agent in its terminal'}"
+            if needing["state"] == "asking"
             else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
             else f"{task['id']}: its setup hook failed: fix the cause and run swfactory task setup {task['id']}"
             if needing["state"] == "setup_failed"
