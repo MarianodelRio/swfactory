@@ -21,6 +21,8 @@ start. `state_unreachable` means a command ran inside it: run it again outside.
 If you or a reviewer stop at a usage limit, do nothing: no retry, cancel, relaunch or waiting. The
 person resumes the task.
 
+When you need the person's answer, ask it with your question tool if you have one, so the board shows it.
+
 ## Work
 
 - `trivial`: implement, verify. `normal`: short plan, tests first, implement, verify, review.

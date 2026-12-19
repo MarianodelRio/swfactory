@@ -13,7 +13,7 @@ You get:
 - **Each task**: state and reason, agents, workspace and branch, last checkpoint and its age,
   criteria verified, reviews, PR and **next step**.
 - **What needs you**: approvals, blocked or interrupted tasks, reviews that don't converge, agents
-  waiting for you ("<task> is waiting for you"), tasks waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
+  waiting for you ("<task> is waiting for you") or asking you something ("<task> asks you: <question>"), tasks waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
   only a warning, never treated as a crash.
 
 ## Command output: compact by default, `--full` for everything
