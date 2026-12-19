@@ -53,7 +53,8 @@ uv run pytest tests/test_skills.py tests/test_templates.py
 
 Keep them small, with one concern each. Add a [CHANGELOG.md](CHANGELOG.md) line for any
 user-visible change. Everyone works through pull requests, the maintainer included: contributors
-from a fork, the maintainer from a branch. CI on Linux, macOS and Windows plus review are the gate,
+from a fork, the maintainer from a branch. CI on Linux (the required checks) plus review are the gate; macOS and
+Windows also run and must be green before a release,
 and the maintainer squash-merges.
 
 - Title the PR `type(area): summary`, for example `fix(board): show the task status once in the
