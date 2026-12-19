@@ -47,6 +47,7 @@ GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to s
 DEFAULT_GRACE = 5.0
 POLL_SECONDS = 0.2
 REVIEW_LOOK_SECONDS = 1.0  # how often a reviewer's launcher asks whether its review is over
+USAGE_TIMEOUT = 5.0  # seconds to wait for `agy usage --json`
 CONTINUE_PROMPT = "Continue where you left off."
 RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alternate screen, no bracketed paste
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
@@ -702,3 +703,29 @@ def install_console_handler(supervisor: Supervisor) -> None:
     routine = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(handler)
     supervisor.console_handler = routine  # keep it alive: Windows only holds a pointer
     system.kernel32().SetConsoleCtrlHandler(ctypes.cast(routine, ctypes.c_void_p), True)
+
+
+def agent_usage(provider: str) -> dict[str, Any] | None:
+    """Run `agy usage --json` for Antigravity's quota; None when unavailable or on any failure."""
+    if provider != "antigravity":
+        return None
+    try:
+        command = [*agents.program(provider), "usage", "--json"]
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=USAGE_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError, FactoryError):
+        return None
+    if completed.returncode != 0:
+        return None
+    try:
+        parsed = json.loads(completed.stdout)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None

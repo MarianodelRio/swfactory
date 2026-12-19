@@ -34,6 +34,7 @@ from typing import Any
 
 from swfactory import (
     activity,
+    antigravity,
     config,
     conversation,
     design,
@@ -73,7 +74,8 @@ IDLE_CHECK_SECONDS = 15.0
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
 CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
-USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
+USAGE_SECONDS = 60.0  # how often the server asks Orca / agy for the accounts' usage
+USAGE_BACKOFF_SECONDS = 300.0  # back off to 5 minutes when agy is missing or fails
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused
 MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's PR is reused
 INFO_FILE = "board.json"
@@ -110,7 +112,53 @@ TITLE_CHARS = 120
 # --- What the page shows --------------------------------------------------------------------------
 
 
-def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
+def _fetch_antigravity_usage() -> dict[str, Any] | None:
+    raw = launcher.agent_usage("antigravity")
+    if raw is None:
+        return None
+    windows = antigravity.usage_windows(raw)
+    if not (windows.get("session") or windows.get("weekly")):
+        return None
+    return {**windows, "as_of": now()}
+
+
+def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
+                   orca_at: str | None) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for provider in config.AGENT_NAMES:
+        found = accounts.get(provider) or {}
+        if found.get("session") or found.get("weekly"):
+            entries.append({
+                "provider": provider,
+                "session": found.get("session"),
+                "weekly": found.get("weekly"),
+                "source": "orca",
+                "as_of": orca_at,
+                "usage_status": "ok",
+            })
+        elif provider == "antigravity" and agy_usage and (agy_usage.get("session") or agy_usage.get("weekly")):
+            entries.append({
+                "provider": provider,
+                "session": agy_usage.get("session"),
+                "weekly": agy_usage.get("weekly"),
+                "source": "agy",
+                "as_of": agy_usage.get("as_of"),
+                "usage_status": "ok",
+            })
+        else:
+            entries.append({
+                "provider": provider,
+                "session": None,
+                "weekly": None,
+                "source": None,
+                "as_of": None,
+                "usage_status": "not_available",
+            })
+    return entries
+
+
+def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
+            fetch_antigravity: bool = True, orca_at: str | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
@@ -122,6 +170,10 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         plan = {"ideas": [], "groups": {}, "todo": [], "error": exc.message}
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     accounts = ctx.accounts()
+    orca_stamp = orca_at or now()
+    agy_found = accounts.get("antigravity") or {}
+    if not (agy_found.get("session") or agy_found.get("weekly")) and antigravity_usage is None and fetch_antigravity:
+        antigravity_usage = _fetch_antigravity_usage()
     transcripts = activity.claude_roots(home, accounts)
     rows = []
     catalog = tasks.catalog(ctx, sync=False)
@@ -191,8 +243,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "sources": {"claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
                     "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable",
                     "antigravity": "ok" if (home / ".gemini" / "antigravity-cli").is_dir() else "unavailable"},
-        "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
-                  for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
+        "usage": _usage_entries(accounts, antigravity_usage, orca_stamp),
         "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": ideas,
@@ -1176,6 +1227,47 @@ def _without(value: Any, keys: set[str]) -> Any:
     return [_without(v, keys) for v in value] if isinstance(value, list) else value
 
 
+class UsageCache:
+    """Background stale-while-revalidate cache for `agy usage --json`: never blocks snapshots and
+    backs off to `backoff` seconds when `agy` is missing or fails."""
+
+    def __init__(self, fetcher: Callable[[], dict[str, Any] | None], interval: float = USAGE_SECONDS,
+                 backoff: float = USAGE_BACKOFF_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+        self._fetcher = fetcher
+        self._interval, self._backoff, self._clock = interval, backoff, clock
+        self._lock = threading.Lock()
+        self._value: dict[str, Any] | None = None
+        self._next_at = float("-inf")
+        self._running = False
+        self._thread: threading.Thread | None = None
+
+    def get(self) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._running and self._clock() >= self._next_at:
+                self._running = True
+                self._thread = threading.Thread(target=self._refresh, daemon=True)
+                self._thread.start()
+            return self._value
+
+    def close(self) -> None:
+        thread = self._thread
+        if thread:
+            thread.join(timeout=10)
+
+    def _refresh(self) -> None:
+        try:
+            result = self._fetcher()
+        except Exception:
+            result = None
+        with self._lock:
+            if result is not None:
+                self._value = result
+                self._next_at = self._clock() + self._interval
+            else:
+                self._next_at = self._clock() + self._backoff
+            self._running = False
+
+
 class Snapshot:
     """The last board computed, served at once and recomputed behind a request when it is old: one
     computation at a time, and none without a request. Only the first request, and the one after an
@@ -1280,7 +1372,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     action_token = secrets.token_urlsafe(24)
     acting = threading.Lock()
     stopping = threading.Event()
-    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None}
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None, "as_of": None}
+    agy_cache = UsageCache(_fetch_antigravity_usage)
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
@@ -1295,11 +1388,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         if jobs:
             _watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
         if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
-            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base())
+            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
         if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
             ctx.use_base(usage["base"])
-        return collect(ctx, home)
+        orca_agy = (usage["accounts"] or {}).get("antigravity") or {}
+        agy_usage = None if (orca_agy.get("session") or orca_agy.get("weekly")) else agy_cache.get()
+        return collect(ctx, home, antigravity_usage=agy_usage, fetch_antigravity=False, orca_at=usage["as_of"])
 
     snapshot_cache = Snapshot(compute)
 

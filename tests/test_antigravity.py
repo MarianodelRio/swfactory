@@ -236,3 +236,49 @@ def test_pre_tool_use_allows_other_commands_outside_a_run(tmp_path: Path, payloa
 def test_an_idle_title_is_not_always_an_idle_agent(title: dict[str, object], state: str, expected: str | None) -> None:
     found = antigravity.translate("Title", title, state)
     assert (found[0] if found else None) == expected
+
+
+def test_usage_windows_picks_gemini_group_and_ignores_claude_gpt() -> None:
+    payload = {
+        "status": "SUCCESS",
+        "command": {
+            "name": "usage",
+            "data": {
+                "groups": [
+                    {
+                        "name": "Claude and GPT models",
+                        "buckets": [
+                            {"window": "5h", "remaining_fraction": 0.1, "reset_time": "2026-12-19T18:00:00Z"},
+                            {"window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-25T00:00:00Z"},
+                        ],
+                    },
+                    {
+                        "name": "Gemini Models",
+                        "buckets": [
+                            {"window": "5h", "remaining_fraction": 0.75},
+                            {"window": "weekly", "remaining_fraction": 0.026, "reset_time": "2026-12-26T00:00:00Z"},
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+    assert antigravity.usage_windows(payload) == {
+        "session": {"used_percent": 25, "resets_at": None},
+        "weekly": {"used_percent": 97, "resets_at": "2026-12-26T00:00:00Z"},
+    }
+
+
+@pytest.mark.parametrize("payload", [
+    None,
+    {},
+    {"command": {"data": {"groups": []}}},
+    {"command": {"data": {"groups": [{"name": "Claude and GPT models",
+                                      "buckets": [{"window": "5h", "remaining_fraction": 0.2}]}]}}},
+    {"command": {"data": {"groups": [{"name": "Gemini Models",
+                                      "buckets": [{"window": "daily", "remaining_fraction": 0.2},
+                                                  {"window": "5h", "remaining_fraction": True},
+                                                  {"window": "weekly", "remaining_fraction": "bad"}]}]}}},
+])
+def test_usage_windows_tolerates_missing_and_unexpected_fields(payload: object) -> None:
+    assert antigravity.usage_windows(payload) == {"session": None, "weekly": None}

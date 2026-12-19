@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+
+- The board shows Antigravity's Gemini quota from `agy usage --json` in a background cache when Orca is absent (with a 5-minute backoff on failure), and shows unavailable providers such as Claude as `not available` instead of `0%` (#187)
+
 ## [4.1.0] - 2026-12-19
 
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
