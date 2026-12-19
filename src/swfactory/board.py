@@ -74,6 +74,7 @@ CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused
+MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's PR is reused
 INFO_FILE = "board.json"
 LOCK_FILE = "board.lock"
 TOKEN_HEADER = "X-Swfactory-Token"
@@ -92,11 +93,12 @@ APPROVE_CATEGORY = "/api/tasks/approve-category"
 FOCUS_TERMINAL = "/api/terminal"
 STOP_RUN = "/api/runs/stop"
 OPEN_RUN = "/api/runs/open"
+CHECK_MERGE = "/api/tasks/check-merge"
 ADD_IDEA = "/api/ideas/add"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -140,6 +142,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
+        row["merge_wait"] = _merge_wait(ctx, task["id"], record)
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
                        if record and record.get("workspace") else [])
@@ -204,6 +207,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 # What the board reuses between collects: all of it bounded by the repository's tasks.
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+# When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
+_merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
 
 
 # What the page never reads of a task row (`status --json` keeps them) and of its runs.
@@ -292,10 +297,12 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
 def _prune(ctx: tasks.Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache] if k[0] == root and k[1] not in task_ids}
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_merge_checks]
+                                 if k[0] == root and k[1] not in task_ids}
     for key in stale:
         _rows.pop(key, None)
         _ci_cache.pop(key, None)
+        _merge_checks.pop(key, None)
 
 
 def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -318,6 +325,57 @@ def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
     if len(due) > 1:
         with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
             list(pool.map(lambda item: _ci(ctx, *item), due))
+
+
+def _waits_for_merge(record: dict[str, Any] | None) -> bool:
+    """A task ready to merge, with an open pull request: only these are asked to GitHub at the fast pace."""
+    pull_request = (record or {}).get("pull_request") or {}
+    return bool(record and record["state"] == "to_merge" and pull_request.get("number")
+                and not pull_request.get("closed"))
+
+
+def _check_merge(ctx: tasks.Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
+    """Ask GitHub about the task's pull request now and remember what happened, `gh` failing included."""
+    key = (str(ctx.store.root), task_id)
+    try:
+        found = tasks.check_pull_request(task_id, ctx)
+    except FactoryError as exc:
+        _merge_checks[key] = (time.monotonic(), iso(time.time()), mask_secrets(exc.message))
+        raise
+    _merge_checks[key] = (time.monotonic(), iso(time.time()), None)
+    return found
+
+
+def _watch_merges(ctx: tasks.Context) -> list[str]:
+    """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
+    answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
+    root, now_ = str(ctx.store.root), time.monotonic()
+    due: list[str] = []
+    for task_id in tasks.catalog(ctx, sync=False):
+        cached = _merge_checks.get((root, task_id))
+        stale = cached is None or now_ - cached[0] >= MERGE_WAIT_SECONDS
+        if stale and _waits_for_merge(ctx.store.read_task(task_id)):
+            due.append(task_id)
+
+    def ask(task_id: str) -> list[str]:
+        try:
+            return _check_merge(ctx, task_id)[1]
+        except FactoryError:
+            return []  # remembered: the card says it cannot check
+
+    if not due:
+        return []
+    with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
+        return [w for found in pool.map(ask, due) for w in found]
+
+
+def _merge_wait(ctx: tasks.Context, task_id: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the card says of a task waiting for its merge: when GitHub was last asked and, if it could
+    not be, why."""
+    if not _waits_for_merge(record):
+        return None
+    cached = _merge_checks.get((str(ctx.store.root), task_id))
+    return {"checked_at": cached[1] if cached else None, "error": cached[2] if cached else None}
 
 
 def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
@@ -676,6 +734,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         return _stop_run(body, ctx)
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
+    if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
+        return _check_merge(ctx, design.full_id(_text(body, "task")))
     if route == ADD_IDEA:
         return planning.add_idea(ctx.store.root, _text(body, "text"))
     if route == DROP_IDEA:
@@ -892,6 +952,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             tasks.record_merges(ctx)
             tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
+        if jobs:
+            _watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
         if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base())
         ctx.use_accounts(usage["accounts"])
