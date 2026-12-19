@@ -330,7 +330,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
         time.sleep(0.02)
     assert (state / "board.json").exists(), errors
     url = json.loads((state / "board.json").read_text())["url"]
-    assert get(url)[0] == 200 and b"<title>swfactory board</title>" in get(url)[1]
+    assert get(url)[0] == 200 and b"<title>swfactory</title>" in get(url)[1]
     status, body = get(url + "api/board")
     assert status == 200 and task_in(json.loads(body))["id"] == TASK
     health = json.loads(get(url + "health")[1])
