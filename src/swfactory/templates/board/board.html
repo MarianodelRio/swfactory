@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>swfactory board</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%2321201c%22/%3E%3Crect%20x%3D%228%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23eeeeec%22/%3E%3Crect%20x%3D%2214%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2211%22%20rx%3D%222%22%20fill%3D%22%23b5b3ad%22/%3E%3Crect%20x%3D%2220%22%20y%3D%228%22%20width%3D%224%22%20height%3D%226%22%20rx%3D%222%22%20fill%3D%22%237c7b74%22/%3E%3C/svg%3E">
+<title>swfactory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http%3A//www.w3.org/2000/svg%22%20viewBox=%220%200%2020%2020%22%3E%3Crect%20x=%222%22%20y=%223%22%20width=%224%22%20height=%2214%22%20rx=%222%22%20fill=%22%23D97757%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%228%22%20y=%223%22%20width=%224%22%20height=%2210%22%20rx=%222%22%20fill=%22%234285F4%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%2214%22%20y=%223%22%20width=%224%22%20height=%226%22%20rx=%222%22%20fill=%22%23FFFFFF%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3C/svg%3E">
 <script>
   // Before the first paint: the person's choice, else the system's setting.
   const THEME_KEY = "swfactory.theme", SYSTEM_DARK = matchMedia("(prefers-color-scheme: dark)");
@@ -396,7 +396,7 @@
 <body>
 <header>
   <div class="brand">
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" style="fill:var(--n12)"/><rect x="8" y="3" width="4" height="10" rx="2" style="fill:var(--n10)"/><rect x="14" y="3" width="4" height="6" rx="2" style="fill:var(--n8)"/></svg>
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" fill="#D97757" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="8" y="3" width="4" height="10" rx="2" fill="#4285F4" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="14" y="3" width="4" height="6" rx="2" fill="#FFFFFF" style="stroke:var(--n8)" stroke-width="0.6"/></svg>
     <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span><span class="branch" id="base" hidden></span>
   </div>
   <nav role="tablist" aria-label="Views">
@@ -1763,7 +1763,7 @@ function render() {  // however many times it is asked for, once per frame
 function updateTitle() {
   if (!data) return;
   const n = (data.tasks || []).filter((t) => t.attention).length;
-  document.title = n ? `(${n}) swfactory board` : "swfactory board";
+  document.title = n ? `(${n}) swfactory` : "swfactory";
 }
 function renderNow() {
   frame = 0;
