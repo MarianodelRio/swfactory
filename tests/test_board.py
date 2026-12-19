@@ -18,7 +18,7 @@ from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, design, orca, planning, reviews, runs, spawn, tasks
-from swfactory.output import FactoryError
+from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
@@ -762,6 +762,104 @@ def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: 
     assert (status, answer["error"]["code"]) == (409, "task_claimed")
     status, answer = post(url + "api/tasks/launch", {"task": "CHG-0012-02", "agent": "claude"}, token)
     assert (status, answer["error"]["code"]) == (409, "task_not_ready")
+
+
+@pytest.fixture(autouse=True)
+def no_starts_left():
+    board._starts.clear()
+
+
+def slow_claim(monkeypatch, fail=None):
+    """`tasks.claim` that waits for `release` (and then fails with `fail`, if given); `started` says it ran."""
+    started, release, real = threading.Event(), threading.Event(), board.tasks.claim
+
+    def claim(task_id, ctx):
+        started.set()
+        assert release.wait(30)
+        if fail:
+            raise fail
+        return real(task_id, ctx)
+
+    monkeypatch.setattr(board.tasks, "claim", claim)
+    return started, release
+
+
+def start_in_background(url, token, agent="claude"):
+    answer = []
+    thread = threading.Thread(target=lambda: answer.append(post(
+        url + "api/tasks/launch", {"task": TASK, "agent": agent}, token)))
+    thread.start()
+    return thread, answer
+
+
+def test_the_card_moves_when_start_is_pressed_and_a_second_start_is_refused(live, project, fake_orca, monkeypatch):  # noqa: F811
+    url, token, state = live
+    assert post(url + "api/tasks/todo", {"task": TASK}, token)[0] == 200
+    assert board_task(url)["column"] == "todo"
+    started, release = slow_claim(monkeypatch)
+    thread, answer = start_in_background(url, token, "codex")
+    try:
+        assert started.wait(10)
+        card = board_task(url)  # the workspace is not made yet: the card is already In progress
+        assert (card["column"], card["state"], card["agent"]) == ("in_progress", "ready", "codex")
+        assert card["starting"]["since"] and card["start_failed"] is None
+        assert board_task(url)["starting"] == card["starting"]  # another tab, or a reload, sees the same
+        status, refused = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
+        assert (status, refused["error"]["code"]) == (409, "start_running")
+        assert len(worktree_paths(project.root)) == 1
+    finally:
+        release.set()
+        thread.join(30)
+    assert answer[0][0] == 200, answer
+    assert len(worktree_paths(project.root)) == 2  # one agent only
+    card = board_task(url)
+    assert (card["column"], card["state"], card["agent"]) == ("in_progress", "in_progress", "codex")
+    assert card["starting"] is None
+
+
+def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live, project, fake_orca, monkeypatch):  # noqa: F811
+    url, token, state = live
+    assert post(url + "api/tasks/todo", {"task": TASK}, token)[0] == 200
+    real = board.tasks.claim
+    full = FactoryError("workspace_failed", "no space left on /tmp", EXIT_UNAVAILABLE)
+    started, release = slow_claim(monkeypatch, full)
+    thread, answer = start_in_background(url, token)
+    assert started.wait(10)
+    assert board_task(url)["column"] == "in_progress"
+    release.set()
+    thread.join(30)
+    assert (answer[0][0], answer[0][1]["error"]["code"]) == (503, "workspace_failed")
+    first = board_task(url)
+    assert (first["column"], first["starting"]) == ("todo", None)
+    assert first["start_failed"]["reason"] == "no space left on /tmp"
+    assert first["attention"] == {"kind": "start_failed", "text": "Did not start: no space left on /tmp"}
+    assert board_task(url)["start_failed"] == first["start_failed"]  # a second tab sees the same
+    assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
+    assert (board_task(url)["start_failed"], board_task(url)["attention"]) == (None, None)
+    monkeypatch.setattr(board.tasks, "claim", lambda task_id, ctx: (_ for _ in ()).throw(
+        FactoryError("workspace_failed", "again", EXIT_UNAVAILABLE)))
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 503
+    assert board_task(url)["start_failed"]["reason"] == "again"
+    monkeypatch.setattr(board.tasks, "claim", real)
+    status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
+    assert status == 200, answer  # pressing Start again
+    assert board_task(url)["start_failed"] is None
+
+
+def test_a_refused_start_is_not_a_failed_one(live, project, fake_orca):  # noqa: F811
+    url, token, _ = live
+    assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
+    again = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
+    assert again[1]["error"]["code"] == "task_claimed"
+    assert board_task(url)["start_failed"] is None
+    assert post(url + "api/tasks/launch", {"task": "CHG-0099-01", "agent": "claude"}, token)[0] == 404
+    assert not board._starts
+
+
+def test_the_page_says_starting_and_why_a_start_failed():
+    page = board.page()
+    assert "Starting…" in page and "task.starting" in page and "task.start_failed" in page
+    assert "api/tasks/dismiss-start" in page
 
 
 def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811

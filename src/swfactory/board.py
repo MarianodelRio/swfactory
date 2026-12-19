@@ -99,8 +99,9 @@ ADD_IDEA = "/api/ideas/add"
 EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
+DISMISS_START = "/api/tasks/dismiss-start"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -154,6 +155,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["needs_you"] = needing is not None
         row["needs_text"] = activity.needs_words(needing) if needing else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
+        _mark_start(row, ctx.store.root)
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
@@ -409,10 +411,63 @@ def _epoch(timestamp: str | None) -> float:
         return 0.0
 
 
+# The starts the board is running (in memory, so every tab and a reload see them) and the last one that
+# failed, per task, until Start is pressed again or the person dismisses it.
+_starts: dict[tuple[str, str], dict[str, Any]] = {}
+_starts_lock = threading.Lock()
+
+
+def begin_start(state_dir: Path, body: dict[str, Any], ctx: tasks.Context) -> str:
+    """Record that a Start of this task is running, or refuse a second one. Returns the task id."""
+    task_id = design.full_id(_text(body, "task"))
+    agent = _agent(body, "agent")
+    _agent(body, "reviewer")
+    key = (str(state_dir), task_id)
+    with _starts_lock:
+        if (_starts.get(key) or {}).get("since"):
+            raise FactoryError("start_running", f"{task_id} is already starting", EXIT_CONFLICT)
+        _starts[key] = {"since": now(), "agent": agent or config.load_config(
+            ctx.main_checkout / ".factory" / "config.toml")["agents"]["lead"] or None}
+    return task_id
+
+
+def end_start(state_dir: Path, task_id: str, error: FactoryError | None = None) -> None:
+    """The start ended: forget it, and keep why it failed. A refusal that is not a failed start (the
+    task is claimed, not ready or unknown) is not kept."""
+    with _starts_lock:
+        key = (str(state_dir), task_id)
+        if error is None or error.code in ("task_claimed", "task_not_ready", "task_not_found"):
+            _starts.pop(key, None)
+        else:
+            _starts[key] = {"failed": {"reason": mask_secrets(error.message), "at": now()}}
+
+
+def _dismiss_start(state_dir: Path, task_id: str) -> None:
+    with _starts_lock:
+        if "failed" in (_starts.get((str(state_dir), task_id)) or {}):
+            del _starts[(str(state_dir), task_id)]
+
+
+def _mark_start(row: dict[str, Any], state_dir: Path) -> None:
+    """`starting` (since when) while a Start runs, `start_failed` (reason, at) after one failed."""
+    with _starts_lock:
+        found = _starts.get((str(state_dir), row["id"]))
+    row["starting"], row["start_failed"] = None, None
+    if not found:
+        return
+    if found.get("since"):
+        row["starting"] = {"since": found["since"]}
+        row["agent"] = row.get("agent") or found.get("agent")
+    elif row["state"] in ("pending", "ready") or (row["state"] == "in_progress" and row["liveness"] != "alive"):
+        row["start_failed"] = found["failed"]
+
+
 def _column(row: dict[str, Any]) -> str:
     """Planning until the person sends a task to To do; then the state of its work. A blocked or
     interrupted task stays In progress (marked); a finished one waits In review to be merged."""
     state = row["state"]
+    if row.get("starting"):  # Start was pressed: it is In progress at once, while its workspace is made
+        return "in_progress"
     if state in ("pending", "ready"):
         return "todo" if row["todo"] else "planning"
     if state in ("in_progress", "blocked", "interrupted"):
@@ -426,6 +481,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     """What the person has to do for this task, if anything: its kind and the words to show."""
     state, reason = row["state"], str(row.get("reason") or "")
     pull_request = row.get("pull_request") or {}
+    if row.get("start_failed"):
+        return {"kind": "start_failed", "text": f"Did not start: {row['start_failed']['reason']}"}
     if row["broken_link"]:
         return {"kind": "workspace_missing", "text": "Its workspace folder is gone: recover it with /factory-status"}
     if row.get("needs_you") and row["liveness"] == "finished":  # a setup that failed: its agent never started
@@ -976,6 +1033,9 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
                                      f"Launch it with /factory-build {task_id} or recover it with /factory-status")
             raise
         return data, warnings + more
+    if route == DISMISS_START:
+        _dismiss_start(ctx.store.root, design.full_id(_text(body, "task")))
+        return {"task": design.full_id(_text(body, "task"))}, []
     if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""
@@ -1352,16 +1412,23 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 self._drain()
                 return self._send(403, "text/plain", b"forbidden")
             last_seen[0] = time.monotonic()
+            starting: str | None = None
+            failure: FactoryError | None = None
             try:
                 body = self._json_body()
+                if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
+                    starting = begin_start(state_dir, body, tasks.Context(main_checkout, TaskStore(state_dir)))
+                    snapshot_cache.invalidate()
                 with acting:  # one action at a time: each reads state, then changes it
                     data, warnings = act(self.path, body, tasks.Context(main_checkout, TaskStore(state_dir)))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:
-                status, envelope = _http_status(exc), error_envelope(exc)
+                status, envelope, failure = _http_status(exc), error_envelope(exc), exc
             except Exception as exc:  # noqa: BLE001 - still answer with the contract
-                error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
-                status, envelope = 500, error_envelope(error)
+                failure = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
+                status, envelope = 500, error_envelope(failure)
+            if starting:
+                end_start(state_dir, starting, failure)
             snapshot_cache.invalidate()  # the next poll shows what the action changed
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
 
