@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-19
+
+Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
+
 ### Added
 
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
@@ -702,7 +706,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/MarianodelRio/swfactory/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/MarianodelRio/swfactory/compare/v3.5.0...v4.0.0
 [3.5.0]: https://github.com/MarianodelRio/swfactory/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/MarianodelRio/swfactory/compare/v3.3.0...v3.4.0
