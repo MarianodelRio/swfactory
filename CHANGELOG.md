@@ -11,6 +11,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Changed
 
+- `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)
 - `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
 
 ### Fixed

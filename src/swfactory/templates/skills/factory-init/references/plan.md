@@ -6,7 +6,7 @@
   and offer each item as a later `/factory-design`. `docs/README.md` becomes `docs/index.md`.
 - **`detected_adr_location`** (id `docs.adr`): a guess. Read a couple of records, show the folder and
   proposed `[docs.adr]` keys; they confirm, or `--exclude docs.adr`.
-- **`agent_settings`** (id `agent-settings`): the files that get decision 13's values; if they said
+- **`agent_settings`** (id `agent-settings`): the files that get decision 14's values; if they said
   no, exclude the id.
 - **Antigravity's approval guard**: `.agents/hooks.json` gets one `swfactory-approvals` entry (a
   `PreToolUse` hook that makes it ask before approve/reject), merged into the team's own hooks; an
