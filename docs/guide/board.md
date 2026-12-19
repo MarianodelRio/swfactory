@@ -12,10 +12,13 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 ## Planning
 
 **Planning** lists every change as a *feature*:
-- **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
-  add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
-  checkout; designing is a conversation, so it continues in that agent's terminal (**Open
-  terminal**). When the agent reserves the change (or starts a quick change with
+- **Ideas** come first: things you want but have not designed yet, with an optional short title
+  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board) and editable later
+  (`swfactory idea edit I-N [--title ...] [--text ...]`, or **Edit** on the board). When an idea has
+  a title, the board shows it instead of the full description and uses it for the reserved change
+  until the design has its own title. **Design** opens an agent with `/factory-design` and the idea's
+  title and text in the main checkout; designing is a conversation, so it continues in that agent's
+  terminal (**Open terminal**). When the agent reserves the change (or starts a quick change with
   `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change becomes that
   feature (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
@@ -69,7 +72,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded
   **Conversation**), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
   cached, written and output tokens, read from the agents' sessions only when you open it; a session that
-  cannot be read shows as unknown, never as zero), every criterion and how it is verified, review findings, the history
+  cannot be read shows as unknown, never as zero), the task's brief (or, without one, its change's goal) with
+  the paths it touches and the tasks it depends on, every criterion and how it is verified, review findings, the history
   (checkpoints, reviews, changes requested) and technical details. The address with `#CHG-1.1`
   opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
   the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it

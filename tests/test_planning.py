@@ -216,3 +216,64 @@ def test_reserving_a_change_for_an_idea_retires_it(project, state, fake_orca, ca
     code, out = cli(capsys, "design", "register", "--slug", "other-thing", "--idea", "I-9")
     assert code == 0 and "not retired" in out["warnings"][0]  # the reservation itself never fails
     assert cli(capsys, "design", "register", change, "--idea", "I-2")[0] == 2
+
+
+def test_idea_add_with_and_without_title(project, state, capsys):
+    code, out = cli(capsys, "idea", "add", "Long dictated description", "--title", "  Calendar sync  ")
+    assert code == 0, out
+    assert out["data"]["title"] == "Calendar sync"
+    assert out["data"]["text"] == "Long dictated description"
+    code, out = cli(capsys, "idea", "add", "No title here", "--title", "   ")
+    assert code == 0, out
+    assert out["data"]["title"] is None
+    for bad in ("line1\nline2", "x" * 121):
+        with pytest.raises(FactoryError) as caught:
+            planning.add_idea(state, "text", title=bad)
+        assert caught.value.code == "usage_error" and caught.value.exit_code == 2
+
+
+def test_idea_edit(project, state, capsys):
+    cli(capsys, "idea", "add", "Initial description")
+    code, out = cli(capsys, "idea", "edit", "1", "--title", "  Short name  ")
+    assert code == 0, out
+    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Initial description")
+    code, out = cli(capsys, "idea", "edit", "I-1", "--text", "Updated\ndescription")
+    assert code == 0, out
+    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Updated description")
+    code, out = cli(capsys, "idea", "edit", "I-1", "--title", "")
+    assert code == 0, out
+    assert out["data"]["title"] is None and out["data"]["text"] == "Updated description"
+    code, out = cli(capsys, "idea", "edit", "I-1")
+    assert code == 2 and out["error"]["code"] == "usage_error"
+    code, out = cli(capsys, "idea", "edit", "I-99", "--title", "x")
+    assert code == 3 and out["error"]["code"] == "idea_not_found"
+
+
+def test_old_ideas_without_title_keep_working(project, state, capsys):
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "planning.json").write_text(json.dumps({
+        "schema_version": 1, "next_idea": 2,
+        "ideas": [{"id": "I-1", "text": "Legacy idea", "created_at": "2026-01-01T00:00:00Z",
+                   "state": "open", "designing": None}],
+        "groups": {}, "todo": [],
+    }))
+    code, out = cli(capsys, "idea", "list")
+    assert code == 0 and out["data"]["ideas"][0]["text"] == "Legacy idea"
+    assert planning.design_brief(out["data"]["ideas"][0]) == (
+        "/factory-design Legacy idea (board idea I-1: reserve the change with --idea I-1)")
+    code, out = cli(capsys, "idea", "edit", "I-1", "--title", "Now titled")
+    assert code == 0 and out["data"]["title"] == "Now titled"
+
+
+def test_idea_title_reaches_design_brief_and_retired_designer(project, state, fake_orca, capsys):
+    cli(capsys, "idea", "add", "Sync with Google Calendar and handle timezones", "--title", "Calendar sync")
+    code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
+    assert code == 0, out
+    run = runs.read(state, out["data"]["run"])
+    assert "Calendar sync" in run["prompt"]
+    assert "Sync with Google Calendar and handle timezones" in run["prompt"]
+    code, out = cli(capsys, "design", "register", "--slug", "cal-sync", "--idea", "I-1")
+    assert code == 0, out
+    change = out["data"]["change"]
+    assert planning_file(state)["designers"][change]["title"] == "Calendar sync"
+

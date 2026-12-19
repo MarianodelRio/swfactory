@@ -46,7 +46,10 @@ whenever you want to watch the agent or talk to it.
 
 ## What the lead agent does
 
-It reads the approved design and the project docs, then works according to the task's complexity:
+It starts from the task's `brief` and the parts of the design that concern it, which `swfactory task show`
+gives (`brief`, `design_sections`, `design_path`): the goal and scope, the task's own criteria, the
+constraints, and the paragraphs of the approach and implementation notes that name the task or a directory
+of its `scope`. It opens the whole design only when they are not enough. It reads the project docs, then works according to the task's complexity:
 
 | Complexity | Flow |
 |---|---|

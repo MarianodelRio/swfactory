@@ -35,7 +35,10 @@ from swfactory.state import TaskStore, now
 CHANGE = "CHG-0012"
 TASK = "CHG-0012-01"
 FOLDER = f".factory/changes/{CHANGE}"
-DESIGN = VALID.replace("depends_on: [CHG-0012-01, CHG-0007-03]", "depends_on: [CHG-0012-01]")
+BRIEF_1 = "  complexity: normal\n  brief: |\n    Add the rule. Read src/bookings/model.py first.\n"
+BRIEF_2 = "  complexity: complex\n  brief: Sync them. Copy the sync of src/bookings.\n"
+DESIGN = (VALID.replace("depends_on: [CHG-0012-01, CHG-0007-03]", "depends_on: [CHG-0012-01]")
+          .replace("  complexity: normal\n", BRIEF_1, 1).replace("  complexity: complex\n", BRIEF_2, 1))
 FAKES = Path(__file__).parent / "fakes"
 # The fakes are Python scripts: run them with this Python, which also works on Windows.
 OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES / name)]) for name in ("orca", "gh")}

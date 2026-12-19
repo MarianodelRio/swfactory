@@ -421,3 +421,19 @@ def test_terminating_the_launcher_ends_a_long_setup(tmp_path):
         return False
 
     assert wait_for(gone, 15, "the setup hook to end")
+
+
+def test_claude_mcp_reaches_the_launched_agent(tmp_path):
+    state, work = tmp_path / "state", tmp_path / "work"
+    work.mkdir()
+    (work / ".mcp.json").write_text(json.dumps({
+        "mcpServers": {"context7": {"command": "echo"}, "other": {"command": "echo"}}
+    }), encoding="utf-8")
+    run = runs.create(state, {"kind": "task", "id": "CHG-0012-01"}, "lead", "claude",
+                      "do the work", str(work), "t", mcp=["context7"])
+    seen = tmp_path / "seen.json"
+    assert run_to_end(state, run["id"], FAKE_AGENT_EXIT="0", FAKE_AGENT_OUT=str(seen)).returncode == 0
+    argv = without_hooks(json.loads(seen.read_text())["argv"])
+    idx = argv.index("--mcp-config")
+    assert argv[idx - 1] == "--strict-mcp-config"
+    assert json.loads(argv[idx + 1]) == {"mcpServers": {"context7": {"command": "echo"}}}

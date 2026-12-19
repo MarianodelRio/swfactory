@@ -580,7 +580,7 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     started = spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
                           run["title"], run.get("model"), run.get("effort"), where,
                           review_id=run.get("review_id"), attempt=run.get("attempt"),
-                          resume_session=run["session_id"])
+                          resume_session=run["session_id"], mcp=run.get("mcp", "all"))
     return str(started["id"])
 
 

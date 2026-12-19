@@ -84,6 +84,25 @@ the agent set next to them; `/factory-init` moves them here and `doctor` warns u
 `task verify` reuses the executions already proven for the code as it is; `--force` runs them all
 again.
 
+### MCP servers (`[agents] mcp`)
+
+By default, agents swfactory starts keep your configured MCP servers (`mcp = "all"`). To start
+Claude Code sessions without MCP servers or with only specific ones from the repository's
+`.mcp.json`, set `mcp` under `[agents]`:
+
+```toml
+[agents]
+mcp = "none"                  # or ["context7", "github"]
+```
+
+- `"all"` (default): swfactory passes no MCP flags; your normal MCP servers load.
+- `"none"`: Claude Code starts with `--strict-mcp-config` and an empty `--mcp-config`.
+- A list of server names: Claude Code starts with `--strict-mcp-config` and only those servers from
+  the repository's `.mcp.json`; any listed name not found there is skipped with a warning at launch.
+
+Codex and Antigravity have no per-session MCP override flag, so they ignore `[agents] mcp` (and
+`swfactory doctor` warns once when it is set with them).
+
 ## Your own deploy command
 
 If the repository deploys with its own command, declare it per environment:

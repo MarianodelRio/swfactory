@@ -274,7 +274,8 @@ HANDLERS: dict[str, Handler] = {
     "design reject": lambda a: design.reject(a.change, paths.changes_dir(), a.reason, paths.main_checkout(),
                                              state_dir()),
     "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
-    "idea add": lambda a: planning.add_idea(state_dir(), a.text),
+    "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title),
+    "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
     "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
     "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
     "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
@@ -414,7 +415,13 @@ def build_parser() -> Parser:
     idea = groups.add_parser("idea", help="loose ideas to design later")
     idea_cmds = idea.add_subparsers(dest="action", required=True, metavar="<action>")
     command(idea_cmds, "list", "idea list", "list ideas")
-    command(idea_cmds, "add", "idea add", "save an idea").add_argument("text")
+    idea_add = command(idea_cmds, "add", "idea add", "save an idea")
+    idea_add.add_argument("text")
+    idea_add.add_argument("--title", help="optional short one-line title")
+    idea_edit = command(idea_cmds, "edit", "idea edit", "edit an idea's title or text")
+    idea_edit.add_argument("idea")
+    idea_edit.add_argument("--title", help="new short one-line title (empty to clear)")
+    idea_edit.add_argument("--text", help="new description text")
     command(idea_cmds, "drop", "idea drop", "delete an idea").add_argument("idea")
     idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
     idea_design.add_argument("idea")

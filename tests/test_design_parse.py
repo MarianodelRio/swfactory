@@ -3,7 +3,16 @@ import sys
 import pytest
 import yaml
 
-from swfactory.design import command_problem, command_warnings, digest, next_change_id, parse_design, scope_overlaps
+from swfactory.design import (
+    brief_warnings,
+    command_problem,
+    command_warnings,
+    digest,
+    next_change_id,
+    parse_design,
+    scope_overlaps,
+    task_sections,
+)
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 VALID = """# CHG-0012 — Recurring bookings
@@ -293,3 +302,32 @@ def test_a_repeated_acceptance_key_is_refused():
     text = VALID.replace("    AC-02: manual\n", "    AC-02: manual\n    AC-02: \"pytest -q\"\n")
     details = errors_of(text)
     assert any("duplicate key 'AC-02'" in e for e in details), details
+
+
+def test_a_task_may_have_a_brief_and_a_design_without_one_stays_valid():
+    assert "brief" not in parse_design(VALID, "CHG-0012", KNOWN)["tasks"][0]
+    brief = "  brief: |\n    Read x.py first.\n    Copy y.\n"
+    briefed = VALID.replace("  complexity: normal\n", "  complexity: normal\n" + brief, 1)
+    assert parse_design(briefed, "CHG-0012", KNOWN)["tasks"][0]["brief"] == "Read x.py first.\nCopy y.\n"
+    errors = errors_of(VALID.replace("  complexity: normal\n", "  complexity: normal\n  brief: \"\"\n", 1))
+    assert any("brief must be a non-empty text" in e for e in errors)
+
+
+def test_brief_warnings_name_the_tasks_without_one():
+    tasks = parse_design(VALID, "CHG-0012", KNOWN)["tasks"]
+    assert [w.split(":")[0] for w in brief_warnings(tasks)] == ["CHG-0012-01", "CHG-0012-02"]
+    assert brief_warnings([{**t, "brief": "x"} for t in tasks]) == []
+
+
+def test_task_sections_are_the_goal_the_task_criteria_and_the_paragraphs_that_name_it():
+    text = VALID.replace("Store a rule.", "Store a rule.\n\nCHG-0012-02 retries the sync.\n\nUnrelated.").replace(
+        "`src/bookings/`.", "`src/bookings/` holds the model.\n\nThe calendar lives in `src/other/`.")
+    first, second = parse_design(text, "CHG-0012", KNOWN)["tasks"]
+    found = task_sections(text, first)
+    assert found["Goal and scope"] == "Weekly recurrence."
+    assert found["Acceptance criteria"].splitlines() == [
+        "- AC-01: Given a weekly booking, when it is saved, then 4 occurrences exist — verified by: test",
+        "- AC-02: Given the calendar, when synced, then occurrences appear — verified by: manual step"]
+    assert found["Implementation notes"] == "`src/bookings/` holds the model."  # its scope; not src/other
+    assert "Approach" not in found  # no paragraph names it
+    assert task_sections(text, second)["Approach"] == "CHG-0012-02 retries the sync."

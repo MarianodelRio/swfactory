@@ -95,10 +95,11 @@ STOP_RUN = "/api/runs/stop"
 OPEN_RUN = "/api/runs/open"
 CHECK_MERGE = "/api/tasks/check-merge"
 ADD_IDEA = "/api/ideas/add"
+EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -177,7 +178,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         agent = activity.designer(run_index, found.get("idea")) if isinstance(found, dict) else None
         change["agent"] = _shown_agent(agent)
         change["attention"] = _change_attention(change, agent)
-    ideas = [{**{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")},
+    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")},
               **_idea_agent(idea, run_index)} for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
     return {
         "repo": ctx.main_checkout.name,
@@ -274,6 +275,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
     def compute() -> dict[str, Any]:
         row = tasks.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
         row.update(_details(task, record))
+        row.update(_intro(task, ctx))
         return row
 
     if record is None:  # no git calls, and it depends on other tasks
@@ -517,6 +519,20 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
     }
 
 
+def _intro(task: dict[str, Any], ctx: tasks.Context) -> dict[str, Any]:
+    """How the task panel opens: the task's brief, or the change's goal when it has none, and what it
+    touches (its `scope`)."""
+    text: str | None = str(task["brief"]).strip() if task.get("brief") else None
+    source = "brief" if text else None
+    if not text:
+        path = ctx.main_checkout / task["design"]
+        text = _summary(design.normalize(path.read_text(encoding="utf-8"))) if path.is_file() else None
+        source = "goal" if text else None
+    return {"intro": mask_secrets(text) if text else None, "intro_source": source,
+            "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
+            "needs": [str(d) for d in task.get("depends_on") or []]}
+
+
 def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, str],
              cfg: dict[str, Any], designers: dict[str, Any]) -> list[dict[str, Any]]:
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
@@ -568,9 +584,12 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
-    """The title of a change whose design has none yet: the text of the idea it came from, else its folder's."""
+    """The title of a change whose design has none yet: the title or text of the idea it came from,
+    else its folder's."""
+    title = designer.get("title") if isinstance(designer, dict) else None
     text = designer.get("text") if isinstance(designer, dict) else None
-    line = " ".join(text.split()) if isinstance(text, str) else ""
+    chosen = title if isinstance(title, str) and title.strip() else text
+    line = " ".join(chosen.split()) if isinstance(chosen, str) else ""
     if not line:
         return _folder_title(folder_name)
     return mask_secrets(line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…")
@@ -737,7 +756,15 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
         return _check_merge(ctx, design.full_id(_text(body, "task")))
     if route == ADD_IDEA:
-        return planning.add_idea(ctx.store.root, _text(body, "text"))
+        return planning.add_idea(ctx.store.root, _text(body, "text"), _optional(body, "title"))
+    if route == EDIT_IDEA:
+        text = body.get("text")
+        title = body.get("title")
+        if text is not None and not isinstance(text, str):
+            raise FactoryError("usage_error", "'text' must be a text", EXIT_USAGE)
+        if title is not None and not isinstance(title, str):
+            raise FactoryError("usage_error", "'title' must be a text", EXIT_USAGE)
+        return planning.edit_idea(ctx.store.root, _text(body, "idea"), text=text, title=title)
     if route == DROP_IDEA:
         return planning.drop_idea(ctx.store.root, _text(body, "idea"))
     if route == DESIGN_IDEA:
