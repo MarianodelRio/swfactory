@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+
+- Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
+
 ### Changed
 
 - `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)

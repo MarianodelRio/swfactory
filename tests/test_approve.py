@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 
 import pytest
@@ -50,6 +51,20 @@ def test_approve_on_base_branch_commits_only_the_change(project, capsys):
     assert tasks["design_digest"] == approval["design_digest"]
     assert [t["id"] for t in tasks["tasks"]] == ["CHG-0012-01", "CHG-0012-02"]
     assert out["data"]["commit"] == git("rev-parse", "HEAD", cwd=project.root)
+
+
+def test_approve_keeps_the_brief_and_only_warns_when_it_is_missing(project, capsys):
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
+    assert code == 0 and not any("brief" in w for w in out["warnings"])
+    stored = yaml.safe_load((project.root / FOLDER / "tasks.yaml").read_text())["tasks"]
+    assert stored[0]["brief"] == "Add the rule. Read src/bookings/model.py first.\n"
+
+    (project.root / FOLDER / "design.md").write_text(re.sub(r"  brief: .*\n(    .*\n)?", "", DESIGN))
+    code, out = cli(capsys, "design", "register", CHANGE)
+    assert code == 0 and sum("no brief" in w for w in out["warnings"]) == 2
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "apruebo CHG-0012")
+    assert code == 0 and sum("no brief" in w for w in out["warnings"]) == 2
+    assert "brief" not in yaml.safe_load((project.root / FOLDER / "tasks.yaml").read_text())["tasks"][0]
 
 
 def test_approve_pushes_the_approval_commit(project, capsys):

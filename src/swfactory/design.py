@@ -50,7 +50,7 @@ AC_LINE = requirement_line("AC")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
-OPTIONAL = ("scope", "integrate", "verification", "ci_checks")
+OPTIONAL = ("scope", "integrate", "verification", "ci_checks", "brief")
 COMPLEXITIES = ("trivial", "normal", "complex")
 # `review` is true or false; designs written before 3.5 list these types instead.
 OLD_REVIEW_TYPES = ("quality", "conformance")
@@ -220,6 +220,7 @@ FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ..
      lambda v: f"review {v!r} must be true or false"),
     ("scope", lambda v: isinstance(v, list) and all(isinstance(g, str) and g for g in v),
      lambda _: "scope must be a list of path globs"),
+    ("brief", lambda v: isinstance(v, str) and v.strip(), lambda _: "brief must be a non-empty text"),
     ("integrate", lambda v: v in config.INTEGRATE_MODES,
      lambda v: f"integrate {v!r} must be one of {', '.join(config.INTEGRATE_MODES)}"),
     ("ci_checks", lambda v: v == "local", lambda v: f"ci_checks {v!r} must be 'local' (leave it out otherwise)"),
@@ -345,6 +346,44 @@ def command_problem(command: str) -> str | None:
 def definition(task: dict[str, Any]) -> dict[str, Any]:
     """The part of a task that the approved design defines (what `tasks.yaml` keeps)."""
     return {key: task[key] for key in REQUIRED + OPTIONAL if key in task}
+
+
+def brief_warnings(tasks: list[dict[str, Any]]) -> list[str]:
+    """A warning for each task without a brief: designs written before briefs existed stay valid."""
+    return [f"{t.get('id')}: no brief; write 2-6 lines: the goal, what to read first, the pattern to copy and "
+            "what to avoid" for t in tasks if "brief" not in t]
+
+
+def task_sections(text: str, task: dict[str, Any]) -> dict[str, str]:
+    """The parts of the design that concern a task, by heading: 'Goal and scope', the task's acceptance
+    criteria, the whole 'Constraints', and the paragraphs of 'Approach' and 'Implementation notes' that
+    name the task's id or one of the directories its `scope` globs start in. The rest stays in the file."""
+    text = normalize(text)
+    found: dict[str, str] = {}
+    for title in ("Goal and scope", "Constraints"):
+        if body := _plain(section(text, title)):
+            found[title] = body
+    wanted = {str(ac) for ac in task.get("acceptance") or {}}
+    lines = [line.strip() for line in (section(text, "Acceptance criteria") or "").splitlines()
+             if (m := AC_LINE.match(line)) and m.group(1) in wanted]
+    if lines:
+        found["Acceptance criteria"] = "\n".join(lines)
+    needles = []
+    for glob in task.get("scope") or []:
+        prefix = re.split(r"[*?\[{]", str(glob))[0].rstrip("/")
+        if prefix:
+            needles.append(prefix)
+    ident = re.compile(rf"{re.escape(str(task.get('id')))}(?!\w)")
+    for title in ("Approach", "Implementation notes"):
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", _plain(section(text, title)))
+                      if p.strip() and (ident.search(p) or any(n in p for n in needles))]
+        if paragraphs:
+            found[title] = "\n\n".join(paragraphs)
+    return found
+
+
+def _plain(body: str | None) -> str:
+    return re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL).strip()
 
 
 def command_warnings(tasks: list[dict[str, Any]], root: Path, checks: dict[str, Any] | None = None) -> list[str]:
@@ -475,7 +514,8 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     text = _design_text(folder)
     checks = config.load_config(changes_dir.parent / "config.toml")["checks"]
     parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
-    warnings = scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
+    warnings = (scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
+                + brief_warnings(parsed["tasks"]))
     return {"change": change_id, "digest": digest(text), **parsed}, warnings
 
 
@@ -634,6 +674,7 @@ def approve(
     tasks.sync_with_design(approved_task_ids(folder), True, store)
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
+    warnings += brief_warnings(parsed["tasks"])
     return {"change": change_id, "digest": current, "commit": commit, "tasks": parsed["tasks"]}, warnings
 
 
