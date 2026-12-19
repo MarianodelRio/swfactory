@@ -275,7 +275,7 @@ def state_after(tmp_path, before, event, payload=None):
     return runs.read(tmp_path, run["id"])["agent_state"]
 
 
-@pytest.mark.parametrize("before", ["waiting", "limited", "error"])
+@pytest.mark.parametrize("before", ["waiting", "asking", "limited", "error"])
 def test_idle_reminders_and_subagent_events_leave_a_person_state_alone(tmp_path, before):
     assert state_after(tmp_path, before, "Notification", {"notification_type": "idle_prompt"}) == before
     assert state_after(tmp_path, before, "SubagentStart", {"agent_type": "Explore", "agent_id": "a"}) == before
@@ -294,3 +294,58 @@ def test_session_end_of_a_running_agent_is_idle_not_ended(tmp_path):
     runs.update(tmp_path, run["id"], lambda r: r.update(status="finished", agent_state="ended"))
     runs.record_event(tmp_path, run["id"], "SessionEnd", {})
     assert runs.read(tmp_path, run["id"])["agent_state"] == "ended"
+
+
+@pytest.mark.parametrize("message, asks", [
+    ("Which database do you want?", True),
+    ("I changed the parser.\n\nShall I also update the docs? Tell me.", True),
+    ("¿Quieres que siga con el segundo cambio", True),
+    ("Which one?\n\n1. Postgres\n2. SQLite", True),
+    ("Done. The tests pass and the parser is fixed.", False),
+    ("Why did it fail? Because the lock was stale.\n\nI fixed it and all tests pass.", False),
+    ("", False), (None, False),
+])
+def test_a_question_is_told_from_a_statement(message, asks):
+    assert runs.asks_question(message) is asks
+
+
+def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_finished(tmp_path):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "Stop", {"last_assistant_message": "All done. Tests pass."})
+    done = runs.read(tmp_path, run["id"])
+    assert (done["agent_state"], done["question"]) == ("idle", None)
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {})
+    secret = "ghp_" + "c" * 36
+    runs.record_event(tmp_path, run["id"], "Stop", {"last_assistant_message": f"Notes.\n\nUse {secret} or the key? "})
+    done = runs.read(tmp_path, run["id"])
+    assert done["agent_state"] == "asking" and done["question"].startswith("Use ") and secret not in done["question"]
+    runs.record_event(tmp_path, run["id"], "Notification", {"notification_type": "idle_prompt"})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "asking"  # the idle reminder changes nothing
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {})  # the person answered
+    done = runs.read(tmp_path, run["id"])
+    assert (done["agent_state"], done["question"]) == ("working", None)
+
+
+def test_a_designer_asks_and_a_reviewer_does_not(tmp_path):
+    designer = create(tmp_path, role="designer", subject={"kind": "idea", "id": "i-1"})
+    reviewer = create(tmp_path, role="reviewer")
+    for run in (designer, reviewer):
+        runs.record_event(tmp_path, run["id"], "Stop", {"last_assistant_message": "Should I go on?"})
+    assert runs.read(tmp_path, designer["id"])["agent_state"] == "asking"
+    assert runs.read(tmp_path, reviewer["id"])["agent_state"] == "idle"
+
+
+@pytest.mark.parametrize("event", ["PermissionRequest", "PreToolUse"])
+def test_a_question_tool_asks_for_sure_and_a_permission_only_waits(tmp_path, event):
+    run = create(tmp_path)
+    ask = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Which   branch?"}]}}
+    runs.record_event(tmp_path, run["id"], event, ask)
+    done = runs.read(tmp_path, run["id"])
+    assert (done["agent_state"], done["question"]) == ("asking", "Which branch?")
+    runs.record_event(tmp_path, run["id"], "Notification", {"notification_type": "permission_prompt", "message": "m"})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "asking"  # its dialog is the same question
+    runs.record_event(tmp_path, run["id"], "PostToolUse", {})
+    assert runs.read(tmp_path, run["id"])["agent_state"] == "working"
+    other = create(tmp_path)
+    runs.record_event(tmp_path, other["id"], "PermissionRequest", {"tool_name": "Bash", "tool_input": {}})
+    assert runs.read(tmp_path, other["id"])["agent_state"] == "waiting"

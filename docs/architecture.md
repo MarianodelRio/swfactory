@@ -22,6 +22,8 @@ published to PyPI via GitHub Actions trusted publishing.
   task's lead session).
 - `conversation.py` — reads the recent masked conversation of one run from its recorded `.jsonl`
   transcript (last 256 KB, 40 entries, tool calls as one short line, no tool outputs or thinking).
+- `tokens.py` — a task's tokens by role and kind from its runs' sessions (Claude, Codex, Antigravity), unknown
+  when a session cannot be read; cached per file by size and mtime, computed only on `GET /api/tokens`.
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for review results.
 - `proof.py` — requirement sources, structured review coverage.
@@ -34,8 +36,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
-  change's `design.md`; `/api/conversation` serves a run's masked transcript tail behind the action
-  token) with two tabs, Planning (ideas, changes as features, their designs and
+  change's `design.md`; `/api/conversation` serves a run's masked transcript tail and `/api/tokens` a task's tokens, both
+  behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
   a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
@@ -130,7 +132,7 @@ diagram (design → approve → build → verify → review → publish → done
 4. Agent states: the launcher gives every start and restart the agent's hooks (`agents.hook_settings`:
    Claude `--settings <json>`; Codex `-c hooks.<Event>=...` plus `--dangerously-bypass-hook-trust`), which
    run `swfactory agent-event <Event>` with `SWFACTORY_RUN`/`SWFACTORY_STATE` in the environment.
-   `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `idle`, `limited`,
+   `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `asking`, `idle`, `limited`,
    `error`, `ended`), `last_message`, `notification` and `subagents`. The hook command is one shell command:
    POSIX `shlex.join`; on Windows PowerShell (Claude, `"shell": "powershell"`) and `cmd.exe` (Codex,
    `commandWindows`). A hook never prints and never fails. Codex's `-c hooks.<Event>` replaces any hooks the

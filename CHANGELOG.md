@@ -12,13 +12,18 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Added
 
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
+- The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
 
 ### Changed
 
+- The board shows whether an agent is working, asks you something or has finished: a turn that ends with a question (or a question tool) is *Asks you*, with the question, and one that ends with work done is *Finished*; a lead that waits in the background for its review is *Waiting for the review* (#178)
+- Alerts of the board are on the card of their task, in its column: amber when it needs you, red for a problem, with the question and **Open terminal**, and the list above the columns is gone; the tab title and notifications also count a design ready to approve and a designer that asks, which are marked in Planning, and a designer that ended no longer shows as running (#175)
+- The board's tab is titled `swfactory`, and the logo shows one bar per coding agent in its colour (Claude, Antigravity, Codex) on the board, its tab icon and the README (#202)
 - `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)
 - `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
 - The lead waits once for a whole review or a long verify, in the background in Claude Code, instead of waking up every few minutes: `task wait --timeout` accepts up to 3600 seconds (300 by default) and the `next_step` of a review asks for 1800 (#171)
 - The lead consults the advisor on the plan only in `complex` tasks, and in any task when it is stuck; no longer before every review (#172)
+- `swfactory quick start "<what>" --idea I-N` retires a board idea and records its text in the quick change, and `quick drop` returns that text if the quick change is dropped (#169)
 
 ### Fixed
 
