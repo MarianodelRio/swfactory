@@ -277,7 +277,7 @@ HANDLERS: dict[str, Handler] = {
     "idea add": lambda a: planning.add_idea(state_dir(), a.text),
     "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
     "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
-    "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context()),
+    "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
     "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
                               else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())),
     "quick check": lambda a: quick.check(a.id, paths.repo_root(), task_context()),
@@ -422,7 +422,9 @@ def build_parser() -> Parser:
 
     quick_group = groups.add_parser("quick", help="short record for quick changes")
     quick_cmds = quick_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    command(quick_cmds, "start", "quick start", "start a quick change record").add_argument("what")
+    q_start = command(quick_cmds, "start", "quick start", "start a quick change record")
+    q_start.add_argument("what")
+    q_start.add_argument("--idea", help="the board idea (I-N) this change comes from; it is retired")
     q_proof = command(quick_cmds, "proof", "quick proof", "record a failing-then-passing proof for a bug fix")
     q_proof.add_argument("id")
     q_proof_mode = q_proof.add_mutually_exclusive_group(required=True)

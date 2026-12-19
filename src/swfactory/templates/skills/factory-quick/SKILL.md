@@ -2,7 +2,7 @@
 name: factory-quick
 description: Make a quick, small change without the Software Factory's design, approval and task workspace — a fix, a rename, a doc or config tweak — in this session, with the project checks, a commit and a push with PR or merge. Use for "/factory-quick <what>", "quick fix …" / "cambio rápido …", or when the person wants something small done fast without a design.
 ---
-<!-- factory-template: skills/factory-quick@7 -->
+<!-- factory-template: skills/factory-quick@8 -->
 
 # /factory-quick
 
@@ -26,7 +26,8 @@ stop and propose the same.
    uncommitted changes that are not yours, ask before going on (they would end up in the commit).
 2. **Where**: by default a new branch from the base branch, `quick/<2-4-kebab-words>`
    (`git switch -c quick/<slug>`). Only if the person asks ("directly on main", "en main") work on
-   the base branch itself. Then start the record: `swfactory quick start "<what>" --json` (keep its `id`).
+   the base branch itself. Then start the record: `swfactory quick start "<what>" --json` (keep its `id`;
+   add `--idea I-N` when it comes from a board idea).
 3. **Change**: read the code around it and the project rules (`AGENTS.md`, `docs/conventions.md`),
    make the smallest change that does it, and add or update a test when behavior changes.
    For a bug: write the test first, run `swfactory quick proof <id> --fails "<command>" --json` and

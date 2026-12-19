@@ -146,21 +146,27 @@ def design_brief(idea: dict[str, Any]) -> str:
     return f"/factory-design {idea['text']} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
 
 
+def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = None) -> dict[str, str]:
+    """Take `idea_id` off the ideas and return `{id, text}`. Raises `idea_not_found` if missing."""
+
+    def apply(data: dict[str, Any]) -> dict[str, str]:
+        idea = _find(data, idea_id)
+        data["ideas"].remove(idea)
+        if change_id is not None:
+            designers = data.get("designers")
+            designers = designers if isinstance(designers, dict) else {}
+            designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"]}
+            data["designers"] = designers
+        return {"id": str(idea["id"]), "text": str(idea["text"])}
+
+    return _update(state_dir, apply)
+
+
 def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
     """The idea became a change: take it off the ideas and remember who designs the change. Never
     fails the reservation that calls it: a problem is a warning."""
-
-    def apply(data: dict[str, Any]) -> dict[str, Any] | None:
-        idea = _find(data, idea_id)
-        data["ideas"].remove(idea)
-        designers = data.get("designers")
-        designers = designers if isinstance(designers, dict) else {}
-        designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"]}
-        data["designers"] = designers
-        return None
-
     try:
-        _update(state_dir, apply)
+        retire_idea_record(state_dir, idea_id, change_id)
     except FactoryError as exc:
         return [f"the board idea was not retired: {exc.message}"]
     return []

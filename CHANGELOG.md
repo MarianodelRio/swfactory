@@ -15,6 +15,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
 - The lead waits once for a whole review or a long verify, in the background in Claude Code, instead of waking up every few minutes: `task wait --timeout` accepts up to 3600 seconds (300 by default) and the `next_step` of a review asks for 1800 (#171)
 - The lead consults the advisor on the plan only in `complex` tasks, and in any task when it is stuck; no longer before every review (#172)
+- `swfactory quick start "<what>" --idea I-N` retires a board idea and records its text in the quick change, and `quick drop` returns that text if the quick change is dropped (#169)
 
 ### Fixed
 
