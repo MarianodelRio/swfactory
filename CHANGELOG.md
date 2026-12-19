@@ -11,11 +11,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Added
 
+- Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
+- Ideas can have an optional short title (`swfactory idea add --title`, `swfactory idea edit`, and on the board when creating or editing); the board shows the title on the idea and on the reserved change until the design has its own, and it is passed to the designer (#176)
 - The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
+- Optional `[agents] mcp` setting in `.factory/config.toml` (`"all"`, `"none"`, or a list of server names from `.mcp.json`) to start Claude Code sessions without unneeded MCP servers (#182)
 
 ### Changed
 
 - The board's task panel shows **History** as a round-by-round timeline of launches, folded checkpoints, verifies with durations, reviews, changes requested, PRs and merge, read from the task's events only when you open it (#179)
+- The board shows that a task ready to merge waits for the merge on GitHub (with the pull request's link), asks GitHub about those tasks every 15 seconds so a merge reaches Done within about 20, has a **Check now** button, and says when `gh` cannot be asked (#173)
 - The board shows whether an agent is working, asks you something or has finished: a turn that ends with a question (or a question tool) is *Asks you*, with the question, and one that ends with work done is *Finished*; a lead that waits in the background for its review is *Waiting for the review* (#178)
 - Alerts of the board are on the card of their task, in its column: amber when it needs you, red for a problem, with the question and **Open terminal**, and the list above the columns is gone; the tab title and notifications also count a design ready to approve and a designer that asks, which are marked in Planning, and a designer that ended no longer shows as running (#175)
 - The board's tab is titled `swfactory`, and the logo shows one bar per coding agent in its colour (Claude, Antigravity, Codex) on the board, its tab icon and the README (#202)

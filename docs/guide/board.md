@@ -12,10 +12,13 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 ## Planning
 
 **Planning** lists every change as a *feature*:
-- **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
-  add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
-  checkout; designing is a conversation, so it continues in that agent's terminal (**Open
-  terminal**). When the agent reserves the change (or starts a quick change with
+- **Ideas** come first: things you want but have not designed yet, with an optional short title
+  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board) and editable later
+  (`swfactory idea edit I-N [--title ...] [--text ...]`, or **Edit** on the board). When an idea has
+  a title, the board shows it instead of the full description and uses it for the reserved change
+  until the design has its own title. **Design** opens an agent with `/factory-design` and the idea's
+  title and text in the main checkout; designing is a conversation, so it continues in that agent's
+  terminal (**Open terminal**). When the agent reserves the change (or starts a quick change with
   `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change becomes that
   feature (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
@@ -69,7 +72,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded
   **Conversation**), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
   cached, written and output tokens, read from the agents' sessions only when you open it; a session that
-  cannot be read shows as unknown, never as zero), every criterion and how it is verified, review findings, the **History**
+  cannot be read shows as unknown, never as zero), the task's brief (or, without one, its change's goal) with
+  the paths it touches and the tasks it depends on, every criterion and how it is verified, review findings, the **History**
   timeline (grouped by round — relaunch or changes requested — with launches, folded checkpoints, verify durations,
   reviews, PR and merge, read from the task's events only when you open it) and technical details. The address with `#CHG-1.1`
   opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
@@ -107,7 +111,7 @@ single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
-marks the tasks whose agents stopped at a usage limit. Each
+marks the tasks whose agents stopped at a usage limit. A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 Merging stays on GitHub and deploying with `/factory-deploy`; notes, pauses and recovering an
 interrupted task are for `/factory-status`. Ideas, groups and the To do list live in

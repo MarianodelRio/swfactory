@@ -13,7 +13,7 @@ DEFAULTS = {
     "workspace": {"copy": []},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
-    "agents": {"lead": "", "reviewer": ""},
+    "agents": {"lead": "", "reviewer": "", "mcp": "all"},
     "models": {},
     "environments": [],
     "approvals": {"categories": {}},
@@ -84,7 +84,7 @@ artifacts = "es"
         "workspace": {"copy": []},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
-        "agents": {"lead": "", "reviewer": ""},
+        "agents": {"lead": "", "reviewer": "", "mcp": "all"},
         "models": {},
         "environments": [],
         "approvals": {"categories": {}},
@@ -197,9 +197,33 @@ def test_invalid_integration_and_cleanup(tmp_path, key, value):
 
 def test_default_agents(tmp_path):
     cfg = load_config(write(tmp_path, '[agents]\nlead = "codex"\nlead_model = "sol 6.1"\n'))
-    assert (cfg["agents"]["lead"], cfg["agents"]["lead_model"], cfg["agents"]["reviewer"]) == ("codex", "sol 6.1", "")
+    assert (cfg["agents"]["lead"], cfg["agents"]["lead_model"], cfg["agents"]["reviewer"],
+            cfg["agents"]["mcp"]) == ("codex", "sol 6.1", "", "all")
     assert "agents.reviewer" in invalid(write(tmp_path, '[agents]\nreviewer = "gemini"\n'))
     assert "agents.lead_model" in invalid(write(tmp_path, '[agents]\nlead_model = 5\n'))
+
+
+@pytest.mark.parametrize("toml,expected", [
+    ('[agents]\nmcp = "all"\n', "all"),
+    ('[agents]\nmcp = "none"\n', "none"),
+    ('[agents]\nmcp = ["context7", "github"]\n', ["context7", "github"]),
+    ('[agents]\nmcp = []\n', []),
+])
+def test_agents_mcp_valid(tmp_path, toml, expected):
+    assert load_config(write(tmp_path, toml))["agents"]["mcp"] == expected
+
+
+@pytest.mark.parametrize("toml", [
+    '[agents]\nmcp = "some"\n',
+    '[agents]\nmcp = ""\n',
+    '[agents]\nmcp = 5\n',
+    '[agents]\nmcp = true\n',
+    '[agents]\nmcp = ["context7", ""]\n',
+    '[agents]\nmcp = ["  "]\n',
+    '[agents]\nmcp = [123]\n',
+])
+def test_agents_mcp_invalid(tmp_path, toml):
+    assert "agents.mcp" in invalid(write(tmp_path, toml))
 
 
 # --- environments ------------------------------------------------------------------------------

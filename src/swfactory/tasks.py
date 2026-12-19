@@ -53,6 +53,7 @@ from typing import Any, NoReturn
 
 from swfactory import (
     activity,
+    agents,
     config,
     design,
     file_policy,
@@ -370,6 +371,24 @@ def record_merges(ctx: Context) -> list[str]:
     return warnings
 
 
+def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Ask GitHub now whether the pull request of a `to_merge` task was merged, and record the merge
+    (or its closing) if so. Only GitHub's answer moves the task: a missing or failing `gh` raises
+    (`gh_unavailable`, `gh_failed`, `gh_timeout`) and changes nothing."""
+    record = ctx.store.read_task(task_id)
+    pull_request = (record or {}).get("pull_request") or {}
+    if record is None or record["state"] != "to_merge" or not pull_request.get("number"):
+        raise FactoryError("precondition_failed", f"{task_id} is not waiting for a pull request to be merged",
+                           EXIT_PRECONDITION)
+    number = int(pull_request["number"])
+    found = git.pr_state(number, ctx.main_checkout)
+    state = found.get("state")
+    merged, closed = state == "MERGED", state == "CLOSED"
+    warnings = _apply_merge(task_id, "to_merge", merged, (found.get("mergedAt") or now()) if merged else None,
+                            closed, ctx) if merged or closed != bool(pull_request.get("closed")) else []
+    return {"task": task_id, "pull_request": number, "state": state, "merged": merged}, warnings
+
+
 def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed: bool,
                  ctx: Context) -> list[str]:
     def apply(current: State) -> State:
@@ -654,6 +673,18 @@ def _task(task_id: str, ctx: Context) -> dict[str, Any]:
     return all_tasks[task_id]
 
 
+def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
+    """What the lead reads first: the task's brief and the design parts that concern it (see
+    `design.task_sections`), masked; `design_path` has the rest. Nothing if the design file is gone."""
+    path = Path(task["design_path"])
+    sections = {}
+    if path.is_file():
+        found = design.task_sections(path.read_text(encoding="utf-8"), task)
+        sections = {title: mask_secrets(body) for title, body in found.items()}
+    return {"brief": mask_secrets(task["brief"]).strip() if task.get("brief") else None,
+            "design_sections": sections, "design_path": task["design_path"]}
+
+
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
@@ -670,7 +701,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         mode, why = ci_mode(task, record, cfg, ctx)
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
-    return {**definition, **shown, "record": record, "behind": _behind(record, ctx),
+    return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
@@ -707,6 +738,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
                "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
                else "open"} if pull_request else None,
         "last_checkpoint": stored.get("last_checkpoint"),
+        **_brief_parts(task),
     }
     if record and unfinished:
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
@@ -1074,10 +1106,13 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
+    mcp = _config(ctx)["agents"]["mcp"]
+    if agent == "claude" and isinstance(mcp, list):
+        warnings += agents.mcp_config(mcp, workspace_path(record))[1]
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
                                f"{_short_id(task_id)} · lead", model, effort, where,
-                               attempt=number, setup=setup_for(task_id, record, ctx))
+                               attempt=number, setup=setup_for(task_id, record, ctx), mcp=mcp)
     except orca.OrcaError as exc:
         if exc.orca_code is None:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)

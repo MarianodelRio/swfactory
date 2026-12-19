@@ -90,6 +90,18 @@ def test_board_shows_columns_and_agents(working, home):
     assert "orca" not in data["sources"] and "hooks" not in data["sources"] and "orca_error" not in data
 
 
+def test_the_task_opens_with_an_introduction_from_its_brief_or_the_changes_goal(working, home):
+    data = collect(working, home)
+    first, second = task_in(data), task_in(data, "CHG-0012-02")
+    assert (first["intro_source"], first["intro"]) == ("brief", "Add the rule. Read src/bookings/model.py first.")
+    assert first["scope"] == ["src/bookings/**", "tests/bookings/**"] and first["needs"] == []
+    assert second["needs"] == ["CHG-0012-01"] and second["scope"] == []
+    snapshot = next((working.root / ".factory" / "changes").glob("CHG-0012*/tasks.yaml"))  # a design without briefs
+    snapshot.write_text(re.sub(r"  brief: .*\n(    .*\n)?", "", snapshot.read_text()))
+    task = task_in(collect(working, home))
+    assert (task["intro_source"], task["intro"]) == ("goal", "Weekly recurrence.")
+
+
 def test_board_only_reads(working, home, fake_orca):
     set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")  # its terminal was closed
     before, cards = state_files(working), len(orca_calls(fake_orca, "worktree set"))
@@ -501,6 +513,99 @@ def test_finished_tasks_wait_in_review_to_be_merged_and_a_closed_pr_needs_you(wo
     assert (task["column"], task["attention"]["kind"]) == ("in_review", "pr_closed")
 
 
+MERGED = {"state": "MERGED", "mergedAt": "2026-10-02T09:00:00Z"}
+
+
+def waiting_for_merge(working):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {**s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+                                       "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
+    board._merge_checks.clear()
+    return store, tasks.Context(working.root, store)
+
+
+def test_a_task_ready_to_merge_shows_that_it_waits_for_github(working, home, monkeypatch):
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: None)
+    assert task_in(collect(working, home))["merge_wait"] is None  # not ready to merge: nothing to wait for
+    waiting_for_merge(working)
+    assert task_in(collect(working, home))["merge_wait"] == {"checked_at": None, "error": None}
+
+
+def test_only_tasks_ready_to_merge_are_asked_at_the_fast_pace(working, monkeypatch):
+    asked = []
+    monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: asked.append(number) or {"state": "OPEN"})
+    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    board._merge_checks.clear()
+    board._watch_merges(ctx)  # in progress: GitHub is not asked
+    assert asked == []
+    store, ctx = waiting_for_merge(working)
+    board._watch_merges(ctx)
+    board._watch_merges(ctx)  # answered a moment ago: reused
+    assert asked == [7]
+    key = (str(store.root), TASK)
+    board._merge_checks[key] = (time.monotonic() - board.MERGE_WAIT_SECONDS - 1, "t", None)
+    board._watch_merges(ctx)
+    assert asked == [7, 7]
+    store.update_task(TASK, lambda s: {**s, "pull_request": {**s["pull_request"], "closed": True}}, "x")
+    board._merge_checks.clear()
+    board._watch_merges(ctx)  # a closed pull request is not waiting for a merge
+    assert asked == [7, 7]
+
+
+def test_a_merge_on_github_moves_the_task_to_done(working, home, monkeypatch):
+    monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: MERGED)
+    store, ctx = waiting_for_merge(working)
+    board._watch_merges(ctx)
+    record = store.read_task(TASK)
+    assert (record["state"], record["merged_at"]) == ("done", "2026-10-02T09:00:00Z")
+    assert task_in(collect(working, home))["column"] == "done"
+
+
+def test_check_now_says_when_the_pull_request_is_not_merged_yet(working, monkeypatch):
+    monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: {"state": "OPEN", "mergedAt": None})
+    store, ctx = waiting_for_merge(working)
+    data, _ = board.act(board.CHECK_MERGE, {"task": TASK}, ctx)
+    assert (data["merged"], data["state"], data["pull_request"]) == (False, "OPEN", 7)
+    assert store.read_task(TASK)["state"] == "to_merge"  # nothing moves the task by hand
+
+
+def test_check_now_records_a_merge(working, monkeypatch):
+    monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: MERGED)
+    store, ctx = waiting_for_merge(working)
+    data, _ = board.act(board.CHECK_MERGE, {"task": TASK}, ctx)
+    assert data["merged"] is True and store.read_task(TASK)["state"] == "done"
+
+
+def test_check_now_needs_a_task_ready_to_merge(working):
+    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    with pytest.raises(FactoryError):
+        board.act(board.CHECK_MERGE, {"task": TASK}, ctx)  # still in progress
+
+
+def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
+    def missing(number, cwd):
+        raise FactoryError("gh_unavailable", "gh is not installed", 69)
+
+    monkeypatch.setattr(board.git, "pr_state", missing)
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: None)
+    store, ctx = waiting_for_merge(working)
+    board._watch_merges(ctx)  # the automatic check never raises
+    task = task_in(collect(working, home))
+    assert "gh is not installed" in task["merge_wait"]["error"] and task["state"] == "to_merge"
+    board._merge_checks.clear()
+    with pytest.raises(FactoryError) as caught:  # Check now answers with the same error
+        board.act(board.CHECK_MERGE, {"task": TASK}, ctx)
+    assert caught.value.code == "gh_unavailable"
+    assert task_in(collect(working, home))["merge_wait"]["error"] == "gh is not installed"
+
+
+def test_the_page_shows_the_waiting_line_and_check_now():
+    page = board.page(token="t")
+    assert board.CHECK_MERGE in board.ACTIONS and "api/tasks/check-merge" in page
+    assert "Waiting for the merge on GitHub…" in page and "Check now" in page
+    assert "Cannot check GitHub for the merge" in page
+
+
 # --- The person's actions from the page -----------------------------------------------------------
 
 
@@ -819,6 +924,29 @@ def test_idea_titles_are_short_masked_and_fall_back_to_the_folder():
     assert board._idea_title({"text": "  "}, "CHG-3-multi-room") == "Multi room"
     assert board._idea_title(None, "CHG-3-multi-room") == "Multi room"
     assert "sk-ant" not in board._idea_title({"text": "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"}, "CHG-3-x")
+    assert board._idea_title({"title": "Short title", "text": "Long description"}, "CHG-3-x") == "Short title"
+
+
+def test_a_change_from_a_titled_idea_uses_its_title_until_design_has_one(working, home, capsys):
+    cli(capsys, "idea", "add", "Let guests book several rooms at once and pick breakfast", "--title", "Multi-room")
+    assert cli(capsys, "idea", "design", "I-1", "--agent", "claude")[0] == 0
+    change = cli(capsys, "design", "register", "--slug", "multi-room-bookings", "--idea", "I-1")[1]["data"]["change"]
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["title"] == "Multi-room"
+
+
+def test_board_idea_title_and_edit_api(live, project, fake_orca):  # noqa: F811
+    url, token, _ = live
+    status, answer = post(url + "api/ideas/add", {"text": "Long idea text", "title": "  Short title  "}, token)
+    assert (status, answer["data"]["title"]) == (200, "Short title")
+    data = json.loads(get(url + "api/board")[1])
+    assert data["ideas"][0]["title"] == "Short title"
+    status, answer = post(url + "api/ideas/edit",
+                          {"idea": "I-1", "title": "Edited title", "text": "Updated text"}, token)
+    assert status == 200 and (answer["data"]["title"], answer["data"]["text"]) == ("Edited title", "Updated text")
+    status, answer = post(url + "api/ideas/edit", {"idea": "I-1", "title": ""}, token)
+    assert status == 200 and answer["data"]["title"] is None and answer["data"]["text"] == "Updated text"
+    assert post(url + "api/ideas/edit", {"idea": "I-1"}, token)[0] == 400
 
 
 def test_groups_are_alphabetical_whatever_changed_last(working, home, capsys):
@@ -1281,11 +1409,11 @@ global.fetch = () => Promise.resolve({ ok: true, status: 304 });
 """
 
 
-def run_page(tmp_path, checks):
+def run_page(tmp_path, checks, token=""):
     """Run `checks` (JavaScript) after the page's script; they throw when something is wrong."""
     if not shutil.which("node"):
         pytest.skip("needs node")
-    script = board.page().split("<script>")[2].split("</script>")[0]
+    script = board.page(token=token).split("<script>")[2].split("</script>")[0]
     file = tmp_path / "page.js"
     file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
     done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -1402,6 +1530,28 @@ resumeAll([{ id: "a" }, { id: "b" }], false).then(() => {
 });
 """)
 
+
+def test_page_idea_title_in_form_and_card(tmp_path):
+    run_page(tmp_path, """
+const now = new Date().toISOString();
+data = { repo: "r", changes: [], groups: [], tasks: [], quick: [], providers: { installed: [] },
+         ideas: [{ id: "I-1", title: "Short title", text: "Long description", state: "open", created_at: now },
+                 { id: "I-2", title: null, text: "Untitled idea text", state: "open", created_at: now }] };
+const view = planningView();
+const text = view.textContent;
+if (!text.includes("Short title")) throw new Error("titled idea should show its title");
+if (text.includes("Long description")) throw new Error("titled idea card should not show description text");
+if (!text.includes("Untitled idea text")) throw new Error("untitled idea should show its text");
+if (!text.includes("Edit")) throw new Error("idea card should have an Edit button");
+const ids = new Set();
+const walk = (n) => {
+  if (n && n.attrs && n.attrs.id) ids.add(n.attrs.id);
+  for (const c of (n && n.children) || []) if (typeof c === "object") walk(c);
+};
+walk(view);
+if (!ids.has("idea-title-input")) throw new Error("idea form should have #idea-title-input");
+if (!ids.has("idea-input")) throw new Error("idea form should have #idea-input");
+""", token="t")
 
 def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_is_finished(working, home, capsys):
     hook(working, "UserPromptSubmit")

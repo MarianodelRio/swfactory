@@ -169,6 +169,7 @@
   .feat-row:hover { background: var(--n2); }
   .titlebox { display: flex; flex-direction: column; min-width: 0; }
   .alert-line { font-size: 12px; color: var(--amber); }
+  .merge-wait { font-size: 12px; color: var(--teal); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .merge-wait.bad { color: var(--red); }
   .row.amber, .feat.amber { background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-dot); border-radius: 8px; }
   .row.amber .alert-line { display: block; }
   .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
@@ -274,6 +275,9 @@
   .callout .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .sec { display: flex; flex-direction: column; gap: 8px; }
   .sec h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--n10); }
+  .intro { font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
+  .intro-kv { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--n10); }
+  .intro-kv .mono { color: var(--n11); overflow-wrap: anywhere; }
   .crit { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 13px; }
   .crit .how { color: var(--n11); font-family: var(--mono); font-size: 12px; word-break: break-word; }
   .timeline { display: flex; flex-direction: column; }
@@ -726,11 +730,25 @@ function designDialog(idea) {
       act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent },
         (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : "Design started")); } },
     h("h2", {}, "Design this idea"),
+    idea.title ? h("div", { style: "font-weight:500" }, idea.title) : null,
     h("div", { class: "dim" }, idea.text),
     providerForm(values, false),
     h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start design"))));
+}
+function editIdeaDialog(idea) {
+  const values = { title: idea.title || "", text: idea.text || "" };
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      const text = (values.text || "").trim(); if (!text) return; close();
+      act("edit:" + idea.id, "api/ideas/edit", { idea: idea.id, title: values.title, text }); } },
+    h("h2", {}, "Edit idea"),
+    h("input", { class: "field", maxlength: 120, placeholder: "Title (optional)", value: values.title,
+      oninput: (e) => { values.title = e.target.value; } }),
+    h("textarea", { class: "field", maxlength: 300, required: true, placeholder: "Description", value: values.text,
+      oninput: (e) => { values.text = e.target.value; } }),
+    h("div", { class: "actions" }, cancelButton(close),
+      h("button", { class: "btn primary", type: "submit" }, "Save"))));
 }
 function reworkDialog(task) {
   const values = {};
@@ -866,6 +884,19 @@ function acDots(task) {
   return h("span", { class: "meta", title: `${verified} of ${total} acceptance criteria verified` },
     h("span", { class: "acs" }, dots), h("span", { class: "num" }, `${verified}/${total}`));
 }
+// A task ready to merge waits for GitHub: the board asks about every 15 seconds, and says so when it cannot.
+const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_wait);
+function mergeWaitLine(task) {
+  if (!waitsForMerge(task)) return null;
+  const failed = task.merge_wait.error;
+  return h("div", { class: "merge-wait" + (failed ? " bad" : ""), title: failed || "" },
+    failed ? "Cannot check GitHub for the merge: " + failed : "Waiting for the merge on GitHub…", prTag(task));
+}
+const checkMerge = (task) => act("check:" + task.id, "api/tasks/check-merge", { task: task.id }, (d) =>
+  toast(d.merged ? `${shortId(task.id)} was merged: it is Done` : d.state === "CLOSED" ? `PR #${d.pull_request} was closed without merging`
+    : `PR #${d.pull_request} is not merged yet on GitHub`));
+const checkNowButton = (task) => waitsForMerge(task) && canAct()
+  ? button("Check now", { cls: "sm", key: "check:" + task.id, onclick: () => checkMerge(task) }) : null;
 function prTag(task) {
   const pr = task.pull_request;
   if (!pr || !pr.number) return null;
@@ -898,7 +929,7 @@ function planningView() {
   const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
     .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
   const awaiting = changes.filter((c) => c.phase === "awaiting_approval").length;
-  const ideas = (data.ideas || []).filter((i) => matches(i.text));
+  const ideas = (data.ideas || []).filter((i) => matches(i.title, i.text));
   const sub = [`${changes.length} feature${changes.length === 1 ? "" : "s"}`,
     awaiting ? `${awaiting} awaiting approval` : null, ideas.length ? `${ideas.length} idea${ideas.length === 1 ? "" : "s"}` : null]
     .filter(Boolean).join(" · ");
@@ -945,7 +976,7 @@ function ideasBlock(ideas) {
     const ended = designing && idea.agent && !idea.agent.active;  // its designer's terminal is closed: it does not run
     return h("div", { class: "row" + (idea.attention ? " amber" : "") },
       ring(idea.attention ? "waiting" : designing ? "design" : "rejected"),
-      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.text),
+      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
         idea.attention ? h("div", { class: "alert-line clamp-2" }, designerWords(idea)) : null),
       ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), "Designer ended")
       : idea.attention ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), "Needs you")
@@ -955,15 +986,22 @@ function ideasBlock(ideas) {
         ? [!ended && idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
-        : [button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
+        : [button("Edit", { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
+           button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]) : null);
   });
   const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
-      const input = e.target.querySelector("input"); const text = input.value.trim(); if (!text) return;
-      act("idea:add", "api/ideas/add", { text }, () => { ui.ideaDraft = ""; }); } },
-    ICON.plus(), h("label", { class: "sr", for: "idea-input" }, "New idea"),
+      const text = ($("idea-input").value || "").trim(); if (!text) return;
+      const title = ($("idea-title-input").value || "").trim();
+      act("idea:add", "api/ideas/add", { text, title: title || null }, () => { ui.ideaDraft = ""; ui.ideaTitleDraft = ""; }); } },
+    ICON.plus(),
+    h("label", { class: "sr", for: "idea-title-input" }, "Idea title"),
+    h("input", { id: "idea-title-input", maxlength: 120, placeholder: "Title (optional)", style: "flex:0 1 220px",
+      value: ui.ideaTitleDraft || "", oninput: (e) => { ui.ideaTitleDraft = e.target.value; } }),
+    h("label", { class: "sr", for: "idea-input" }, "New idea"),
     h("input", { id: "idea-input", maxlength: 300, placeholder: "Write down an idea and press Enter", value: ui.ideaDraft || "",
-      oninput: (e) => { ui.ideaDraft = e.target.value; } })) : null;
+      oninput: (e) => { ui.ideaDraft = e.target.value; } }),
+    h("button", { class: "sr", type: "submit" }, "Add idea")) : null;
   return h("section", { class: "block" },
     h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:ideas",
       onclick: () => { toggleSet(ui.folded, "ideas"); render(); } },
@@ -1287,6 +1325,7 @@ function card(task) {
       onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
     ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind) && canAct() ? attentionAction(task) : null,
+    checkNowButton(task),
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
@@ -1303,7 +1342,8 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
+        mergeWaitLine(task),
+        h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, "CI running") : null,
           task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, "CI passed") : null,
@@ -1460,6 +1500,17 @@ function howText(how) {
   const names = named[2].split(/\s*,\s*/);
   return `${named[1] === "check" ? "Check" : "Verification"}${names.length > 1 ? "s" : ""}: ${names.join(", ")}`;
 }
+// The task's introduction: its brief (or the change's goal), what it touches and what it depends on.
+function taskIntro(task) {
+  const scope = task.scope || [], needs = task.needs || [];
+  if (!task.intro && !scope.length && !needs.length) return null;
+  return h("div", { class: "sec" }, h("h3", {}, task.intro_source === "brief" ? "Brief" : "About"),
+    task.intro ? h("div", { class: "intro" }, task.intro) : null,
+    scope.length ? h("div", { class: "intro-kv" }, "Touches", scope.map((g) => h("span", { class: "mono" }, g))) : null,
+    needs.length ? h("div", { class: "intro-kv" }, "Depends on", needs.map((id) => taskOf(id)
+      ? h("button", { class: "link", onclick: () => openTask(id) }, `${shortId(id)} ${taskOf(id).title}`)
+      : h("span", { class: "mono" }, shortId(id)))) : null);
+}
 function taskDrawer(task) {
   if (!task) return null;
   const change = changeOf(task.change) || {};
@@ -1475,6 +1526,7 @@ function taskDrawer(task) {
       button("", { cls: "ghost icon", aria: "Close", icon: ICON.close(), onclick: closeDrawer })),
     h("div", {}, h("h2", { class: "d-title" }, task.title),
       h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text)),
+    taskIntro(task),
     task.agent ? h("div", { class: "people" },
       h("div", { class: "person" }, avatar(task.agent, { lg: true }), h("div", {}, h("small", {}, "Builds"), [agentName(task.agent), task.model].filter(Boolean).join(" · "))),
       task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
@@ -1645,8 +1697,9 @@ function nextBox(task) {
     text = att && att.kind === "ci_failed" ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
+    if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
-      button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
+      checkNowButton(task), button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {
     text = attentionText(task);
     actions = [attentionAction(task)];
@@ -2042,7 +2095,8 @@ async function fetchBoard() {
   }
 }
 const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing") || data.tasks.some((t) =>
-  (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
+  waitsForMerge(t)  // a merge on GitHub shows within seconds
+  || (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
   || Object.values(t.review_status || {}).some((s) => s === "running" || s === "pending")));
 // One chain of polls: the next one is set when the last ends, and none while the page is hidden.
 let polling = null, pollTimer = 0;

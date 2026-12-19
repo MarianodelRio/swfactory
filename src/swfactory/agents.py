@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from swfactory import antigravity, config, system
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
@@ -22,6 +23,7 @@ from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 # Hook settings: Claude takes a JSON string for `--settings`, Codex a list of command-line arguments
 # (`-c key=value` pairs and flags). None adds nothing.
 Settings = str | list[str] | None
+Mcp = str | list[str] | None
 
 HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small file
 
@@ -39,52 +41,78 @@ def program(provider: str) -> list[str]:
     return system.tool_command(config.AGENT_PROGRAMS.get(provider, provider), f"SWFACTORY_{provider.upper()}")
 
 
-def _claude_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
+def mcp_config(mcp: Mcp, cwd: str | Path | None = None) -> tuple[str | None, list[str]]:
+    """The `--mcp-config` JSON for Claude Code and any warnings for names absent from `.mcp.json`."""
+    if mcp in (None, "all"):
+        return None, []
+    if mcp == "none":
+        return '{"mcpServers":{}}', []
+    if not isinstance(mcp, list):
+        return None, []
+    servers: dict[str, Any] = {}
+    if cwd is not None:
+        try:
+            data = json.loads((Path(cwd) / ".mcp.json").read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
+                servers = data["mcpServers"]
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
+    selected = {name: servers[name] for name in mcp if name in servers}
+    warnings = [f"agents.mcp: '{name}' was not found in .mcp.json and will be skipped"
+                for name in mcp if name not in servers]
+    return json.dumps({"mcpServers": selected}, separators=(",", ":")), warnings
+
+
+def _claude_options(model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
+                    cwd: str | Path | None = None) -> list[str]:
     options = ["--model", model] if model else []
     options += ["--effort", effort] if effort else []
     if isinstance(settings, str) and settings:
         options += ["--settings", settings]
+    cfg_json, _ = mcp_config(mcp, cwd)
+    if cfg_json is not None:
+        options += ["--strict-mcp-config", "--mcp-config", cfg_json]
     return options
 
 
-def _codex_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
+def _codex_options(model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all") -> list[str]:
     options = ["-m", model] if model else []
     options += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
     return options + (settings if isinstance(settings, list) else [])
 
 
-def _antigravity_options(model: str | None, effort: str | None, settings: Settings) -> list[str]:
+def _antigravity_options(model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all") -> list[str]:
     options = ["--model", model] if model else []
     options += ["--effort", effort] if effort else []
     return options + (settings if isinstance(settings, list) else [])
 
 
 def launch_argv(provider: str, prompt: str, model: str | None, effort: str | None, session_id: str | None,
-                settings: Settings = None) -> list[str]:
+                settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
     """A new interactive session that starts with `prompt`. Claude gets the session id to use;
     Codex and Antigravity ignore it (they choose their own, and say so through SessionStart)."""
     command = program(provider)
     if provider == "claude":
         sid = ["--session-id", session_id] if session_id else []
-        return [*command, *sid, *_claude_options(model, effort, settings), prompt]
+        return [*command, *sid, *_claude_options(model, effort, settings, mcp, cwd), prompt]
     if provider == "antigravity":
-        return [*command, *_antigravity_options(model, effort, settings), "--prompt-interactive", prompt]
-    return [*command, *_codex_options(model, effort, settings), prompt]
+        return [*command, *_antigravity_options(model, effort, settings, mcp), "--prompt-interactive", prompt]
+    return [*command, *_codex_options(model, effort, settings, mcp), prompt]
 
 
 def resume_argv(provider: str, session_id: str | None, prompt: str, model: str | None, effort: str | None,
-                cwd: str, settings: Settings = None) -> list[str]:
+                cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
     """The same session again, continuing with `prompt`."""
     command = program(provider)
     if not session_id:
         raise FactoryError("session_unknown", f"the {provider} session id is not known yet, so it cannot be "
                            "resumed", EXIT_PRECONDITION)
     if provider == "claude":
-        return [*command, "--resume", session_id, *_claude_options(model, effort, settings), prompt]
+        return [*command, "--resume", session_id, *_claude_options(model, effort, settings, mcp, cwd), prompt]
     if provider == "antigravity":
-        return [*command, "--conversation", session_id, *_antigravity_options(model, effort, settings),
+        return [*command, "--conversation", session_id, *_antigravity_options(model, effort, settings, mcp),
                 "--prompt-interactive", prompt]
-    return [*command, "resume", session_id, "-C", cwd, *_codex_options(model, effort, settings), prompt]
+    return [*command, "resume", session_id, "-C", cwd, *_codex_options(model, effort, settings, mcp), prompt]
 
 
 # ---- hooks

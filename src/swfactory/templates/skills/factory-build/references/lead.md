@@ -5,8 +5,9 @@ Role: `references/roles/lead.md`. Follow each answer's `next_step` or `next`.
 ## Start
 
 1. `swfactory task show <task> --json --full` (once; if "Which mode" already read it, do not repeat). Continue from the last checkpoint and read unread
-   notes. Read the design at `design_path` (the main checkout's copy; yours may be older),
-   `docs/conventions.md`, `docs/working-agreements.md` and the cited decisions.
+   notes. Start from its `brief` (starting points, not orders: code may have changed) and
+   `design_sections`; open the whole design at `design_path` (the main checkout's copy; yours may be older)
+   only if they are not enough. Read `docs/conventions.md`, `docs/working-agreements.md` and the cited decisions.
 2. If the task is `blocked`, a recovered attempt, has `record.rework`, or you were resumed or
    relaunched (then check `git status` first; do not start over): read `resume.md`.
 3. If `$SWFACTORY_RUN` is set, read `run.session_id` from `swfactory agent status "$SWFACTORY_RUN" --json`;

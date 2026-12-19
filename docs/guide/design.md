@@ -38,6 +38,7 @@ The **Tasks** section is a YAML block. Each task has:
 | `complexity` | `trivial`, `normal` or `complex`: decides how the lead works ([Building a task](build.md#what-the-lead-agent-does)) |
 | `review` | `true` or `false`: whether the task needs the review (the 3.x lists of `quality` and `conformance` still mean `true` when not empty) |
 | `scope` | Optional globs of the files the task should touch; changes outside it are flagged at finish |
+| `brief` | 2–6 lines the designer writes for every task: its goal, what to read first, the pattern to copy and what to avoid. Starting points, not orders (another task may have changed that code). Optional for validity: without one, `design register` and `design approve` only warn |
 | `integrate` | Optional: `pr` (you merge its PR) or `merge` (merged as soon as it is finished); default `git.integrate` |
 | `ci_checks` | Optional: `local`, to run the [checks proven by CI](configuration.md#checks-proven-by-ci) locally too (high-risk changes) |
 | `acceptance` | Each AC of this task, with its command or `manual` |
