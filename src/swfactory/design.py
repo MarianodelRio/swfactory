@@ -24,10 +24,11 @@ import shlex
 import shutil
 import unicodedata
 from collections.abc import Callable, Hashable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, language, sync, system, tasks, verification, workspaces
+from swfactory import config, critiques, git, language, sync, system, tasks, verification, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 
@@ -94,6 +95,81 @@ def normalize(text: str) -> str:
 def digest(design_md: str) -> str:
     """SHA-256 of `design.md` with line breaks normalized to LF."""
     return "sha256:" + hashlib.sha256(normalize(design_md).encode("utf-8")).hexdigest()
+
+
+CRITIQUE_STALE_MINUTES = 45  # a critique started and never answered after this long is abandoned
+
+
+def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, Any]:
+    """The critical review of `change_id` relative to the current design `text`: `status` is `none`
+    (no record), `running`, `reviewed` (`blockers` = the open ones, maybe none), `other_version`
+    (the latest review saw another version; it carries its blockers) or `abandoned` (started, never
+    answered, older than CRITIQUE_STALE_MINUTES)."""
+    current = digest(text)
+    shown: dict[str, Any] = {"status": "none", "round": None, "blockers": [], "reviewed_digest": None,
+                             "current_digest": current}
+    rounds = (critiques.read(state_root, change_id) or {}).get("rounds") or []
+    if not rounds:
+        return shown
+    same = [r for r in rounds if r.get("design_digest") == current]
+    latest = same[-1] if same else rounds[-1]
+    outcome = latest.get("result")
+    shown.update(round=latest.get("id"), reviewed_digest=latest.get("design_digest"),
+                 blockers=list(outcome.get("blockers") or []) if outcome else [])
+    if outcome is None:
+        started = _parse_time(latest.get("started_at"))
+        stale = started is not None and (datetime.now(UTC) - started).total_seconds() > CRITIQUE_STALE_MINUTES * 60
+        shown["status"] = "abandoned" if stale else "running"
+    else:
+        shown["status"] = "reviewed" if same else "other_version"
+    return shown
+
+
+def _parse_time(value: Any) -> datetime | None:
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def critique_warnings(change_id: str, critique: dict[str, Any]) -> list[str]:
+    """What the person should know before approving, from `critique_status`: [] when the review
+    passed, was never recorded or was abandoned. The only place the wording lives."""
+    blockers: list[str] = critique["blockers"]
+    count = f"{len(blockers)} blocker{'' if len(blockers) == 1 else 's'}"
+    if critique["status"] == "running":
+        return [f"The critical review of {change_id} is still running: its findings are not in yet"]
+    if critique["status"] == "other_version":
+        text = f"The design of {change_id} changed after its critical review: the reviewed version was another"
+        return [text + (f", and it had {count}" if blockers else "")] + [f"blocker: {b}" for b in blockers]
+    if critique["status"] == "reviewed" and blockers:
+        return [f"The critical review of {change_id} left {count} open"] + [f"blocker: {b}" for b in blockers]
+    return []
+
+
+def approval_warnings(change_id: str, changes_dir: Path, state_root: Path) -> list[str]:
+    """`critique_warnings` for the design as it is now (the terminal shows them before it asks)."""
+    text = _design_text(_folder(change_id, changes_dir))
+    return critique_warnings(change_id, critique_status(change_id, state_root, text))
+
+
+def start_critique(change_id: str, changes_dir: Path, state_root: Path, agent: str | None) -> dict[str, Any]:
+    """Record that the critical review of the design as it is now has started."""
+    folder = _folder(change_id, changes_dir)
+    if not (folder / "design.md").exists():
+        raise FactoryError("design_invalid", f"{change_id} has no design.md to review", EXIT_PRECONDITION)
+    current = digest((folder / "design.md").read_text(encoding="utf-8"))
+    started = critiques.start(state_root, change_id, current, agent)
+    return {"change": change_id, "round": started["id"], "design_digest": current}
+
+
+def record_critique(change_id: str, changes_dir: Path, state_root: Path, round_id: str | None, verdict: str,
+                    blockers: list[str], notes: str | None) -> dict[str, Any]:
+    """Record what the critical review found; returns the critique as `show` reports it."""
+    folder = _folder(change_id, changes_dir)
+    done = critiques.result(state_root, change_id, round_id, verdict, blockers, notes)
+    return {"change": change_id, "round": done.get("id"), "critique": critique_status(
+        change_id, state_root, _design_text(folder))}
 
 
 def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
@@ -561,6 +637,7 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
         "approval": approval,
         "rejection": rejection,
         "problems": problems,
+        "critique": critique_status(change_id, store.root, text),
     }
 
 
@@ -621,13 +698,15 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 
 def approve(
-    change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore
+    change_id: str, changes_dir: Path, message: str, method: str, main_checkout: Path, store: TaskStore,
+    confirm: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Approve the current design: on the base branch, with an explicit message (`chat`), the
     typed id (`terminal`) or the board's approve button (`board`, its message names the change);
-    commit only the change folder, on top of the latest
-    remote base, and push it. On re-approval the task ids are kept and tasks blocked by the design
-    change return to their state."""
+    commit only the change folder, on top of the latest remote base, and push it. A critical review
+    that is running, has open blockers or saw another version of the design refuses with
+    `critique_unconfirmed` unless `confirm` (a warning, not a block). On re-approval the task ids
+    are kept and tasks blocked by the design change return to their state."""
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
@@ -652,6 +731,11 @@ def approve(
     if method in ("chat", "board") and not _names_change(message, change_id):
         message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
         raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
+    asked = critique_warnings(change_id, critique_status(change_id, store.root, text))  # same text as `current`
+    if asked and not confirm:
+        raise FactoryError("critique_unconfirmed", f"{change_id} has a critical review to read before approving",
+                           EXIT_PRECONDITION, asked,
+                           next="approve again with --confirm-critique, only if the person still wants to")
     email, base = _ready_to_commit(change_id, folder, main_checkout)
     warnings = sync.refresh(main_checkout, store.root, base)
 

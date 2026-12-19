@@ -113,6 +113,15 @@ def design_show(args: argparse.Namespace) -> Result:
     return design.show(args.change, paths.changes_dir(), store, paths.main_checkout() / ".factory" / "changes"), []
 
 
+def design_critique_start(args: argparse.Namespace) -> Result:
+    return design.start_critique(args.change, paths.changes_dir(), state_dir(), args.agent), []
+
+
+def design_critique_result(args: argparse.Namespace) -> Result:
+    return design.record_critique(args.change, paths.changes_dir(), state_dir(), args.round, args.verdict,
+                                  args.blocker, args.notes), []
+
+
 def stdin_is_terminal() -> bool:
     return sys.stdin.isatty()
 
@@ -122,12 +131,15 @@ def design_approve(args: argparse.Namespace) -> Result:
         if not stdin_is_terminal():
             message = "without --message, approve asks the person to type the id in a terminal"
             raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
+        for line in design.approval_warnings(args.change, paths.changes_dir(), state_dir()):
+            print(line, file=sys.stderr)
         print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
         message, method = input(), "terminal"
     else:
         message, method = args.message, "chat"
     store = TaskStore(state_dir())
-    return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store)
+    return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store,
+                          args.confirm_critique)
 
 
 def state_dir() -> Path:
@@ -276,6 +288,8 @@ HANDLERS: dict[str, Handler] = {
     "design register": design_register,
     "design show": design_show,
     "design approve": design_approve,
+    "design critique start": design_critique_start,
+    "design critique result": design_critique_result,
     "design reject": lambda a: design.reject(a.change, paths.changes_dir(), a.reason, paths.main_checkout(),
                                              state_dir()),
     "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
@@ -408,6 +422,20 @@ def build_parser() -> Parser:
     approve = command(design_cmds, "approve", "design approve", "approve a change (base branch only)")
     approve.add_argument("change", type=change_id)
     approve.add_argument("--message", help="the person's literal approval message")
+    approve.add_argument("--confirm-critique", action="store_true",
+                         help="approve although the critical review is running, has blockers or saw another version")
+    critique = command(design_cmds, "critique", "design critique", "record the critical review of a design")
+    critique_cmds = critique.add_subparsers(dest="step", required=True, metavar="<step>")
+    critique_start = command(critique_cmds, "start", "design critique start",
+                             "the critical review of the design begins")
+    critique_start.add_argument("change", type=change_id)
+    critique_start.add_argument("--agent", help="who reviews (claude, codex, antigravity)")
+    critique_result = command(critique_cmds, "result", "design critique result", "what the critical review found")
+    critique_result.add_argument("change", type=change_id)
+    critique_result.add_argument("--round", help="default: the latest round (C1, C2...)")
+    critique_result.add_argument("--verdict", required=True, choices=("pass", "blockers"))
+    critique_result.add_argument("--blocker", action="append", default=[], help="an open blocker; repeat it")
+    critique_result.add_argument("--notes")
     reject = command(design_cmds, "reject", "design reject", "reject a change")
     reject.add_argument("change", type=change_id)
     reject.add_argument("--reason", required=True)

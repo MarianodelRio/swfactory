@@ -79,6 +79,8 @@ published to PyPI via GitHub Actions trusted publishing.
   `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
   a process is alive by pid and start time).
+- `critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
+  writer): each round's start and result tied to the design's digest, so approving can warn.
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
   where, the launcher's and the agent's processes, how it ended, what the agent is doing (from hook
   events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
