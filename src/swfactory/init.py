@@ -614,6 +614,7 @@ MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
 CONFIG_PATH = ".factory/config.toml"
 # Tables of `config.DEFAULTS` whose scalar keys an existing config gets when it lacks them.
 RECONCILED_TABLES = ("orca", "terminal", "review", "git", "language", "board", "agents", "verify")
+UNWRITTEN_KEYS = {("agents", "mcp")}  # optional settings the person adds by hand; their default needs no line
 
 
 @dataclass(frozen=True)
@@ -1213,7 +1214,8 @@ def _config_text(root: Path, report: dict[str, Any], tracked: dict[str, str], ad
         lines = [f"schema_version = {d['schema_version']}", "",
                  "[checks]", *[f"{k} = {json.dumps(v)}" for k, v in checks.items()], ""]
         for table in RECONCILED_TABLES:
-            lines += [f"[{table}]", *[f"{k} = {json.dumps(v)}" for k, v in d[table].items()], ""]
+            lines += [f"[{table}]", *[f"{k} = {json.dumps(v)}" for k, v in d[table].items()
+                                        if (table, k) not in UNWRITTEN_KEYS], ""]
         body = "\n".join(lines).rstrip("\n")
     else:
         body = _add_missing_keys(_move_model_keys(_without_templates(current))[0])[0]
@@ -1334,7 +1336,7 @@ def _add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
         present = data.get(table, {})
         old_review = table == "review" and any(key in present for key in config.OLD_REVIEW_KEYS)
         missing = {key: value for key, value in config.DEFAULTS[table].items()
-                   if key not in present
+                   if key not in present and (table, key) not in UNWRITTEN_KEYS
                    and not (old_review and key == "mode")
                    and not (key == "max_failed_rounds" and "max_rounds" in present)}
         if not missing:
