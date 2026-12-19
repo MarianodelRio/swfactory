@@ -98,7 +98,7 @@ def _lock(root: Path, run_id: str) -> Any:
 def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
            model: str | None = None, effort: str | None = None, review_id: str | None = None,
            attempt: int | None = None, resume_session: str | None = None,
-           setup: dict[str, Any] | None = None) -> Run:
+           setup: dict[str, Any] | None = None, mcp: str | list[str] = "all") -> Run:
     """A new run in state `created`, with the next free id `<subject>-<role>-<n>`. With
     `resume_session` its launcher resumes that session at its first start instead of opening a new one.
     With `setup` (`{"command", "env", "exit_code": None, "at": None}`) its launcher runs that hook in `cwd`
@@ -112,7 +112,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
         run: Run = {
             "schema_version": SCHEMA_VERSION, "id": run_id, "subject": dict(subject), "role": role,
             "review_id": review_id, "attempt": attempt, "provider": provider, "model": model, "effort": effort,
-            "prompt": prompt, "cwd": cwd, "title": title, "created_at": now(), "status": "created",
+            "mcp": mcp, "prompt": prompt, "cwd": cwd, "title": title, "created_at": now(), "status": "created",
             "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,

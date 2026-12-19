@@ -119,13 +119,13 @@ def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
 def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
           model: str | None, effort: str | None, opener: terminals.Opener, review_id: str | None = None,
           attempt: int | None = None, resume_session: str | None = None,
-          setup: dict[str, Any] | None = None) -> runs.Run:
+          setup: dict[str, Any] | None = None, mcp: str | list[str] = "all") -> runs.Run:
     """Create the run and open its terminal in the folder `cwd` with `opener` (nothing for a manual one);
     with `setup` the launcher runs that hook before the agent. The run, with the opener and the terminal's
     reference stored in it."""
     try:
         run = runs.create(root, subject, role, provider, prompt, cwd, title, model, effort, review_id, attempt,
-                          resume_session, setup)
+                          resume_session, setup, mcp=mcp)
     except OSError as exc:
         raise FactoryError("launch_failed", f"the run could not be recorded: {exc}", EXIT_ERROR) from exc
     run_id = run["id"]

@@ -724,11 +724,25 @@ function designDialog(idea) {
       act("idea:" + idea.id, "api/ideas/design", { idea: idea.id, agent: values.agent },
         (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : "Design started")); } },
     h("h2", {}, "Design this idea"),
+    idea.title ? h("div", { style: "font-weight:500" }, idea.title) : null,
     h("div", { class: "dim" }, idea.text),
     providerForm(values, false),
     h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start design"))));
+}
+function editIdeaDialog(idea) {
+  const values = { title: idea.title || "", text: idea.text || "" };
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      const text = (values.text || "").trim(); if (!text) return; close();
+      act("edit:" + idea.id, "api/ideas/edit", { idea: idea.id, title: values.title, text }); } },
+    h("h2", {}, "Edit idea"),
+    h("input", { class: "field", maxlength: 120, placeholder: "Title (optional)", value: values.title,
+      oninput: (e) => { values.title = e.target.value; } }),
+    h("textarea", { class: "field", maxlength: 300, required: true, placeholder: "Description", value: values.text,
+      oninput: (e) => { values.text = e.target.value; } }),
+    h("div", { class: "actions" }, cancelButton(close),
+      h("button", { class: "btn primary", type: "submit" }, "Save"))));
 }
 function reworkDialog(task) {
   const values = {};
@@ -896,7 +910,7 @@ function planningView() {
   const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
     .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
   const awaiting = changes.filter((c) => c.phase === "awaiting_approval").length;
-  const ideas = (data.ideas || []).filter((i) => matches(i.text));
+  const ideas = (data.ideas || []).filter((i) => matches(i.title, i.text));
   const sub = [`${changes.length} feature${changes.length === 1 ? "" : "s"}`,
     awaiting ? `${awaiting} awaiting approval` : null, ideas.length ? `${ideas.length} idea${ideas.length === 1 ? "" : "s"}` : null]
     .filter(Boolean).join(" · ");
@@ -943,7 +957,7 @@ function ideasBlock(ideas) {
     const ended = designing && idea.agent && !idea.agent.active;  // its designer's terminal is closed: it does not run
     return h("div", { class: "row" + (idea.attention ? " amber" : "") },
       ring(idea.attention ? "waiting" : designing ? "design" : "rejected"),
-      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.text),
+      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
         idea.attention ? h("div", { class: "alert-line clamp-2" }, designerWords(idea)) : null),
       ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), "Designer ended")
       : idea.attention ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), "Needs you")
@@ -953,15 +967,22 @@ function ideasBlock(ideas) {
         ? [!ended && idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
-        : [button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
+        : [button("Edit", { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
+           button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]) : null);
   });
   const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
-      const input = e.target.querySelector("input"); const text = input.value.trim(); if (!text) return;
-      act("idea:add", "api/ideas/add", { text }, () => { ui.ideaDraft = ""; }); } },
-    ICON.plus(), h("label", { class: "sr", for: "idea-input" }, "New idea"),
+      const text = ($("idea-input").value || "").trim(); if (!text) return;
+      const title = ($("idea-title-input").value || "").trim();
+      act("idea:add", "api/ideas/add", { text, title: title || null }, () => { ui.ideaDraft = ""; ui.ideaTitleDraft = ""; }); } },
+    ICON.plus(),
+    h("label", { class: "sr", for: "idea-title-input" }, "Idea title"),
+    h("input", { id: "idea-title-input", maxlength: 120, placeholder: "Title (optional)", style: "flex:0 1 220px",
+      value: ui.ideaTitleDraft || "", oninput: (e) => { ui.ideaTitleDraft = e.target.value; } }),
+    h("label", { class: "sr", for: "idea-input" }, "New idea"),
     h("input", { id: "idea-input", maxlength: 300, placeholder: "Write down an idea and press Enter", value: ui.ideaDraft || "",
-      oninput: (e) => { ui.ideaDraft = e.target.value; } })) : null;
+      oninput: (e) => { ui.ideaDraft = e.target.value; } }),
+    h("button", { class: "sr", type: "submit" }, "Add idea")) : null;
   return h("section", { class: "block" },
     h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:ideas",
       onclick: () => { toggleSet(ui.folded, "ideas"); render(); } },

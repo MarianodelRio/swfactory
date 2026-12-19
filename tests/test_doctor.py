@@ -413,3 +413,27 @@ def test_doctor_skips_model_warnings_without_catalog(project, tmp_path, monkeypa
     report = doctor(capsys)
     assert report["problems"] == []
     assert not any("catalog" in w for w in report["warnings"])
+
+
+def test_doctor_warns_once_for_agents_mcp_with_non_claude(project, tmp_path, monkeypatch, capsys):
+    from conftest import set_home
+
+    set_home(monkeypatch, tmp_path / "empty-home")
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[agents]\nlead = "codex"\nmcp = "none"\n', encoding="utf-8"
+    )
+    warnings = [w for w in doctor(capsys)["warnings"] if "agents.mcp" in w]
+    assert len(warnings) == 1 and "Claude" in warnings[0]
+
+    # Claude-only configuration does not warn
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[agents]\nlead = "claude"\nreviewer = "claude"\nmcp = "none"\n', encoding="utf-8"
+    )
+    assert not any("agents.mcp" in w for w in doctor(capsys)["warnings"])
+
+    # Default mcp = "all" does not warn even with codex
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[agents]\nlead = "codex"\nmcp = "all"\n', encoding="utf-8"
+    )
+    assert not any("agents.mcp" in w for w in doctor(capsys)["warnings"])

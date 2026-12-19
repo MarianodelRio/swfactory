@@ -12,7 +12,9 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Added
 
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
+- Ideas can have an optional short title (`swfactory idea add --title`, `swfactory idea edit`, and on the board when creating or editing); the board shows the title on the idea and on the reserved change until the design has its own, and it is passed to the designer (#176)
 - The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
+- Optional `[agents] mcp` setting in `.factory/config.toml` (`"all"`, `"none"`, or a list of server names from `.mcp.json`) to start Claude Code sessions without unneeded MCP servers (#182)
 
 ### Changed
 

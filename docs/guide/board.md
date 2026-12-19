@@ -12,10 +12,13 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 ## Planning
 
 **Planning** lists every change as a *feature*:
-- **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
-  add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
-  checkout; designing is a conversation, so it continues in that agent's terminal (**Open
-  terminal**). When the agent reserves the change (or starts a quick change with
+- **Ideas** come first: things you want but have not designed yet, with an optional short title
+  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board) and editable later
+  (`swfactory idea edit I-N [--title ...] [--text ...]`, or **Edit** on the board). When an idea has
+  a title, the board shows it instead of the full description and uses it for the reserved change
+  until the design has its own title. **Design** opens an agent with `/factory-design` and the idea's
+  title and text in the main checkout; designing is a conversation, so it continues in that agent's
+  terminal (**Open terminal**). When the agent reserves the change (or starts a quick change with
   `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change becomes that
   feature (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
