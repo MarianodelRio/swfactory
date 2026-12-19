@@ -37,14 +37,20 @@ is at 90 % or more warns you; it does not block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
 **Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
-account** appears when a fresh lead can take over. With several such tasks, *Needs you* offers
+account** appears when a fresh lead can take over. With several such tasks, a bar above the columns offers
 **Resume all** and **Relaunch all**.
 
 ## Development
 
 **Development** is a kanban of the tasks you sent:
-- **Needs you** (collapsible, on top): a waiting agent (what it asks, with **Open terminal**; or the command of one you start yourself), a blocked task (its question), a closed lead terminal (or **Resume** when its session can continue), a changed design, a
-  workspace deleted, a PR closed without merging, and work ready to merge. Tasks whose CI is still running show `CI running` on the card and in the panel without cluttering **Needs you**.
+- **Alerts are on the card**, in its column, not in a list on top. A card is **amber** (soft fill, clear border) when it needs you:
+  an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
+  waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, or a changed design. It is **red**
+  for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
+  with **Resume** when its session can continue) and teal when ready to merge. The lead's state shows on the card too:
+  *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
+  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert.
+  Only warnings that belong to no card go above the columns.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
@@ -110,9 +116,11 @@ interrupted task are for `/factory-status`. Ideas, groups and the To do list liv
 
 - swfactory's own state;
 - the run record of each agent swfactory started, which swfactory's own hooks keep up to date: its
-  state (*starting*, *working*, *waiting for you*, *idle*, *usage limit*, *error*, *ended*), last
-  message and subagents. A task with an agent that waits for you (a permission, a question), hit a
-  usage limit or failed is marked **Needs you**;
+  state (*starting*, *working*, *asks you*, *waiting for you* in its terminal, *finished*, *waiting for the review*,
+  *usage limit*, *error*, *ended*), last message and subagents. A turn that ends with a question (its last
+  paragraph has a question mark, or the agent used its question tool) is *asks you*; one that ends with
+  anything else is *finished*. A task with an agent that asks you, waits for a permission, hit a usage limit or
+  failed is marked **Needs you**;
 - the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's are not read yet).
 
 The board never reads Orca's files or asks Orca which agents run. The session folders are internal

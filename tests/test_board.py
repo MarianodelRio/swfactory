@@ -17,7 +17,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, design, orca, planning, runs, spawn, tasks
+from swfactory import board, design, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -168,6 +168,7 @@ def test_a_change_being_designed_and_one_awaiting_approval(working, home):
     assert (change["phase"], change["reapproval"], change["tasks"]) == ("awaiting_approval", False, [])
     assert [p["id"] for p in change["proposed"]] == ["CHG-0013-01", "CHG-0013-02"]  # not approved: only proposed
     assert data["counts"]["planning"] == 1
+    assert change["attention"]["kind"] == "design_ready"  # signalled, so the tab title and notifications count it
 
 
 def test_groups_and_ideas_come_from_the_planning_file(working, home, capsys):
@@ -1371,7 +1372,7 @@ if (opened || prevented) throw new Error("the card took the button's key");
 key(event(cardNode, "Enter")); key(event(cardNode, " "));
 if (opened !== 2 || prevented !== 2) throw new Error("the card does not open with the keyboard");
 """)
-    assert board.page().count("onkeydown: pressed(") + board.page().count("= pressed(") == 4
+    assert board.page().count("onkeydown: pressed(") + board.page().count("= pressed(") == 3
 
 
 def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
@@ -1400,3 +1401,83 @@ resumeAll([{ id: "a" }, { id: "b" }], false).then(() => {
   if (Object.keys(ui.pending).length) { console.error("buttons left disabled"); process.exit(1); }
 });
 """)
+
+
+def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_is_finished(working, home, capsys):
+    hook(working, "UserPromptSubmit")
+    hook(working, "Stop", last_assistant_message="Tests pass and the parser is done.")
+    task = task_in(collect(working, home))
+    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]) == ("idle", False, None)
+    hook(working, "UserPromptSubmit")
+    hook(working, "Stop", last_assistant_message="I stopped half way.\n\nShould the cache be per user or global?")
+    data = collect(working, home)
+    task = task_in(data)
+    assert (task["runs"][0]["state"], task["needs_you"]) == ("asking", True)
+    assert task["attention"] == {"kind": "needs_you",
+                                 "text": "An agent asks you: Should the cache be per user or global?"}
+    assert data["counts"]["development"] == 1
+    _, shown = cli(capsys, "status")
+    assert any(f"{TASK} asks you: Should the cache be per user or global?" in line
+               for line in shown["data"]["attention"])
+    hook(working, "UserPromptSubmit")  # the person answered
+    assert task_in(collect(working, home))["needs_you"] is False
+
+
+def test_a_permission_request_says_the_agent_waits_in_its_terminal(working, home):
+    hook(working, "PermissionRequest", tool_name="Bash", tool_input={"command": "rm x"})
+    task = task_in(collect(working, home))
+    assert (task["runs"][0]["state"], task["needs_you"]) == ("waiting", True)
+    assert "waiting for you in its terminal" in task["attention"]["text"]
+
+
+def test_a_lead_that_waits_in_the_background_for_its_review_neither_asks_nor_finished(working, home, monkeypatch):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {**s, "state": "in_review"}, "test")
+    monkeypatch.setattr(reviews, "gates", lambda *args, **kwargs: {"review": "running"})
+    hook(working, "Stop", last_assistant_message="Waiting for the review. Shall I look at it later?")
+    task = task_in(collect(working, home))
+    assert (task["state"], task["runs"][0]["state"], task["needs_you"]) == ("in_review", "waiting_review", False)
+    assert task["attention"] is None
+
+
+def design_with_designer(working, capsys, slug="room-capacity"):
+    cli(capsys, "idea", "add", "Room capacity")
+    assert cli(capsys, "idea", "design", "I-1", "--agent", "codex")[0] == 0
+    state = working.root / ".factory" / "state"
+    [run] = runs.list_runs(state, {"kind": "idea", "id": "I-1"})
+    return state, run["id"]
+
+
+def test_a_designer_that_asks_is_flagged_on_its_idea_and_on_its_change(working, home, capsys):
+    state, run = design_with_designer(working, capsys)
+    set_liveness(state, run, "alive")
+    runs.record_event(state, run, "Stop", {"last_assistant_message": "Who is the audience for this feature?"})
+    data = collect(working, home)
+    [idea] = data["ideas"]
+    assert idea["attention"] == {"kind": "needs_you",
+                                 "text": "The designer asks you: Who is the audience for this feature?"}
+    assert (idea["agent"]["state"], idea["agent"]["active"], idea["agent"]["run"]) == ("asking", True, run)
+    assert data["counts"]["planning"] == 1
+    change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["phase"] == "in_design" and found["attention"]["text"].startswith("The designer asks you")
+    runs.record_event(state, run, "UserPromptSubmit", {})  # answered
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["attention"] is None
+
+
+def test_a_designer_that_ended_is_not_shown_as_running(working, home, capsys):
+    state, run = design_with_designer(working, capsys)
+    runs.update(state, run, lambda r: r.update(status="finished", ended_at=runs.now(), end_reason="terminal_closed",
+                                               agent_state="ended"))
+    [idea] = collect(working, home)["ideas"]
+    assert (idea["state"], idea["agent"]["active"], idea["agent"]["state"], idea["attention"]) == (
+        "designing", False, "ended", None)
+
+
+def test_the_page_shows_alerts_on_the_cards_and_no_task_in_the_top_block():
+    page = board.page()
+    assert "attentionBlock" not in page and "attn:" not in page  # no entry per task above the columns
+    assert ".card.amber { background: var(--amber-bg);" in page
+    assert "Asks you" in page and "Waiting for the review" in page and "Designer needs you" in page
+    assert "(data.changes || [])" in page and "(data.ideas || [])" in page  # the title and alerts count designs too
