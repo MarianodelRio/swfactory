@@ -16,6 +16,9 @@ What swfactory cannot do, and the assumptions it works under.
   but nothing chains them: a task that depends on another starts when you launch it, once the
   other is merged.
 - **Local Orca only.** When Orca is used, remote Orca hosts are refused.
+- **MCP server filtering (`[agents] mcp`).** Only Claude Code supports per-session MCP server
+  filtering (`--strict-mcp-config --mcp-config`). Codex and Antigravity have no equivalent flag and
+  ignore `[agents] mcp`.
 
 ## Antigravity
 

@@ -121,6 +121,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     if orca_facts["installed"]:  # the catalog of an Orca no longer used is stale
         warnings += models.unlisted_models(configured, Path.home(), config.MODEL_ROLES)
     warnings += _old_review_key_warnings(configured)
+    warnings += _agents_mcp_warning(configured)
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
@@ -435,6 +436,17 @@ def _old_review_key_warnings(configured: dict[str, Any] | None) -> list[str]:
     if not keys:
         return []
     return [f"{', '.join(keys)}: the review is now one `review.mode`; /factory-init replaces them with it"]
+
+
+def _agents_mcp_warning(configured: dict[str, Any] | None) -> list[str]:
+    if configured is None or configured["agents"]["mcp"] == "all":
+        return []
+    lead = configured["agents"].get("lead", "")
+    reviewer = configured["agents"].get("reviewer", "")
+    other_models = any(p in configured.get("models", {}) for p in ("codex", "antigravity"))
+    if lead == "claude" and reviewer in ("", "claude") and not other_models:
+        return []
+    return ["agents.mcp only applies to Claude Code; Codex and Antigravity ignore it"]
 
 
 def _stale_references(root: Path) -> list[str]:

@@ -53,6 +53,7 @@ from typing import Any, NoReturn
 
 from swfactory import (
     activity,
+    agents,
     config,
     design,
     file_policy,
@@ -1074,10 +1075,13 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
+    mcp = _config(ctx)["agents"]["mcp"]
+    if agent == "claude" and isinstance(mcp, list):
+        warnings += agents.mcp_config(mcp, workspace_path(record))[1]
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
                                f"{_short_id(task_id)} · lead", model, effort, where,
-                               attempt=number, setup=setup_for(task_id, record, ctx))
+                               attempt=number, setup=setup_for(task_id, record, ctx), mcp=mcp)
     except orca.OrcaError as exc:
         if exc.orca_code is None:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)

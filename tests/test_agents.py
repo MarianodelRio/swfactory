@@ -162,3 +162,60 @@ def test_antigravity_launch_and_resume(tmp_path):
     assert agents.resume_argv("antigravity", "conv-9", "continue", None, None, "/w",
                               ["--add-dir", str(tmp_path)]) == [
         "agy", "--conversation", "conv-9", "--add-dir", str(tmp_path), "--prompt-interactive", "continue"]
+
+
+def test_claude_mcp_none_and_all():
+    assert agents.launch_argv("claude", "go", None, None, "s", mcp="all") == [
+        "claude", "--session-id", "s", "go"]
+    assert agents.launch_argv("claude", "go", None, None, "s", mcp="none") == [
+        "claude", "--session-id", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "go"]
+    assert agents.resume_argv("claude", "s", "continue", None, None, "/w", mcp="none") == [
+        "claude", "--resume", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "continue"]
+
+
+def test_claude_mcp_list_filters_repo_mcp_json_and_warns_on_missing(tmp_path):
+    (tmp_path / ".mcp.json").write_text(json.dumps({
+        "mcpServers": {
+            "context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
+            "unused": {"command": "echo"},
+        }
+    }), encoding="utf-8")
+
+    argv = agents.launch_argv("claude", "go", None, None, "s", mcp=["context7"], cwd=tmp_path)
+    idx = argv.index("--mcp-config")
+    assert argv[idx - 1] == "--strict-mcp-config"
+    assert json.loads(argv[idx + 1]) == {
+        "mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}}
+    }
+
+    resume = agents.resume_argv("claude", "s", "go", None, None, str(tmp_path), mcp=["context7", "missing"])
+    r_idx = resume.index("--mcp-config")
+    assert json.loads(resume[r_idx + 1]) == {
+        "mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}}
+    }
+
+    cfg_json, warnings = agents.mcp_config(["context7", "missing"], tmp_path)
+    assert json.loads(cfg_json) == {
+        "mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]}}
+    }
+    assert len(warnings) == 1 and "missing" in warnings[0]
+
+
+def test_claude_mcp_list_without_mcp_json_warns_and_skips(tmp_path):
+    argv = agents.launch_argv("claude", "go", None, None, "s", mcp=["context7"], cwd=tmp_path)
+    idx = argv.index("--mcp-config")
+    assert argv[idx - 1] == "--strict-mcp-config"
+    assert argv[idx + 1] == '{"mcpServers":{}}'
+    _, warnings = agents.mcp_config(["context7"], tmp_path)
+    assert len(warnings) == 1 and "context7" in warnings[0]
+
+
+@pytest.mark.parametrize("mcp", ["none", ["context7"]])
+def test_codex_and_antigravity_ignore_mcp(tmp_path, mcp):
+    assert agents.launch_argv("codex", "go", None, None, None, mcp=mcp, cwd=tmp_path) == ["codex", "go"]
+    assert agents.resume_argv("codex", "s", "go", None, None, str(tmp_path), mcp=mcp) == [
+        "codex", "resume", "s", "-C", str(tmp_path), "go"]
+    assert agents.launch_argv("antigravity", "go", None, None, None, mcp=mcp, cwd=tmp_path) == [
+        "agy", "--prompt-interactive", "go"]
+    assert agents.resume_argv("antigravity", "c", "go", None, None, str(tmp_path), mcp=mcp) == [
+        "agy", "--conversation", "c", "--prompt-interactive", "go"]
