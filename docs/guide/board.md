@@ -15,8 +15,9 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 - **Ideas** come first: one line each, things you want but have not designed yet (`swfactory idea
   add`, or type it on the board). **Design** opens an agent with `/factory-design <idea>` in the main
   checkout; designing is a conversation, so it continues in that agent's terminal (**Open
-  terminal**). When the agent reserves the change, the idea leaves the list and becomes that feature
-  (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
+  terminal**). When the agent reserves the change (or starts a quick change with
+  `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change becomes that
+  feature (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
   Completed features in each group fold behind a `N completed` toggle; a search shows the ones it finds.
@@ -66,7 +67,9 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded
-  **Conversation**), every criterion and how it is verified, review findings, the history
+  **Conversation**), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
+  cached, written and output tokens, read from the agents' sessions only when you open it; a session that
+  cannot be read shows as unknown, never as zero), every criterion and how it is verified, review findings, the history
   (checkpoints, reviews, changes requested) and technical details. The address with `#CHG-1.1`
   opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
   the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it

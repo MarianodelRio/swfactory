@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import config, git, runner, system, tasks
+from swfactory import config, git, planning, runner, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -131,10 +131,14 @@ def _run_proof_cmd(command: str, cwd: Path, timeout_minutes: int) -> runner.Run:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def start(what: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def start(what: str, cwd: Path, ctx: tasks.Context, idea_id: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Start a new quick change record on the current branch."""
     clean = _clean_text(what, WHAT_MAX, "a quick change description")
     branch, started_from = git.current_branch(cwd), git.head(cwd)
+    retired_idea: dict[str, str] | None = None
+    if idea_id is not None:
+        read(ctx.store.root)
+        retired_idea = planning.retire_idea_record(ctx.store.root, idea_id)
 
     def apply(data: dict[str, Any]) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -152,6 +156,8 @@ def start(what: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], lis
             "pull_request": None,
             "commit": None,
         }
+        if retired_idea is not None:
+            entry["idea"] = retired_idea
         data["next_id"] += 1
         data["entries"].append(entry)
         return entry
@@ -330,7 +336,10 @@ def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
         entry["state"] = "dropped"
         if not entry.get("finished_at"):
             entry["finished_at"] = now()
-        return {"dropped": entry["id"]}
+        result: dict[str, Any] = {"dropped": entry["id"]}
+        if isinstance(entry.get("idea"), dict):
+            result["idea"] = entry["idea"]
+        return result
 
     return _update(ctx.store.root, apply), []
 

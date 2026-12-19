@@ -47,6 +47,7 @@ from swfactory import (
     sync,
     system,
     tasks,
+    tokens,
     trust,
     verification,
 )
@@ -576,6 +577,16 @@ def run_conversation(state_dir: Path, run_id: str) -> dict[str, Any]:
     return conversation.tail(run)
 
 
+def task_tokens(state_dir: Path, task_id: str) -> dict[str, Any]:
+    """What a task has cost in tokens, by role and kind, for `GET /api/tokens`."""
+    task_id = task_id.strip()
+    if not task_id:
+        raise FactoryError("invalid_task_id", "'task' is required", EXIT_USAGE)
+    if TaskStore(state_dir).read_task(task_id) is None:
+        raise FactoryError("task_not_found", f"no task '{task_id}'", EXIT_PRECONDITION)
+    return tokens.for_task(state_dir, task_id)
+
+
 def page(data: dict[str, Any] | None = None, token: str = "") -> str:
     """The board page; with `data` the board is embedded (a snapshot) and does not poll. `token` is
     the running board's action token: only the live page gets it (a snapshot has no actions)."""
@@ -935,6 +946,16 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 run_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("run") or [""])[0]
                 try:
                     found = run_conversation(state_dir, run_id)
+                except FactoryError as exc:
+                    refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            if path == "/api/tokens":
+                if not self._valid_token(action_token):
+                    return self._send(403, "text/plain", b"forbidden")
+                task_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("task") or [""])[0]
+                try:
+                    found = task_tokens(state_dir, task_id)
                 except FactoryError as exc:
                     refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)

@@ -22,6 +22,8 @@ published to PyPI via GitHub Actions trusted publishing.
   task's lead session).
 - `conversation.py` — reads the recent masked conversation of one run from its recorded `.jsonl`
   transcript (last 256 KB, 40 entries, tool calls as one short line, no tool outputs or thinking).
+- `tokens.py` — a task's tokens by role and kind from its runs' sessions (Claude, Codex, Antigravity), unknown
+  when a session cannot be read; cached per file by size and mtime, computed only on `GET /api/tokens`.
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
 - `review_policy.py` — one accounting/diagnosis policy for review results.
 - `proof.py` — requirement sources, structured review coverage.
@@ -34,8 +36,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
-  change's `design.md`; `/api/conversation` serves a run's masked transcript tail behind the action
-  token) with two tabs, Planning (ideas, changes as features, their designs and
+  change's `design.md`; `/api/conversation` serves a run's masked transcript tail and `/api/tokens` a task's tokens, both
+  behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
   a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a

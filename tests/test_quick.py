@@ -9,7 +9,7 @@ import pytest
 from conftest import cli, git
 
 from swfactory import git as swgit
-from swfactory import quick, tasks
+from swfactory import planning, quick, tasks
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -342,3 +342,41 @@ def test_the_base_merged_into_the_branch_is_not_part_of_the_change(configured, c
     git("merge", "-q", "--no-edit", "main", cwd=configured.root)
     assert cli(capsys, "quick", "check", "1")[1]["data"]["suggest_review"] == []
     assert cli(capsys, "quick", "finish", "1", "--why", "Because.")[1]["warnings"] == []
+
+
+def test_start_with_idea_retires_it_and_drop_returns_its_text(project, state, fake_orca, capsys):
+    cli(capsys, "idea", "add", "Small fix on the board")
+    cli(capsys, "idea", "add", "Keep this one")
+    assert cli(capsys, "idea", "design", "1", "--agent", "codex")[0] == 0
+
+    git("switch", "-q", "-c", "quick/board-fix", cwd=project.root)
+    code, out = cli(capsys, "quick", "start", "Small board fix", "--idea", "I-1")
+    assert code == 0, out
+    assert out["data"]["idea"] == {"id": "I-1", "text": "Small fix on the board"}
+    assert [i["id"] for i in planning.read(state)["ideas"]] == ["I-2"]
+    assert quick_file(state)["entries"][0]["idea"] == {"id": "I-1", "text": "Small fix on the board"}
+
+    code, dropped = cli(capsys, "quick", "drop", "1")
+    assert code == 0, dropped
+    assert dropped["data"] == {"dropped": "Q-1", "idea": {"id": "I-1", "text": "Small fix on the board"}}
+    assert [i["id"] for i in planning.read(state)["ideas"]] == ["I-2"]
+    assert quick_file(state)["entries"][0]["idea"] == {"id": "I-1", "text": "Small fix on the board"}
+
+
+def test_start_with_unknown_idea_fails_before_writing(project, state, capsys):
+    cli(capsys, "idea", "add", "Existing idea")
+    before_planning = (state / "planning.json").read_text(encoding="utf-8")
+
+    code, out = cli(capsys, "quick", "start", "Fix something", "--idea", "I-99")
+    assert code == 3 and out["error"]["code"] == "idea_not_found"
+    assert not (state / "quick.json").exists()
+    assert (state / "planning.json").read_text(encoding="utf-8") == before_planning
+
+
+def test_start_without_idea_has_no_idea_key(project, state, capsys):
+    code, out = cli(capsys, "quick", "start", "Plain fix")
+    assert code == 0, out
+    assert "idea" not in out["data"]
+    assert "idea" not in quick_file(state)["entries"][0]
+    code, dropped = cli(capsys, "quick", "drop", "1")
+    assert code == 0 and dropped["data"] == {"dropped": "Q-1"}
