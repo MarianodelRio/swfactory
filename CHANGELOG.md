@@ -11,6 +11,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Added
 
+- Ideas can have an optional short title (`swfactory idea add --title`, `swfactory idea edit`, and on the board when creating or editing); the board shows the title on the idea and on the reserved change until the design has its own, and it is passed to the designer (#176)
 - The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
 
 ### Changed

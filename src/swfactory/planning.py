@@ -30,6 +30,7 @@ from swfactory.state import now
 _T = TypeVar("_T")
 SCHEMA_VERSION = 1
 IDEA_MAX = 300
+IDEA_TITLE_MAX = 120
 GROUP_MAX = 60
 
 
@@ -84,17 +85,53 @@ def _find(data: dict[str, Any], idea_id: str) -> dict[str, Any]:
     raise FactoryError("idea_not_found", f"there is no idea {wanted}", EXIT_PRECONDITION)
 
 
-def add_idea(state_dir: Path, text: str) -> tuple[dict[str, Any], list[str]]:
-    """Save a loose idea: whitespace and newlines collapse to single spaces, 1-300 characters."""
+def _idea_text(text: str) -> str:
     clean = re.sub(r"\s+", " ", text).strip()
     if not clean or len(clean) > IDEA_MAX:
         raise FactoryError("usage_error", f"an idea needs 1-{IDEA_MAX} characters (got {len(clean)})", EXIT_USAGE)
+    return clean
+
+
+def _idea_title(title: str | None) -> str | None:
+    clean = (title or "").strip()
+    if not clean:
+        return None
+    if "\n" in clean or "\r" in clean or len(clean) > IDEA_TITLE_MAX:
+        raise FactoryError("usage_error",
+                           f"an idea title is one line of 1-{IDEA_TITLE_MAX} characters", EXIT_USAGE)
+    return clean
+
+
+def add_idea(state_dir: Path, text: str, title: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Save a loose idea: whitespace and newlines collapse to single spaces, 1-300 characters,
+    with an optional short one-line title."""
+    clean = _idea_text(text)
+    clean_title = _idea_title(title)
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
-        idea = {"id": f"I-{data['next_idea']}", "text": clean, "created_at": now(), "state": "open",
-                "designing": None}
+        idea = {"id": f"I-{data['next_idea']}", "title": clean_title, "text": clean,
+                "created_at": now(), "state": "open", "designing": None}
         data["next_idea"] += 1
         data["ideas"].append(idea)
+        return idea
+
+    return _update(state_dir, change), []
+
+
+def edit_idea(state_dir: Path, idea_id: str, *,
+              text: str | None = None, title: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Update an idea's title and/or text. Passing an empty title clears it."""
+    if text is None and title is None:
+        raise FactoryError("usage_error", "pass --title or --text to edit an idea", EXIT_USAGE)
+    clean_text = _idea_text(text) if text is not None else None
+    clean_title = _idea_title(title) if title is not None else None
+
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        idea = _find(data, idea_id)
+        if clean_text is not None:
+            idea["text"] = clean_text
+        if title is not None:
+            idea["title"] = clean_title
         return idea
 
     return _update(state_dir, change), []
@@ -143,7 +180,9 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
 def design_brief(idea: dict[str, Any]) -> str:
     """The prompt that starts designing an idea; `/factory-design` reserves the change with
     `--idea <id>`, which retires the idea (see `retire_idea`)."""
-    return f"/factory-design {idea['text']} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
+    title = idea.get("title")
+    summary = f"{title}: {idea['text']}" if isinstance(title, str) and title.strip() else idea["text"]
+    return f"/factory-design {summary} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
 
 
 def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = None) -> dict[str, str]:
@@ -155,7 +194,8 @@ def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = No
         if change_id is not None:
             designers = data.get("designers")
             designers = designers if isinstance(designers, dict) else {}
-            designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"]}
+            designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"],
+                                    **({"title": idea["title"]} if idea.get("title") else {})}
             data["designers"] = designers
         return {"id": str(idea["id"]), "text": str(idea["text"])}
 

@@ -93,10 +93,11 @@ FOCUS_TERMINAL = "/api/terminal"
 STOP_RUN = "/api/runs/stop"
 OPEN_RUN = "/api/runs/open"
 ADD_IDEA = "/api/ideas/add"
+EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, ADD_IDEA, DROP_IDEA, DESIGN_IDEA)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -181,7 +182,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
                   for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
         "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
                    "development": sum(1 for r in rows if r["attention"])},
-        "ideas": [{k: idea.get(k) for k in ("id", "text", "created_at", "state", "designing")}
+        "ideas": [{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")}
                   for idea in plan.get("ideas") or [] if isinstance(idea, dict)],
         "quick": _quick_items(ctx.store.root),
         "planning_error": plan.get("error"),
@@ -476,9 +477,12 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
-    """The title of a change whose design has none yet: the text of the idea it came from, else its folder's."""
+    """The title of a change whose design has none yet: the title or text of the idea it came from,
+    else its folder's."""
+    title = designer.get("title") if isinstance(designer, dict) else None
     text = designer.get("text") if isinstance(designer, dict) else None
-    line = " ".join(text.split()) if isinstance(text, str) else ""
+    chosen = title if isinstance(title, str) and title.strip() else text
+    line = " ".join(chosen.split()) if isinstance(chosen, str) else ""
     if not line:
         return _folder_title(folder_name)
     return mask_secrets(line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…")
@@ -643,7 +647,15 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
     if route == ADD_IDEA:
-        return planning.add_idea(ctx.store.root, _text(body, "text"))
+        return planning.add_idea(ctx.store.root, _text(body, "text"), _optional(body, "title"))
+    if route == EDIT_IDEA:
+        text = body.get("text")
+        title = body.get("title")
+        if text is not None and not isinstance(text, str):
+            raise FactoryError("usage_error", "'text' must be a text", EXIT_USAGE)
+        if title is not None and not isinstance(title, str):
+            raise FactoryError("usage_error", "'title' must be a text", EXIT_USAGE)
+        return planning.edit_idea(ctx.store.root, _text(body, "idea"), text=text, title=title)
     if route == DROP_IDEA:
         return planning.drop_idea(ctx.store.root, _text(body, "idea"))
     if route == DESIGN_IDEA:
