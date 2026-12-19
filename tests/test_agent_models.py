@@ -192,8 +192,9 @@ def skill(path):
 
 def test_skills_describe_the_advisor_worker_and_the_models_decision():
     lead = skill("factory-build/references/lead.md")
-    for words in ("advisor", "models.advisor", "failed twice", "before requesting the review", "trivial"):
+    for words in ("advisor", "models.advisor", "failed twice", "only in `complex` tasks", "trivial"):
         assert words in lead
+    assert "before requesting the review" not in lead  # an independent review comes right after (#172)
     assert "models.worker" in skill("factory-swarm/SKILL.md")
     decisions = skill("factory-init/references/decisions.md")
     for words in ("## 7. Providers and models", "swfactory models --json", "[models.<provider>]", "strongest",

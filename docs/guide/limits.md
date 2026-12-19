@@ -42,6 +42,8 @@ What swfactory cannot do, and the assumptions it works under.
 
 - Tested for real on Ubuntu with Claude Code. Windows, macOS and Codex are covered by automatic
   tests only (Antigravity: see [above](#antigravity)).
+- The Codex and Antigravity `task wait` and long-verify shell waits were not checked with the real
+  agents.
 - Hooks run through PowerShell for Claude and `cmd.exe` for Codex on Windows. WSL works like Linux.
 
 ---

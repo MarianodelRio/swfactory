@@ -18,7 +18,7 @@ Reviewers deliver their own JSON with
 `task review-complete <task> --review <id> --file <report.json>` (`--file -` reads stdin).
 The lead uses `task wait <task>`, without terminal scraping or scheduled wakeups. It takes the
 newest unfinished review (`--review` names another), waits up to `--timeout` seconds (300 by
-default, at most 600) and answers `{pending: true}` while there is no result; then `verdict`,
+default, at most 3600) and answers `{pending: true}` while there is no result; then `verdict`,
 `round`, the `findings` count and `open`, the unresolved blocker and major findings
 (`--full` returns the run and the whole report). A reviewer stopped at a usage limit is answered
 as `limited`. Use `task review-cancel` with a reason to abandon a launch explicitly; it closes the

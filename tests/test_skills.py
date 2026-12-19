@@ -55,6 +55,32 @@ def test_references_exist(name):
             assert root.joinpath(path).is_file(), f"{name}: {ref} does not exist"
 
 
+REPO_MD_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "SKILL.md", "design.md"}
+
+
+def test_installed_skill_references_exist(tmp_path):
+    from swfactory.init import _skill_files
+
+    for rel, content in _skill_files().items():
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+
+    missing = []
+    for rel, content in _skill_files().items():
+        skill_root = tmp_path / rel.split("/", 1)[0]
+        citing_dir = (tmp_path / rel).parent
+        for ref in re.findall(r"`([^`\s]+\.md)`", content):
+            if ref in REPO_MD_FILES or ref.startswith("docs/") or "<" in ref or ">" in ref:
+                continue
+            if ref.startswith("roles/"):
+                missing.append(f"{rel}: {ref} (must be references/{ref})")
+                continue
+            if not (skill_root / ref).is_file() and not (citing_dir / ref).is_file():
+                missing.append(f"{rel}: {ref} does not exist")
+    assert not missing, "\n".join(missing)
+
+
 # Flags the skills name that belong to git, gh or another program, not to swfactory.
 FOREIGN_FLAGS = {"--porcelain"}
 
@@ -184,7 +210,8 @@ def test_swarm_names_the_model_codex_fact_and_throwaway_workspace_rules():
 
 
 def test_quick_merge_waits_for_the_pr_checks_and_uses_the_repos_merge_method():
-    text = flat_file("factory-quick")
+    assert "references/merge.md" in flat_file("factory-quick")
+    text = flat_file("factory-quick", "references/merge.md")
     assert "gh pr checks <number> --watch" in text and "gh pr merge <number> --merge" not in text
 
 
