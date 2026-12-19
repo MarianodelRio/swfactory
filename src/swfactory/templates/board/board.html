@@ -294,6 +294,11 @@
   .agent-cmd { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
                background: var(--n2); border: 1px solid var(--n4); }
   .agent-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; }
+  .tok { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .tok th { font-weight: 500; color: var(--n10); text-align: right; padding: 2px 0 4px 8px; }
+  .tok td { text-align: right; padding: 3px 0 3px 8px; font-variant-numeric: tabular-nums; }
+  .tok th:first-child, .tok td:first-child { text-align: left; padding-left: 0; }
+  .tok tr.tok-total td { border-top: 1px solid var(--n4); font-weight: 500; }
   .agent-conv > summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--n11); }
   .conv { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
           margin-top: 6px; border: 1px solid var(--n4); border-radius: 6px; background: var(--n2); }
@@ -446,7 +451,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, tokens: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -1333,6 +1338,27 @@ async function fetchConversation(runId) {
     renderDrawer();
   }
 }
+const tokensInFlight = new Set();
+async function fetchTokens(taskId) {
+  if (EMBEDDED || !TOKEN || tokensInFlight.has(taskId)) return;
+  tokensInFlight.add(taskId);
+  if (!ui.tokens[taskId]) { ui.tokens[taskId] = { loading: true }; renderDrawer(); }
+  try {
+    const reply = await fetch("api/tokens?task=" + encodeURIComponent(taskId), {
+      cache: "no-store",
+      headers: { "X-Swfactory-Token": TOKEN },
+    });
+    const text = await reply.text();
+    let answer = null;
+    try { answer = JSON.parse(text); } catch (e) { answer = null; }
+    ui.tokens[taskId] = reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
+  } catch (e) {
+    ui.tokens[taskId] = { error: e.message || String(e) };
+  } finally {
+    tokensInFlight.delete(taskId);
+    renderDrawer();
+  }
+}
 function rememberTrigger() {
   const active = document.activeElement;
   if (active && !$("drawer").contains(active) && active.dataset && active.dataset.key) lastTriggerKey = active.dataset.key;
@@ -1342,6 +1368,7 @@ function openTask(id) {
   ui.drawer = { kind: "task", id }; setHash(); renderDrawer();
   const task = taskOf(id);
   if (!EMBEDDED && task) {
+    if (ui.open.has("tok:" + id)) fetchTokens(id);
     for (const r of task.runs || []) {
       if (r.kind !== "subagent" && ui.open.has("conv:" + r.run) && (!ui.conv[r.run] || r.active)) fetchConversation(r.run);
     }
@@ -1418,6 +1445,7 @@ function taskDrawer(task) {
       task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
     phone ? null : nextBox(task),
     agentsSection(task),
+    tokensSection(task),
     task.criteria && task.criteria.length ? (phone ? lazy("crit:" + task.id, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`, () => crits)
       : h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits)) : null,
     !phone && task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
@@ -1472,6 +1500,44 @@ function conversationBody(r) {
   return h("div", { class: "conv", "data-conv": r.run },
     conv.truncated ? h("div", { class: "faint", style: "font-size:11px" }, "Showing the latest messages") : null,
     items);
+}
+// Tokens are read from the sessions only when the person opens the section, never by the board's refresh.
+function tokenCount(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(n);
+}
+function tokensBody(taskId) {
+  const data = ui.tokens[taskId];
+  if (!data || data.loading) return h("div", { class: "faint", style: "font-size:12px;padding:6px 0" }, "Loading…");
+  if (data.error) return h("div", { class: "err", style: "padding:6px 0" }, String(data.error));
+  const rows = [["Lead", data.roles.lead], ["Helpers", data.roles.helpers], ["Reviewers", data.roles.reviewers], ["Total", data.total]];
+  const notes = [];
+  const body = rows.map(([label, row], i) => {
+    const total = i === rows.length - 1;
+    const unknown = (row.unknown || []).length;
+    if (unknown) notes.push(`${label}: ${unknown} session${unknown === 1 ? "" : "s"} unknown (${[...new Set(row.unknown)].join("; ")})`
+      + (row.tokens ? ", not counted" : ""));
+    const cells = row.tokens
+      ? ["new", "cached", "written", "output"].map((k) => h("td", { title: row.tokens[k].toLocaleString("en-US") }, tokenCount(row.tokens[k])))
+      : [h("td", { colspan: 4, class: "faint" }, unknown ? "unknown" : "—")];
+    return h("tr", { class: total ? "tok-total" : "" }, h("td", {}, label), cells);
+  });
+  return h("div", {},
+    h("table", { class: "tok" },
+      h("thead", {}, h("tr", {}, ["", "New", "Cached", "Written", "Output"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, body)),
+    notes.map((n) => h("div", { class: "faint", style: "font-size:11px;padding-top:4px" }, n)));
+}
+function tokensSection(task) {
+  if (EMBEDDED || !(task.runs || []).length) return null;
+  const key = "tok:" + task.id;
+  const isOpen = ui.open.has(key);
+  return h("details", { class: "agent-conv", "data-key": key, open: isOpen ? true : null, ontoggle: (e) => {
+    const box = e.currentTarget;
+    if (box.open === ui.open.has(key)) return;
+    if (box.open) { ui.open.add(key); saveUiState(); fetchTokens(task.id); } else { ui.open.delete(key); saveUiState(); renderDrawer(); }
+  } }, h("summary", {}, "Tokens"), isOpen ? tokensBody(task.id) : null);
 }
 function agentsSection(task) {
   const agents = (task.runs || []).filter((r) => r.kind !== "subagent");

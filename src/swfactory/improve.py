@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import activity, config, git, init, runs, sessions, system, telemetry
+from swfactory import tokens as tokens_of
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.tasks import workspace_path
@@ -361,9 +362,6 @@ def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict
 # --- Antigravity sessions --------------------------------------------------------------------------
 
 
-ANTIGRAVITY_TOKENS = ("input_tokens", "cache_read_tokens", "output_tokens")
-
-
 def _antigravity_evidence(task_runs: list[runs.Run], gaps: list[str]) -> dict[str, Any]:
     """The Antigravity sessions of a task, from the `transcript_path` of its run records: the
     `transcript_full.jsonl` beside it when there is one (the short one cuts tool arguments). A run without a
@@ -430,10 +428,7 @@ def _antigravity_evidence(task_runs: list[runs.Run], gaps: list[str]) -> dict[st
             if kind != "PLANNER_RESPONSE":
                 continue
             cut = cut or bool(row.get("truncated_fields"))
-            for key in ANTIGRAVITY_TOKENS:
-                if type(row.get(key)) in (int, float) and row[key] >= 0:
-                    tokens[key] = tokens.get(key, 0) + row[key]
-                    had_tokens = True
+            had_tokens = tokens_of.antigravity_usage(row, tokens) or had_tokens
             if isinstance(row.get("model"), str):
                 models[row["model"]] += 1
             planned = row.get("tool_calls")
@@ -667,14 +662,7 @@ def _accumulate_assistant(event: dict[str, Any], tally: _Tally, fallback: dict[s
         message_id = message.get("id") or event.get("uuid")
         usage_key = (family, str(message_id)) if message_id else None
         previous = tally.seen_usage.setdefault(usage_key, {}) if usage_key else {}
-        fields = (("input_tokens", "input"), ("output_tokens", "output"),
-                  ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_creation"))
-        for key, target in fields:
-            value = usage.get(key)
-            if isinstance(value, int | float):
-                delta = max(0, value - previous.get(target, 0))
-                fallback[target] = fallback.get(target, 0) + delta
-                previous[target] = max(value, previous.get(target, 0))
+        tokens_of.add_message_usage(usage, previous, fallback)
     content = message.get("content")
     if not isinstance(content, list):
         return

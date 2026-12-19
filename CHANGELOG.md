@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+
+- The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
+
 ### Changed
 
 - The board's tab is titled `swfactory`, and the logo shows one bar per coding agent in its colour (Claude, Antigravity, Codex) on the board, its tab icon and the README (#202)
