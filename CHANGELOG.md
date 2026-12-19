@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+
+- `swfactory agent reply <run> --stdin` gives your text to a lead or designer that asks or is idle: its agent resumes the same conversation in the same terminal with your answer, with clear refusals (busy, needs its terminal, reviewer, moved on, no session) and only a masked excerpt kept in the run's new `replies` (#183)
+
 ## [4.1.0] - 2026-12-19
 
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).

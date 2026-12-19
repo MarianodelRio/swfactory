@@ -193,6 +193,11 @@ def agent_command(args: argparse.Namespace) -> Result:
         return launcher.status(agent_root(), args.run_id), []
     if action == "open":
         return tasks.open_run(args.run_id, task_context())
+    if action == "reply":
+        from swfactory import replies
+
+        return replies.send(agent_root(), task_context, args.run_id, sys.stdin.read(), args.kind, "cli",
+                            args.expect_event_at), []
     return launcher.command(agent_root(), args.run_id, action, getattr(args, "prompt", None)), []
 
 
@@ -329,7 +334,7 @@ HANDLERS: dict[str, Handler] = {
     "models": models_command,
     "init": init_command,
     "install-skill": install_skill_command,
-    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open")},
+    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open", "reply")},
     "agent-event": agent_event_command,
     **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 }
@@ -614,11 +619,19 @@ def build_parser() -> Parser:
     for name, help_text in (("status", "a run's record and whether it is alive"),
                             ("stop", "stop the agent of a run"),
                             ("open", "open a terminal again for a run nobody has started"),
-                            ("restart", "resume the agent of a run in its terminal")):
+                            ("restart", "resume the agent of a run in its terminal"),
+                            ("reply", "give the person's text (read from stdin) to a lead or designer that asks "
+                                      "or is idle")):
         agent_cmd = command(agent_cmds, name, f"agent {name}", f"(internal) {help_text}")
         agent_cmd.add_argument("run_id", metavar="run", help="run id")
         if name == "restart":
             agent_cmd.add_argument("--prompt", help="what to tell the agent when it resumes")
+        if name == "reply":
+            agent_cmd.add_argument("--stdin", action="store_true", required=True,
+                                   help="read the text from stdin (never from an argument, so it stays out of ps)")
+            agent_cmd.add_argument("--kind", choices=("answer", "changes"), default="answer")
+            agent_cmd.add_argument("--expect-event-at", metavar="TIME",
+                                   help="the run's last_event_at you saw; refuse if the agent moved on since")
     command(groups, "agent-event", "agent-event", "(internal) record an agent hook event; reads JSON on stdin"
             ).add_argument("event", help="the hook's event name, e.g. Stop")
 

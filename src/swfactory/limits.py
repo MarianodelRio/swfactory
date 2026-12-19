@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, launcher, orca, runs, spawn, system, workspaces
+from swfactory import activity, launcher, orca, replies, runs, spawn, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import State, iso, now
 
@@ -565,23 +565,13 @@ def _still_limited(record: State, hint: str) -> FactoryError:
 def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     """Make the agent of the run `run_id` go on with `prompt`: in its own terminal if its launcher is
     alive, else in a new run that resumes its session. The id of the run that holds the agent now."""
-    from swfactory import tasks
-
     run = runs.read(ctx.store.root, run_id)
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
     if runs.liveness(run) == "alive":
         launcher.command(ctx.store.root, run_id, "restart", prompt)
         return run_id
-    if not run.get("session_id"):
-        why = "never started" if run["status"] == "created" else "ended without telling its session"
-        raise FactoryError("session_unknown", f"{run_id} {why}, so it cannot be resumed", EXIT_PRECONDITION)
-    where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
-    started = spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
-                          run["title"], run.get("model"), run.get("effort"), where,
-                          review_id=run.get("review_id"), attempt=run.get("attempt"),
-                          resume_session=run["session_id"], mcp=run.get("mcp", "all"))
-    return str(started["id"])
+    return str(replies.resume_in_new_run(ctx, run, prompt)["id"])
 
 
 def _manual_command(ctx: Context, run_id: str) -> list[str]:

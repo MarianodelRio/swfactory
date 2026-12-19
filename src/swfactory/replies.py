@@ -1,0 +1,73 @@
+"""The person's text to the agent of a run (a lead or a designer that asks or is idle), from the CLI today and
+the board later.
+
+A run whose launcher is alive gets it through the launcher (`launcher.reply`: the agent stops and resumes the
+same session in the same terminal). A run that is not alive but left a session is resumed in a new run, in the
+terminal opener of the old one (a manual opener returns the command to run). The text is never kept: the run
+holds a short masked excerpt (`runs.note_reply`), and no message names it.
+
+Raises FactoryError with the codes of `launcher.reply`, plus run_not_found and session_unknown.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from swfactory import launcher, runs, spawn
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+
+if TYPE_CHECKING:
+    from swfactory.tasks import Context
+
+
+def resume_in_new_run(ctx: Context, run: runs.Run, prompt: str) -> runs.Run:
+    """A new run that goes on with the session of `run` (not alive) and `prompt`, in the opener of the old
+    one. The new run's record."""
+    from swfactory import tasks
+
+    if not run.get("session_id"):
+        why = "never started" if run["status"] == "created" else "ended without telling its session"
+        raise FactoryError("session_unknown", f"{run['id']} {why}, so it cannot be resumed", EXIT_PRECONDITION)
+    where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
+    return spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
+                       run["title"], run.get("model"), run.get("effort"), where,
+                       review_id=run.get("review_id"), attempt=run.get("attempt"),
+                       resume_session=run["session_id"], mcp=run.get("mcp", "all"))
+
+
+def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kind: str = "answer",
+         by: str = "cli", expect: str | None = None) -> dict[str, Any]:
+    """Give `text` to the agent of the run `run_id`. `{"run", "mode": "restarted" | "new_run", "new_run"?,
+    "terminal"?, "command"?}`: `restarted` in the run's own terminal, `new_run` in another that resumed the
+    session (`command` when it is manual and waits for the person to run it). `root` is the state folder;
+    `context` makes the task context, only if a new run is needed."""
+    problem = launcher.check_text(text)
+    if problem or kind not in launcher.REPLY_KINDS:
+        raise FactoryError("usage_error", problem or f"kind must be one of {', '.join(launcher.REPLY_KINDS)}",
+                           EXIT_USAGE)
+    run = runs.read(root, run_id)
+    if run is None:
+        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION,
+                           next="swfactory agent status <run>")
+    if runs.liveness(run) == "alive":
+        try:
+            launcher.reply(root, run_id, text, kind, by, expect)
+            return {"run": run_id, "mode": "restarted"}
+        except FactoryError as exc:
+            if exc.code != "run_unreachable" or not run.get("session_id"):
+                raise
+            run = runs.read(root, run_id) or run  # its launcher is gone: the run is not alive after all
+    refusal = launcher.reply_refusal(run, expect, alive=False)
+    if refusal is None and not run.get("session_id"):
+        refusal = "session_unknown"
+    if refusal:
+        raise launcher.reply_error(run_id, refusal)
+    started = resume_in_new_run(context(), run, launcher.frame_reply(kind, run_id, text))
+    # The new record keeps a masked excerpt of what was said, as the old one does: not the text.
+    excerpt = launcher.frame_reply(kind, run_id, runs.short(text, runs.REPLY_EXCERPT))
+    runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
+    runs.add_reply(root, run_id, kind, by, text, "new_run")
+    shown = runs.read(root, started["id"]) or started
+    return {"run": run_id, "mode": "new_run", "new_run": started["id"], **spawn.receipt(shown)}
