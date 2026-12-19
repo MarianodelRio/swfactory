@@ -36,8 +36,8 @@ def _defaults() -> dict[str, Any]:
         "language": {"artifacts": "en"},
         "board": {"port": 8765, "idle_minutes": 30},
         # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
-        # means the lead's own provider.
-        "agents": {"lead": "", "reviewer": ""},
+        # means the lead's own provider. `mcp` limits MCP servers for Claude Code ("all", "none", or names).
+        "agents": {"lead": "", "reviewer": "", "mcp": "all"},
         # `[models.<provider>]`: the model and effort of each role (`MODEL_ROLES`), named as the person
         # says them ("opus 5.5") or by id. Empty or absent means the agent's own default.
         "models": {},
@@ -189,6 +189,7 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_workspace(config["workspace"])
     for role in ("lead", "reviewer"):
         _choice(f"agents.{role}", config["agents"][role], AGENTS)
+    _validate_agents_mcp(config["agents"]["mcp"])
     for key in OLD_MODEL_KEYS:
         _str(f"agents.{key}", config["agents"].get(key, ""))
     _validate_models(config["models"])
@@ -213,6 +214,14 @@ def _validate_workspace(workspace: dict[str, Any]) -> None:
     patterns = workspace["copy"]
     if not isinstance(patterns, list) or not all(_relative_path(p) for p in patterns):
         raise _invalid(f"workspace.copy must be a list of repository-relative file globs, got {patterns!r}")
+
+
+def _validate_agents_mcp(mcp: Any) -> None:
+    if mcp in ("all", "none"):
+        return
+    if isinstance(mcp, list) and all(isinstance(name, str) and bool(name.strip()) for name in mcp):
+        return
+    raise _invalid(f"agents.mcp must be 'all', 'none', or a list of server names, got {mcp!r}")
 
 
 def _check(key: str, value: Any) -> Check:

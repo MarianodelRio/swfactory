@@ -330,7 +330,8 @@ class Supervisor:
         try:
             argv = agents.resume_argv(self.provider, run.get("session_id"), ask.prompt or CONTINUE_PROMPT,
                                       run.get("model"), run.get("effort"), self.cwd,
-                                      _hook_settings(self.provider, self.root, self.cwd))
+                                      _hook_settings(self.provider, self.root, self.cwd),
+                                      mcp=run.get("mcp", "all"))
         except FactoryError as exc:
             ask.error = exc.code
             return
@@ -563,8 +564,9 @@ def run_agent(root: Path, run_id: str) -> int:
         hooks = _hook_settings(run["provider"], root, run["cwd"])
         if run.get("resume_session"):
             return agents.resume_argv(run["provider"], supervisor.session, prompt, run["model"], run["effort"],
-                                      run["cwd"], hooks)
-        return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks)
+                                      run["cwd"], hooks, mcp=run.get("mcp", "all"))
+        return agents.launch_argv(run["provider"], prompt, run["model"], run["effort"], supervisor.session, hooks,
+                                  mcp=run.get("mcp", "all"), cwd=run["cwd"])
 
     return supervisor.run(first_argv, run)
 
