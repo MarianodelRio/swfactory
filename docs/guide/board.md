@@ -56,6 +56,9 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   Only warnings that belong to no card go above the columns.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
+  The card moves to *In progress* as **Starting…** at once, in every tab, while the workspace is created; a second
+  Start of the same task is refused. If the start fails, the card goes back to its column with the reason in red
+  until you press **Start** again or **Dismiss** it.
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
 - **In review**: first **Ready to merge** (teal: finished, checks and reviews passed, PR open), then

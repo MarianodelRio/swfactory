@@ -706,6 +706,7 @@ function providerForm(values, withReviewer) {
     () => { warn(); if (follows) { values.reviewer = values.agent; if (withReviewer) showReviewer(); } })),
     withReviewer ? reviews : null, warning];
 }
+const dismissStart = (task) => act("dismiss:" + task.id, "api/tasks/dismiss-start", { task: task.id });
 function startDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
@@ -861,6 +862,7 @@ const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 // The latest thing the agent did, for the card.
 function activityOf(task) {
   const cp = task.last_checkpoint;
+  if (task.starting && !cp) return { text: "Starting…", at: task.starting.since };
   if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: task.attention.text, at: null, tone: "red" };
   if (task.state === "to_merge") {
     const checks = task.checks === "passed" ? "Checks passed" : null;
@@ -1327,9 +1329,11 @@ function card(task) {
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     task.column === "todo" ? h("div", { class: "card-foot" },
-        h("span", { class: "st grey", style: "font-size:12px" }, task.state === "ready" ? "Ready to start" : waitWords(task)),
+        task.start_failed ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: task.start_failed.reason }, attentionText(task))
+          : h("span", { class: "st grey", style: "font-size:12px" }, task.state === "ready" ? "Ready to start" : waitWords(task)),
         h("span", { class: "spacer" }),
-        canAct() ? [button("Start", { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
+        canAct() ? [task.start_failed ? button("Dismiss", { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+          button("Start", { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
           button("", { cls: "sm ghost icon desk", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
@@ -1659,9 +1663,13 @@ function agentsSection(task) {
 function nextBox(task) {
   const att = task.attention;
   let text = null, actions = [];
-  if (task.column === "todo") {
+  if (task.starting) {
+    text = "Starting: its workspace is being created and its lead agent launched.";
+  } else if (task.column === "todo") {
     text = task.state === "ready" ? "Ready to start. Starting creates its workspace and launches the lead agent." : `${waitWords(task)}: it can start once that is merged.`;
-    if (canAct()) actions = [button("Start", { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
+    if (task.start_failed) text = [text, h("div", { style: "color:var(--red)" }, attentionText(task))];
+    if (canAct()) actions = [task.start_failed ? button("Dismiss", { key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+      button("Start", { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
       button("Move back to Planning", { cls: "desk", key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
   } else if (task.column === "planning") {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
