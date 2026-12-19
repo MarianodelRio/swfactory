@@ -169,6 +169,7 @@
   .feat-row:hover { background: var(--n2); }
   .titlebox { display: flex; flex-direction: column; min-width: 0; }
   .alert-line { font-size: 12px; color: var(--amber); }
+  .merge-wait { font-size: 12px; color: var(--teal); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .merge-wait.bad { color: var(--red); }
   .row.amber, .feat.amber { background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-dot); border-radius: 8px; }
   .row.amber .alert-line { display: block; }
   .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
@@ -878,6 +879,19 @@ function acDots(task) {
   return h("span", { class: "meta", title: `${verified} of ${total} acceptance criteria verified` },
     h("span", { class: "acs" }, dots), h("span", { class: "num" }, `${verified}/${total}`));
 }
+// A task ready to merge waits for GitHub: the board asks about every 15 seconds, and says so when it cannot.
+const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_wait);
+function mergeWaitLine(task) {
+  if (!waitsForMerge(task)) return null;
+  const failed = task.merge_wait.error;
+  return h("div", { class: "merge-wait" + (failed ? " bad" : ""), title: failed || "" },
+    failed ? "Cannot check GitHub for the merge: " + failed : "Waiting for the merge on GitHub…", prTag(task));
+}
+const checkMerge = (task) => act("check:" + task.id, "api/tasks/check-merge", { task: task.id }, (d) =>
+  toast(d.merged ? `${shortId(task.id)} was merged: it is Done` : d.state === "CLOSED" ? `PR #${d.pull_request} was closed without merging`
+    : `PR #${d.pull_request} is not merged yet on GitHub`));
+const checkNowButton = (task) => waitsForMerge(task) && canAct()
+  ? button("Check now", { cls: "sm", key: "check:" + task.id, onclick: () => checkMerge(task) }) : null;
 function prTag(task) {
   const pr = task.pull_request;
   if (!pr || !pr.number) return null;
@@ -1306,6 +1320,7 @@ function card(task) {
       onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
     ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind) && canAct() ? attentionAction(task) : null,
+    checkNowButton(task),
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
@@ -1322,7 +1337,8 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
+        mergeWaitLine(task),
+        h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, "CI running") : null,
           task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, "CI passed") : null,
@@ -1654,8 +1670,9 @@ function nextBox(task) {
     text = att && att.kind === "ci_failed" ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
+    if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
-      button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
+      checkNowButton(task), button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {
     text = attentionText(task);
     actions = [attentionAction(task)];
@@ -2039,7 +2056,8 @@ async function fetchBoard() {
   }
 }
 const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing") || data.tasks.some((t) =>
-  (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
+  waitsForMerge(t)  // a merge on GitHub shows within seconds
+  || (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
   || Object.values(t.review_status || {}).some((s) => s === "running" || s === "pending")));
 // One chain of polls: the next one is set when the last ends, and none while the page is hidden.
 let polling = null, pollTimer = 0;

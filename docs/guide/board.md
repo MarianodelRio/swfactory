@@ -110,7 +110,7 @@ single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
-marks the tasks whose agents stopped at a usage limit. Each
+marks the tasks whose agents stopped at a usage limit. A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 Merging stays on GitHub and deploying with `/factory-deploy`; notes, pauses and recovering an
 interrupted task are for `/factory-status`. Ideas, groups and the To do list live in

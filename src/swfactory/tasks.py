@@ -371,6 +371,24 @@ def record_merges(ctx: Context) -> list[str]:
     return warnings
 
 
+def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Ask GitHub now whether the pull request of a `to_merge` task was merged, and record the merge
+    (or its closing) if so. Only GitHub's answer moves the task: a missing or failing `gh` raises
+    (`gh_unavailable`, `gh_failed`, `gh_timeout`) and changes nothing."""
+    record = ctx.store.read_task(task_id)
+    pull_request = (record or {}).get("pull_request") or {}
+    if record is None or record["state"] != "to_merge" or not pull_request.get("number"):
+        raise FactoryError("precondition_failed", f"{task_id} is not waiting for a pull request to be merged",
+                           EXIT_PRECONDITION)
+    number = int(pull_request["number"])
+    found = git.pr_state(number, ctx.main_checkout)
+    state = found.get("state")
+    merged, closed = state == "MERGED", state == "CLOSED"
+    warnings = _apply_merge(task_id, "to_merge", merged, (found.get("mergedAt") or now()) if merged else None,
+                            closed, ctx) if merged or closed != bool(pull_request.get("closed")) else []
+    return {"task": task_id, "pull_request": number, "state": state, "merged": merged}, warnings
+
+
 def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed: bool,
                  ctx: Context) -> list[str]:
     def apply(current: State) -> State:
