@@ -5,16 +5,19 @@ TaskStore owns every write. A terminal is a launch receipt, never the result cha
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
 import uuid
+from datetime import UTC, datetime
 from importlib import resources
 from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from swfactory import (
+    antigravity,
     config,
     design,
     file_policy,
@@ -22,14 +25,16 @@ from swfactory import (
     limits,
     models,
     orca,
+    paths,
     proof,
     review_policy,
+    runs,
     spawn,
     verification,
 )
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.review_policy import REVIEW
-from swfactory.state import State, now
+from swfactory.state import State, TaskStore, now, parse
 
 if TYPE_CHECKING:
     from swfactory.tasks import Context
@@ -41,6 +46,23 @@ DELTA_MAX_CHAIN = 3
 WAIT_MAX_SECONDS = 600
 
 LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
+STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
+DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits before it delivers or closes
+DELIVERY_GRACE = 5.0
+
+
+def delivery_grace() -> float:
+    try:
+        return max(0.0, float(os.environ.get(DELIVERY_VARIABLE, DELIVERY_GRACE)))
+    except ValueError:
+        return DELIVERY_GRACE
+
+
+def report_file(root: Path, run_id: str) -> Path:
+    """Where the reviewer of a review saves its report: a folder every agent's sandbox can write (the one
+    swfactory already passes to Antigravity), the same for all providers. Its launcher delivers it if the
+    reviewer cannot run `review-complete`."""
+    return antigravity.hooks_dir(root) / "reports" / f"{run_id}.json"
 
 
 def digest(task: dict[str, Any], ctx: Context) -> str:
@@ -97,6 +119,9 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
         status = "stale"
     elif run["status"] != "completed":
         status = str(run["status"])
+        stuck = reviewer_condition(ctx.store.root, run) if status in limits.UNFINISHED_RUNS else None
+        if stuck and stuck[0] == "stalled":
+            status = "reviewer_ended"
     elif report is None or report.get("historical"):
         status = "stale" if report else "missing"
     elif report["verdict"] == "pass" and _open(record):
@@ -112,7 +137,10 @@ def _find(state: State, run_id: str) -> dict[str, Any]:
     for run in state.get("review_runs", []):
         if run["id"] == run_id:
             return dict(run)
-    raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION)
+    open_run = next((r["id"] for r in reversed(_runs(state)) if r["status"] in limits.UNFINISHED_RUNS), None)
+    raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION,
+                       next=f"the open review of {state.get('task')} is {open_run}: use --review {open_run}"
+                       if open_run else None)
 
 
 def _report(state: State, run_id: str) -> dict[str, Any] | None:
@@ -233,9 +261,11 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         parts.append("Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
                      + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
                                  f"{' '.join(f['problem'].split())}" for f in open_findings))
+    where = report_file(ctx.store.root, run["id"]).resolve()
     parts.append(
-        "Report: save this JSON outside the repository and deliver it yourself with\n"
-        f"swfactory task review-complete {task['id']} --review {run['id']} --file <report.json> --json\n"
+        f"Report: save this JSON as {where}\n(or outside the repository if you cannot), then run\n"
+        f"swfactory task review-complete {task['id']} --review {run['id']} --file <path> --json\n"
+        "If that fails, end your turn: swfactory delivers the saved file.\n"
         f'{{"commit": "{run["commit"]}", "verdict": "pass|fail",\n'
         ' "findings": [{"severity": "blocker|major|minor", "kind": "quality|conformance|rule", "problem": "...", '
         '"file": "...", "line": 1, "fix": "..."}],\n'
@@ -326,7 +356,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            "outside the Factory) or its branch has no commits; to review the tree as it is, "
                            "use --allow-empty-diff", EXIT_PRECONDITION)
     snapshot = _snapshot(task_id, text, ctx)
-    run = {"id": uuid.uuid4().hex, "type": REVIEW, "agent": agent,
+    # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
+    run = {"id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent,
            "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
            "base_commit": base_commit, "design_digest": design.digest(text),
            "status": "reserved", "requested_at": now(), "agent_run": None,
@@ -391,6 +422,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         data["delta"] = since
     if selected["id"] != run["id"]:
         return {**data, "reused": True}, warnings
+    report_file(ctx.store.root, run["id"]).parent.mkdir(parents=True, exist_ok=True)
     try:
         where = tasks.opener(ctx)
     except FactoryError as exc:
@@ -420,6 +452,10 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
 
 
 def _update(task_id: str, run_id: str, fields: dict[str, Any], ctx: Context) -> None:
+    _set(ctx.store, task_id, run_id, fields)
+
+
+def _set(store: TaskStore, task_id: str, run_id: str, fields: dict[str, Any]) -> None:
     def apply(state: State) -> State:
         for run in state.get("review_runs", []):
             if run["id"] == run_id:
@@ -430,7 +466,7 @@ def _update(task_id: str, run_id: str, fields: dict[str, Any], ctx: Context) -> 
                     run.update(fields)
         return state
 
-    ctx.store.update_task(task_id, apply, "review_launch")
+    store.update_task(task_id, apply, "review_launch")
 
 
 def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -499,6 +535,7 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
     run_id = run_id or _newest(task_id, ctx)
     deadline = time.monotonic() + timeout
     look_at = 0.0
+    waiting = None
     while True:
         record = ctx.store.read_task(task_id) or {}
         run = _find(record, run_id)
@@ -509,13 +546,110 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
             if stopped:
                 return {"task": task_id, "run": run, "review": None, "pending": False, "limited": stopped,
                         "next_step": limits.WAIT_NEXT.format(task=task_id)}
+            condition = reviewer_condition(ctx.store.root, run)
+            waiting = condition[1] if condition and condition[0] == "waiting" else None
+            if condition and condition[0] == "stalled":
+                if deliver(ctx.store.root, _agent_record(ctx.store.root, run)) in ("delivered", "over"):
+                    continue  # its report was valid, or the review ended meanwhile: the next look finds it
+                return {"task": task_id, "run": run, "review": None, "open": _open(record), "pending": False,
+                        "stalled": condition[1], "next_step": _stalled_next(task_id, run, ctx)}
         if report or run["status"] in ("cancelled", "launch_failed") or time.monotonic() >= deadline:
             pending = not report and run["status"] not in ("cancelled", "launch_failed")
             data = {"task": task_id, "run": run, "review": report, "open": _open(record), "pending": pending}
             if pending:
                 data["next_step"] = f"swfactory task wait {task_id} --review {run_id} --json"
+                if waiting:
+                    data["waiting_for_person"] = waiting
             return data
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+
+
+def _age(stamp: str | None) -> float:
+    """Seconds since `stamp` (long ago when there is none)."""
+    return (datetime.now(UTC) - parse(stamp)).total_seconds() if stamp else float("inf")
+
+
+def _agent_record(root: Path, run: dict[str, Any]) -> runs.Run:
+    return runs.read(root, str(run["agent_run"])) or {}
+
+
+def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | None:
+    """What stops a review that has no report: ("stalled", why) when its reviewer's agent has been idle or
+    ended for STALL_SECONDS (a late report may still come, but nobody is working on it), ("waiting", what)
+    when the agent waits for the person (a permission, a question); None otherwise."""
+    agent = _agent_record(root, run) if run.get("agent_run") else None
+    if not agent:
+        return None
+    if runs.liveness(agent) == "finished":
+        since, how = agent.get("ended_at") or agent.get("last_event_at"), "ended"
+    elif agent.get("agent_state") == "waiting":
+        return "waiting", "the reviewer waits for the person: answer its agent in its terminal"
+    elif agent.get("agent_state") in ("idle", "error"):
+        since, how = agent.get("last_event_at"), "has been idle"
+    else:
+        return None
+    if _age(since) < STALL_SECONDS:
+        return None
+    return "stalled", f"the reviewer's agent {how} for over {STALL_SECONDS} seconds without a valid report"
+
+
+def _stalled_next(task_id: str, run: dict[str, Any], ctx: Context) -> str:
+    """Cancel the stalled review and request another, with the repository's other agent when there is one."""
+    attempt = (ctx.store.read_task(task_id) or {}).get("attempts", [{}])[-1]
+    other = attempt.get("agent") if attempt.get("agent") not in (None, run["agent"]) else None
+    again = f"swfactory task review {task_id}" + (f" --agent {other}" if other else "") + " --json"
+    return (f'swfactory task review-cancel {task_id} --review {run["id"]} --reason "reviewer ended without a '
+            f'result" --json, then {again}')
+
+
+def deliver(root: Path, agent: runs.Run) -> str:
+    """Complete the review of this reviewer's agent from the report file it saved, the same way
+    `review-complete` does (masking, checks, idempotence). "delivered"; "none" (no file); "over" (the review
+    is not open any more: completed or cancelled); "invalid" (the file is refused, and why is recorded in the
+    review run; the same file is not read again). Never raises."""
+    from swfactory import tasks
+
+    task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
+    if agent.get("role") != "reviewer" or not task_id or not run_id:
+        return "none"
+    store = TaskStore(root)
+    run = next((r for r in (store.read_task(task_id) or {}).get("review_runs", []) if r["id"] == run_id), None)
+    if run is None or run["status"] in ("completed", "cancelled"):
+        return "over"
+    path = report_file(root, run_id)
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        return "none"
+    if (run.get("delivery") or {}).get("file") == stamp:
+        return "invalid"
+    try:
+        complete(task_id, run_id, path, tasks.Context(paths.main_checkout(Path(agent["cwd"])), store))
+    except (FactoryError, OSError, ValueError, KeyError) as exc:
+        reason = exc.message if isinstance(exc, FactoryError) else f"{type(exc).__name__}: {exc}"
+        with contextlib.suppress(FactoryError, OSError):
+            _set(store, task_id, run_id, {"delivery": {"file": stamp, "error": mask_secrets(reason), "at": now()}})
+        return "invalid"
+    return "delivered"
+
+
+def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
+    """What the launcher of a reviewer's agent asks about every second (`ended`: the agent is gone): deliver
+    the saved report once the agent has been idle for the grace, and say whether the review is over (recorded
+    or cancelled, for the grace) so that the launcher closes the agent. Never raises."""
+    grace = delivery_grace()
+    task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
+    if agent.get("role") != "reviewer" or not task_id or not run_id:
+        return False
+    run = next((r for r in (TaskStore(root).read_task(task_id) or {}).get("review_runs", [])
+                if r["id"] == run_id), None)
+    if run is None:
+        return False
+    if run["status"] in ("completed", "cancelled"):
+        return ended or _age(run.get("completed_at") or run.get("cancelled_at")) >= grace
+    if ended or (agent.get("agent_state") == "idle" and _age(agent.get("last_event_at")) >= grace):
+        return deliver(root, agent) == "delivered" and ended
+    return False
 
 
 def _newest(task_id: str, ctx: Context) -> str:
@@ -549,4 +683,12 @@ def cancel(task_id: str, run_id: str, reason: str, ctx: Context) -> dict[str, An
         return state
 
     state = ctx.store.update_task(task_id, apply, "review_cancelled")
-    return {"task": task_id, "run": _find(state, run_id)}
+    run = _find(state, run_id)
+    agent = runs.read(ctx.store.root, str(run["agent_run"])) if run.get("agent_run") else None
+    # Its agent has nothing left to do; never the one running this command, nor a lead.
+    if (run["status"] == "cancelled" and agent and agent["role"] == "reviewer"
+            and os.environ.get(runs.RUN_VARIABLE) != agent["id"]):
+        from swfactory import launcher
+
+        launcher.stop(ctx.store.root, agent["id"])
+    return {"task": task_id, "run": run}
