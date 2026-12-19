@@ -229,3 +229,12 @@ def test_only_skill_files_carry_a_template_mark():
               for ref in skill.joinpath("references").iterdir()
               if ref.is_file() and "factory-template:" in ref.read_text()]
     assert not marked
+
+
+def test_design_skill_and_roles_record_the_critique():
+    skill = skill_dir("factory-design").joinpath("SKILL.md").read_text()
+    assert "design critique start" in skill and "design critique result" in skill
+    assert "--confirm-critique" in skill_dir("factory-design").joinpath("references/approval.md").read_text()
+    roles = resources.files("swfactory").joinpath("templates/roles")
+    assert "BLOCKERS:" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
+    assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")

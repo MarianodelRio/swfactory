@@ -4,13 +4,17 @@
    "apruebo CHG-12". Anything else ("OK", "looks good", "go ahead", "vale", "me gusta", "adelante",
    a thumbs up) does not approve: ask "Do you approve CHG-12?" in the person's language.
 2. Show what is being approved: acceptance criteria, tasks, risks and the first characters of the
-   digest (`swfactory design show <id> --json` → `digest`).
+   digest (`swfactory design show <id> --json` → `digest`). Also tell them what `critique` says:
+   its review is running, left open blockers (list them) or saw another version of the design.
 3. Run `swfactory design approve <id> --message "<literal text>" --json` with the person's exact
    words.
 4. The client asks the person for permission for that command. If they refuse, nothing is
    approved.
 5. The CLI commits the change folder and pushes the base branch; mention its warnings. If it
-   refuses, nothing was approved: explain the reason (`approval_not_explicit`: ask again).
+   refuses, nothing was approved: explain the reason (`approval_not_explicit`: ask again). On
+   `critique_unconfirmed`, tell the person what it lists (review running, open blockers, edited
+   after the review) and ask whether they still want to approve; only if they say so, run the
+   same command again with `--confirm-critique`.
 6. Say which tasks are ready (`swfactory task list --json`): "implement with
    `/factory-build CHG-12.1`".
 

@@ -287,3 +287,56 @@ def test_the_rejection_commit_follows_the_language(project, capsys, language, su
     code, out = cli(capsys, "design", "reject", CHANGE, "--reason", "no")
     assert code == 0, out
     assert last_subject(project) == subject
+
+
+def start_critique(capsys, verdict=None, *blockers):
+    assert cli(capsys, "design", "critique", "start", CHANGE)[0] == 0
+    if verdict:
+        extra = [arg for b in blockers for arg in ("--blocker", b)]
+        assert cli(capsys, "design", "critique", "result", CHANGE, "--verdict", verdict, *extra)[0] == 0
+
+
+def test_approving_while_the_critique_runs_asks_to_confirm(project, capsys):
+    start_critique(capsys)
+    head = git("rev-parse", "HEAD", cwd=project.root)
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
+    assert "still running" in out["error"]["details"][0]
+    assert git("rev-parse", "HEAD", cwd=project.root) == head and not (project.root / FOLDER / "approval.json").exists()
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--confirm-critique")
+    assert code == 0, out
+    approval = json.loads((project.root / FOLDER / "approval.json").read_text())
+    assert sorted(approval) == ["approved_at", "approved_by", "change", "design_digest", "message", "method"]
+
+
+def test_approving_lists_the_open_blockers(project, capsys):
+    start_critique(capsys, "blockers", "no rollback path", "AC-02 proves nothing")
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
+    details = " | ".join(out["error"]["details"])
+    assert "2 blockers" in details and "no rollback path" in details and "AC-02 proves nothing" in details
+
+
+def test_approving_after_editing_the_reviewed_design_warns(project, capsys):
+    start_critique(capsys, "pass")
+    (project.root / FOLDER / "design.md").write_text(DESIGN + "\nAn edit.\n")
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
+    assert "reviewed version was another" in out["error"]["details"][0]
+
+
+def test_a_passed_or_missing_critique_approves_as_today(project, capsys):
+    start_critique(capsys, "pass")
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert code == 0, out
+
+
+def test_terminal_approval_prints_the_warnings_before_asking(project, capsys, monkeypatch):
+    start_critique(capsys, "blockers", "no rollback path")
+    monkeypatch.setattr("swfactory.cli.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: CHANGE)
+    code, out = cli(capsys, "design", "approve", CHANGE)
+    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
+    code = main(["design", "approve", CHANGE, "--confirm-critique", "--json"])
+    captured = capsys.readouterr()
+    assert code == 0 and "no rollback path" in captured.err and f"Type {CHANGE}" in captured.err
