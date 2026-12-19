@@ -53,6 +53,7 @@ from typing import Any, NoReturn
 
 from swfactory import (
     activity,
+    agents,
     config,
     design,
     file_policy,
@@ -1074,10 +1075,13 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
+    mcp = _config(ctx)["agents"]["mcp"]
+    if agent == "claude" and isinstance(mcp, list):
+        warnings += agents.mcp_config(mcp, workspace_path(record))[1]
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
                                f"{_short_id(task_id)} · lead", model, effort, where,
-                               attempt=number, setup=setup_for(task_id, record, ctx))
+                               attempt=number, setup=setup_for(task_id, record, ctx), mcp=mcp)
     except orca.OrcaError as exc:
         if exc.orca_code is None:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
@@ -2228,11 +2232,15 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         if observe:
             record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
-        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index)
+        reviewing = record is not None and row["state"] == "in_review" and (
+            row["review_status"].get("review") in ("running", "pending"))
+        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
                    if record and record["state"] in ACTIVE else None)
         row["needs_you"] = needing is not None
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
+            else f"{task['id']} asks you: {needing.get('detail') or 'answer its agent in its terminal'}"
+            if needing["state"] == "asking"
             else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
             else f"{task['id']}: its setup hook failed: fix the cause and run swfactory task setup {task['id']}"
             if needing["state"] == "setup_failed"

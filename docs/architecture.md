@@ -132,7 +132,7 @@ diagram (design → approve → build → verify → review → publish → done
 4. Agent states: the launcher gives every start and restart the agent's hooks (`agents.hook_settings`:
    Claude `--settings <json>`; Codex `-c hooks.<Event>=...` plus `--dangerously-bypass-hook-trust`), which
    run `swfactory agent-event <Event>` with `SWFACTORY_RUN`/`SWFACTORY_STATE` in the environment.
-   `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `idle`, `limited`,
+   `runs.record_event` turns them into `agent_state` (`starting`, `working`, `waiting`, `asking`, `idle`, `limited`,
    `error`, `ended`), `last_message`, `notification` and `subagents`. The hook command is one shell command:
    POSIX `shlex.join`; on Windows PowerShell (Claude, `"shell": "powershell"`) and `cmd.exe` (Codex,
    `commandWindows`). A hook never prints and never fails. Codex's `-c hooks.<Event>` replaces any hooks the

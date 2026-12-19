@@ -144,6 +144,8 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
                        if record and record.get("workspace") else [])
+        if (row["review_status"] or {}).get("review") in ("running", "pending") and row["state"] == "in_review":
+            activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
         needing = activity.needing(row["runs"]) if active else None
         row["needs_you"] = needing is not None
         row["needs_text"] = activity.needs_words(needing) if needing else None
@@ -170,6 +172,11 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         found = designers.get(change["id"])
         if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
             change["designer"] = found["agent"]
+        agent = activity.designer(run_index, found.get("idea")) if isinstance(found, dict) else None
+        change["agent"] = _shown_agent(agent)
+        change["attention"] = _change_attention(change, agent)
+    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")},
+              **_idea_agent(idea, run_index)} for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
     return {
         "repo": ctx.main_checkout.name,
         "path": str(ctx.main_checkout),
@@ -180,10 +187,9 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
                     "antigravity": "ok" if (home / ".gemini" / "antigravity-cli").is_dir() else "unavailable"},
         "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
                   for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
-        "counts": {"planning": sum(1 for c in changes if c["phase"] == "awaiting_approval"),
+        "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},
-        "ideas": [{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")}
-                  for idea in plan.get("ideas") or [] if isinstance(idea, dict)],
+        "ideas": ideas,
         "quick": _quick_items(ctx.store.root),
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
@@ -395,6 +401,34 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
     return None
+
+
+def _designer_asks(agent: dict[str, Any] | None) -> dict[str, str] | None:
+    """What a live designer needs from the person (a question, a permission, a limit), else None."""
+    needs = activity.needing([agent]) if agent else None
+    return {"kind": "needs_you", "text": activity.needs_words(needs, "The designer")} if needs else None
+
+
+def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -> dict[str, str] | None:
+    """What the person has to do for this change: answer its designer, or approve its design."""
+    if change["phase"] in ("in_design", "awaiting_approval") and (asks := _designer_asks(designer)):
+        return asks
+    if change["phase"] == "awaiting_approval":
+        if change["reapproval"]:
+            return {"kind": "design_changed", "text": "The design changed: read it and approve it again"}
+        return {"kind": "design_ready", "text": "The design is ready: read it and approve it"}
+    return None
+
+
+def _idea_agent(idea: dict[str, Any], run_index: dict[tuple[str, str], list[dict[str, Any]]]) -> dict[str, Any]:
+    """The agent designing an idea: its state (`agent`) and what it needs from the person (`attention`).
+    A designer that ended is not shown as running: its `agent.active` is false."""
+    agent = activity.designer(run_index, idea.get("id")) if idea.get("state") == "designing" else None
+    return {"agent": _shown_agent(agent), "attention": _designer_asks(agent)}
+
+
+def _shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {k: agent[k] for k in ("run", "state", "detail", "active", "last_activity")} if agent else None
 
 
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:

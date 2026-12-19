@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import design, spawn, system, tasks
+from swfactory import agents, design, spawn, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -162,9 +162,12 @@ def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[di
         chosen, warnings = tasks.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
+        mcp = tasks._config(ctx)["agents"]["mcp"]
+        if lead == "claude" and isinstance(mcp, list):
+            warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
                                design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
-                               chosen["model"], chosen["effort"], where)
+                               chosen["model"], chosen["effort"], where, mcp=mcp)
         idea["state"] = "designing"
         idea["designing"] = {"agent": lead, "model": chosen["model"], "run": launched["id"],
                              "started_at": now()}

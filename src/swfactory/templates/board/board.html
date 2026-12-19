@@ -167,6 +167,10 @@
   .feat-row .acts { display: flex; justify-content: flex-end; gap: 6px; }
   .feat-row .who { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .feat-row:hover { background: var(--n2); }
+  .titlebox { display: flex; flex-direction: column; min-width: 0; }
+  .alert-line { font-size: 12px; color: var(--amber); }
+  .row.amber, .feat.amber { background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-dot); border-radius: 8px; }
+  .row.amber .alert-line { display: block; }
   .feat:first-child .feat-row { border-radius: 8px 8px 0 0; }
   .feat.done .feat-row .title { color: var(--n11); }
   .feat .id { color: var(--n10); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -193,9 +197,8 @@
   .group-select { height: 24px; font-size: 12px; padding: 0 6px; }
 
   /* Development */
-  .attn { border: 1px solid var(--amber-line); border-radius: 8px; background: var(--amber-bg); }
-  .attn .row:not(.head-row) + .row { border-top: 1px solid var(--amber-line); }
-  .attn .head-row { min-height: 0; padding: 10px 14px; } .attn .head-row:not(:last-child) { padding-bottom: 0; }
+  .limit-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 14px; border: 1px solid var(--amber-dot);
+               border-radius: 8px; background: var(--amber-bg); color: var(--amber); }
   .columns { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 16px; overflow-x: auto;
              padding-bottom: 4px; }
   .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; background: var(--n2); border: 1px solid var(--n4);
@@ -213,7 +216,8 @@
           border: 1px solid var(--n4); border-radius: 8px; box-shadow: var(--panel-shadow); cursor: pointer; text-align: left; width: 100%;
           transition: border-color .12s, box-shadow .12s; }
   .card:hover { border-color: var(--n7); }
-  .card.amber { border-color: var(--amber-line); } .card.red { border-color: var(--red-line); } .card.teal { border-color: var(--teal-line); }
+  .card.amber { background: var(--amber-bg); border-color: var(--amber-dot); } .card.amber:hover { border-color: var(--amber); }
+  .card.red { border-color: var(--red-line); } .card.teal { border-color: var(--teal-line); }
   .card.quiet { gap: 4px; padding: 10px 12px; }
   .card.quiet .ctitle { color: var(--n11); font-weight: 500; }
   .card[draggable="true"] { cursor: grab; }
@@ -384,7 +388,7 @@
   body.phone .fold, body.phone details > summary { min-height: 44px; display: flex; align-items: center; }
   body.phone .link { min-height: 44px; }
   body.phone .row { flex-wrap: wrap; row-gap: 6px; }
-  body.phone .attn .row .grow { flex-basis: 100%; white-space: normal; }
+  body.phone .limit-bar .btn { flex: 1; } body.phone .alert-line { white-space: normal; }
   body.phone .drawer { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 88vh; max-height: 88dvh;
                        border-left: 0; border-top: 1px solid var(--n5); border-radius: 14px 14px 0 0; transform: translateY(100%); }
   body.phone.drawer-open .drawer { transform: none; }
@@ -937,18 +941,27 @@ function planningView() {
     ideasBlock(ideas),
     sections.length ? sections : emptyNode);
 }
+// What a designer needs from the person, in words: its question when it asks one.
+const designerWords = (item) => item.attention.kind === "needs_you" && item.agent && item.agent.state === "asking" && item.agent.detail
+  ? "Asks you: " + item.agent.detail : item.attention.text;
+const designerTerminal = (item, key) => canAct() && item.attention && item.attention.kind === "needs_you" && item.agent && item.agent.active
+  ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }) : null;
 function ideasBlock(ideas) {
   if (!canAct() && !ideas.length) return null;
   const folded = ui.folded.has("ideas");
   const rows = ideas.map((idea) => {
     const designing = idea.state === "designing";
-    return h("div", { class: "row" },
-      ring(designing ? "design" : "rejected"),
-      h("div", { class: "grow clamp-2", title: idea.text }, idea.title || idea.text),
-      designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
-        "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
+    const ended = designing && idea.agent && !idea.agent.active;  // its designer's terminal is closed: it does not run
+    return h("div", { class: "row" + (idea.attention ? " amber" : "") },
+      ring(idea.attention ? "waiting" : designing ? "design" : "rejected"),
+      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
+        idea.attention ? h("div", { class: "alert-line clamp-2" }, designerWords(idea)) : null),
+      ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), "Designer ended")
+      : idea.attention ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), "Needs you")
+      : designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
+        idea.agent && idea.agent.state === "idle" ? "Finished · " : "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
-        ? [idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
+        ? [!ended && idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
             onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
            armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
         : [button("Edit", { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
@@ -1030,14 +1043,16 @@ function featureRow(change) {
   const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
       onclick: () => { toggleSet(ui.open, change.id); render(); },
       onkeydown: pressed((e) => e.currentTarget.click()) },
-    ring(phase.ring), h("span", { class: "mono id" }, change.id),
-    h("span", { class: "ell title" }, change.title),
-    h("span", { class: `st ${phase.tone} who` }, change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
+    ring(change.attention ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
+    h("span", { class: "titlebox" }, h("span", { class: "ell title" }, change.title),
+      change.attention ? h("span", { class: "ell alert-line" }, designerWords(change)) : null),
+    h("span", { class: `st ${change.attention ? "amber" : phase.tone} who` }, change.attention && change.attention.kind === "needs_you" ? "Designer needs you"
+      : change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
-    h("span", { class: "acts" }, actions),
+    h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id), actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
-  return h("div", { class: "feat" + (change.phase === "awaiting_approval" ? " waiting" : "") + (change.phase === "done" ? " done" : "") },
+  return h("div", { class: "feat" + (change.attention ? " amber" : "") + (change.phase === "done" ? " done" : "") },
     header, open ? featureBody(change, tasks) : null);
 }
 function featureBody(change, tasks) {
@@ -1091,7 +1106,6 @@ function developmentView() {
   const working = visible.filter((t) => ["in_progress", "in_review"].includes(t.state)).length;
   const agents = visible.filter((t) => ["in_progress", "in_review"].includes(t.state) && t.liveness === "alive").length;
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
-  const attention = visible.filter((t) => t.attention);
   const quickItems = (data.quick || []).filter((q) => matches(q.id, q.what, q.branch, q.why));
   const activeQuick = quickItems.filter((q) => q.state === "open" || q.state === "published").length;
   const subParts = [`${working} active task${working === 1 ? "" : "s"}`,
@@ -1108,7 +1122,7 @@ function developmentView() {
       groups.length ? h("div", { class: "seg", role: "group", "aria-label": "Filter by group" },
         [["", "All"], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value), "data-key": "filter:" + value,
           onclick: () => { ui.group = value; saveUiState(); render(); } }, label))) : null),
-    attention.length ? attentionBlock(attention) : null,
+    limitBar(visible),
     emptySearch ? h("div", { class: "panel" }, h("div", { class: "empty" },
         h("div", {}, "Nothing matches your search."),
         h("div", { style: "margin-top:10px" }, clearSearchButton())))
@@ -1168,8 +1182,10 @@ const openRun = (task, run) => act("open:" + run, "api/runs/open", { run }, (d) 
 function attentionText(task) {
   if (!task.attention) return "";
   if (task.attention.kind === "needs_you") {
+    const asks = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "asking");
+    if (asks && asks.detail) return "Asks you: " + asks.detail;
     const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting");
-    if (waiting && waiting.detail) return waiting.detail;
+    if (waiting) return "Waits in its terminal for you" + (waiting.detail ? ": " + waiting.detail : "");
     if (unstarted(task)) return `The ${unstarted(task).role || "agent"} waits for you to start it in a terminal`;
   }
   return task.attention.text;
@@ -1185,7 +1201,7 @@ function attentionAction(task) {
     if (task.can_continue) return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
     const waits = unstarted(task);
     if (waits) return button("Show command", { cls: "sm", key: "open:" + waits.run, onclick: () => openRun(task, waits.run) });
-    const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && ["waiting", "limited", "error"].includes(r.state));
+    const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && ["waiting", "asking", "limited", "error"].includes(r.state));
     return asking ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null;
   }
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_run && task.liveness === "alive")
@@ -1202,33 +1218,16 @@ function copy(text) {
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
     () => toast(`Copied: ${text}`), () => toast(text));
 }
-function attentionBlock(tasks) {
-  const order = { needs_you: 0, usage_limit: 0, blocked: 0, paused: 0, review_stuck: 0, interrupted: 1, lead_closed: 1, workspace_missing: 1, design_changed: 2, pr_closed: 3, ci_failed: 3, ready_to_merge: 4 };
-  tasks.sort((a, b) => (order[a.attention.kind] ?? 9) - (order[b.attention.kind] ?? 9));
-  const folded = ui.folded.has("attn");
-  const stopped = canAct() ? tasks.filter((t) => t.attention.kind === "usage_limit") : [];
+// Every alert is on the card of its task, in its column. This bar is only for the one thing that belongs to no card: all the usage limits at once.
+function limitBar(tasks) {
+  const stopped = canAct() ? tasks.filter((t) => t.attention && t.attention.kind === "usage_limit") : [];
   const resumable = stopped.filter((t) => t.can_resume), movable = stopped.filter((t) => t.can_relaunch);
-  return h("section", { class: "attn", "aria-label": "Needs you" },
-    h("div", { class: "row head-row" },
-      h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:attn",
-          onclick: () => { toggleSet(ui.folded, "attn"); render(); } },
-        ICON.chevron(), h("span", { class: "label", style: "color:var(--amber)" }, "Needs you")),
-      h("span", { class: "count attn" }, tasks.length), h("span", { class: "spacer" }),
-      stopped.length > 1 && resumable.length ? button("Resume all", { cls: "sm", onclick: () => resumeAll(resumable, false) }) : null,
-      stopped.length > 1 && movable.length ? armedButton("relaunch-all", "Relaunch all", `Relaunch ${movable.length} tasks?`,
-        () => resumeAll(movable, true), "sm", true) : null),
-    folded ? null : tasks.map((task) => {
-      const kind = task.attention.kind;
-      const dotColor = kind === "ready_to_merge" ? "var(--teal-dot)"
-        : ["usage_limit", "design_changed"].includes(kind)
-          || (kind === "needs_you" && !(task.runs || []).some((r) => r.kind !== "subagent" && ["error", "setup_failed"].includes(r.state)))
-          ? "var(--amber-dot)" : "var(--red-dot)";
-      return h("div", { class: "row", "data-key": "attn:" + task.id, role: "button", tabindex: "0", style: "cursor:pointer", onclick: () => openTask(task.id),
-          onkeydown: pressed(() => openTask(task.id)) },
-        h("i", { class: "dot", style: `background:${dotColor}` }),
-        h("span", { class: "mono faint" }, shortId(task.id)), h("span", { style: "font-weight:500" }, task.title),
-        h("span", { class: "grow ell dim" }, attentionText(task)), attentionAction(task));
-    }));
+  if (stopped.length < 2) return null;
+  return h("section", { class: "limit-bar", "aria-label": "Usage limits" },
+    h("span", {}, `${stopped.length} tasks stopped at a usage limit`), h("span", { class: "spacer" }),
+    resumable.length ? button("Resume all", { cls: "sm", onclick: () => resumeAll(resumable, false) }) : null,
+    movable.length ? armedButton("relaunch-all", "Relaunch all", `Relaunch ${movable.length} tasks?`,
+      () => resumeAll(movable, true), "sm", true) : null);
 }
 function column(key, label, color, tasks) {
   let list = tasks.filter((t) => t.column === key);
@@ -1275,7 +1274,7 @@ function startAll(tasks) {
       h("button", { class: "btn primary", type: "submit" }, "Start all"))));
 }
 // What an agent's run record says it is doing (from swfactory's own hooks).
-const AGENT_STATES = { unstarted: "waiting for you to start it", starting: "starting", working: "working", waiting: "waiting for you", idle: "idle", limited: "usage limit",
+const AGENT_STATES = { unstarted: "waiting for you to start it", starting: "starting", working: "working", waiting: "waiting for you in its terminal", asking: "asks you", waiting_review: "waiting for the review", idle: "finished", limited: "usage limit",
   error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start", setup_failed: "setup failed" };
 function card(task) {
   const change = changeOf(task.change) || {};
@@ -1289,12 +1288,21 @@ function card(task) {
     h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))));
   const activity = activityOf(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
-  const asking = task.column === "in_progress" && task.needs_you
-    ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "limited", "error"].includes(r.state)) : null;
+  const asking = ["in_progress", "in_review"].includes(task.column) && task.needs_you
+    ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error"].includes(r.state)) : null;
+  const kind = task.attention ? task.attention.kind : "";
+  const alert = task.attention && !["ready_to_merge", "ci_pending"].includes(kind) && task.column !== "todo" ? attentionText(task) : null;
+  const lead = (task.runs || []).find((r) => r.kind !== "subagent" && r.role === "lead");
+  const leadTag = task.needs_you ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? "The agent asked you something" : "An agent is waiting for you" },
+      asking && asking.state === "asking" ? "Asks you" : "Needs you")
+    : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: "Its agent waits in the background for the review" }, "Waiting for the review")
+    : lead && lead.state === "idle" && lead.active && task.state === "in_progress" ? h("span", { class: "tag", style: "margin-left:auto", title: "Its agent ended its turn without asking anything" }, "Finished")
+    : null;
   const actions = task.column === "todo" ? [] : [
     asking && canAct() ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id,
       onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
+    ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind) && canAct() ? attentionAction(task) : null,
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
@@ -1307,10 +1315,10 @@ function card(task) {
           button("", { cls: "sm ghost icon desk", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
-          h("span", { class: "clamp-2", style: stopped ? "color:var(--amber)" : activity.tone === "red" ? "color:var(--red)" : null }, activity.text),
-          activity.at ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
-          task.needs_you ? h("span", { class: "tag warn", style: "margin-left:auto", title: "An agent is waiting for you" }, "Needs you")
-            : task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
+          h("span", { class: "clamp-2", style: stopped ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
+          activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
+          leadTag
+            || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
         h("div", { class: "card-foot" }, acDots(task), task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, "CI running") : null,
@@ -1486,7 +1494,7 @@ function taskDrawer(task) {
 }
 function agentTone(state) {
   if (["working", "starting"].includes(state)) return "blue";
-  if (["unstarted", "waiting", "limited"].includes(state)) return "amber";
+  if (["unstarted", "waiting", "asking", "limited"].includes(state)) return "amber";
   if (["error", "launch_failed", "setup_failed", "stopped"].includes(state)) return "red";
   return "grey";
 }
@@ -1849,7 +1857,7 @@ function render() {  // however many times it is asked for, once per frame
 }
 function updateTitle() {
   if (!data) return;
-  const n = (data.tasks || []).filter((t) => t.attention).length;
+  const n = alertItems(data).filter((a) => a.attention).length;
   document.title = n ? `(${n}) swfactory` : "swfactory";
 }
 function renderNow() {
@@ -1933,20 +1941,28 @@ function toggleNotify() {
   if (Notification.permission === "granted") { saveNotify(true); return; }
   Notification.requestPermission().then((perm) => saveNotify(perm === "granted"));
 }
-function notifyNeeded(prevTasks) {
+// Everything that can need the person: tasks, designs (a design to approve, a designer that asks) and ideas being designed.
+function alertItems(d) {
+  return [...(d.tasks || []).map((t) => ({ key: "task:" + t.id, id: t.id, title: t.title, attention: t.attention, planning: t.column === "planning",
+      words: () => attentionText(t), open: () => openTask(t.id) })),
+    ...(d.changes || []).map((c) => ({ key: "change:" + c.id, id: c.id, title: c.title, attention: c.attention, planning: true,
+      words: () => designerWords(c), open: () => openChange(c.id) })),
+    ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
+      words: () => designerWords(i), open: () => {} }))];
+}
+function notifyNeeded(prevAlerts) {
   if (!notifyActive()) return;
-  for (const task of data.tasks || []) {
-    const kind = task.attention && task.attention.kind;
+  for (const item of alertItems(data)) {
+    const kind = item.attention && item.attention.kind;
     if (!kind || kind === "ci_pending") continue;  // nothing to do yet
-    const prev = prevTasks.get(task.id);
-    if (kind === (prev && prev.attention && prev.attention.kind)) continue;
+    if (kind === prevAlerts.get(item.key)) continue;
     let note;
-    try { note = new Notification(`${shortId(task.id)}: ${task.title}`, { body: attentionText(task), tag: `${task.id}:${kind}` }); }
+    try { note = new Notification(`${shortId(item.id)}: ${item.title}`, { body: item.words(), tag: `${item.key}:${kind}` }); }
     catch (e) { return; }  // some mobile browsers only notify from a service worker
     note.onclick = () => {
       window.focus();
-      ui.view = task.column === "planning" ? "planning" : "development";
-      openTask(task.id);
+      ui.view = item.planning ? "planning" : "development";
+      item.open();
       render();
       note.close();
     };
@@ -1955,13 +1971,13 @@ function notifyNeeded(prevTasks) {
 function use(next) {
   const hadData = Boolean(data);
   const before = changesById;
-  const prevTasks = tasksById;
+  const prevAlerts = new Map(hadData ? alertItems(data).map((a) => [a.key, a.attention && a.attention.kind]) : []);
   data = next;
   loadUiState(data.repo);
   tasksById = new Map(data.tasks.map((t) => [t.id, t]));
   changesById = new Map((data.changes || []).map((c) => [c.id, c]));
   updateTitle();
-  if (hadData) notifyNeeded(prevTasks);
+  if (hadData) notifyNeeded(prevAlerts);
   for (const id of Object.keys(ui.design)) {
     if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
     // The open design stays on screen until its new text arrives.
