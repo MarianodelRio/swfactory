@@ -9,10 +9,14 @@ Each theme links to its issue; 👍 it or comment there. "help wanted" marks the
 
 ## Next
 - **[Windows, macOS and other terminals](https://github.com/MarianodelRio/swfactory/issues/17)** — try them for real and fix what comes up. (help wanted)
+- **[Pilot and Autopilot modes](https://github.com/MarianodelRio/swfactory/issues/214)** — deterministic scheduling, wave-based Planning, quota auto-resume and optional auto-merge with human-only design approval.
+- **[Fast local checks and GitHub CI auto-fix](https://github.com/MarianodelRio/swfactory/issues/215)** — fast local gate, free local slot while waiting on CI, and automatic retry on clear CI failures.
+- **[GitHub Issues in the loop](https://github.com/MarianodelRio/swfactory/issues/216)** — seed designs from issues and let agents propose or file out-of-scope findings.
 
 ## Later
 - **[Run in CI](https://github.com/MarianodelRio/swfactory/issues/8)** — check evidence and reviews on pull requests.
 - **[Less rework, fewer tokens](https://github.com/MarianodelRio/swfactory/issues/9)** — use past task data to trim the process.
+- **[Parallel quality guards and large-board views](https://github.com/MarianodelRio/swfactory/issues/217)** — assertion-softening detection, per-worktree port isolation and collapsible/filtered board views.
 - **[Work in teams](https://github.com/MarianodelRio/swfactory/issues/10)** — more than one person on a repository.
 - **[The factory on a remote machine](https://github.com/MarianodelRio/swfactory/issues/146)** — an open discussion: tell us what you would use it for.
 
