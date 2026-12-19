@@ -1729,3 +1729,146 @@ def test_the_page_shows_alerts_on_the_cards_and_no_task_in_the_top_block():
     assert ".card.amber { background: var(--amber-bg);" in page
     assert "Asks you" in page and "Waiting for the review" in page and "Designer needs you" in page
     assert "(data.changes || [])" in page and "(data.ideas || [])" in page  # the title and alerts count designs too
+
+
+def _write_events(state_dir, task_id, entries):
+    path = state_dir / f"{task_id}.events.jsonl"
+    path.write_text("\n".join(json.dumps(e) if isinstance(e, dict) else e for e in entries) + "\n", encoding="utf-8")
+
+
+def test_timeline_from_events_has_rounds_order_durations_folding_standout_and_masking(working):
+    state_dir = working.root / ".factory" / "state"
+    secret = "sk-ant-api03-secretvalue1234567890abcdefghij"
+    events = [
+        {"at": "2026-12-19T10:00:00Z", "event": "launch",
+         "state": {"attempts": [{"id": 1, "agent": "claude", "model": "claude-sonnet-4-5"}]}},
+        {"at": "2026-12-19T10:01:00Z", "event": "checkpoint",
+         "state": {"last_checkpoint": {"at": "2026-12-19T10:01:00Z", "done": ["step 1"], "next": "step 2"}}},
+        {"at": "2026-12-19T10:02:00Z", "event": "checkpoint",
+         "state": {"last_checkpoint": {"at": "2026-12-19T10:02:00Z", "done": ["step 2"], "next": "verify"}}},
+        {"at": "2026-12-19T10:03:00Z", "event": "verify",
+         "state": {"checks": {"status": "failed", "at": "2026-12-19T10:03:00Z"},
+                   "verification_runs": [{"id": "tests", "status": "failed", "seconds": 12.4}]}},
+        {"at": "2026-12-19T10:04:00Z", "event": "checkpoint",
+         "state": {"last_checkpoint": {"at": "2026-12-19T10:04:00Z", "done": ["fixed"], "next": "verify"}}},
+        {"at": "2026-12-19T10:05:00Z", "event": "verify",
+         "state": {"checks": {"status": "passed", "at": "2026-12-19T10:05:00Z"},
+                   "verification_runs": [{"id": "tests", "status": "passed", "seconds": 8.2}]}},
+        {"at": "2026-12-19T10:06:00Z", "event": "verify",
+         "state": {"checks": {"status": "passed", "at": "2026-12-19T10:06:00Z"},
+                   "verification_runs": [{"id": "tests", "status": "passed", "seconds": 5.0}]}},
+        {"at": "2026-12-19T10:07:45Z", "event": "review",
+         "state": {"reviews": [{"type": "review", "round": 1, "verdict": "pass", "reviewer": "codex",
+                                "run_id": "rev1", "at": "2026-12-19T10:07:45Z", "findings": []}],
+                   "review_runs": [{"id": "rev1", "requested_at": "2026-12-19T10:07:00Z",
+                                    "completed_at": "2026-12-19T10:07:45Z"}]}},
+        {"at": "2026-12-19T10:08:00Z", "event": "publish",
+         "state": {"attempts": [{"id": 1, "agent": "claude"}],
+                   "pull_request": {"number": 42, "url": "https://github.com/o/r/pull/42"}}},
+        {"at": "2026-12-19T10:10:00Z", "event": "rework",
+         "state": {"rework": [{"round": 1, "at": "2026-12-19T10:10:00Z", "feedback": f"Fix token {secret}"}]}},
+        {"at": "2026-12-19T10:11:00Z", "event": "launch",
+         "state": {"attempts": [{"id": 1, "agent": "claude"},
+                                {"id": 2, "agent": "codex", "model": "gpt-5.2"}]}},
+        {"at": "2026-12-19T10:15:20Z", "event": "review",
+         "state": {"reviews": [{"type": "review", "round": 2, "verdict": "fail", "reviewer": "claude",
+                                "run_id": "rev2", "at": "2026-12-19T10:15:20Z",
+                                "findings": [{"severity": "major"}, {"severity": "minor"}]}],
+                   "review_runs": [{"id": "rev2", "requested_at": "2026-12-19T10:15:00Z",
+                                    "completed_at": "2026-12-19T10:15:20Z"}]}},
+        {"at": "2026-12-19T10:20:00Z", "event": "launch",
+         "state": {"attempts": [{"id": 1, "agent": "claude"},
+                                {"id": 2, "agent": "codex"},
+                                {"id": 3, "agent": "claude", "model": "claude-opus-4-6"}]}},
+        {"at": "2026-12-19T10:22:00Z", "event": "merged",
+         "state": {"merged_at": "2026-12-19T10:22:00Z", "pull_request": {"number": 42}}},
+    ]
+    _write_events(state_dir, TASK, events)
+    tl = board.task_timeline(state_dir, TASK)
+    assert tl["truncated"] is False
+    assert secret not in json.dumps(tl)
+    assert len(tl["rounds"]) == 3
+    r1, r2, r3 = tl["rounds"]
+    assert r1["round"] == 1
+    assert "changes asked for" in r2["label"].lower()
+    assert "relaunch" in r3["label"].lower()
+
+    # Round 1: launch, folded checkpoints (2), failed verify (stand_out, 12.4s), checkpoint, passing verify (8.2s),
+    # repeated passing verify (folded into 1 checkpoint), review (pass, 45s), publish
+    assert r1["steps"][0]["who"] == {"role": "lead", "provider": "claude"}
+    assert r1["steps"][0]["when"] == "2026-12-19T10:00:00Z"
+    assert "claude" in r1["steps"][0]["what"].lower()
+    assert r1["steps"][1]["what"] == "2 checkpoints"
+    assert r1["steps"][2]["stand_out"] is True and r1["steps"][2]["seconds"] == 12.4
+    assert r1["steps"][4]["seconds"] == 8.2 and not r1["steps"][4].get("stand_out")
+    assert r1["steps"][5]["what"] == "1 checkpoint"
+    rev1 = r1["steps"][6]
+    assert rev1["who"] == {"role": "reviewer", "provider": "codex"} and rev1["seconds"] == 45.0
+    assert "PR #42" in r1["steps"][7]["what"]
+
+    # Round 2: changes asked for (stand_out, masked), launch (same round), failed review (stand_out, 2 findings)
+    assert r2["steps"][0]["stand_out"] is True and r2["steps"][0]["who"] == {"role": "person", "provider": None}
+    assert r2["steps"][1]["who"] == {"role": "lead", "provider": "codex"}
+    assert r2["steps"][2]["stand_out"] is True and "2 findings" in r2["steps"][2]["what"]
+
+    # Round 3: relaunch, merged
+    assert r3["steps"][0]["who"] == {"role": "lead", "provider": "claude"}
+    assert r3["steps"][1]["what"] == "Merged PR #42"
+
+
+def test_timeline_caps_at_500_events_and_flags_older_events_not_shown(working):
+    state_dir = working.root / ".factory" / "state"
+    events = [{"at": "2026-12-19T09:00:00Z", "event": "launch",
+               "state": {"attempts": [{"id": 1, "agent": "claude", "model": "claude-sonnet-4-5"}]}}]
+    for i in range(599):
+        events.append({"at": f"2026-12-19T10:{i // 60:02d}:{i % 60:02d}Z", "event": "checkpoint",
+                       "state": {"last_checkpoint": {"done": [f"s{i}"], "next": "more"}}})
+    _write_events(state_dir, TASK, events)
+    tl = board.task_timeline(state_dir, TASK)
+    assert tl["truncated"] is True
+    assert "older events not shown" in (tl.get("notice") or "").lower()
+    assert len(tl["rounds"]) == 1
+    assert tl["rounds"][0]["steps"][0]["what"] == "500 checkpoints"
+    assert tl["rounds"][0]["steps"][0]["folded"] is True
+
+
+def test_timeline_handles_old_task_with_missing_fields_and_unknown_events(working):
+    state_dir = working.root / ".factory" / "state"
+    events = [
+        "not valid json at all",
+        {"at": "2026-12-19T10:00:00Z", "event": "some_unknown_legacy_event", "state": {}},
+        {"at": "2026-12-19T10:01:00Z", "event": "launch", "state": {}},
+        {"at": "2026-12-19T10:02:00Z", "event": "verify", "state": {}},
+        {"event": "review", "state": {"reviews": [{}]}},
+        {"at": "2026-12-19T10:03:00Z", "event": "merged", "state": {}},
+    ]
+    _write_events(state_dir, TASK, events)
+    tl = board.task_timeline(state_dir, TASK)
+    assert tl["truncated"] is False
+    assert len(tl["rounds"]) == 1
+    assert len(tl["rounds"][0]["steps"]) == 4
+
+
+def test_timeline_route_requires_token_and_returns_timeline(live):
+    url, token, state_dir = live
+    _write_events(state_dir, TASK, [
+        {"at": "2026-12-19T10:00:00Z", "event": "launch",
+         "state": {"attempts": [{"id": 1, "agent": "claude", "model": "claude-sonnet-4-5"}]}},
+    ])
+    for headers, expected in [({}, 403), ({"X-Swfactory-Token": token}, 200)]:
+        query = urllib.parse.urlencode({"task": TASK})
+        request = urllib.request.Request(url + "api/timeline?" + query, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as resp:
+                status, data = resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            status, data = exc.code, None
+        assert status == expected
+    assert len(data["rounds"]) == 1
+    assert data["rounds"][0]["steps"][0]["who"]["provider"] == "claude"
+
+
+def test_page_has_the_timeline_section():
+    page = board.page()
+    assert "api/timeline?task=" in page and "X-Swfactory-Token" in page
+    assert "Older events not shown" in page

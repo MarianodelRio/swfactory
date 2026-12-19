@@ -286,6 +286,11 @@
   .ev:last-child::before { display: none; }
   .ev .dot { margin: 6px 4px 0; width: 8px; height: 8px; position: relative; z-index: 1; box-shadow: 0 0 0 3px var(--surface); }
   .ev .what { font-size: 13px; } .ev .detail { font-size: 12px; color: var(--n11); word-break: break-word; }
+  .ev.stand-out-red .what { color: var(--red); font-weight: 500; }
+  .ev.stand-out-amber .what { color: var(--amber); font-weight: 500; }
+  .ev.folded .what { color: var(--n10); }
+  .tl-round { font-size: 11px; font-weight: 500; color: var(--n10); margin: 8px 0 4px; }
+  .tl-round:first-child { margin-top: 0; }
   .ev time { font-size: 12px; color: var(--n10); white-space: nowrap; }
   details.tech { border-top: 1px solid var(--n4); padding-top: 12px; }
   details.tech summary { cursor: pointer; color: var(--n11); font-size: 13px; }
@@ -459,7 +464,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, tokens: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, tokens: {}, timelines: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -1411,6 +1416,27 @@ async function fetchTokens(taskId) {
     renderDrawer();
   }
 }
+const timelineInFlight = new Set();
+async function fetchTimeline(taskId) {
+  if (EMBEDDED || !TOKEN || timelineInFlight.has(taskId)) return;
+  timelineInFlight.add(taskId);
+  if (!ui.timelines[taskId]) { ui.timelines[taskId] = { loading: true }; renderDrawer(); }
+  try {
+    const reply = await fetch("api/timeline?task=" + encodeURIComponent(taskId), {
+      cache: "no-store",
+      headers: { "X-Swfactory-Token": TOKEN },
+    });
+    const text = await reply.text();
+    let answer = null;
+    try { answer = JSON.parse(text); } catch (e) { answer = null; }
+    ui.timelines[taskId] = reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
+  } catch (e) {
+    ui.timelines[taskId] = { error: e.message || String(e) };
+  } finally {
+    timelineInFlight.delete(taskId);
+    renderDrawer();
+  }
+}
 function rememberTrigger() {
   const active = document.activeElement;
   if (active && !$("drawer").contains(active) && active.dataset && active.dataset.key) lastTriggerKey = active.dataset.key;
@@ -1420,6 +1446,7 @@ function openTask(id) {
   ui.drawer = { kind: "task", id }; setHash(); renderDrawer();
   const task = taskOf(id);
   if (!EMBEDDED && task) {
+    fetchTimeline(id);
     if (ui.open.has("tok:" + id)) fetchTokens(id);
     for (const r of task.runs || []) {
       if (r.kind !== "subagent" && ui.open.has("conv:" + r.run) && (!ui.conv[r.run] || r.active)) fetchConversation(r.run);
@@ -1713,23 +1740,35 @@ function categoriesSection(task) {
           oninput: (e) => { values.note = e.target.value; } }), h("button", { class: "btn", type: "submit", disabled: busyWith(key) }, "Approve")) : null);
   }));
 }
+function formatSeconds(sec) {
+  if (sec == null) return "";
+  const s = Math.round(sec);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
 function timeline(task) {
-  const events = [];
-  const push = (at, what, detail, color) => at && events.push({ at, what, detail, color });
-  if (task.started_at) push(task.started_at, `Started with ${agentName(task.agent) || "an agent"}`, task.model, "var(--n8)");
-  for (const r of task.rework || []) push(r.at, `Changes requested · round ${r.round}`, r.feedback, "var(--amber-dot)");
-  if (task.last_checkpoint) push(task.last_checkpoint.at, "Checkpoint: " + ((task.last_checkpoint.done || []).join("; ") || "progress"),
-    task.last_checkpoint.next ? "Next: " + task.last_checkpoint.next : null, "var(--n8)");
-  for (const r of task.review_details || []) push(r.at, `${r.type === "review" ? "Review" : `${cap(r.type)} review`}, round ${r.round}: ${r.verdict === "pass" ? "passed" : `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}`}`,
-    r.findings.map((f) => `${f.severity}${f.file ? " · " + f.file : ""}: ${f.problem}`).join("\n") || null, r.verdict === "pass" ? "var(--green-dot)" : "var(--red-dot)");
-  for (const n of task.notes || []) push(n.at, n.pause ? "You paused it" : "Your note", n.text, "var(--n8)");
-  if (task.merged_at) push(task.merged_at, "Merged", null, "var(--green-dot)");
-  if (!events.length) return null;
-  events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return h("div", { class: "sec" }, h("h3", {}, "History"), h("div", { class: "timeline" }, events.map((e) =>
-    h("div", { class: "ev" }, h("i", { class: "dot", style: `background:${e.color}` }),
-      h("div", {}, h("div", { class: "what" }, e.what), e.detail ? h("div", { class: "detail", style: "white-space:pre-line" }, e.detail) : null),
-      h("time", { datetime: e.at, title: new Date(e.at).toLocaleString() }, when(e.at))))));
+  const data = EMBEDDED ? ((EMBEDDED.timelines || {})[task.id] || null) : ui.timelines[task.id];
+  if (!data) return null;
+  if (data.loading) return h("div", { class: "sec" }, h("h3", {}, "History"), h("div", { class: "faint", style: "font-size:12px" }, "Loading…"));
+  if (data.error) return h("div", { class: "sec" }, h("h3", {}, "History"), h("div", { class: "err" }, String(data.error)));
+  const rounds = data.rounds || [];
+  if (!rounds.length) return null;
+  const dotColor = (s) => s.tone === "red" ? "var(--red-dot)" : s.tone === "amber" ? "var(--amber-dot)"
+    : s.tone === "green" ? "var(--green-dot)" : "var(--n8)";
+  return h("div", { class: "sec" }, h("h3", {}, "History"),
+    data.truncated ? h("div", { class: "faint", style: "font-size:11px" }, data.notice || "Older events not shown") : null,
+    rounds.map((r) => h("div", {},
+      h("div", { class: "tl-round" }, r.label || `Round ${r.round}`),
+      h("div", { class: "timeline" }, (r.steps || []).map((s) => {
+        const cls = "ev" + (s.stand_out ? (s.tone === "amber" ? " stand-out-amber" : " stand-out-red") : s.folded ? " folded" : "");
+        const dur = s.seconds != null ? formatSeconds(s.seconds) : "";
+        return h("div", { class: cls },
+          h("i", { class: "dot", style: `background:${dotColor(s)}` }),
+          h("div", {}, h("div", { class: "what" }, s.what)),
+          h("time", { datetime: s.when || "", title: s.when ? new Date(s.when).toLocaleString() : "" },
+            dur, dur && s.when ? " · " : "", s.when ? when(s.when) : null));
+      })))));
 }
 // [what to read, the button]: on the phone the button comes after the design and stays at the bottom
 function approveBox(change) {

@@ -19,6 +19,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Changed
 
 - On the board, a task moves to In progress as *Starting…* as soon as Start is pressed (for every tab and after a reload), a second Start is refused while it runs, and a start that fails returns the card to its column with the reason in red, until Start is pressed again or it is dismissed (#174)
+- The board's task panel shows **History** as a round-by-round timeline of launches, folded checkpoints, verifies with durations, reviews, changes requested, PRs and merge, read from the task's events only when you open it (#179)
 - The board shows that a task ready to merge waits for the merge on GitHub (with the pull request's link), asks GitHub about those tasks every 15 seconds so a merge reaches Done within about 20, has a **Check now** button, and says when `gh` cannot be asked (#173)
 - The board shows whether an agent is working, asks you something or has finished: a turn that ends with a question (or a question tool) is *Asks you*, with the question, and one that ends with work done is *Finished*; a lead that waits in the background for its review is *Waiting for the review* (#178)
 - Alerts of the board are on the card of their task, in its column: amber when it needs you, red for a problem, with the question and **Open terminal**, and the list above the columns is gone; the tab title and notifications also count a design ready to approve and a designer that asks, which are marked in Planning, and a designer that ended no longer shows as running (#175)
