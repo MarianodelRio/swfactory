@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>swfactory board</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%2321201c%22/%3E%3Crect%20x%3D%228%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23eeeeec%22/%3E%3Crect%20x%3D%2214%22%20y%3D%228%22%20width%3D%224%22%20height%3D%2211%22%20rx%3D%222%22%20fill%3D%22%23b5b3ad%22/%3E%3Crect%20x%3D%2220%22%20y%3D%228%22%20width%3D%224%22%20height%3D%226%22%20rx%3D%222%22%20fill%3D%22%237c7b74%22/%3E%3C/svg%3E">
+<title>swfactory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http%3A//www.w3.org/2000/svg%22%20viewBox=%220%200%2020%2020%22%3E%3Crect%20x=%222%22%20y=%223%22%20width=%224%22%20height=%2214%22%20rx=%222%22%20fill=%22%23D97757%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%228%22%20y=%223%22%20width=%224%22%20height=%2210%22%20rx=%222%22%20fill=%22%234285F4%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%2214%22%20y=%223%22%20width=%224%22%20height=%226%22%20rx=%222%22%20fill=%22%23FFFFFF%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3C/svg%3E">
 <script>
   // Before the first paint: the person's choice, else the system's setting.
   const THEME_KEY = "swfactory.theme", SYSTEM_DARK = matchMedia("(prefers-color-scheme: dark)");
@@ -294,6 +294,11 @@
   .agent-cmd { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
                background: var(--n2); border: 1px solid var(--n4); }
   .agent-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; }
+  .tok { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .tok th { font-weight: 500; color: var(--n10); text-align: right; padding: 2px 0 4px 8px; }
+  .tok td { text-align: right; padding: 3px 0 3px 8px; font-variant-numeric: tabular-nums; }
+  .tok th:first-child, .tok td:first-child { text-align: left; padding-left: 0; }
+  .tok tr.tok-total td { border-top: 1px solid var(--n4); font-weight: 500; }
   .agent-conv > summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--n11); }
   .conv { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
           margin-top: 6px; border: 1px solid var(--n4); border-radius: 6px; background: var(--n2); }
@@ -396,7 +401,7 @@
 <body>
 <header>
   <div class="brand">
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" style="fill:var(--n12)"/><rect x="8" y="3" width="4" height="10" rx="2" style="fill:var(--n10)"/><rect x="14" y="3" width="4" height="6" rx="2" style="fill:var(--n8)"/></svg>
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" fill="#D97757" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="8" y="3" width="4" height="10" rx="2" fill="#4285F4" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="14" y="3" width="4" height="6" rx="2" fill="#FFFFFF" style="stroke:var(--n8)" stroke-width="0.6"/></svg>
     <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span><span class="branch" id="base" hidden></span>
   </div>
   <nav role="tablist" aria-label="Views">
@@ -446,7 +451,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, tokens: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -1333,6 +1338,27 @@ async function fetchConversation(runId) {
     renderDrawer();
   }
 }
+const tokensInFlight = new Set();
+async function fetchTokens(taskId) {
+  if (EMBEDDED || !TOKEN || tokensInFlight.has(taskId)) return;
+  tokensInFlight.add(taskId);
+  if (!ui.tokens[taskId]) { ui.tokens[taskId] = { loading: true }; renderDrawer(); }
+  try {
+    const reply = await fetch("api/tokens?task=" + encodeURIComponent(taskId), {
+      cache: "no-store",
+      headers: { "X-Swfactory-Token": TOKEN },
+    });
+    const text = await reply.text();
+    let answer = null;
+    try { answer = JSON.parse(text); } catch (e) { answer = null; }
+    ui.tokens[taskId] = reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
+  } catch (e) {
+    ui.tokens[taskId] = { error: e.message || String(e) };
+  } finally {
+    tokensInFlight.delete(taskId);
+    renderDrawer();
+  }
+}
 function rememberTrigger() {
   const active = document.activeElement;
   if (active && !$("drawer").contains(active) && active.dataset && active.dataset.key) lastTriggerKey = active.dataset.key;
@@ -1342,6 +1368,7 @@ function openTask(id) {
   ui.drawer = { kind: "task", id }; setHash(); renderDrawer();
   const task = taskOf(id);
   if (!EMBEDDED && task) {
+    if (ui.open.has("tok:" + id)) fetchTokens(id);
     for (const r of task.runs || []) {
       if (r.kind !== "subagent" && ui.open.has("conv:" + r.run) && (!ui.conv[r.run] || r.active)) fetchConversation(r.run);
     }
@@ -1418,6 +1445,7 @@ function taskDrawer(task) {
       task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
     phone ? null : nextBox(task),
     agentsSection(task),
+    tokensSection(task),
     task.criteria && task.criteria.length ? (phone ? lazy("crit:" + task.id, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`, () => crits)
       : h("div", { class: "sec" }, h("h3", {}, `Acceptance criteria · ${task.acceptance.verified}/${task.acceptance.total}`), crits)) : null,
     !phone && task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
@@ -1472,6 +1500,44 @@ function conversationBody(r) {
   return h("div", { class: "conv", "data-conv": r.run },
     conv.truncated ? h("div", { class: "faint", style: "font-size:11px" }, "Showing the latest messages") : null,
     items);
+}
+// Tokens are read from the sessions only when the person opens the section, never by the board's refresh.
+function tokenCount(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(n);
+}
+function tokensBody(taskId) {
+  const data = ui.tokens[taskId];
+  if (!data || data.loading) return h("div", { class: "faint", style: "font-size:12px;padding:6px 0" }, "Loading…");
+  if (data.error) return h("div", { class: "err", style: "padding:6px 0" }, String(data.error));
+  const rows = [["Lead", data.roles.lead], ["Helpers", data.roles.helpers], ["Reviewers", data.roles.reviewers], ["Total", data.total]];
+  const notes = [];
+  const body = rows.map(([label, row], i) => {
+    const total = i === rows.length - 1;
+    const unknown = (row.unknown || []).length;
+    if (unknown) notes.push(`${label}: ${unknown} session${unknown === 1 ? "" : "s"} unknown (${[...new Set(row.unknown)].join("; ")})`
+      + (row.tokens ? ", not counted" : ""));
+    const cells = row.tokens
+      ? ["new", "cached", "written", "output"].map((k) => h("td", { title: row.tokens[k].toLocaleString("en-US") }, tokenCount(row.tokens[k])))
+      : [h("td", { colspan: 4, class: "faint" }, unknown ? "unknown" : "—")];
+    return h("tr", { class: total ? "tok-total" : "" }, h("td", {}, label), cells);
+  });
+  return h("div", {},
+    h("table", { class: "tok" },
+      h("thead", {}, h("tr", {}, ["", "New", "Cached", "Written", "Output"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, body)),
+    notes.map((n) => h("div", { class: "faint", style: "font-size:11px;padding-top:4px" }, n)));
+}
+function tokensSection(task) {
+  if (EMBEDDED || !(task.runs || []).length) return null;
+  const key = "tok:" + task.id;
+  const isOpen = ui.open.has(key);
+  return h("details", { class: "agent-conv", "data-key": key, open: isOpen ? true : null, ontoggle: (e) => {
+    const box = e.currentTarget;
+    if (box.open === ui.open.has(key)) return;
+    if (box.open) { ui.open.add(key); saveUiState(); fetchTokens(task.id); } else { ui.open.delete(key); saveUiState(); renderDrawer(); }
+  } }, h("summary", {}, "Tokens"), isOpen ? tokensBody(task.id) : null);
 }
 function agentsSection(task) {
   const agents = (task.runs || []).filter((r) => r.kind !== "subagent");
@@ -1763,7 +1829,7 @@ function render() {  // however many times it is asked for, once per frame
 function updateTitle() {
   if (!data) return;
   const n = (data.tasks || []).filter((t) => t.attention).length;
-  document.title = n ? `(${n}) swfactory board` : "swfactory board";
+  document.title = n ? `(${n}) swfactory` : "swfactory";
 }
 function renderNow() {
   frame = 0;

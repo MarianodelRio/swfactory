@@ -330,7 +330,7 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
         time.sleep(0.02)
     assert (state / "board.json").exists(), errors
     url = json.loads((state / "board.json").read_text())["url"]
-    assert get(url)[0] == 200 and b"<title>swfactory board</title>" in get(url)[1]
+    assert get(url)[0] == 200 and b"<title>swfactory</title>" in get(url)[1]
     status, body = get(url + "api/board")
     assert status == 200 and task_in(json.loads(body))["id"] == TASK
     health = json.loads(get(url + "health")[1])
@@ -1022,6 +1022,51 @@ def test_conversation_route_requires_token_and_valid_run(live, tmp_path):
     assert code == 404 and missing["code"] == "run_not_found"
     code, bad = fetch("run=../secret", token)
     assert code == 400 and bad["code"] == "invalid_run_id"
+
+
+def test_tokens_route_requires_token_and_a_known_task(live, tmp_path, capsys):
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "message": {"id": "m", "usage": {
+        "input_tokens": 3, "cache_read_input_tokens": 50, "output_tokens": 4}}}) + "\n", encoding="utf-8")
+    run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
+    runs.update(state, run["id"], lambda r: r.update(transcript_path=str(transcript)))
+
+    def fetch(query: str, header_token: str | None = None):
+        headers = {board.TOKEN_HEADER: header_token} if header_token is not None else {}
+        request = urllib.request.Request(url + "api/tokens?" + query, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as err:
+            body = err.read()
+            return err.code, json.loads(body) if err.headers.get_content_type() == "application/json" else body
+
+    assert fetch(f"task={TASK}")[0] == 403 and fetch(f"task={TASK}", "wrong")[0] == 403
+    code, data = fetch(f"task={TASK}", token)
+    assert code == 200 and data["task"] == TASK
+    assert data["roles"]["lead"]["tokens"] == {"new": 3, "cached": 50, "written": 0, "output": 4}
+    assert data["roles"]["reviewers"]["tokens"] is None
+    assert fetch("task=CHG-99.9", token)[0] == 404
+    assert fetch("task=", token)[0] == 400
+
+
+def test_page_has_the_tokens_section(tmp_path):
+    page = board.page()
+    assert "api/tokens?task=" in page and "X-Swfactory-Token" in page
+    assert "Tokens" in page and "unknown" in page
+    run_page(tmp_path, r"""
+ui.tokens["T1"] = { roles: {
+  lead: { tokens: { new: 1200, cached: 3400000, written: 5, output: 7 }, sessions: 1, unknown: [] },
+  helpers: { tokens: null, sessions: 0, unknown: ["a helper's session was not found"] },
+  reviewers: { tokens: null, sessions: 0, unknown: [] } },
+  total: { tokens: { new: 1200, cached: 3400000, written: 5, output: 7 }, sessions: 1, unknown: ["x"] } };
+const body = tokensBody("T1");
+const text = body.textContent;
+if (!text.includes("3.4M") || !text.includes("1.2k")) throw new Error("numbers not compact: " + text);
+if (!text.includes("unknown")) throw new Error("no unknown: " + text);
+""")
 
 
 def test_stop_run_route_stops_or_refuses_if_still_alive(live, tmp_path, monkeypatch):
