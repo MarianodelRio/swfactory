@@ -20,7 +20,20 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, git, language, memory, orca, spawn, system, terminals, trust, workspaces
+from swfactory import (
+    config,
+    facts,
+    git,
+    language,
+    memory,
+    models,
+    orca,
+    spawn,
+    system,
+    terminals,
+    trust,
+    workspaces,
+)
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
@@ -105,6 +118,8 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     if github_problem:
         warnings.append(github_problem if github else f"GitHub settings were not read: {github_problem}")
     warnings += _old_model_key_warnings(configured)
+    if orca_facts["installed"]:  # the catalog of an Orca no longer used is stale
+        warnings += models.unlisted_models(configured, Path.home(), config.MODEL_ROLES)
     warnings += _old_review_key_warnings(configured)
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
@@ -522,8 +537,9 @@ def _skill_drift_warnings(root: Path) -> list[str]:
     kept = [f for f in readable if not f.customized]
     cases = (
         ([f for f in kept if f.installed is None or f.installed < f.shipped],
-         "older than this swfactory ships, or missing: run /factory-init from the base branch with no "
-         "task in progress (running tasks keep their own copy)"),
+         "older than this swfactory ships, or missing: run /factory-init with no task in progress "
+         "(from the base branch, or a branch from it if the base branch requires PRs; running tasks "
+         "keep their own copy)"),
         ([f for f in kept if f.installed is not None and f.installed > f.shipped],
          "newer than this swfactory ships: this swfactory is older than the repository's skills, "
          "upgrade it (uv tool upgrade swfactory)"),

@@ -1,12 +1,12 @@
 # Decisions to ask
 
-These thirteen are the floor, not the ceiling: ask all of them, every time, in this order, a few
+These fourteen are the floor, not the ceiling: ask all of them, every time, in this order, a few
 related ones per message, and then whatever else this repository needs (see the end). Each block: what was
 found (with `path:line` or the command), your recommendation and why, the alternatives, and what
 the answer changes. With no evidence, say so and still recommend. On a re-run, show the current
 value and keep it unless there is a reason to change it. Keys are of `.factory/config.toml`.
 
-Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktree isolation · 5 Integration · 6 PR title and commit conventions · 7 Providers and models · 8 Review modes · 9 Deploy environments · 10 Approval categories · 11 Sensitive data · 12 Decision records · 13 Quieter, cheaper agent sessions · Beyond the list.
+Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktree isolation · 5 Integration · 6 PR title and commit conventions · 7 Providers and models · 8 Where agents open · 9 Review modes · 10 Deploy environments · 11 Approval categories · 12 Sensitive data · 13 Decision records · 14 Quieter, cheaper agent sessions · Beyond the list.
 
 ## 1. Language
 
@@ -50,7 +50,13 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 ## 5. Integration
 
-- Evidence: merge methods, rules, required checks, who merges today.
+- Evidence: whether the base branch accepts direct commits (`AGENTS.md`, contributing guide, branch
+  protection in `doctor`'s `github`), merge methods, required checks, who merges today. If the base
+  branch requires pull requests, init lands on a branch and a pull request, `swfactory init --trial`
+  runs there (it tests the worktree where it runs), and designs and tasks start once it is merged
+  (they start from the base branch). Approving or rejecting a design commits to the local base
+  branch directly and tries to push it; if a protected branch refuses the push, the commit stays
+  local and `approve` warns that the base branch was not pushed.
 - Recommend: `pr` (the person merges) unless the team already merges without review. `merge` makes
   a merge commit, so it needs that method allowed.
 - Alternatives: `merge`; publish `always`, `offer` or `never`; cleanup `ask`, `always`, `never`.
@@ -67,9 +73,11 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 ## 7. Providers and models
 
 - Evidence: the providers installed (`doctor`'s `agents`) and the catalog
-  (`swfactory models --json`). Show the catalog.
+  (`swfactory models --json`). Show the catalog. When there is no catalog for a provider, say that
+  its model ids could not be checked against the catalog.
 - Ask which providers the team uses, which implements and which reviews by default (the same one
-  is fine), and for each provider the model and effort of each role.
+  is fine), and for each provider the model and effort of each role. Write model ids in the exact
+  form the catalog has them, and never "correct" an id the person chose: ask.
 - Recommend: per provider, `advisor` its strongest model, high effort; `lead` a mid model
   (Sonnet-class), medium effort, the strongest only where most tasks are hard; `reviewer` a mid
   model, medium effort; `worker` the lightest model, low effort.
@@ -83,7 +91,19 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   `reviewer_effort`, `advisor`, `advisor_effort`, `worker`, `worker_effort` (an effort only counts
   next to its model). `init` moves the old `agents.*_model` / `*_effort` keys there.
 
-## 8. Review modes
+## 8. Where agents open
+
+- Evidence: `doctor`'s `terminal` (what would open now) and `orca` (whether Orca is installed and
+  running).
+- Recommend: `orca` when the team always works in Orca, `auto` otherwise. Trap: with `auto`, if
+  Orca is closed the agent opens in the system terminal, which may use another profile, so the
+  person may not find the session.
+- Alternatives: `auto` (Orca when running, else system terminal, else `manual`), `orca`, `manual`
+  (prints the command to run), or a terminal name (`windows-terminal`, `console`, `macos-terminal`,
+  `ptyxis`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `x-terminal-emulator`, `xterm`).
+- Changes: `[terminal] open`.
+
+## 9. Review modes
 
 - Evidence: how risky the code is, how the team reviews today, and repo rules a reviewer must check
   that live outside `AGENTS.md`/`docs/conventions.md` (a review checklist, security rules).
@@ -92,7 +112,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Changes: `[review] mode`, `max_failed_rounds`, `instructions` (repository file paths the reviewer
   reads and applies).
 
-## 9. Deploy environments
+## 10. Deploy environments
 
 - Evidence: deploy workflows, `deploy*` targets, scripts, docs; GitHub environments in workflows.
 - Recommend: declare only environments the repo shows, with the command the person uses. Never
@@ -103,7 +123,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   confirms), `agent_may_act_freely`, `deploy_command` (`{sha}` and `{ref}` stand for the commit and
   the base branch, for example `make deploy SHA={sha}`).
 
-## 10. Approval categories
+## 11. Approval categories
 
 - Evidence: rules that ask for a person's OK, risky paths (migrations, auth, billing, CI).
 - Recommend: one category per rule found, with narrow paths.
@@ -111,7 +131,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Changes: `[approvals.categories.<name>]` with `description`, `paths`, `content_patterns`: a task
   touching them cannot finish until the person approves that category.
 
-## 11. Sensitive data
+## 12. Sensitive data
 
 - Evidence: public repository, content gates in CI, rules in the docs. An approved design is
   committed to the base branch directly, with no PR or CI in front of it.
@@ -121,14 +141,14 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Changes: `[checks]`, `[approvals.categories]`, `AGENTS.md`, a script. swfactory itself adds no
   content filter beyond masking secrets.
 
-## 12. Decision records
+## 13. Decision records
 
 - Evidence: `detected_adr_location`, the current folder, how records are named and superseded.
 - Recommend: keep records where the team has them; `docs/decisions/` otherwise.
 - Alternatives: another folder; package docs added to `[memory] paths` in a monorepo.
 - Changes: `[docs.adr] dir`, `filename_regex`, `superseded_marker`.
 
-## 13. Quieter, cheaper agent sessions
+## 14. Quieter, cheaper agent sessions
 
 - Evidence: `doctor --full`'s `agent_settings` (what each provider's settings file has, lacks or sets
   differently) and the `agent_settings` item of `init --plan`.
@@ -151,4 +171,4 @@ Ask more whenever the investigation or an answer calls for it, in the same block
   which holds;
 - anything you would otherwise have to guess.
 
-Never skip one of the thirteen because it looks answered; never invent a question to fill space.
+Never skip one of the fourteen because it looks answered; never invent a question to fill space.

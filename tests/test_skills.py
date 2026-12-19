@@ -150,8 +150,8 @@ def test_help_overview_names_every_shipped_skill():
 
 
 DECISIONS = ("Language", "Checks", "What CI proves", "Environment and worktree isolation", "Integration",
-             "PR title and commit conventions", "Providers and models", "Review modes", "Deploy environments",
-             "Approval categories", "Sensitive data", "Decision records",
+             "PR title and commit conventions", "Providers and models", "Where agents open", "Review modes",
+             "Deploy environments", "Approval categories", "Sensitive data", "Decision records",
              "Quieter, cheaper agent sessions")
 AREAS = ("Stack and commands", "Tests, services and isolation", "CI", "GitHub and integration",
          "Docs, conventions and rules", "Existing setup")
@@ -187,6 +187,18 @@ def test_init_skill_asks_every_decision_with_evidence_and_a_recommendation():
     assert "every question, always" in text
     for needle in ("evidence", "recommendation", "alternatives"):
         assert needle in text
+
+
+def test_init_skill_covers_opening_where_init_lands_and_model_ids():
+    decisions = skill_dir("factory-init").joinpath("references/decisions.md").read_text()
+    assert "thirteen" not in decisions.lower()
+    assert "fourteen" in decisions.lower()
+    assert "decision 13" not in skill_dir("factory-init").joinpath("references/plan.md").read_text()
+    for needle in ("`[terminal] open`", "`auto`", "`orca`", "`manual`", "profile",
+                   "init --trial", "protected", "could not be checked", "exact"):
+        assert needle in decisions
+    skill_text = flat_file("factory-init")
+    assert "pull request" in skill_text or "PR" in skill_text
 
 
 def test_swarm_names_the_model_codex_fact_and_throwaway_workspace_rules():

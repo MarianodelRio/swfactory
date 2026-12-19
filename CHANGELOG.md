@@ -11,6 +11,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Changed
 
+- `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)
 - `swfactory improve extract` reads Antigravity sessions (their run records' transcripts: sessions, tokens, tools and swfactory errors, with a gap for a missing transcript), labels any session's role from the run that launched it, and gives the `repo` block for `--tasks` alone (from the tasks' first to last event) (#170)
 - The lead waits once for a whole review or a long verify, in the background in Claude Code, instead of waking up every few minutes: `task wait --timeout` accepts up to 3600 seconds (300 by default) and the `next_step` of a review asks for 1800 (#171)
 - The lead consults the advisor on the plan only in `complex` tasks, and in any task when it is stuck; no longer before every review (#172)

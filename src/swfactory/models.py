@@ -24,6 +24,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -281,3 +282,44 @@ def list_models(home: Path, agent: str | None) -> tuple[dict[str, Any], list[str
     warnings = [f"Orca's model catalog cannot be read for {', '.join(wanted)}: left out (zstd needs Python 3.14 "
                 "or newer, and `orca agent models` gave no answer)"] if wanted else []
     return {"available": True, "agents": {a: m for a, m in known.items() if agent is None or a == agent}}, warnings
+
+
+def unlisted_models(configured: dict[str, Any] | None, home: Path,
+                    roles: tuple[str, ...] = ("lead", "reviewer", "advisor", "worker")) -> list[str]:
+    """Warnings for each configured `[models.*]` / `[agents]` model that Orca's catalog for that
+    agent does not list (nor `resolve` accepts), with the closest listed id when there is a clear
+    one. Silent when there is no catalog for that agent."""
+    if not configured:
+        return []
+    known = catalog(home)
+    if not known:
+        return []
+    warnings: list[str] = []
+    for agent, table in configured.get("models", {}).items():
+        agent_models = known.get(agent)
+        if not agent_models or not isinstance(table, dict):
+            continue
+        ids = [m["id"] for m in agent_models]
+        for role in roles:
+            wanted = table.get(role)
+            if not isinstance(wanted, str) or not wanted.strip():
+                continue
+            try:
+                resolve(agent, wanted, None, home, orca_used=True)
+            except FactoryError:
+                closest = _closest_model(wanted, ids)
+                hint = f" (closest: {closest})" if closest else ""
+                warnings.append(f'models.{agent}.{role} = "{wanted}" is not in Orca\'s {agent} catalog{hint}')
+    return warnings
+
+
+def _closest_model(wanted: str, ids: list[str]) -> str | None:
+    if not ids:
+        return None
+    scored = sorted(((SequenceMatcher(None, wanted.strip().lower(), mid.lower()).ratio(), mid) for mid in ids),
+                    reverse=True)
+    best_score, best_id = scored[0]
+    second_score = scored[1][0] if len(scored) > 1 else None
+    if best_score >= 0.6 and (second_score is None or best_score - second_score >= 0.1 or best_score >= 0.85):
+        return best_id
+    return None
