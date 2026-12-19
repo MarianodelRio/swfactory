@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Added
+
+- The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
+
 ### Changed
 
 - `/factory-init` now asks where agents open (`[terminal] open`), explains how init lands when the base branch requires pull requests and what happens when a design approval push is refused, and `swfactory doctor` warns about configured model ids not listed in Orca's catalog (#167)

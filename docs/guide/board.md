@@ -60,7 +60,9 @@ account** appears when a fresh lead can take over. With several such tasks, *Nee
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded
-  **Conversation**), every criterion and how it is verified, review findings, the history
+  **Conversation**), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
+  cached, written and output tokens, read from the agents' sessions only when you open it; a session that
+  cannot be read shows as unknown, never as zero), every criterion and how it is verified, review findings, the history
   (checkpoints, reviews, changes requested) and technical details. The address with `#CHG-1.1`
   opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
   the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it
