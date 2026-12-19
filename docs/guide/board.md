@@ -27,7 +27,10 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
-  second click confirms; rejecting needs your own words, in chat with `/factory-design`).
+  second click confirms; rejecting needs your own words, in chat with `/factory-design`). If its
+  critical review is still running, left open blockers or saw another version of the design, the
+  viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
+  opens "Approve CHG-N anyway?": a warning you can accept, not a block.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
