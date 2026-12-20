@@ -30,6 +30,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
+- `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
+  classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
+  verify and review are kept or repeated; `tasks.py` (verify, checks, finish, `task show`/`update`) and `reviews.py`
+  (`gates`, the delta) call it and keep no classifier of their own. Runs no `git` itself.
 - `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
   (commit + digest of those files) still covers them; `tasks.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.

@@ -25,6 +25,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Changed
 
+- One rule for what to repeat when the base branch moves (`freshness.decide`, [ADR 0002](docs/decisions/0002-one-freshness-rule.md)): only documentation or Factory records keep verify, checks and review; code that does not touch the task repeats verify and checks but keeps the review; code the task touches, dependencies, configuration or migrations repeat verify and review only what came in (a delta over the incoming files); `task show --json` and `task update --json` gain `freshness`, and `[freshness] extra_risky_paths` adds your own risky paths (#186)
 - Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
 
 ## [4.1.0] - 2026-12-19

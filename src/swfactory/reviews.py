@@ -10,6 +10,7 @@ import json
 import os
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import resources
 from itertools import takewhile
@@ -22,6 +23,7 @@ from swfactory import (
     config,
     design,
     file_policy,
+    freshness,
     git,
     limits,
     models,
@@ -114,8 +116,10 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     run = runs[-1]
     report = _report(record, run["id"])
     last_behavior = last_behavior or git.last_code_commit(base, cwd, cfg)
+    judge = tasks._judge(task, record, cfg, ctx)
     if (run["design_digest"] != digest(task, ctx)
             or (last_behavior != run["commit"] and not git.is_ancestor(last_behavior, run["commit"], cwd))
+            or (judge is not None and judge(run["commit"]).review != "keep")
             or not context_matches(run, task, record, cfg, ctx)):
         status = "stale"
     elif run["status"] != "completed":
@@ -148,9 +152,11 @@ def _report(state: State, run_id: str) -> dict[str, Any] | None:
     return next((r for r in state.get("reviews", []) if r.get("run_id") == run_id), None)
 
 
-def _delta(run: dict[str, Any], record: State, cwd: Path) -> dict[str, Any] | None:
+def _delta(run: dict[str, Any], record: State, cwd: Path,
+           judge: Callable[[str], freshness.Decision] | None = None) -> dict[str, Any] | None:
     """What `run` can limit itself to: the change since the last completed review of the same design
-    and base. None means the whole diff."""
+    and base, or, when the base moved with code the task depends on (`freshness`), of the same design: the
+    reviewer gets what came in. None means the whole diff."""
     completed = [r for r in _runs(record) if r["status"] == "completed"]
     if not completed or run.get("empty_diff"):
         return None
@@ -159,13 +165,19 @@ def _delta(run: dict[str, Any], record: State, cwd: Path) -> dict[str, Any] | No
     chain = len(list(takewhile(lambda r: "delta" in r, reversed(completed))))
     if (report is None or report.get("historical") or previous.get("empty_diff") or chain >= DELTA_MAX_CHAIN
             or previous["design_digest"] != run["design_digest"]
-            or previous["base_commit"] != run["base_commit"]
             or previous["commit"] == run["commit"]
             or not git.is_ancestor(previous["commit"], run["commit"], cwd)):
         return None
+    incoming: list[str] = []
+    if previous["base_commit"] != run["base_commit"]:  # the base moved: only a review of what came in is allowed
+        decision = judge(previous["commit"]) if judge else None
+        if decision is None or decision.review != "repeat_incoming":
+            return None
+        incoming = decision.incoming
     if git.has_binary(previous["commit"], run["commit"], cwd):
         return None
-    return {"from_run": previous["id"], "from_commit": previous["commit"]}
+    delta = {"from_run": previous["id"], "from_commit": previous["commit"]}
+    return {**delta, "incoming": incoming} if incoming else delta
 
 
 def _evidence_path(task_id: str, name: str, ctx: Context) -> Path:
@@ -209,10 +221,15 @@ def _change(run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path) -> 
                 "committed): review the tree at this commit against the requirements.")
     start = run["delta"]["from_commit"] if previous else base
     text = ""
+    incoming = run.get("delta", {}).get("incoming") if previous else None
     if previous:
         text = (f"This is a delta review: review {run['delta']['from_run']} (verdict {previous['verdict']}) covered "
                 f"commit {start}. Review the change since then and what it could break; a requirement it does "
                 "not touch needs no new reading.\n")
+    if incoming:
+        text += ("The base branch moved since that review and brought in files the task depends on: "
+                 f"{', '.join(incoming)}. They are part of this change (commits of the base, not the task's own "
+                 "work): review what they could break in the task and what the task must now do differently.\n")
     text += (f"Changed (`git diff --stat {start}..{commit}`, without lockfiles and generated files):\n"
              f"{git.diff_stat(start, commit, cwd)}\n"
              f"Commits:\n{git.run(['log', '--reverse', '--oneline', f'{start}..{commit}'], cwd)}\n"
@@ -327,6 +344,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            next=f"commit them, then swfactory task review {task_id}")
     base = ctx.base_or_raise()
     last_behavior = git.last_code_commit(base, cwd, cfg)
+    judge = tasks._judge(task, record, cfg, ctx)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])
@@ -368,13 +386,13 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
            "evidence": sorted(evidence),
            "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
            "acceptance_status": {
-               key: value.get("status") if tasks.covers_behavior(value, last_behavior, cwd) else "stale"
+               key: value.get("status") if tasks.covers_behavior(value, last_behavior, cwd, judge) else "stale"
                for key, value in record["acceptance"].items()},
            "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0)}
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
-    delta = None if whole else _delta(run, record, cwd)
+    delta = None if whole else _delta(run, record, cwd, judge)
     if delta:
         run["delta"] = delta
     selected: dict[str, Any] = {}
@@ -402,7 +420,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                                    "cancel it before reviewing the whole diff", EXIT_CONFLICT)
             selected.update(previous)
         else:
-            if delta and delta != _delta(run, state, cwd):
+            if delta and delta != _delta(run, state, cwd, judge):
                 raise proof.invalid("review context changed while reserving; request it again")
             state.setdefault("review_runs", []).append(run)
             selected.update(run)

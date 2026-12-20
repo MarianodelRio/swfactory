@@ -52,6 +52,10 @@ def _defaults() -> dict[str, Any]:
         # Repo-declared change categories that always need an explicit extra approval at
         # `task finish`, independent of and in addition to the task's design approval.
         "approvals": {"categories": {}},
+        # `extra_risky_paths`: path globs that, when they come in from the base branch, make the task's review
+        # cover them (besides dependencies, configuration, migrations, CI workflows, the paths of
+        # `[approvals.categories]` and the files the task touches).
+        "freshness": {"extra_risky_paths": []},
         # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
         # swfactory should read instead of assuming `docs/decisions/`.
         "docs": {"adr": {}},
@@ -205,6 +209,9 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
+    risky = config["freshness"]["extra_risky_paths"]
+    if not isinstance(risky, list) or not all(_relative_path(p) for p in risky):
+        raise _invalid(f"freshness.extra_risky_paths must be a list of repository path globs, got {risky!r}")
     language = config["language"].get("artifacts")
     if not isinstance(language, str) or not language.strip() or not language.isprintable():
         raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")

@@ -23,6 +23,7 @@ external tools.
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
+| `freshness.extra_risky_paths` | `[]`, a list of path globs | Files that, when they come in from the base branch, make the task's review cover them (besides dependency manifests, configuration, migrations, CI workflows, `[approvals.categories]` paths and the files the task changed) ([what is repeated](build.md#keeping-a-task-up-to-date)) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
 | `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
 | `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |

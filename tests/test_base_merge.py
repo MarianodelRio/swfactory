@@ -18,9 +18,10 @@ def _reviewed(ctx, tmp_path):
 
 
 def _evidence_covers(ctx, cwd):
-    record = ctx.store.read_task(TASK)
-    code = gitmod.last_code_commit("main", cwd, tasks._config(ctx))
-    return all(tasks.covers_behavior(entry, code, cwd) for entry in record["acceptance"].values())
+    record, cfg = ctx.store.read_task(TASK), tasks._config(ctx)
+    code = gitmod.last_code_commit("main", cwd, cfg)
+    judge = tasks._judge(tasks.catalog(ctx)[TASK], record, cfg, ctx)
+    return all(tasks.covers_behavior(entry, code, cwd, judge) for entry in record["acceptance"].values())
 
 
 def _merge_main(cwd):
@@ -45,9 +46,17 @@ def test_task_update_keeps_the_review_after_such_a_merge(ctx, tmp_path, working)
     assert status(ctx) == {"review": "passed"}
 
 
-def test_a_clean_merge_that_brings_code_asks_again(ctx, tmp_path, working):
+def test_a_clean_merge_that_brings_unrelated_code_repeats_verify_but_not_the_review(ctx, tmp_path, working):
     cwd = _reviewed(ctx, tmp_path)
     working.commit("src/other.py", "print('from base')\n", "code on the base")
+    _merge_main(cwd)
+    assert status(ctx) == {"review": "passed"}  # see test_freshness.py for the whole matrix
+    assert not _evidence_covers(ctx, cwd)
+
+
+def test_a_clean_merge_that_brings_a_dependency_asks_for_a_review_again(ctx, tmp_path, working):
+    cwd = _reviewed(ctx, tmp_path)
+    working.commit("pyproject.toml", "[project]\n", "dependency on the base")
     _merge_main(cwd)
     assert status(ctx) == {"review": "stale"}
     assert not _evidence_covers(ctx, cwd)
