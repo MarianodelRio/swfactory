@@ -145,6 +145,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
+        row["code_scanning"] = _code_scanning(ctx, task["id"], record) if finished and record else None
         row["merge_wait"] = _merge_wait(ctx, task["id"], record)
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
@@ -211,6 +212,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
 # What the board reuses between collects: all of it bounded by the repository's tasks.
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+_scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
 _merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
 
@@ -302,11 +304,12 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
 def _prune(ctx: tasks.Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_merge_checks]
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks]
                                  if k[0] == root and k[1] not in task_ids}
     for key in stale:
         _rows.pop(key, None)
         _ci_cache.pop(key, None)
+        _scan_cache.pop(key, None)
         _merge_checks.pop(key, None)
 
 
@@ -324,12 +327,26 @@ def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, A
     return ci
 
 
+def _code_scanning(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """The new code scanning alerts of a published task's PR, asked to `gh` at most once per `CI_SECONDS`
+    unless the task changed (and never when `[git] code_scanning` is `off`)."""
+    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+        return None
+    key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
+    cached = _scan_cache.get(key)
+    if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
+        return cached[2]
+    scan = tasks.code_scanning_status(record, ctx)
+    _scan_cache[key] = (changed, time.monotonic(), scan)
+    return scan
+
+
 def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
     """Ask the CI answers that are due a few at a time, so `_ci` then finds them."""
     due = [(task_id, record) for task_id, record in records.items() if record and record["state"] == "to_merge"]
     if len(due) > 1:
         with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
-            list(pool.map(lambda item: _ci(ctx, *item), due))
+            list(pool.map(lambda item: (_ci(ctx, *item), _code_scanning(ctx, *item)), due))
 
 
 def _waits_for_merge(record: dict[str, Any] | None) -> bool:
@@ -514,6 +531,12 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
             return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
         if status == "pending":
             return None
+        scanning = row.get("code_scanning") or {}
+        if scanning.get("blocked"):
+            count = scanning["count"]
+            return {"kind": "code_scanning_blocked",
+                    "text": f"Auto-merge stopped: {count} new code scanning alert{'s' if count != 1 else ''} "
+                            f"on PR #{pull_request.get('number')}"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}

@@ -437,3 +437,19 @@ def test_doctor_warns_once_for_agents_mcp_with_non_claude(project, tmp_path, mon
         'schema_version = 1\n[agents]\nlead = "codex"\nmcp = "all"\n', encoding="utf-8"
     )
     assert not any("agents.mcp" in w for w in doctor(capsys)["warnings"])
+
+
+def test_doctor_reports_whether_the_repository_uses_code_scanning(project, fake_gh, capsys):
+    assert doctor(capsys)["git"]["code_scanning"] is False  # no analysis found
+    fake_gh.set_scanning(default_setup={"state": "configured"})
+    assert doctor(capsys)["git"]["code_scanning"] is True
+    fake_gh.set_scanning(error="gh: HTTP 403: You are not authorized to read code scanning")
+    assert doctor(capsys)["git"]["code_scanning"] is None
+    fake_gh.fail()
+    assert doctor(capsys)["git"]["code_scanning"] is None  # gh unusable: not asked
+
+
+def test_the_init_skill_asks_for_code_scanning_only_when_it_is_used():
+    decisions = Path(__file__).parents[1] / "src/swfactory/templates/skills/factory-init/references/decisions.md"
+    text = decisions.read_text()
+    assert "`git.code_scanning` is `true`" in text and "write nothing" in text and "`[git] code_scanning`" in text

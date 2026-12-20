@@ -12,6 +12,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Added
 
 - Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
+- A pull request's new code scanning alerts (open on the PR, not on the base) show in `task publish`, `swfactory status` and the board, and `[git] code_scanning = "warn" | "block" | "off"` (default `warn`) sets whether `block` stops the automatic merge; alerts that cannot be read never stop it, and `/factory-init` asks when the repository uses code scanning (#188).
 
 ## [4.1.0] - 2026-12-19
 

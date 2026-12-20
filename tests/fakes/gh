@@ -16,6 +16,10 @@ fails as gh does ("no checks reported"); exit 8 while any is pending. `checks_er
 `gh repo view --json ...` and `gh api repos/<name>/rules/branches/<branch>` print repo.json and
 rules.json; without the file they fail.
 
+`gh api repos/{owner}/{repo}/code-scanning/...` answers scanning.json: {"alerts": {ref: [alert]},
+"default_setup": {...}, "analyses": [...], "error": "message"}; without the file it fails as gh does without
+code scanning (404). Set it with FakeGh.set_scanning.
+
 The tests call `main(argv, cwd)` in their own process; run as a script it is a real executable.
 """
 
@@ -121,6 +125,20 @@ def main(argv, cwd):
         with (state / "statuses.jsonl").open("a") as log:
             log.write(json.dumps({"sha": argv[1].rsplit("/", 1)[1], **fields}) + "\n")
         return 0, "{}\n", ""
+    if argv[:1] == ["api"] and "/code-scanning/" in argv[1]:
+        scanning = state / "scanning.json"
+        if not scanning.exists():
+            return 1, "", "gh: no analysis found (HTTP 404)\n"
+        data = json.loads(scanning.read_text())
+        if data.get("error"):
+            return 1, "", data["error"] + "\n"
+        path = argv[1]
+        if "/alerts" in path:
+            ref = path.split("ref=", 1)[1].split("&", 1)[0] if "ref=" in path else ""
+            return 0, json.dumps(data.get("alerts", {}).get(ref, [])) + "\n", ""
+        if path.endswith("/default-setup"):
+            return 0, json.dumps(data.get("default_setup", {"state": "not-configured"})) + "\n", ""
+        return 0, json.dumps(data.get("analyses", [])) + "\n", ""
     if argv[:2] == ["repo", "view"] or argv[:1] == ["api"]:
         answer = state / ("repo.json" if argv[0] == "repo" else "rules.json")
         if not answer.exists():

@@ -55,7 +55,7 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
   with **Resume** when its session can continue) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
-  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert.
+  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub`.
   Only warnings that belong to no card go above the columns.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.

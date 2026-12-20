@@ -262,7 +262,7 @@ still running CI is not an error: the PR is published. A repository without CI a
 GitHub's grace period for checks to appear. If you merge the PR meanwhile, the task is recorded as merged.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
-`swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
+`swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, publish does not merge a PR that adds alerts and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
 The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's

@@ -1903,3 +1903,69 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
     assert change["critique"]["status"] == "running"
     assert change["attention"]["text"] == "The design is ready, but its review is still running"
+
+
+def _scanning_view(mode, count, blocked=None):
+    new = [{"number": n, "rule": "py/xss", "severity": "high", "path": "a.py", "line": n,
+            "url": f"https://github.com/o/r/security/code-scanning/{n}", "message": ""} for n in range(1, count + 1)]
+    return {"mode": mode, "status": "alerts" if count else "ok", "count": count, "new": new,
+            "blocked": mode == "block" and count > 0 if blocked is None else blocked,
+            "url": "https://github.com/o/r/security/code-scanning?query=pr%3A7"}
+
+
+def _to_merge(working, home, monkeypatch, view):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {
+        **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
+    calls = []
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: {"status": "passed", "failed": [], "pending": []})
+    monkeypatch.setattr(board.tasks, "code_scanning_status", lambda record, ctx: calls.append(1) or view)
+    board._ci_cache.clear()
+    board._scan_cache.clear()
+    return calls
+
+
+def test_warn_keeps_the_card_ready_to_merge_and_carries_the_alerts(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("warn", 2))
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["code_scanning"]["count"] == 2 and task["code_scanning"]["new"][0]["rule"] == "py/xss"
+
+
+def test_block_makes_the_card_say_auto_merge_stopped(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("block", 3))
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "code_scanning_blocked"
+    assert task["attention"]["text"] == "Auto-merge stopped: 3 new code scanning alerts on PR #7"
+
+
+def test_a_failed_ci_comes_before_blocked_scanning(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("block", 1))
+    failed = {"status": "failed", "failed": ["t"], "pending": []}
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: failed)
+    board._ci_cache.clear()
+    assert task_in(collect(working, home))["attention"]["kind"] == "ci_failed"
+
+
+def test_unreadable_or_off_scanning_adds_nothing_to_the_card(working, home, monkeypatch):
+    view = {"mode": "block", "status": "unavailable", "why": "no_permission", "count": 0, "new": [], "blocked": False}
+    _to_merge(working, home, monkeypatch, view)
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    _to_merge(working, home, monkeypatch, None)
+    board._scan_cache.clear()
+    assert task_in(collect(working, home))["code_scanning"] is None
+
+
+def test_the_scanning_answer_is_cached_like_the_ci(working, home, monkeypatch):
+    calls = _to_merge(working, home, monkeypatch, _scanning_view("warn", 1))
+    collect(working, home)
+    collect(working, home)
+    assert len(calls) == 1
+
+
+def test_the_page_shows_the_alerts_and_the_stop():
+    page = board.page()
+    assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
+    assert "new code scanning alert" in page and ".innerHTML" not in page
