@@ -293,8 +293,27 @@
   .critique-warn { padding: 9px 11px; border-radius: 6px; background: var(--amber-bg); border: 1px solid var(--amber-line);
                    color: var(--amber); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
   .critique-warn ul { margin: 2px 0 0; padding-left: 18px; color: var(--n12); }
+  .sum { display: flex; flex-direction: column; gap: 14px; }
+  .sum h3 { margin: 0 0 4px; font-size: 12px; font-weight: 500; color: var(--n10); }
+  .sum-goal { font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
+  .sum-status { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sum-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .sum-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; line-height: 19px; }
+  .sum-item.dropped .sum-title { text-decoration: line-through; color: var(--n10); }
+  .sum-title { overflow-wrap: anywhere; }
+  .sum-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--n10); }
+  .sum-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sum-acts .btn { height: 24px; font-size: 12px; }
+  .sum-edit { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .sum-edit input.field { flex: 1 1 200px; min-width: 0; box-sizing: border-box; }
+  .req { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--n2); border: 1px solid var(--n4); border-radius: 8px; }
+  .req ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .req li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+  .req li input.field { flex: 1 1 160px; min-width: 0; box-sizing: border-box; }
+  details.full > summary { cursor: pointer; color: var(--n11); font-size: 13px; }
   .sec { display: flex; flex-direction: column; gap: 8px; }
   .sec h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--n10); }
+  .req h3 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--n10); }
   .intro { font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
   .intro-kv { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--n10); }
   .intro-kv .mono { color: var(--n11); overflow-wrap: anywhere; }
@@ -489,7 +508,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, note: {}, tokens: {}, timelines: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, requests: {}, note: {}, tokens: {}, timelines: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -1661,7 +1680,7 @@ function renderDrawer() {
   const runIds = item && ui.drawer.kind === "task" ? (item.runs || []).filter((r) => r.kind !== "subagent").map((r) => r.run)
     : item && item.agent ? [item.agent.run] : [];
   const convState = runIds.map((id) => [ui.open.has("conv:" + id), ui.conv[id], ui.commands[id]]);
-  const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], convState, ui.pending, ui.armed,
+  const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], ui.requests[ui.drawer.id], convState, ui.pending, ui.armed,
     runIds.map((id) => ui.reply[id]), data.approval_categories]);
   if (key === drawerKey) return;
   const typing = document.activeElement;
@@ -1789,7 +1808,7 @@ function replyRefresh() { render(); if (ui.drawer) renderDrawer(); }
 // `change`: the text asks that design's designer for changes (not an answer); the board then shows it revising.
 async function sendReply(agent, change) {
   const st = replyState(agent.run);
-  const text = st.text || "";
+  const text = change ? composeRequest(change, st.text || "") : st.text || "";
   if (!text.trim() || st.sending) return;
   if (text.length > REPLY_LIMIT) { st.error = { at: agent.event_at, message: `The text has ${text.length} characters; the limit is ${REPLY_LIMIT}` }; return replyRefresh(); }
   st.sending = true; st.error = null;
@@ -1801,8 +1820,9 @@ async function sendReply(agent, change) {
     await (change ? postAction("api/changes/request-changes", { change: change.id, text, expect }, REPLY_TIMEOUT_MS)
       : postAction("api/runs/reply", { run: agent.run, text, kind: "answer", expect }, REPLY_TIMEOUT_MS));
     st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = "";
+    if (change) clearRequests(change);
   } catch (error) {
-    if (error.timedOut) { st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = ""; }  // the agent is being resumed
+    if (error.timedOut) { st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = ""; if (change) clearRequests(change); }  // the agent is being resumed
     else st.error = { at: agent.event_at, code: error.code, message: error.message || String(error) };
   } finally {
     st.sending = false;
@@ -2096,6 +2116,124 @@ function approveBox(change) {
   return phone ? [h("div", { class: "callout" }, h("div", {}, text), note), h("div", { class: "pin" }, approve, reject)]
     : [h("div", { class: "callout" }, h("div", {}, text), note, h("div", { class: "actions" }, approve, reject)), null];
 }
+// --- The design's summary and the requests built from it. Requests are only this page's text until "Ask for
+// changes" sends them, numbered and in plain words, to the designer; nothing changes the design but the designer.
+const reqState = (id) => ui.requests[id] || (ui.requests[id] = { items: [], draft: null });
+function clearRequests(change) { const st = reqState(change.id); st.items = []; st.draft = null; }
+function requestLine(item) {
+  return item.kind === "drop" ? `Drop ${item.ref}` : item.kind === "change" ? `${item.ref}: ${item.text}`
+    : item.kind === "add_task" ? `Add a task: ${item.text}` : `Add a criterion: ${item.text}`;
+}
+// The text "Ask for changes" sends: the requests as a numbered list, then the free text of the box.
+function composeRequest(change, free) {
+  const items = reqState(change.id).items.filter((i) => i.kind === "drop" || String(i.text || "").trim());
+  if (!items.length) return free;
+  const head = "Please change the design in these ways:\n" + items.map((i, n) => `${n + 1}. ${requestLine({ ...i, text: String(i.text || "").trim() })}`).join("\n");
+  return String(free).trim() ? head + "\n\n" + free : head;
+}
+// Whether "Ask for changes" is offered here, and so the request buttons.
+function canRequest(change) {
+  const agent = change.agent;
+  if (EMBEDDED || !canAct() || !agent || !agent.role || !["lead", "designer"].includes(agent.role)) return false;
+  if (change.phase !== "awaiting_approval" || change.revising || !agent.can_reply) return false;
+  const st = replyState(agent.run);
+  if (st.sending || (st.sent && st.sent.at === agent.event_at)) return false;
+  return agent.state !== "waiting" && (["asking", "idle"].includes(agent.state) || !agent.active);
+}
+function reqRefresh() { render(); if (ui.drawer) renderDrawer(); }
+function reqDraft(change, kind, ref) {
+  const st = reqState(change.id);
+  const old = st.items.find((i) => i.kind === kind && i.ref === ref);
+  st.draft = { kind, ref, text: old ? old.text : "" };
+  reqRefresh();
+  const box = document.querySelector && document.querySelector('[data-key="reqdraft"]');
+  if (box && box.focus) box.focus();
+}
+function reqCommit(change) {
+  const st = reqState(change.id), d = st.draft;
+  if (!d) return;
+  const text = String(d.text || "").trim();
+  const typing = document.activeElement;
+  if (typing && typing.tagName === "INPUT" && typing.blur) typing.blur();
+  st.draft = null;
+  if (text) {
+    const old = st.items.find((i) => i.kind === d.kind && i.ref === d.ref && d.kind === "change");
+    if (old) old.text = text; else st.items.push({ kind: d.kind, ref: d.ref, text });
+  }
+  reqRefresh();
+}
+function reqDrop(change, ref) {
+  const st = reqState(change.id);
+  if (st.items.some((i) => i.kind === "drop" && i.ref === ref)) return;
+  st.items = st.items.filter((i) => !(i.kind === "change" && i.ref === ref));
+  st.items.push({ kind: "drop", ref });
+  reqRefresh();
+}
+function reqRemove(change, item) { const st = reqState(change.id); st.items = st.items.filter((i) => i !== item); reqRefresh(); }
+// The line where a request is typed.
+function reqEditor(change, label) {
+  const st = reqState(change.id);
+  return h("div", { class: "sum-edit", onclick: (e) => e.stopPropagation() },
+    h("input", { class: "field", type: "text", maxlength: 300, "data-key": "reqdraft", "aria-label": label, placeholder: label, value: st.draft.text,
+      oninput: (e) => { st.draft.text = e.target.value; },
+      onkeydown: (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); reqCommit(change); }
+        else if (e.key === "Escape") { st.draft = null; reqRefresh(); } } }),
+    button("Add", { cls: "sm primary", key: "reqadd:" + change.id, onclick: () => reqCommit(change) }),
+    button("Cancel", { cls: "sm ghost", key: "reqcancel:" + change.id, onclick: () => { st.draft = null; reqRefresh(); } }));
+}
+function requestsList(change) {
+  const items = reqState(change.id).items;
+  if (!items.length) return null;
+  return h("div", { class: "req", "data-key": "requests:" + change.id },
+    h("h3", {}, `Your requests (${items.length}) — sent with Ask for changes`),
+    h("ol", {}, items.map((item, n) => h("li", {},
+      item.kind === "drop" ? h("span", {}, requestLine(item))
+        : [h("span", { class: "mono" }, item.kind === "change" ? item.ref + ":" : item.kind === "add_task" ? "Add a task:" : "Add a criterion:"),
+          h("input", { class: "field", type: "text", maxlength: 300, "aria-label": `Request ${n + 1}`, value: item.text,
+            oninput: (e) => { item.text = e.target.value; }, onkeydown: (e) => { e.stopPropagation(); } })],
+      button("Remove", { cls: "sm ghost", key: `reqrm:${change.id}:${n}`, aria: `Remove request ${n + 1}`, onclick: () => reqRemove(change, item) })))));
+}
+function reqLink(label, key, disabled, onclick) {
+  return h("button", { class: "link", type: "button", "data-key": key, disabled: disabled || null, style: "font-size:12px",
+    onclick: stop(onclick) }, label);
+}
+function designSummary(change, summary, offered) {
+  const st = reqState(change.id);
+  const dropped = new Set(st.items.filter((i) => i.kind === "drop").map((i) => i.ref));
+  const editing = (kind, ref) => st.draft && st.draft.kind === kind && st.draft.ref === ref;
+  const crit = change.critique || {};
+  const chips = [];
+  if (change.revising) chips.push(h("span", { class: "tag info" }, "Designer is revising"));
+  else if (change.phase === "awaiting_approval") chips.push(h("span", { class: "tag" }, "Awaiting your approval"));
+  if (change.phase === "awaiting_approval") {
+    if (crit.status === "running") chips.push(h("span", { class: "tag info" }, "Critical review running"));
+    else if (crit.status === "reviewed" && (crit.blockers || []).length) chips.push(h("span", { class: "tag warn" }, `${crit.blockers.length} blocker${crit.blockers.length === 1 ? "" : "s"} open`));
+    else if (crit.status === "reviewed") chips.push(h("span", { class: "tag" }, "✓ Critical review passed"));
+  }
+  const tasks = summary.tasks || [], criteria = summary.criteria || [];
+  return h("div", { class: "sum", "data-key": "summary:" + change.id },
+    chips.length ? h("div", { class: "sum-status" }, chips) : null,
+    summary.goal ? h("div", {}, h("h3", {}, "Goal"), h("div", { class: "sum-goal" }, summary.goal)) : null,
+    tasks.length || offered ? h("div", {}, h("h3", {}, "What will be done"),
+      h("ul", { class: "sum-list" }, tasks.map((t) => h("li", { class: "sum-item" + (dropped.has(t.id) ? " dropped" : "") },
+        h("div", { class: "sum-title" }, h("span", { class: "mono" }, t.id), " ", t.title),
+        t.brief ? h("div", { class: "faint", style: "font-size:12px" }, t.brief) : null,
+        h("div", { class: "sum-meta" }, t.complexity ? h("span", {}, t.complexity) : null,
+          t.review === null || t.review === undefined ? null : h("span", {}, t.review ? "review: yes" : "review: no"),
+          (t.depends_on || []).length ? h("span", {}, "depends on ", t.depends_on.join(", ")) : null,
+          offered ? reqLink("Drop", "reqdrop:" + t.id, dropped.has(t.id), () => reqDrop(change, t.id)) : null,
+          offered ? reqLink("Change…", "reqchg:" + t.id, false, () => reqDraft(change, "change", t.id)) : null),
+        editing("change", t.id) ? reqEditor(change, `Change to ${t.id}…`) : null))),
+        offered ? (editing("add_task", "") ? reqEditor(change, "A task to add…")
+          : reqLink("Add a task…", "reqaddtask:" + change.id, false, () => reqDraft(change, "add_task", ""))) : null) : null,
+    criteria.length || offered ? h("div", {}, h("h3", {}, "How it will be checked"),
+      h("ul", { class: "sum-list" }, criteria.map((c) => h("li", { class: "sum-item" },
+        h("div", { class: "sum-title" }, h("span", { class: "mono" }, c.id), " ", c.text, " ",
+          offered ? reqLink("Change…", "reqchg:" + c.id, false, () => reqDraft(change, "change", c.id)) : null),
+        editing("change", c.id) ? reqEditor(change, `Change to ${c.id}…`) : null))),
+        offered ? (editing("add_ac", "") ? reqEditor(change, "A criterion to add…")
+          : reqLink("Add a criterion…", "reqaddac:" + change.id, false, () => reqDraft(change, "add_ac", ""))) : null) : null);
+}
 // A <details> whose content is built only when it is open.
 function lazy(key, title, build) {
   const box = h("details", { open: ui.open.has(key) ? true : null, ontoggle: () => {
@@ -2139,6 +2277,7 @@ function changeDrawer(change) {
     : EMBEDDED ? h("div", { class: "dim" }, "The design is in the repository: ", h("span", { class: "mono" }, change.path || ".factory/changes"))
     : !loaded ? h("div", { class: "faint" }, "Loading the design…")
     : loaded.error ? h("div", { class: "err" }, String(loaded.error)) : show(loaded.markdown);
+  const summary = (embeddedDesign || loaded || {}).summary || null;
   const fromTask = ui.drawer && ui.drawer.fromTask ? taskOf(ui.drawer.fromTask) : null;
   const ownTasks = (change.tasks || []).map(taskOf).filter(Boolean);
   const merged = ownTasks.filter((t) => t.state === "done").length;
@@ -2160,8 +2299,14 @@ function changeDrawer(change) {
       h("div", {}, "Rejected", change.rejection.at ? [" · ", when(change.rejection.at)] : null),
       change.rejection.reason ? h("div", { class: "dim" }, change.rejection.reason) : null) : null,
     approval && approval[0],
+    summary ? designSummary(change, summary, canRequest(change)) : null,
+    summary && canRequest(change) ? requestsList(change) : null,
     designerTalk(change),
-    h("div", { class: "md" }, body), approval && approval[1]);
+    summary ? h("details", { class: "full", open: ui.open.has("full:" + change.id) ? true : null, ontoggle: (e) => {
+      if (e.target.open) ui.open.add("full:" + change.id); else ui.open.delete("full:" + change.id); } },
+      h("summary", {}, "Read the full design"), h("div", { class: "md" }, body))
+      : h("div", { class: "md" }, body),
+    approval && approval[1]);
 }
 // Markdown to DOM nodes (headings, paragraphs, lists, tables, blockquotes, hr, code, links, italic), never through innerHTML.
 function splitTableRow(line) {

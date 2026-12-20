@@ -1049,6 +1049,28 @@ def test_read_a_design_from_the_board(live, project):  # noqa: F811
     assert missing.value.code == 404
 
 
+def test_the_design_reader_carries_a_summary_built_from_the_design(live, project):  # noqa: F811
+    found = json.loads(get(live[0] + "api/design?change=chg-0012")[1])["summary"]
+    assert found["goal"] and [t["id"] for t in found["tasks"]] == ["CHG-0012-01", "CHG-0012-02"]
+    first, second = found["tasks"]
+    assert first["brief"] == "Add the rule." or first["brief"].startswith("Add the rule")
+    assert (first["complexity"], first["review"], first["depends_on"]) == ("normal", True, [])
+    assert second["depends_on"] == ["CHG-0012-01"] and second["complexity"] == "complex"
+    assert [c["id"] for c in found["criteria"]] == ["AC-01", "AC-02", "AC-03"]
+    assert all(c["text"] for c in found["criteria"])
+
+
+def test_a_design_summary_without_some_sections_and_with_secrets():
+    text = ("# CHG-0001 — x\n\n## Goal and scope\n\nUse the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123.\n"
+            "Second line.\nThird.\nFourth.\n\n## Acceptance criteria\n\n- AC-01: works\n")
+    summary = board.design_summary(text)
+    assert summary["tasks"] == [] and summary["criteria"] == [{"id": "AC-01", "text": "works"}]
+    assert "sk-ant-api03" not in summary["goal"] and len(summary["goal"].splitlines()) == 3
+    broken = text + "\n## Tasks\n\n```yaml\n- id: [unclosed\n```\n"
+    assert board.design_summary(broken)["criteria"] and board.design_summary(broken)["tasks"] == []
+    assert board.design_summary("# CHG-0001 — x\n\njust words\n") is None
+
+
 def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
     store = finished["store"]
     ctx = tasks.Context(finished["repo"].root, store)
@@ -2292,6 +2314,10 @@ def composer_page(tmp_path, name):
 
 def test_page_composer_states(tmp_path):
     composer_page(tmp_path, "composer_states")
+
+
+def test_page_summarises_the_design_and_builds_requests_item_by_item(tmp_path):
+    composer_page(tmp_path, "composer_summary")
 
 
 def test_page_message_the_lead_box_is_a_reply_a_note_or_the_terminal(tmp_path):
