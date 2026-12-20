@@ -489,7 +489,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, tokens: {}, timelines: {}, commands: {} };
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, note: {}, tokens: {}, timelines: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -1804,8 +1804,7 @@ function replyProblem(agent, error) {
   if (error.code === "needs_terminal") return "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions.";
   return error.message;
 }
-// opts: placeholder, rows, extra (more buttons next to Send), any (offer it for an agent that ended, if it can be resumed),
-// busy (show the disabled box while the agent works).
+// opts: placeholder, rows, extra (more buttons next to Send), any (offer it for an agent that ended, if it can be resumed).
 function replyBox(agent, opts = {}) {
   if (!canAct() || !agent || !["lead", "designer"].includes(agent.role)) return null;
   const st = replyState(agent.run);
@@ -1820,11 +1819,7 @@ function replyBox(agent, opts = {}) {
     h("div", { class: "reply-excerpt" }, sent.excerpt));
   if (agent.state === "waiting") return wrap(h("div", { class: "reply-note amber" }, "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions."));
   const problem = st.error && st.error.at === agent.event_at ? replyProblem(agent, st.error) : null;
-  if (!(agent.can_reply && open)) {
-    if (opts.busy && ["working", "starting"].includes(agent.state)) return wrap(
-      h("textarea", { class: "field", rows: 1, disabled: true, placeholder: `${name} is working — wait until it finishes its turn` }));
-    return null;
-  }
+  if (!(agent.can_reply && open)) return null;
   const send = button("Send", { cls: "sm primary", key: "reply:" + agent.run, disabled: !(st.text || "").trim(), onclick: () => sendReply(agent) });
   return wrap(problem ? h("div", { class: "err", role: "alert" }, problem) : null,
     h("textarea", { class: "field", rows: opts.rows || 2, maxlength: REPLY_LIMIT, "data-key": "replytext:" + agent.run,
@@ -1832,6 +1827,53 @@ function replyBox(agent, opts = {}) {
       oninput: (e) => { st.text = e.target.value; send.disabled = !st.text.trim(); },
       onkeydown: (e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendReply(agent); } } }),
     h("div", { class: "reply-foot" }, h("span", { class: "faint" }, "Ctrl+Enter sends · Enter adds a line"), h("span", { class: "spacer" }), opts.extra || null, send));
+}
+// --- One box to message the lead from the task's panel: a reply when it asks or ended its turn (it continues at
+// once), a note when it is working (it reads it at its next checkpoint, nothing interrupts it), the terminal when
+// it waits for a permission, and no box when it is not running. The note's text stays in this page until saved.
+const noteState = (taskId) => ui.note[taskId] || (ui.note[taskId] = { text: "" });
+async function sendNote(task) {
+  const st = noteState(task.id);
+  const text = st.text || "";
+  if (!text.trim() || st.sending) return;
+  if (text.length > REPLY_LIMIT) { st.error = `The text has ${text.length} characters; the limit is ${REPLY_LIMIT}`; return replyRefresh(); }
+  st.sending = true; st.error = null;
+  replyRefresh();
+  try {
+    await postAction("api/tasks/note", { task: task.id, text });
+    st.saved = { excerpt: replyExcerpt(text) }; st.text = "";
+  } catch (error) {
+    st.error = error.message || String(error);
+  } finally {
+    st.sending = false;
+  }
+  replyRefresh();
+  poll(true);
+}
+function pendingNotes(task) {
+  const pending = (task.notes || []).filter((n) => !n.read);
+  return pending.length ? h("div", { class: "reply-excerpt", "data-key": "pending-notes:" + task.id },
+    pending.map((n) => h("div", {}, "Waiting for it to read: " + replyExcerpt(n.text)))) : null;
+}
+function messageLeadBox(agent, task) {
+  if (!canAct() || !agent || agent.role !== "lead") return null;
+  const working = ["working", "starting"].includes(agent.state);
+  const reply = replyBox(agent, { placeholder: "Message the lead…", rows: 2 });  // asks, ended, a permission, sending or just sent
+  if (!working) return reply;
+  const st = noteState(task.id);
+  const save = button("Save note", { cls: "sm primary", key: "note:" + task.id, disabled: !(st.text || "").trim(), onclick: () => sendNote(task) });
+  const note = st.sending ? h("div", { class: "faint reply-note" }, "Saving…") : [
+    st.saved ? h("div", { class: "reply-note" }, h("i", { class: "dot", style: "background:var(--blue-dot)" }), "Note saved · it will read it at its next checkpoint",
+      h("div", { class: "reply-excerpt" }, st.saved.excerpt)) : null,
+    st.error ? h("div", { class: "err", role: "alert" }, st.error) : null,
+    h("div", { class: "faint reply-note" }, "It is working: it will read this at its next checkpoint"),
+    h("textarea", { class: "field", rows: 2, maxlength: REPLY_LIMIT, "data-key": "notetext:" + task.id,
+      "aria-label": "Message the lead", placeholder: "Message the lead…", value: st.text || "",
+      oninput: (e) => { st.text = e.target.value; st.saved = null; save.disabled = !st.text.trim(); },
+      onkeydown: (e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendNote(task); } } }),
+    h("div", { class: "reply-foot" }, h("span", { class: "faint" }, "Ctrl+Enter saves · Enter adds a line"), h("span", { class: "spacer" }), save)];
+  return h("div", { class: "reply reply-stack", "data-key": "note:" + task.id, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() },
+    reply, note, pendingNotes(task));
 }
 function agentConversation(r) {
   const convKey = "conv:" + r.run;
@@ -1925,7 +1967,7 @@ function agentsSection(task) {
         actions.length ? h("div", { class: "agent-acts" }, actions) : null),
       r.detail ? h("div", { class: "dim", style: "font-size:12px;word-break:break-word" }, r.detail) : null,
       cmd ? h("div", { class: "agent-cmd" }, h("code", { class: "mono" }, cmd), button("Copy", { cls: "sm", onclick: () => copy(cmd) })) : null,
-      r.active && r.role === "lead" && r.state !== "waiting_review" ? replyBox(r, { busy: true }) : null,
+      r.active && r.role === "lead" && r.state !== "waiting_review" ? messageLeadBox(r, task) : null,
       convBox);
   })));
 }

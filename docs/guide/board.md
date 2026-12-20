@@ -99,7 +99,12 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   like every prompt, and the run keeps only a masked excerpt (`replies`), never the text. **Permissions
   cannot be answered here**: an agent that waits for one shows "Waiting for a permission in its terminal. Answer it
   there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error.
-  A working agent has no box ("is working — wait until it finishes its turn").
+  In the task panel's **Agents** section the lead has **one box, "Message the lead"**: if it asks or ended its
+  turn the text goes as a reply (above); if it is **working** the same box says "It is working: it will read this at
+  its next checkpoint" and **Save note** leaves a note (`POST /api/tasks/note`, the same as
+  `swfactory task note`, never a pause), then "Note saved · it will read it at its next checkpoint"; the lead
+  reads notes when it records a checkpoint, nothing interrupts it, and the notes it has not read yet are listed
+  under the box. A lead that is not running has no box (use Resume or Unblock).
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,

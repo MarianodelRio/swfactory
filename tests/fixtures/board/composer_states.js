@@ -5,8 +5,7 @@ if (!replyBox(agent({ state: "idle" })) ) throw new Error("idle lead gets one");
 if (replyBox(agent({ can_reply: false }))) throw new Error("no composer when it cannot be answered");
 if (replyBox(agent({ role: "reviewer" }))) throw new Error("reviewers are not answered");
 if (replyBox(agent({ state: "working", can_reply: false }))) throw new Error("a card has no box for a working agent");
-const busy = replyBox(agent({ state: "working", can_reply: false }), { busy: true });
-if (!("disabled" in find(busy, "TEXTAREA")[0].attrs) || !find(busy, "TEXTAREA")[0].attrs.placeholder.includes("Claude is working — wait until it finishes its turn")) throw new Error("busy box");
+if (replyBox(agent({ state: "working", can_reply: false }), { busy: true })) throw new Error("replyBox has no disabled box any more");
 const permission = replyBox(agent({ state: "waiting", can_reply: false }));
 if (!text(permission).includes("the board cannot approve permissions") || find(permission, "TEXTAREA").length) throw new Error("permission: " + text(permission));
 // sent: the excerpt stays while the question is the same, then a new turn clears it

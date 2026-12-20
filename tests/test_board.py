@@ -2147,6 +2147,37 @@ def test_the_reply_route_refuses_with_its_reason_and_sends_nothing(live, make, s
     assert after["restarts"] == 0 and not after.get("replies")
 
 
+def test_the_note_route_saves_a_note_for_the_lead_without_pausing_it(live, capsys):
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    code, data = post(url + "api/tasks/note", {"task": TASK, "text": f"use UTC {SECRET}"}, token)
+    assert (code, data["data"]) == (200, {"task": TASK, "saved": True})
+    assert "hunter2xyz" not in json.dumps(data)
+    [note] = TaskStore(state).read_task(TASK)["notes"]
+    assert (note["pause"], note["read"], note["text"].startswith("use UTC")) == (False, False, True)
+    assert "hunter2xyz" not in note["text"]
+    row = board_task(url)
+    assert row["unread_notes"] == 1 and row["notes"][0]["text"] == note["text"]
+    assert post(url + "api/tasks/note", {"task": TASK, "text": "x"}, "wrong")[0] == 403
+
+
+@pytest.mark.parametrize(("body", "status", "code"), [
+    ({"task": TASK, "text": "  \n"}, 400, "usage_error"),
+    ({"task": TASK, "text": "x" * 4001}, 400, "usage_error"),
+    ({"task": TASK, "text": "a\x00b"}, 400, "usage_error"),
+    ({"task": TASK}, 400, "usage_error"),
+    ({"text": "hi"}, 400, "usage_error"),
+    ({"task": "CHG-99.1", "text": "hi"}, 404, "task_not_found"),
+])
+def test_the_note_route_refuses_bad_requests_and_saves_nothing(live, capsys, body, status, code):
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    got, data = post(url + "api/tasks/note", body, token)
+    assert (got, data["error"]["code"]) == (status, code)
+    assert "hunter2" not in json.dumps(data)
+    assert not TaskStore(state).read_task(TASK)["notes"]
+
+
 def test_the_reply_route_refuses_bad_requests_and_old_launchers(live, monkeypatch):
     url, token, state = live
     run_id = reply_run(state)
@@ -2261,6 +2292,10 @@ def composer_page(tmp_path, name):
 
 def test_page_composer_states(tmp_path):
     composer_page(tmp_path, "composer_states")
+
+
+def test_page_message_the_lead_box_is_a_reply_a_note_or_the_terminal(tmp_path):
+    composer_page(tmp_path, "composer_note")
 
 
 def test_page_sends_the_reply_with_its_expect_and_shows_sent_on_a_slow_answer(tmp_path):

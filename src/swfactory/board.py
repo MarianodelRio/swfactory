@@ -108,9 +108,10 @@ DISMISS_START = "/api/tasks/dismiss-start"
 REPLY_RUN = "/api/runs/reply"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
+NOTE_TASK = "/api/tasks/note"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
-           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK)
+           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -718,7 +719,8 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
         "reviewer_model": attempt.get("reviewer_model"),
         "attempts": len(record.get("attempts") or []),
         "started_at": attempt.get("started_at"),
-        "notes": [{"at": n["at"], "text": n["text"], "pause": n.get("pause", False), "read": n["read"]}
+        "notes": [{"at": n["at"], "text": mask_secrets(str(n["text"])),
+                   "pause": n.get("pause", False), "read": n["read"]}
                   for n in notes[-5:]],
         "unread_notes": sum(1 for n in notes if not n["read"]),
     }
@@ -1240,6 +1242,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         return _stop_run(body, ctx)
     if route == REPLY_RUN:
         return _reply_run(body, ctx)
+    if route == NOTE_TASK:
+        return _note_task(body, ctx)
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
@@ -1374,6 +1378,20 @@ def _reply_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any]
         raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
     sent = replies.send(ctx.store.root, lambda: ctx, run_id, text, "answer", "board", event_at)
     return {k: sent[k] for k in ("run", "mode", "new_run", "command") if k in sent}, []
+
+
+def _note_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """The person's note for a task's working lead, which reads it at its next checkpoint (the same code as
+    `swfactory task note`, never a pause). Neither the text nor a masked copy comes back, nor is in an error."""
+    task_id = design.full_id(_text(body, "task"))
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
+    problem = launcher.check_text(text)
+    if problem:
+        raise FactoryError("usage_error", problem, EXIT_USAGE)
+    tasks.note(task_id, text.strip(), False, ctx)
+    return {"task": task_id, "saved": True}, []
 
 
 def _text(body: dict[str, Any], field: str) -> str:
