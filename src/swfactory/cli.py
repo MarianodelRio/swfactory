@@ -138,6 +138,7 @@ def design_approve(args: argparse.Namespace) -> Result:
     else:
         message, method = args.message, "chat"
     store = TaskStore(state_dir())
+    planning.refuse_if_revising(store.root, args.change)  # its designer is still editing it
     return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store,
                           args.confirm_critique)
 

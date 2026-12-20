@@ -744,6 +744,7 @@ function rejectDialog(change) {
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn danger", type: "submit" }, "Reject design"))));
 }
 function approveControl(change, label, confirmLabel, cls) {
+  if (change.revising) return button("Designer is revising…", { key: "approve:" + change.id, cls, disabled: true, title: "Approve it when the designer has finished" });
   const lines = change.critique_warnings || [];
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
     : armedButton("approve:" + change.id, label, confirmLabel, () => approveRequest(change, false), cls);
@@ -1776,7 +1777,8 @@ function conversationBody(r) {
 const replyState = (runId) => ui.reply[runId] || (ui.reply[runId] = { text: "" });
 const replyExcerpt = (text) => { const flat = String(text).replace(/\s+/g, " ").trim(); return flat.length > 140 ? flat.slice(0, 139) + "…" : flat; };
 function replyRefresh() { render(); if (ui.drawer) renderDrawer(); }
-async function sendReply(agent) {
+// `change`: the text asks that design's designer for changes (not an answer); the board then shows it revising.
+async function sendReply(agent, change) {
   const st = replyState(agent.run);
   const text = st.text || "";
   if (!text.trim() || st.sending) return;
@@ -1786,7 +1788,9 @@ async function sendReply(agent) {
   if (typing && typing.tagName === "TEXTAREA" && typing.blur) typing.blur();
   replyRefresh();
   try {
-    await postAction("api/runs/reply", { run: agent.run, text, kind: "answer", expect: { event_at: agent.event_at } }, REPLY_TIMEOUT_MS);
+    const expect = { event_at: agent.event_at };
+    await (change ? postAction("api/changes/request-changes", { change: change.id, text, expect }, REPLY_TIMEOUT_MS)
+      : postAction("api/runs/reply", { run: agent.run, text, kind: "answer", expect }, REPLY_TIMEOUT_MS));
     st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = "";
   } catch (error) {
     if (error.timedOut) { st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = ""; }  // the agent is being resumed
@@ -2105,8 +2109,12 @@ function foldedDesign(id, text) {
 function designerTalk(change) {
   const agent = change.agent;
   if (EMBEDDED || !agent || !agent.role) return null;
-  const box = replyBox(agent, { any: true, rows: 3, placeholder: "Message the designer — ask why, discuss the design…" });
-  return h("div", { class: "sec" }, h("h3", {}, "Designer"), box || h("div", { class: "faint", style: "font-size:12px" },
+  const askable = canAct() && change.phase === "awaiting_approval" && !change.revising;
+  const ask = askable ? button("Ask for changes", { cls: "sm", key: "changes:" + change.id,
+    onclick: () => sendReply(agent, change) }) : null;
+  const box = replyBox(agent, { any: true, rows: 3, extra: ask, placeholder: "Message the designer — ask why, discuss the design…" });
+  const revising = change.revising ? h("div", { class: "reply-note", role: "status" }, h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), "Designer is revising…") : null;
+  return h("div", { class: "sec" }, h("h3", {}, "Designer"), revising, revising ? null : box || h("div", { class: "faint", style: "font-size:12px" },
       agent.state === "working" || agent.state === "starting" ? `${agentName(agent.provider) || "The designer"} is working — you can message it when it finishes its turn.`
       : "The designer cannot be messaged now."),
     agentConversation(agent));
