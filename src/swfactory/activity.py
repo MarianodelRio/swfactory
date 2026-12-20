@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, system, workspaces
+from swfactory import launcher, orca, system, workspaces
 from swfactory import runs as run_records
 from swfactory.output import mask_secrets
 from swfactory.state import State, iso
@@ -146,11 +146,22 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
         detail = run.get("error") or run.get("last_message")
     else:
         detail = run.get("last_message")
+    can_reply = _can_reply(run)
     return {"kind": "agent", "run": run["id"], "role": run["role"], "provider": run["provider"],
             "model": run.get("model"), "label": _text(run.get("title")), "state": state, "status": run["status"],
             "task": (run.get("subject") or {}).get("id"),
             "since": run.get("started_at") or run["created_at"], "last_activity": run.get("last_event_at"),
-            "detail": _text(detail), "terminal": run.get("terminal"), "active": live}
+            "detail": _text(detail), "terminal": run.get("terminal"), "active": live,
+            "can_reply": can_reply, "event_at": run.get("last_event_at") if can_reply else None}
+
+
+def _can_reply(run: run_records.Run) -> bool:
+    """Whether the person's text can go to this run's agent now (`replies.send`): a lead or designer that asks or
+    has ended its turn, or that ended with a known session. Only then is `event_at` given (the `expect` of the
+    reply), so a busy agent's every event does not change what the page downloads."""
+    if not run.get("session_id"):
+        return False
+    return launcher.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
 
 
 def task_needing(task_id: str, record: State, state_root: Path,

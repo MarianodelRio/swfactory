@@ -8,6 +8,7 @@ runs in the background and stops by itself when nobody looks at it."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import json
@@ -44,6 +45,7 @@ from swfactory import (
     orca,
     planning,
     quick,
+    replies,
     runs,
     spawn,
     sync,
@@ -102,8 +104,10 @@ EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
+REPLY_RUN = "/api/runs/reply"
 ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
+           REPLY_RUN)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -603,7 +607,8 @@ def _idea_agent(idea: dict[str, Any], run_index: dict[tuple[str, str], list[dict
 
 
 def _shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:
-    return {k: agent[k] for k in ("run", "state", "detail", "active", "last_activity")} if agent else None
+    keys = ("run", "role", "provider", "state", "detail", "active", "last_activity", "can_reply", "event_at")
+    return {k: agent[k] for k in keys} if agent else None
 
 
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
@@ -1129,6 +1134,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         return _focus_terminal(body, ctx)
     if route == STOP_RUN:
         return _stop_run(body, ctx)
+    if route == REPLY_RUN:
+        return _reply_run(body, ctx)
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
@@ -1194,6 +1201,23 @@ def _stop_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any],
         raise FactoryError("terminal_still_open",
                            f"{run_id} could not be stopped: close its terminal", EXIT_PRECONDITION)
     return {"run": run_id, "stopped": True}, []
+
+
+def _reply_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """The person's text to the agent of a run (a lead or designer that asks or is idle). The text goes on to the
+    launcher as it came and is never in the answer or in an error; a refusal says why and nothing was sent."""
+    run_id = _text(body, "run")
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
+    if body.get("kind", "answer") != "answer":
+        raise FactoryError("usage_error", "the board only sends answers for now", EXIT_USAGE)
+    expect = body.get("expect")
+    event_at = expect.get("event_at") if isinstance(expect, dict) else None
+    if event_at is not None and not isinstance(event_at, str):
+        raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
+    sent = replies.send(ctx.store.root, lambda: ctx, run_id, text, "answer", "board", event_at)
+    return {k: sent[k] for k in ("run", "mode", "new_run", "command") if k in sent}, []
 
 
 def _text(body: dict[str, Any], field: str) -> str:
@@ -1528,7 +1552,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
                     starting = begin_start(state_dir, body, tasks.Context(main_checkout, TaskStore(state_dir)))
                     snapshot_cache.invalidate()
-                with acting:  # one action at a time: each reads state, then changes it
+                # One action at a time: each reads state, then changes it. A reply waits for the launcher
+                # (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
+                with contextlib.nullcontext() if self.path == REPLY_RUN else acting:
                     data, warnings = act(self.path, body, tasks.Context(main_checkout, TaskStore(state_dir)))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:

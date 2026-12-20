@@ -31,6 +31,16 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   critical review is still running, left open blockers or saw another version of the design, the
   viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
+- **Answering and discussing the design.** When a designer asks you something, the idea or feature row has a
+  box ("Reply to the designer…") and **Ctrl+Enter** sends it (Enter adds a line); the agent resumes the same
+  conversation with your text, and the row says "Sent · Claude is reading" with a short excerpt until it asks or
+  finishes again. The design viewer has a **Designer** section with the same box, also when the designer asked
+  nothing, to talk about the design ("why SQLite and not Postgres?") without asking for a revision, and
+  a folded **Conversation** with what you and the designer said. If the designer's terminal was closed but its
+  session is known, your message resumes it in a new agent run. A box is only offered while the designer asks
+  or has ended its turn: while it works you see "is working — wait until it finishes its turn". If the question
+  was answered already, the board says "This question is no longer open — the agent already moved on" and sends nothing.
+  The same limits as `swfactory agent reply` apply (4000 characters; see [status](status.md)).
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
@@ -77,6 +87,14 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 - **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
   waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
+- **Answering an agent.** A card whose lead **asks you** something, or ended its turn (*Finished*), has a box on
+  the card and in the task panel's **Agents** section: write your reply and press **Send** or **Ctrl+Enter**. The
+  lead resumes its session in the same terminal with your text, marked as your own answer and not an approval; the
+  card shows "Sent · Claude is reading" with a short excerpt. The text goes to the agent's program as an argument,
+  like every prompt, and the run keeps only a masked excerpt (`replies`), never the text. **Permissions
+  cannot be answered here**: an agent that waits for one shows "Waiting for a permission in its terminal. Answer it
+  there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error.
+  A working agent has no box ("is working — wait until it finishes its turn").
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
