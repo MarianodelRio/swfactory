@@ -371,6 +371,9 @@
            background: var(--surface); color: var(--n12); box-shadow: var(--shadow); }
   dialog::backdrop { background: var(--overlay); }
   .dlg { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .explain { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .explain .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .explain .check { display: flex; gap: 6px; align-items: center; }
   .dlg h2 { margin: 0; font-size: 15px; font-weight: 600; }
   .form { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
   .form label { font-size: 13px; color: var(--n11); }
@@ -825,6 +828,38 @@ function reworkDialog(task) {
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Request changes"))));
 }
+// Recover and Unblock say what will happen first: the board answers a preview (it changes nothing), and the button comes after it.
+function explainDialog(task, o) {
+  const st = { data: null, replace: false };
+  const box = h("div", { class: "explain" }, h("div", { class: "dim" }, "Checking what will happen…"));
+  const ok = h("button", { class: "btn primary", type: "submit", disabled: true }, o.confirm);
+  const sync = () => { ok.disabled = !st.data || Boolean(st.data.refusal) || Boolean(o.needsReplace && o.needsReplace(st.data) && !st.replace); };
+  openDialog((close) => {
+    postAction(o.route, { task: task.id, preview: true }).then((answer) => {
+      st.data = answer.data || {};
+      box.replaceChildren(...[].concat(o.body(st.data)).filter(Boolean),
+        st.data.refusal ? h("div", { class: "critique-warn", role: "alert" }, st.data.refusal.message) : null,
+        o.needsReplace && o.needsReplace(st.data) ? h("label", { class: "check" },
+          h("input", { type: "checkbox", onchange: (e) => { st.replace = e.target.checked; sync(); } }),
+          " It is still running. Stop it and replace it.") : null);
+      sync();
+    }, (error) => box.replaceChildren(h("div", { class: "critique-warn", role: "alert" }, error.message || String(error))));
+    return h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); if (ok.disabled) return; close();
+        act(o.key + ":" + task.id, o.route, { task: task.id, replace: st.replace }, o.done, o.failed); } },
+      h("h2", {}, `${o.title} ${shortId(task.id)}`), h("div", { class: "dim" }, task.title), box,
+      h("div", { class: "actions" }, cancelButton(close), ok));
+  });
+}
+const stepList = (steps) => [h("div", { class: "faint", style: "font-size:12px" }, "What will happen:"),
+  h("ol", { class: "steps" }, (steps || []).map((step) => h("li", {}, step)))];
+const recoverDialog = (task) => explainDialog(task, { title: "Recover", confirm: "Recover task", key: "recover", route: "api/tasks/recover",
+  needsReplace: (d) => d.needs_replace,
+  body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), d.git_status && d.git_status.length ? ` · ${d.git_status.length} uncommitted file${d.git_status.length === 1 ? "" : "s"} kept` : " · no uncommitted files"),
+    stepList(d.steps), h("div", { class: "faint", style: "font-size:12px" }, "The new agent cannot be given extra instructions here: it continues from the last checkpoint.")],
+  done: (r) => toast(`${shortId(task.id)} recovered`) });
+const unblockDialog = (task) => explainDialog(task, { title: "Unblock", confirm: "Unblock task", key: "unblock", route: "api/tasks/unblock",
+  body: (d) => [h("div", {}, d.blocked_reason ? `Blocked: ${d.blocked_reason}` : "Blocked"), stepList(d.steps)],
+  done: (r) => toast(`${shortId(task.id)} unblocked` + (r.state ? ` (${String(r.state).replace(/_/g, " ")})` : "")) });
 function groupDialog(change) {
   const values = { name: "" };
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
@@ -1346,17 +1381,21 @@ function attentionAction(task) {
     return asking ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null;
   }
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_run && task.liveness === "alive")
-    return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
+    return [button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) }),
+      button("Unblock", { cls: "sm", key: "unblock:" + task.id, onclick: () => unblockDialog(task) }),
+      button("Recover", { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) })];
   if (kind === "category_approval" || kind === "approval_expired") {
     const category = pendingApproval(task);
     return category ? button(category.state === "outdated" ? "Approve again" : "Review & approve", { cls: "sm", key: `category:${task.id}:${category.category}`,
       onclick: () => approveCategoryDialog(task, category) }) : null;
   }
   if (kind === "design_changed") return button("Review design", { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
+  const unblock = ["blocked", "paused", "review_stuck"].includes(kind) ? button("Unblock", { cls: "sm", key: "unblock:" + task.id, onclick: () => unblockDialog(task) }) : null;
+  const recover = ["lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind)
+    ? button("Recover", { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) }) : null;
   if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck"].includes(kind) && task.can_continue)
-    return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
-  if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind))
-    return button("Copy command", { cls: "sm desk", onclick: () => copy(`/factory-status recover ${shortId(task.id)}`) });
+    return [button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), unblock, recover];
+  if (unblock || recover) return [unblock, recover];
   if (kind === "pr_closed") return prTag(task);
   return null;
 }

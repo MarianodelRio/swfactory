@@ -106,9 +106,11 @@ DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
 REPLY_RUN = "/api/runs/reply"
+UNBLOCK_TASK = "/api/tasks/unblock"
+RECOVER_TASK = "/api/tasks/recover"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
-           REPLY_RUN)
+           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -1222,6 +1224,13 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         if not isinstance(relaunch, bool):
             raise FactoryError("usage_error", "'relaunch' must be true or false", EXIT_USAGE)
         return limits.resume(design.full_id(_text(body, "task")), ctx, relaunch)
+    if route == UNBLOCK_TASK:  # `task unblock`; with `preview`, only what it would do
+        task_id = design.full_id(_text(body, "task"))
+        if _flag(body, "preview"):
+            return tasks.unblock_preview(task_id, ctx), []
+        return tasks.unblock(task_id, ctx)
+    if route == RECOVER_TASK:
+        return _recover_task(body, ctx)
     if route == APPROVE_CATEGORY:
         task_id = design.full_id(_text(body, "task"))
         return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
@@ -1250,6 +1259,36 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _flag(body: dict[str, Any], field: str) -> bool:
+    value = body.get(field, False)
+    if not isinstance(value, bool):
+        raise FactoryError("usage_error", f"'{field}' must be true or false", EXIT_USAGE)
+    return value
+
+
+def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """`task recover` (a preview of it, or `--confirm` with `replace` when the person says the previous
+    agent is abandoned), then a new lead launched in the same workspace, as the CLI's next step says.
+    `task recover` has no instructions option, so none is taken here."""
+    task_id = design.full_id(_text(body, "task"))
+    if _flag(body, "preview"):
+        return tasks.recover_preview(task_id, ctx), []
+    replace = _flag(body, "replace")
+    record = ctx.store.read_task(task_id)
+    previous = tasks.last_attempt(record)
+    agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
+    if record is not None:  # a bad choice must fail before the task is recovered
+        tasks.launch_choices(agent, reviewer, ctx)
+    data, warnings = tasks.recover(task_id, True, ctx, replace)
+    try:
+        launched, more = tasks.launch(task_id, agent, reviewer, ctx)
+    except FactoryError as exc:
+        _unless_unconfirmed(exc, f"{task_id} was recovered but its lead agent did not start: {exc.message}. "
+                                 f"Launch it with /factory-build {task_id}")
+        raise
+    return {**data, "launch": launched}, warnings + more
 
 
 def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:

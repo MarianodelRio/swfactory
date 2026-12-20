@@ -290,3 +290,15 @@ def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys)
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code != 0 and out["error"]["code"] == "launch_failed"
     assert store.read_task(TASK)["attempts"][0]["agent"] is None  # nothing stuck as already_launched
+
+
+def test_recover_preview_is_the_report_with_steps_and_changes_nothing(working, store, fake_orca, capsys):
+    from swfactory import tasks
+
+    ctx = tasks.Context(working.root, store)
+    set_liveness(store.root, lead_run(store), "finished")
+    data = tasks.recover_preview(TASK, ctx)
+    _, cli_report = cli(capsys, "task", "recover", TASK)  # the CLI's own dry run
+    assert all(data[k] == cli_report["data"][k] for k in ("task", "branch", "workspace", "liveness", "proposal"))
+    assert data["steps"] and data["refusal"] is None and data["needs_replace"] is False
+    assert len(store.read_task(TASK)["attempts"]) == 1
