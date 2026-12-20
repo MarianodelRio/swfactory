@@ -47,7 +47,8 @@ published to PyPI via GitHub Actions trusted publishing.
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
   a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
-  sensitive category, add/drop/design an idea, focus/stop/reopen a run's terminal) that call exactly the
+  sensitive category, add/drop/design an idea, reply to a designer or lead, ask a designer for changes,
+  reject a design, leave a note, unblock, recover or clean up a task, focus/stop/reopen a run's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
   Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
