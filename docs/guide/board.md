@@ -167,6 +167,11 @@ close the attempt and open the next one in the same workspace, then start a new 
 checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
 or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
 `task recover` has no option for extra instructions to the new agent, so the dialog has none either.
+A **Done** card whose workspace is still there has **Clean up**: its dialog (also a preview that changes nothing) shows the workspace path,
+the local branch to delete, whether the archive hook runs, any uncommitted files and, in amber, the **ignored** files that will be deleted with the folder
+(`.env`, `node_modules/`, which `git status` does not show). It is refused, with the button disabled, while the workspace has uncommitted files
+(they are listed) or an agent (lead, reviewer, subagent) is still running in it (it says which). It runs the same code as `swfactory task cleanup`
+and never `--ignore-hook-failure`: if the archive hook fails the board says so and the workspace is kept.
 Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses are for `/factory-status`. Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).
 

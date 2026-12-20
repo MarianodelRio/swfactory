@@ -22,6 +22,8 @@ Raises FactoryError with these codes:
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
 - workspace_not_clean (EXIT_PRECONDITION): `task cleanup` of a workspace with uncommitted files, or `task update`
   with uncommitted changes (or a merge in progress).
+- workspace_in_use (EXIT_PRECONDITION): `task cleanup` of a workspace where an agent (lead, reviewer, subagent)
+  is still running; `details` lists them.
 - archive_hook_failed (EXIT_PRECONDITION): `task cleanup` refused because the repo's archive hook failed.
 - checks_missing (EXIT_PRECONDITION): `swfactory check` without any check configured.
 - not_merged (EXIT_PRECONDITION): `task merged` for a task that is neither waiting to be merged nor done.
@@ -594,10 +596,56 @@ def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: boo
     return done.output.strip() or why
 
 
+def workspace_in_use(task_id: str, ctx: Context) -> list[dict[str, Any]]:
+    """The agents of a task (lead, reviewer, subagents...) whose process is still alive: removing the
+    workspace under them would break them. Read-only."""
+    return [{"run": run["id"], "role": run["role"], "provider": run["provider"]}
+            for run in runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
+            if runs.liveness(run) == "alive"]
+
+
+def _in_use_refusal(task_id: str, alive: list[dict[str, Any]]) -> FactoryError:
+    who = ", ".join(f"the {a['role']} ({a['provider']})" if a.get("provider") else f"the {a['role']}" for a in alive)
+    return FactoryError("workspace_in_use", f"{who} of {task_id} still {'runs' if len(alive) == 1 else 'run'} in its "
+                        "workspace: close or stop it first", EXIT_PRECONDITION,
+                        [f"{a['role']} {a['run']}" for a in alive])
+
+
+def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
+    """What `cleanup` would remove, for the board to show before the person agrees, and `refusal` when it
+    would be refused now. Changes nothing and does not run the archive hook."""
+    _, record = _started(task_id, ctx)
+    if record["state"] != "done":
+        _reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
+    path = workspace_path(record)
+    branch = (record.get("workspace") or {}).get("branch")
+    present = path.is_dir()
+    leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
+    ignored = git.ignored_paths(path) if present else []
+    refusal: dict[str, Any] | None = None
+    alive = workspace_in_use(task_id, ctx)
+    if alive:
+        error = _in_use_refusal(task_id, alive)
+        refusal = {"code": error.code, "message": error.message, "details": [f"{a['role']} {a['run']}" for a in alive]}
+    elif leftovers:
+        refusal = {"code": "workspace_not_clean", "message": f"the workspace of {task_id} has uncommitted files: "
+                   "commit or discard them first", "details": leftovers[:20]}
+    hook = bool(present and workspaces.hook(ctx.main_checkout, _config(ctx), "archive"))
+    steps = [f"Run the archive hook, then remove the workspace {path}." if hook else
+             f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone)."]
+    if branch:
+        steps.append(f"Delete the local branch {branch} (the merge is on the base branch).")
+    return {"task": task_id, "state": record["state"], "path": str(path), "workspace_present": present,
+            "branch": branch, "archive_hook": hook,
+            "uncommitted": leftovers[:20], "uncommitted_count": len(leftovers),
+            "ignored": ignored[:5], "ignored_count": len(ignored), "refusal": refusal, "steps": steps}
+
+
 def cleanup(task_id: str, ctx: Context, keep: bool = False,
             ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Remove a merged task's workspace and its local branch (or, with `keep`, record that the
-    person keeps them). Refused while the workspace has uncommitted or untracked files, and when the
+    person keeps them). Refused while an agent still runs in the workspace (`workspace_in_use`), while it
+    has uncommitted or untracked files, and when the
     repo's archive hook fails (unless `ignore_hook_failure`)."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
@@ -607,6 +655,8 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
         return {"task": task_id, "kept": True}, []
     workspace = record.get("workspace") or {}
     path = workspace_path(record)
+    if alive := workspace_in_use(task_id, ctx):
+        raise _in_use_refusal(task_id, alive)
     if path.is_dir():
         leftovers = git.run(["status", "--porcelain"], path).splitlines()
         if leftovers:

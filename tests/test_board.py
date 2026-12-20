@@ -2593,3 +2593,23 @@ def test_the_page_asks_for_changes_and_waits_for_the_designer(tmp_path):
     page = board.page()
     assert "api/changes/request-changes" in page and "Ask for changes" in page and "Designer is revising…" in page
     composer_page(tmp_path, "composer_changes")
+
+
+def test_cleanup_is_a_board_action_and_the_page_explains_first():
+    assert board.CLEANUP_TASK in board.ACTIONS
+    page = board.page()
+    for text in ("api/tasks/cleanup", "Clean up", "These ignored files will be deleted", "Remove workspace",
+                 "can_cleanup", "cleanupDialog"):
+        assert text in page
+    assert "ignore_hook_failure" not in page
+
+
+def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finished, home, capsys):  # noqa: F811
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is False  # not merged yet
+    subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge",
+                    TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]],
+                   check=True)
+    cli(capsys, "status")  # records the merge
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is True
+    cli(capsys, "task", "cleanup", TASK)
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is False
