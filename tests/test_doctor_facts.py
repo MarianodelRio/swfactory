@@ -147,7 +147,8 @@ def test_github_settings(project, fake_gh, capsys):
         "required_checks": ["test", "lint"]}
     api = [c["argv"] for c in map(json.loads, (fake_gh.state / "calls.jsonl").read_text().splitlines())
            if c["argv"][0] == "api"]
-    assert api == [["api", "repos/example/repo/rules/branches/release%2Fv1?per_page=100"]]
+    assert api[0] == ["api", "repos/example/repo/rules/branches/release%2Fv1?per_page=100"]
+    assert all("code-scanning" in " ".join(argv) for argv in api[1:])  # whether the repository scans code
 
 
 def test_github_rules_refused_keeps_the_repository_settings(project, fake_gh, capsys):
