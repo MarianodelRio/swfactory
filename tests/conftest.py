@@ -146,6 +146,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
     monkeypatch.setenv("PATH", f"{FAKES}{os.pathsep}{os.environ['PATH']}")
     for variable, command in OVERRIDES.items():
         monkeypatch.setenv(variable, command)
+    monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", str(tmp_path / "nonexistent-agy"))
 
 
 def load_fake(name: str) -> ModuleType:

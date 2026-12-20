@@ -249,6 +249,7 @@
                 border: 1px solid var(--n5); background: var(--surface); }
   .usage-pill.amber { color: var(--amber); border-color: var(--amber-line); }
   .usage-pill.red { color: var(--red); border-color: var(--red-line); }
+  .usage-pill.muted { color: var(--n9); border-color: var(--n4); }
   .usage-bar { width: 28px; height: 4px; border-radius: 2px; background: var(--n4); overflow: hidden; }
   .usage-bar i { display: block; height: 100%; border-radius: 2px; background: var(--n9); }
   .usage-pill.amber .usage-bar i { background: var(--amber-dot); }
@@ -827,7 +828,18 @@ function usageWarning(provider) {
   return `${agentName(provider)} at ${Math.round(percentOf(full))} %${until ? `, resets ${until}` : ""}: the lead may stop soon`;
 }
 function usageLines() {
-  return (data.usage || []).map((u) => {
+  const installed = (data.providers && data.providers.installed) || [];
+  return (data.usage || []).filter((u) => u.usage_status !== "not_available" || installed.includes(u.provider)).map((u) => {
+    if (u.usage_status === "not_available" || (!u.session && !u.weekly)) {
+      const reason = u.provider === "claude"
+        ? "Claude Code has no local quota command; shown only when Orca is running"
+        : u.provider === "codex"
+        ? "Codex quota is shown only when Orca is running"
+        : "Antigravity quota unavailable (agy usage failed or not installed)";
+      return h("span", { class: "usage-pill muted", title: reason },
+        h("span", {}, agentName(u.provider)),
+        h("span", { class: "num" }, "not available"));
+    }
     const weekly = Boolean(u.weekly) && (!u.session || percentOf(u.weekly) > percentOf(u.session));  // the window closest to its limit
     const pct = Math.round(percentOf(weekly ? u.weekly : u.session));
     const level = levelOf(pct);
