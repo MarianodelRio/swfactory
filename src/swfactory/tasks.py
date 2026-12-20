@@ -59,6 +59,7 @@ from swfactory import (
     config,
     design,
     file_policy,
+    freshness,
     git,
     landing,
     language,
@@ -756,6 +757,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
+            "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
             "sensitive": _sensitive_shown(task_id, record, ctx),
@@ -787,7 +789,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
                        "pending": pending},
         "review_status": statuses,
-        "checks": _brief_checks(stored, cfg, ctx, unfinished),
+        "checks": _brief_checks(task, stored, cfg, ctx, unfinished),
         "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
                "state": "merged" if stored.get("merged_at") else "closed" if pull_request.get("closed")
                else "open"} if pull_request else None,
@@ -798,6 +800,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         data["sensitive"] = _sensitive_shown(task_id, record, ctx)
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
         data["behind"] = _behind(record, ctx)
+        data["freshness"] = task_freshness(task, record, cfg, ctx)
     if unfinished and (rework_round := _open_rework(stored)):
         data["rework"] = rework_round
     if limits.limited(record):
@@ -826,7 +829,8 @@ def _verified_count(record: State | None) -> int:
     return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
 
 
-def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: bool) -> str | None:
+def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
+                  unfinished: bool) -> str | None:
     """`pass`, `fail`, `not_run` or `stale` (code was committed after they ran)."""
     checks = record.get("checks")
     if not checks:
@@ -838,6 +842,9 @@ def _brief_checks(record: State, cfg: dict[str, Any], ctx: Context, unfinished: 
             last = git.last_code_commit(base, cwd, cfg) if base else None
             if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
+            judge = _judge(task, record, cfg, ctx)
+            if judge and judge(checks["commit"]).verify != "keep":
+                return "stale"  # code came in from the base after they ran
         except FactoryError:
             return "stale"  # the commit they ran on cannot be placed
     status = str(checks.get("status", "not_run"))
@@ -940,6 +947,36 @@ def _behind(record: State | None, ctx: Context) -> int | None:
         return None  # showing a task never fails for this
 
 
+def _judge(task: dict[str, Any], record: State, cfg: dict[str, Any],
+           ctx: Context) -> Callable[[str], freshness.Decision] | None:
+    """`freshness.decide` for this task's branch as it is now; None without a workspace or base to ask."""
+    base = ctx.base()
+    if base is None or not record.get("workspace"):
+        return None
+    cwd = workspace_path(record)
+    return freshness.judge(base, cwd, cfg, task.get("scope") or []) if cwd.is_dir() else None
+
+
+def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context,
+                   fallback: str | None = None) -> dict[str, Any] | None:
+    """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
+    AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
+    Showing a task never fails for this."""
+    judge = _judge(task, record, cfg, ctx) if record else None
+    if judge is None or record is None:
+        return None
+    cwd = workspace_path(record)
+    try:
+        commits = [str(r["commit"]) for r in reviews._runs(record)]
+        commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
+                    if e.get("commit")]
+        oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
+        since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
+        return judge(since).as_json()
+    except FactoryError:
+        return None
+
+
 def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
     in progress for the person or the lead; approvals and task state are not touched."""
@@ -968,6 +1005,10 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
     data: dict[str, Any] = {"task": task_id, "base": ref, "conflicts": conflicts,
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
+    if not conflicts:
+        data["freshness"] = task_freshness(_task(task_id, ctx), record, _config(ctx), ctx, fallback=before)
+        if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
+            warnings.append(data["freshness"]["summary"])
     if conflicts:
         then = "publish" if record["state"] == "to_merge" else "verify"  # a finished task is tested by publish
         data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
@@ -1468,6 +1509,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         deferrable = set()
     base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
+    judge = _judge(task, record, cfg, ctx)
 
     seen: dict[tuple[Any, Any], bool] = {}
 
@@ -1476,7 +1518,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         this branch with only memory or docs committed since."""
         key = (run["commit"], run.get("dirty"))
         if key not in seen:
-            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd)
+            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd, judge)
                                                     and git.is_ancestor(run["commit"], commit, cwd))
         return seen[key]
 
@@ -1763,21 +1805,25 @@ def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
     return record
 
 
-def covers_behavior(entry: State, code_commit: str, cwd: Path) -> bool:
-    """Whether an AC's evidence was taken on committed code at or after the last behavioral change."""
+def covers_behavior(entry: State, code_commit: str, cwd: Path,
+                    judge: Callable[[str], freshness.Decision] | None = None) -> bool:
+    """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
+    task, and (with `judge`) nothing that must be verified again came in from the base since."""
     commit = str(entry.get("commit") or "")
     return (bool(commit) and not entry.get("dirty")
-            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd)))
+            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd))
+            and (judge is None or judge(commit).verify == "keep"))
 
 
 def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
                              ctx: Context) -> list[str]:
     """The task's `manual` ACs whose evidence is missing or stale."""
+    judge = _judge(task, record, _config(ctx), ctx)
     outdated = []
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
         if how == "manual" and not (entry.get("status") == "verified" and _evidence_exists(entry.get("evidence"), ctx)
-                                    and covers_behavior(entry, code_commit, cwd)):
+                                    and covers_behavior(entry, code_commit, cwd, judge)):
             outdated.append(ac)
     return outdated
 
@@ -1908,6 +1954,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     problems: list[str] = []
     cfg = _config(ctx)
     code_commit = git.last_code_commit(base, cwd, cfg)
+    judge = _judge(task, record, cfg, ctx)
     mode, why = ci_mode(task, record, cfg, ctx)
     left_checks, left_acceptance = deferred_to_ci(record)
     if mode == "local" and left_checks:
@@ -1920,7 +1967,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
             problems.append(f"{ac} is {status}, not verified")
         elif not _evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
-        elif not covers_behavior(entry, code_commit, cwd):
+        elif not covers_behavior(entry, code_commit, cwd, judge):
             if task["acceptance"][ac] == "manual":
                 problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
                                 "behavior; renew it with task verify --manual (--refresh --reason, or new "
@@ -1934,7 +1981,9 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     problems += check_problems(task, record, code_commit, cwd, cfg, ctx)
     status = reviews.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
     if status == "stale":
-        problems.append("the review does not cover the last commit with code or current design")
+        problems.append("the review does not cover the last commit with code or current design"
+                        + (f" or what came in from the base ({_why_repeat(decision)})"
+                           if (decision := _review_decision(task, record, cfg, ctx)) else ""))
     elif status != "passed":
         problems.append(f"the review has no current pass verdict ({status})")
     if not memory.strip():
@@ -1992,6 +2041,9 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
     elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
         problems.append("the project checks passed on an older commit: run swfactory task verify again")
+    elif (judge := _judge(task, record, cfg, ctx)) and judge(checks["commit"]).verify != "keep":
+        problems.append("the project checks passed before code came in from the base "
+                        f"({_why_repeat(judge(checks['commit']))}): run swfactory task verify again")
     else:
         problems += [f"the evidence of the {name} check is missing: verify again"
                      for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
@@ -2004,6 +2056,19 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
             if checks["plan_digest"] != current_plan:
                 problems.append("verification commands or acceptance bindings changed: verify again")
     return problems
+
+
+def _review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
+                     ctx: Context) -> freshness.Decision | None:
+    """What came in from the base after the last review, when that makes the review stale."""
+    runs = reviews._runs(record)
+    judge = _judge(task, record, cfg, ctx) if runs else None
+    decision = judge(str(runs[-1]["commit"])) if judge else None
+    return decision if decision and decision.review != "keep" else None
+
+
+def _why_repeat(decision: freshness.Decision) -> str:
+    return "; ".join(decision.reasons[:3]) or ", ".join(decision.incoming[:3])
 
 
 def _evidence_exists(relative: str | None, ctx: Context) -> bool:

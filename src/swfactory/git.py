@@ -334,17 +334,16 @@ def show_file(ref: str, path: str, cwd: Path | None = None) -> str | None:
 
 
 def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any] | None = None) -> str:
-    """Last behavioral change under the shared memory policy (including rename sources)."""
+    """Last behavioral change the task's own branch made under the shared memory policy (including rename
+    sources). What only came in by merging the base is not the branch's change: `freshness.decide` judges it."""
     from swfactory import config, file_policy
 
     cfg = cfg if cfg is not None else config.load_config(cwd / ".factory/config.toml")
     start = merge_base(base, cwd)
-    # One Git call for the whole range, including rename sources. A merge lists what it brought in
-    # against its first parent (the task branch): foreign code counts, the branch's own files do not
-    # (`-m` also listed those against the second parent, so merging in a base with only docs made the
-    # proof stale). Needs git 2.31.
-    history = run(["log", "--diff-merges=first-parent", "--format=%x00%H", "--name-only", "--no-renames",
-                   f"{start}..HEAD"], cwd)
+    # One Git call for the whole range, including rename sources. `--cc` lists, for a merge, only the files
+    # it resolved by hand: the clean part of merging the base is not the branch's work (and the base's own
+    # commits are not in the range). Needs git 2.31.
+    history = run(["log", "--cc", "--format=%x00%H", "--name-only", "--no-renames", f"{start}..HEAD"], cwd)
     for entry in history.split("\0"):
         lines = [line for line in entry.splitlines() if line]
         if lines and any(file_policy.behavioral(p, cfg) for p in lines[1:]):
@@ -358,6 +357,18 @@ def changed_by_branch_since(commit: str, base: str, cwd: Path) -> list[str]:
     ref = base_ref(base, cwd)
     return sorted({p for p in run(["log", "--cc", "--format=", "--name-only", "--no-renames",
                                    f"{commit}..HEAD", f"^{ref}"], cwd).splitlines() if p})
+
+
+def incoming_files(since: str, base_ref: str, cwd: Path) -> list[str]:
+    """Files of the commits that reached the checked-out branch from `base_ref` after `since`: reachable
+    from both `HEAD` and `base_ref` (what the base has and the branch already merged) but not from
+    `since`. A base commit the branch has not merged yet is not incoming."""
+    try:
+        tip = run(["merge-base", base_ref, "HEAD"], cwd)
+    except FactoryError:
+        return []
+    return sorted({p for p in run(["log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
+                                   f"{since}..{tip}"], cwd).splitlines() if p})
 
 
 def has_diff(old: str, new: str, cwd: Path) -> bool:
