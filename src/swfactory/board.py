@@ -110,10 +110,11 @@ REPLY_RUN = "/api/runs/reply"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
 NOTE_TASK = "/api/tasks/note"
+CLEANUP_TASK = "/api/tasks/cleanup"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
            RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
-           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK)
+           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -222,6 +223,8 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
+        row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
+                              and bool(record.get("workspace")) and tasks.workspace_path(record).is_dir())
         row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared)) if active else []
         row["approval_waiting"] = _approval_waiting(record)
@@ -1239,6 +1242,11 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         if _flag(body, "preview"):
             return tasks.unblock_preview(task_id, ctx), []
         return tasks.unblock(task_id, ctx)
+    if route == CLEANUP_TASK:  # `task cleanup`, never ignoring a failed hook; `preview`: only what it would remove
+        task_id = design.full_id(_text(body, "task"))
+        if _flag(body, "preview"):
+            return tasks.cleanup_preview(task_id, ctx), []
+        return tasks.cleanup(task_id, ctx, _flag(body, "keep"))
     if route == RECOVER_TASK:
         return _recover_task(body, ctx)
     if route == APPROVE_CATEGORY:

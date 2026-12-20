@@ -284,7 +284,7 @@ Without a usable `gh`, the branch is pushed and the PR (and the merge) is left t
 
 When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
 remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
-a workspace with uncommitted files.
+a workspace with uncommitted files, nor one where an agent (lead, reviewer, subagent) is still running (`workspace_in_use`: close or stop it first). Ignored files (`.env`, `node_modules/`) are deleted with the workspace; the board's **Clean up** dialog lists them first.
 
 Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
 dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run

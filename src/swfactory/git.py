@@ -254,6 +254,13 @@ def uncommitted(cwd: Path) -> tuple[list[str], list[str]]:
             [paths[0] for kind, paths in status if kind == "?" and work(paths[0])])
 
 
+def ignored_paths(cwd: Path) -> list[str]:
+    """The files and folders git ignores in a workspace (`.env`, `node_modules/`...): `git status` leaves
+    them out, but removing the workspace deletes them. A folder is one entry, with its trailing slash."""
+    return [line[3:] for line in run(["status", "--porcelain", "--ignored"], cwd).splitlines()
+            if line.startswith("!! ")]
+
+
 def pending_paths(cwd: Path) -> list[str]:
     """Every path with a change not committed yet: modified, deleted, both sides of a rename and
     untracked files that are not ignored."""

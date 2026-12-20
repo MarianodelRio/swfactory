@@ -838,11 +838,11 @@ function explainDialog(task, o) {
   openDialog((close) => {
     postAction(o.route, { task: task.id, preview: true }).then((answer) => {
       st.data = answer.data || {};
-      box.replaceChildren(...[].concat(o.body(st.data)).filter(Boolean),
+      box.replaceChildren(...[o.body(st.data),  // replaceChildren writes null and arrays as text
         st.data.refusal ? h("div", { class: "critique-warn", role: "alert" }, st.data.refusal.message) : null,
         o.needsReplace && o.needsReplace(st.data) ? h("label", { class: "check" },
           h("input", { type: "checkbox", onchange: (e) => { st.replace = e.target.checked; sync(); } }),
-          " It is still running. Stop it and replace it.") : null);
+          " It is still running. Stop it and replace it.") : null].flat(Infinity).filter(Boolean));
       sync();
     }, (error) => box.replaceChildren(h("div", { class: "critique-warn", role: "alert" }, error.message || String(error))));
     return h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); if (ok.disabled) return; close();
@@ -861,6 +861,13 @@ const recoverDialog = (task) => explainDialog(task, { title: "Recover", confirm:
 const unblockDialog = (task) => explainDialog(task, { title: "Unblock", confirm: "Unblock task", key: "unblock", route: "api/tasks/unblock",
   body: (d) => [h("div", {}, d.blocked_reason ? `Blocked: ${d.blocked_reason}` : "Blocked"), stepList(d.steps)],
   done: (r) => toast(`${shortId(task.id)} unblocked` + (r.state ? ` (${String(r.state).replace(/_/g, " ")})` : "")) });
+const cleanupDialog = (task) => explainDialog(task, { title: "Clean up", confirm: "Remove workspace", key: "cleanup", route: "api/tasks/cleanup",
+  body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), d.uncommitted_count ? ` · ${d.uncommitted_count} uncommitted file${d.uncommitted_count === 1 ? "" : "s"}` : " · no uncommitted files"),
+    stepList(d.steps),
+    d.refusal && d.refusal.details && d.refusal.code === "workspace_not_clean" ? h("div", { class: "mono faint", style: "font-size:12px" }, d.refusal.details.join(", ")) : null,
+    d.ignored_count ? h("div", { class: "critique-warn" },
+      `These ignored files will be deleted: ${d.ignored.join(", ")}` + (d.ignored_count > d.ignored.length ? ` (+${d.ignored_count - d.ignored.length})` : "")) : null],
+  done: (r) => toast(`${shortId(task.id)}: workspace removed`) });
 function groupDialog(change) {
   const values = { name: "" };
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
@@ -1478,7 +1485,9 @@ function card(task) {
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
-    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))));
+    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))),
+    task.can_cleanup && canAct() ? h("div", { class: "actions" }, button("Clean up", { cls: "sm", key: "cleanup:" + task.id,
+      onclick: () => cleanupDialog(task) })) : null);
   const activity = activityOf(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
   const asking = ["in_progress", "in_review"].includes(task.column) && task.needs_you
