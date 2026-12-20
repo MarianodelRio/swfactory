@@ -63,6 +63,32 @@ remote moved too, it only warns: pull it yourself.
 - The most direct way is still to open the workspace and talk to the agent.
 - If a note changes requirements or architecture, the design has to be adjusted and approved again.
 
+## Answering an agent that asks
+
+A lead or a designer whose card says it asks (or that is idle) can be answered without going to its terminal:
+
+```bash
+printf '%s' "use the second option" | swfactory agent reply <run> --stdin
+```
+
+The text is read from stdin, never from an argument. The agent stops and resumes the same conversation, in the
+same terminal, with your text as its next message (told as *your* answer, not an approval); the run's
+`restarts` goes up by one. The run id is on its card and in `swfactory agent status`. Add `--kind changes` to
+ask for changes instead of answering, and `--expect-event-at <last_event_at>` (from the run's record) to
+refuse if the agent moved on since you read its question.
+
+It is refused, and nothing is stopped, when: the agent is working or starting (`agent_busy`; leave a note
+instead), it waits for a permission, a usage limit or an error (`needs_terminal`: use its terminal, or
+Resume), the run is a reviewer (`role_not_replyable`), the agent moved on (`reply_stale`), its session is
+unknown (`session_unknown`), the text is empty, over 4000 characters or has control characters
+(`usage_error`), the agent's program is a Windows `.cmd` that cannot take the text (`reply_unsafe`), or the
+agent started before this existed (`reply_unsupported`). If its terminal was closed but its session is known,
+a new run resumes it in the same kind of terminal (a `manual` one gives the command to run).
+
+If you are typing in the agent's terminal at that moment, what you typed is lost: finish there instead. The
+text reaches the agent as an argument of its program, like every prompt, so it is visible to `ps` while the
+agent starts; the run keeps only a masked excerpt of 120 characters (`replies`), never the text.
+
 ## Blocked tasks
 
 A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`,

@@ -39,6 +39,8 @@ CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed 
 MANUAL_GRACE_SECONDS = 24 * 3600  # a manual run waits for the person to run its command
 MESSAGE_LIMIT = 300
 SUBAGENT_LIMIT = 20  # subagents kept in a run: the newest
+REPLY_LIMIT = 20  # replies from the person kept in a run: the newest
+REPLY_EXCERPT = 120  # characters of a reply kept (masked): never the whole text
 RATE_LIMIT_ERRORS = ("rate_limit",)
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STATE_VARIABLE = "SWFACTORY_STATE"
@@ -117,7 +119,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
             "exit_code": None, "signal": None, "end_reason": None, "control": None, "session_id": None,
             "transcript_path": None, "agent_state": None, "last_event": None, "last_event_at": None,
             "last_message": None, "question": None, "notification": None, "error": None, "terminal": None,
-            "resume_session": resume_session, "setup": setup, "subagents": [],
+            "resume_session": resume_session, "setup": setup, "subagents": [], "replies": [],
         }
         _write(root, run)
     return read(root, run_id) or run
@@ -373,3 +375,20 @@ def _record_subagent(run: Run, name: str, payload: dict[str, Any]) -> None:
         if payload.get("last_assistant_message"):
             entry["last"] = short(payload["last_assistant_message"])
     run["subagents"] = listed[-SUBAGENT_LIMIT:]
+
+
+def note_reply(run: Run, kind: str, by: str, text: str, outcome: str) -> None:
+    """Keep that the person sent `text` to the run's agent: when, of what `kind`, by whom (`board` or `cli`), its
+    length, how it went (`outcome`) and a short masked excerpt, never the text. The newest `REPLY_LIMIT`."""
+    found = run.get("replies")
+    listed: list[dict[str, Any]] = found if isinstance(found, list) else []
+    stamp = now()
+    listed.append({"at": stamp, "kind": kind, "by": by, "chars": len(text), "excerpt": short(text, REPLY_EXCERPT),
+                   "outcome": outcome})
+    run["replies"] = listed[-REPLY_LIMIT:]
+    run["last_reply_at"] = stamp
+
+
+def add_reply(root: Path, run_id: str, kind: str, by: str, text: str, outcome: str) -> Run:
+    """`note_reply` on the stored run."""
+    return update(root, run_id, lambda run: note_reply(run, kind, by, text, outcome))

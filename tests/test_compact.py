@@ -58,7 +58,7 @@ ARGUMENTS = {
     "env lock": ["e", "--task", TASK], "env unlock": ["e", "--task", TASK],
     "env heartbeat": ["e", "--task", TASK], "env status": ["e"], "board snapshot": ["f"],
     "quick start": ["x"], "quick proof": ["Q-1", "--passes"], "quick check": ["Q-1"],
-    "quick finish": ["Q-1", "--why", "w"], "quick drop": ["Q-1"],
+    "quick finish": ["Q-1", "--why", "w"], "quick drop": ["Q-1"], "agent reply": ["r", "--stdin"],
 }
 TASKLESS = {"idea list", "quick list", "task list", "status", "sync", "check", "memory check", "improve audit",
             "doctor", "report", "models", "install-skill", "board start", "board open", "board status",

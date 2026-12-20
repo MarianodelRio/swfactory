@@ -34,6 +34,7 @@ from typing import Any
 
 from swfactory import (
     activity,
+    antigravity,
     config,
     conversation,
     design,
@@ -73,7 +74,8 @@ IDLE_CHECK_SECONDS = 15.0
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
 CI_WORKERS = 3  # `gh` calls at once
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
-USAGE_SECONDS = 60.0  # how often the server asks Orca for the accounts' usage
+USAGE_SECONDS = 60.0  # how often the server asks Orca / agy for the accounts' usage
+USAGE_BACKOFF_SECONDS = 300.0  # back off to 5 minutes when agy is missing or fails
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused
 MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's PR is reused
 INFO_FILE = "board.json"
@@ -85,6 +87,7 @@ LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
+REJECT_DESIGN = "/api/changes/reject"
 SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
@@ -100,7 +103,7 @@ EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
-ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
@@ -110,7 +113,53 @@ TITLE_CHARS = 120
 # --- What the page shows --------------------------------------------------------------------------
 
 
-def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
+def _fetch_antigravity_usage() -> dict[str, Any] | None:
+    raw = launcher.agent_usage("antigravity")
+    if raw is None:
+        return None
+    windows = antigravity.usage_windows(raw)
+    if not (windows.get("session") or windows.get("weekly")):
+        return None
+    return {**windows, "as_of": now()}
+
+
+def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
+                   orca_at: str | None) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for provider in config.AGENT_NAMES:
+        found = accounts.get(provider) or {}
+        if found.get("session") or found.get("weekly"):
+            entries.append({
+                "provider": provider,
+                "session": found.get("session"),
+                "weekly": found.get("weekly"),
+                "source": "orca",
+                "as_of": orca_at,
+                "usage_status": "ok",
+            })
+        elif provider == "antigravity" and agy_usage and (agy_usage.get("session") or agy_usage.get("weekly")):
+            entries.append({
+                "provider": provider,
+                "session": agy_usage.get("session"),
+                "weekly": agy_usage.get("weekly"),
+                "source": "agy",
+                "as_of": agy_usage.get("as_of"),
+                "usage_status": "ok",
+            })
+        else:
+            entries.append({
+                "provider": provider,
+                "session": None,
+                "weekly": None,
+                "source": None,
+                "as_of": None,
+                "usage_status": "not_available",
+            })
+    return entries
+
+
+def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
+            fetch_antigravity: bool = True, orca_at: str | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
@@ -122,6 +171,10 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         plan = {"ideas": [], "groups": {}, "todo": [], "error": exc.message}
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     accounts = ctx.accounts()
+    orca_stamp = orca_at or now()
+    agy_found = accounts.get("antigravity") or {}
+    if not (agy_found.get("session") or agy_found.get("weekly")) and antigravity_usage is None and fetch_antigravity:
+        antigravity_usage = _fetch_antigravity_usage()
     transcripts = activity.claude_roots(home, accounts)
     rows = []
     catalog = tasks.catalog(ctx, sync=False)
@@ -192,8 +245,7 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "sources": {"claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
                     "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable",
                     "antigravity": "ok" if (home / ".gemini" / "antigravity-cli").is_dir() else "unavailable"},
-        "usage": [{"provider": provider, "session": found.get("session"), "weekly": found.get("weekly")}
-                  for provider, found in accounts.items() if found.get("session") or found.get("weekly")],
+        "usage": _usage_entries(accounts, antigravity_usage, orca_stamp),
         "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": ideas,
@@ -201,6 +253,10 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
+        "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
+                      "reason": c["rejection"]["reason"], "path": c["path"]}
+                     for c in sorted(changes, key=lambda c: str(c["rejection"]["at"] if c["rejection"] else ""),
+                                     reverse=True) if c["phase"] == "rejected" and c["rejection"]],
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
@@ -669,10 +725,22 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
                       "reapproval": phase == "awaiting_approval" and approval is not None,
                       "summary": _summary(text) if text else None, "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
+                      "rejection": _rejection(folder) if phase == "rejected" else None,
                       "critique": critique,
                       "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
+
+
+def _rejection(folder: Path) -> dict[str, Any]:
+    """When, how and why a change was rejected, masked, for the page's Rejected section."""
+    try:
+        data = json.loads((folder / "rejection.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    return {"at": data.get("rejected_at"), "method": data.get("method"),
+            "reason": mask_secrets(str(data.get("reason") or ""))}
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
@@ -1042,7 +1110,6 @@ def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
 def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
-        # Approve only, never reject: a rejection needs the person's own words (chat only).
         change = design.full_id(_text(body, "change"))
         if not design.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
@@ -1051,6 +1118,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
             raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
                               ctx.main_checkout, ctx.store, confirm)
+    if route == REJECT_DESIGN:  # final; the reason is the person's own words, typed in the dialog
+        return _reject_design(body, ctx)
     if route == SET_GROUP:
         return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
     if route == TODO_TASK:
@@ -1120,6 +1189,28 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
+    then stop its designer if it is still running."""
+    change = design.full_id(_text(body, "change"))
+    if not design.CHANGE_ID.match(change):
+        raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
+    reason = _text(body, "reason")
+    data, warnings = design.reject(change, ctx.changes_dir, reason, ctx.main_checkout, ctx.store.root, "board")
+    try:
+        found = planning.read(ctx.store.root).get("designers")
+    except FactoryError:  # the rejection is done; with no planning file there is no designer to stop
+        found = None
+    holder = found.get(change) if isinstance(found, dict) else None
+    run = holder.get("run") if isinstance(holder, dict) else None
+    stopped = False
+    if isinstance(run, str) and run:
+        stopped = launcher.stop(ctx.store.root, run)
+        if not stopped:
+            warnings.append(f"{change} was rejected but its designer ({run}) could not be stopped: close its terminal")
+    return {**data, "designer_stopped": stopped}, warnings
 
 
 def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
@@ -1211,6 +1302,47 @@ def _without(value: Any, keys: set[str]) -> Any:
     if isinstance(value, dict):
         return {k: _without(v, keys) for k, v in value.items() if k not in keys}
     return [_without(v, keys) for v in value] if isinstance(value, list) else value
+
+
+class UsageCache:
+    """Background stale-while-revalidate cache for `agy usage --json`: never blocks snapshots and
+    backs off to `backoff` seconds when `agy` is missing or fails."""
+
+    def __init__(self, fetcher: Callable[[], dict[str, Any] | None], interval: float = USAGE_SECONDS,
+                 backoff: float = USAGE_BACKOFF_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+        self._fetcher = fetcher
+        self._interval, self._backoff, self._clock = interval, backoff, clock
+        self._lock = threading.Lock()
+        self._value: dict[str, Any] | None = None
+        self._next_at = float("-inf")
+        self._running = False
+        self._thread: threading.Thread | None = None
+
+    def get(self) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._running and self._clock() >= self._next_at:
+                self._running = True
+                self._thread = threading.Thread(target=self._refresh, daemon=True)
+                self._thread.start()
+            return self._value
+
+    def close(self) -> None:
+        thread = self._thread
+        if thread:
+            thread.join(timeout=10)
+
+    def _refresh(self) -> None:
+        try:
+            result = self._fetcher()
+        except Exception:
+            result = None
+        with self._lock:
+            if result is not None:
+                self._value = result
+                self._next_at = self._clock() + self._interval
+            else:
+                self._next_at = self._clock() + self._backoff
+            self._running = False
 
 
 class Snapshot:
@@ -1317,7 +1449,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     action_token = secrets.token_urlsafe(24)
     acting = threading.Lock()
     stopping = threading.Event()
-    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None}
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None, "as_of": None}
+    agy_cache = UsageCache(_fetch_antigravity_usage)
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
@@ -1332,11 +1465,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         if jobs:
             _watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
         if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
-            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base())
+            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
         if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
             ctx.use_base(usage["base"])
-        return collect(ctx, home)
+        orca_agy = (usage["accounts"] or {}).get("antigravity") or {}
+        agy_usage = None if (orca_agy.get("session") or orca_agy.get("weekly")) else agy_cache.get()
+        return collect(ctx, home, antigravity_usage=agy_usage, fetch_antigravity=False, orca_at=usage["as_of"])
 
     snapshot_cache = Snapshot(compute)
 

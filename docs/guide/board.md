@@ -27,19 +27,29 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
-  second click confirms; rejecting needs your own words, in chat with `/factory-design`). If its
+  second click confirms). **Reject** (a quiet red button next to it) asks for a reason, then rejects
+  the design for good: it leaves the list, its files stay in `.factory/changes/`, no code is deleted
+  and a designer still working on it is stopped (`rejection.json` records the method `board`; the
+  same as `swfactory design reject`). If its
   critical review is still running, left open blockers or saw another version of the design, the
   viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
+- **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
+  opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
 ## Usage
 
-When Orca is running, the header shows a compact pill for each signed-in provider's active-account
-usage, of the window closest to its limit (`Claude 41%`, or `Claude week 92%`), with both windows and
-the reset in its tooltip; amber from 80 %, red at 100 %, read at most once a minute. A narrow window hides it. Starting a task whose lead's provider
-is at 90 % or more warns you; it does not block.
+The header shows a compact pill for each provider's quota, of the window closest to its limit
+(`Claude 41%`, or `Claude week 92%`), with both windows and the reset in its tooltip; amber from
+80 %, red at 100 %, read in the background at most once a minute (backing off to 5 minutes on
+failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active
+account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from
+`agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while Claude and Codex
+show as `not available` (muted pill with the reason in its tooltip, never `0%`). A narrow window
+hides the pills. Starting a task whose lead's provider is at 90 % or more warns you; it does not
+block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
 **Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active

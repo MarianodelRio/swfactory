@@ -5,9 +5,11 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
+from typing import Any
 
 import pytest
 from conftest import TASK, build_once, cli, set_home, worktree_paths
@@ -745,6 +747,50 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
     assert (status, answer["error"]["code"]) == (409, "already_approved")
 
 
+def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    designers = {"CHG-0012": {"run": "run-1", "agent": "claude"}}
+    planning._update(state, lambda data: data.__setitem__("designers", designers))
+    stopped = []
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: stopped.append(run_id) or True)
+    assert post(url + "api/changes/reject", {"change": "CHG-0012"}, token)[0] == 400  # a reason is required
+    assert post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "  "}, token)[0] == 400
+    assert post(url + "api/changes/reject", {"change": "CHG-0099", "reason": "no"}, token)[0] == 404
+    assert not (design_file.parent / "rejection.json").exists() and stopped == []
+    status, answer = post(url + "api/changes/reject", {"change": "chg-0012", "reason": "Out of scope"}, token)
+    assert status == 200, answer
+    assert answer["data"]["designer_stopped"] is True and stopped == ["run-1"]
+    rejection = json.loads((design_file.parent / "rejection.json").read_text())
+    assert (rejection["method"], rejection["reason"]) == ("board", "Out of scope")
+    assert "Reject CHG-0012" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=project.root,
+                                               capture_output=True, text=True).stdout
+    data = json.loads(get(url + "api/board")[1])
+    assert next(c for c in data["changes"] if c["id"] == "CHG-0012")["phase"] == "rejected"
+    assert [(r["id"], r["reason"]) for r in data["rejected"]] == [("CHG-0012", "Out of scope")]
+    assert data["rejected"][0]["rejected_at"] and data["rejected"][0]["title"]
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "again"}, token)
+    assert (status, answer["error"]["code"]) == (409, "change_rejected")
+    assert stopped == ["run-1"]
+
+
+def test_rejecting_warns_when_the_designer_cannot_be_stopped(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    planning._update(state, lambda data: data.__setitem__("designers", {"CHG-0012": {"run": "run-1"}}))
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "no"}, token)
+    assert status == 200 and answer["data"]["designer_stopped"] is False
+    assert "could not be stopped" in " ".join(answer["warnings"])
+
+
+def test_page_has_the_reject_dialog_and_the_rejected_section():
+    page = board.page()
+    assert "api/changes/reject" in page and "Reject " in page
+    assert "Files stay in" in page and "no code is deleted" in page
+    assert "Rejected · " in page and "data.rejected" in page
+
+
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"
@@ -1069,8 +1115,8 @@ def test_usage_and_limits_on_the_board(working, home, fake_orca):
     accounts(fake_orca, resets=resets)
     limited_lead(home, working)
     data = collect(working, home)
-    [usage] = data["usage"]
-    assert (usage["provider"], usage["session"]["used_percent"]) == ("claude", 100)
+    [usage] = [u for u in data["usage"] if u["usage_status"] == "ok"]
+    assert (usage["provider"], usage["source"], usage["session"]["used_percent"]) == ("claude", "orca", 100)
     assert usage["weekly"]["used_percent"] == 10
     task = task_in(data)
     assert (task["state"], task["column"], task["attention"]["kind"]) == ("blocked", "in_progress", "usage_limit")
@@ -1087,7 +1133,7 @@ def test_usage_and_limits_on_the_board(working, home, fake_orca):
 
 def test_usage_is_not_shown_without_account_list(working, home):
     data = collect(working, home)
-    assert data["usage"] == [] and task_in(data)["state"] == "in_progress"
+    assert all(u["usage_status"] == "not_available" for u in data["usage"]) and task_in(data)["state"] == "in_progress"
     assert (task_in(data)["limit"], task_in(data)["can_resume"]) == (None, False)
 
 
@@ -1113,11 +1159,85 @@ def test_antigravity_usage_on_the_board(working, home, fake_orca):
         },
     }})
     data = collect(working, home)
-    assert data["usage"] == [{
-        "provider": "antigravity",
-        "session": {"used_percent": 95, "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
-        "weekly": {"used_percent": 20, "resets_at": weekly_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
-    }]
+    [agy] = [u for u in data["usage"] if u["usage_status"] == "ok"]
+    assert agy["provider"] == "antigravity"
+    assert agy["source"] == "orca"
+    assert agy["as_of"]
+    assert agy["session"] == {"used_percent": 95, "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    assert agy["weekly"] == {"used_percent": 20, "resets_at": weekly_reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    assert {u["provider"] for u in data["usage"] if u["usage_status"] == "not_available"} == {"claude", "codex"}
+
+
+def test_agy_usage_without_orca_and_claude_not_available(working, home, tmp_path, monkeypatch):
+    script = tmp_path / "fake_agy.py"
+    script.write_text(
+        "import json\n"
+        "print(json.dumps({'status': 'SUCCESS', 'command': {'name': 'usage', 'data': {'groups': ["
+        "{'name': 'Claude and GPT models', 'buckets': [{'window': '5h', 'remaining_fraction': 0.1}]},"
+        "{'name': 'Gemini Models', 'buckets': [{'window': '5h', 'remaining_fraction': 0.75}, "
+        "{'window': 'weekly', 'remaining_fraction': 0.4, 'reset_time': '2026-12-26T00:00:00Z'}]}"
+        "]}}}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", json.dumps([sys.executable, str(script)]))
+    data = collect(working, home)
+    by_provider = {entry["provider"]: entry for entry in data["usage"]}
+    assert set(by_provider) == {"claude", "codex", "antigravity"}
+    agy = by_provider["antigravity"]
+    assert agy["source"] == "agy"
+    assert agy["usage_status"] == "ok"
+    assert agy["as_of"]
+    assert agy["session"] == {"used_percent": 25, "resets_at": None}
+    assert agy["weekly"] == {"used_percent": 60, "resets_at": "2026-12-26T00:00:00Z"}
+    for missing in ("claude", "codex"):
+        assert by_provider[missing] == {
+            "provider": missing,
+            "session": None,
+            "weekly": None,
+            "source": None,
+            "as_of": None,
+            "usage_status": "not_available",
+        }
+
+
+def test_usage_cache_never_blocks_snapshot_and_backs_off_on_failure():
+    now_t = [100.0]
+    calls = [0]
+    gate = threading.Event()
+    result: list[dict[str, Any] | None] = [{"session": {"used_percent": 10, "resets_at": None},
+                                            "weekly": None, "as_of": "2026-12-19T12:00:00Z"}]
+
+    def fetcher() -> dict[str, Any] | None:
+        calls[0] += 1
+        gate.wait(timeout=5)
+        return result[0]
+
+    cache = board.UsageCache(fetcher, interval=60.0, backoff=300.0, clock=lambda: now_t[0])
+    started = time.monotonic()
+    assert cache.get() is None  # returns immediately without waiting for fetcher
+    assert time.monotonic() - started < 0.2
+    assert cache.get() is None  # still running: does not start a second thread
+    gate.set()
+    cache.close()
+    assert calls[0] == 1
+    assert cache.get() == result[0]
+    assert calls[0] == 1  # fresh within 60s
+
+    now_t[0] += 61.0
+    result[0] = None  # simulate failure / missing agy
+    cache.get()
+    cache.close()
+    assert calls[0] == 2
+    assert cache.get() is not None  # stale-while-revalidate keeps the last good value
+
+    now_t[0] += 299.0  # within 5-minute backoff: must not retry
+    cache.get()
+    assert calls[0] == 2
+
+    now_t[0] += 2.0  # past 5-minute backoff: retries
+    cache.get()
+    cache.close()
+    assert calls[0] == 3
 
 
 @pytest.mark.parametrize("relaunch", [False, True])
@@ -1583,6 +1703,27 @@ if (claude.className !== "usage-pill red") throw new Error(claude.className);
 if (!claude.textContent.endsWith("week 100%")) throw new Error(claude.textContent);
 if (codex.className !== "usage-pill amber") throw new Error(codex.className);
 if (!codex.textContent.endsWith("85%")) throw new Error(codex.textContent);
+""")
+
+
+def test_page_shows_not_available_pill_never_zero(tmp_path):
+    run_page(tmp_path, """
+data = { providers: { installed: ["claude", "antigravity"] }, usage: [
+  { provider: "claude", session: null, weekly: null, source: null, as_of: null, usage_status: "not_available" },
+  { provider: "codex", session: null, weekly: null, source: null, as_of: null, usage_status: "not_available" },
+  { provider: "antigravity", session: { used_percent: 25, resets_at: null }, weekly: null,
+    source: "agy", as_of: "2026-12-19T12:00:00Z", usage_status: "ok" }
+] };
+const lines = usageLines();
+if (lines.length !== 2) throw new Error("an agent that is not installed shows no pill: " + lines.length);
+const [claude, agy] = lines;
+if (claude.className !== "usage-pill muted") throw new Error(claude.className);
+if (!claude.textContent.includes("Claude") || !claude.textContent.includes("not available")) {
+  throw new Error(claude.textContent);
+}
+if (claude.textContent.includes("0%")) throw new Error("must never show 0%: " + claude.textContent);
+if (!claude.attrs.title) throw new Error("missing tooltip reason");
+if (agy.className !== "usage-pill") throw new Error(agy.className);
 """)
 
 
