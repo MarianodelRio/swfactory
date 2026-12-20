@@ -747,6 +747,50 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
     assert (status, answer["error"]["code"]) == (409, "already_approved")
 
 
+def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    designers = {"CHG-0012": {"run": "run-1", "agent": "claude"}}
+    planning._update(state, lambda data: data.__setitem__("designers", designers))
+    stopped = []
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: stopped.append(run_id) or True)
+    assert post(url + "api/changes/reject", {"change": "CHG-0012"}, token)[0] == 400  # a reason is required
+    assert post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "  "}, token)[0] == 400
+    assert post(url + "api/changes/reject", {"change": "CHG-0099", "reason": "no"}, token)[0] == 404
+    assert not (design_file.parent / "rejection.json").exists() and stopped == []
+    status, answer = post(url + "api/changes/reject", {"change": "chg-0012", "reason": "Out of scope"}, token)
+    assert status == 200, answer
+    assert answer["data"]["designer_stopped"] is True and stopped == ["run-1"]
+    rejection = json.loads((design_file.parent / "rejection.json").read_text())
+    assert (rejection["method"], rejection["reason"]) == ("board", "Out of scope")
+    assert "Reject CHG-0012" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=project.root,
+                                               capture_output=True, text=True).stdout
+    data = json.loads(get(url + "api/board")[1])
+    assert next(c for c in data["changes"] if c["id"] == "CHG-0012")["phase"] == "rejected"
+    assert [(r["id"], r["reason"]) for r in data["rejected"]] == [("CHG-0012", "Out of scope")]
+    assert data["rejected"][0]["rejected_at"] and data["rejected"][0]["title"]
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "again"}, token)
+    assert (status, answer["error"]["code"]) == (409, "change_rejected")
+    assert stopped == ["run-1"]
+
+
+def test_rejecting_warns_when_the_designer_cannot_be_stopped(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    planning._update(state, lambda data: data.__setitem__("designers", {"CHG-0012": {"run": "run-1"}}))
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "no"}, token)
+    assert status == 200 and answer["data"]["designer_stopped"] is False
+    assert "could not be stopped" in " ".join(answer["warnings"])
+
+
+def test_page_has_the_reject_dialog_and_the_rejected_section():
+    page = board.page()
+    assert "api/changes/reject" in page and "Reject " in page
+    assert "Files stay in" in page and "no code is deleted" in page
+    assert "Rejected · " in page and "data.rejected" in page
+
+
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"

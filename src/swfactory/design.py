@@ -763,8 +763,9 @@ def approve(
 
 
 def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
-           state_dir: Path) -> tuple[dict[str, Any], list[str]]:
-    """Reject a change (final): write `rejection.json` on the base branch, commit and push it."""
+           state_dir: Path, method: str = "chat") -> tuple[dict[str, Any], list[str]]:
+    """Reject a change (final): write `rejection.json` on the base branch, commit and push it.
+    `method` is how the person said so: `chat` (the CLI) or `board` (a typed reason on the board)."""
     folder = _folder(change_id, changes_dir)
     _refuse_rejected(change_id, folder)
     text = _design_text(folder)
@@ -776,7 +777,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
         "design_digest": digest(text),
         "rejected_by": email,
         "rejected_at": now(),
-        "method": "chat",
+        "method": method,
         "reason": reason,
     }
     files = {"rejection.json": json.dumps(rejection, indent=2, ensure_ascii=False) + "\n"}
