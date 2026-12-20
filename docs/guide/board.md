@@ -27,19 +27,29 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
-  second click confirms; rejecting needs your own words, in chat with `/factory-design`). If its
+  second click confirms). **Reject** (a quiet red button next to it) asks for a reason, then rejects
+  the design for good: it leaves the list, its files stay in `.factory/changes/`, no code is deleted
+  and a designer still working on it is stopped (`rejection.json` records the method `board`; the
+  same as `swfactory design reject`). If its
   critical review is still running, left open blockers or saw another version of the design, the
   viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
+- **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
+  opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
 ## Usage
 
-When Orca is running, the header shows a compact pill for each signed-in provider's active-account
-usage, of the window closest to its limit (`Claude 41%`, or `Claude week 92%`), with both windows and
-the reset in its tooltip; amber from 80 %, red at 100 %, read at most once a minute. A narrow window hides it. Starting a task whose lead's provider
-is at 90 % or more warns you; it does not block.
+The header shows a compact pill for each provider's quota, of the window closest to its limit
+(`Claude 41%`, or `Claude week 92%`), with both windows and the reset in its tooltip; amber from
+80 %, red at 100 %, read in the background at most once a minute (backing off to 5 minutes on
+failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active
+account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from
+`agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while Claude and Codex
+show as `not available` (muted pill with the reason in its tooltip, never `0%`). A narrow window
+hides the pills. Starting a task whose lead's provider is at 90 % or more warns you; it does not
+block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
 **Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
@@ -55,7 +65,7 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
   with **Resume** when its session can continue) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
-  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert.
+  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub`.
   Only warnings that belong to no card go above the columns.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.

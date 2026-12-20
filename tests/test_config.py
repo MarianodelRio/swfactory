@@ -9,7 +9,7 @@ DEFAULTS = {
     "terminal": {"open": "auto"},
     "checks": {},
     "review": {"mode": "auto", "max_failed_rounds": 2},
-    "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"},
+    "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn"},
     "workspace": {"copy": []},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -47,7 +47,7 @@ def test_empty_file_returns_defaults(tmp_path):
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
     assert cfg["review"] == {"mode": "always", "quality": "always", "max_failed_rounds": 2}
-    assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask"}
+    assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn"}
 
 
 def test_full_valid_config(tmp_path):
@@ -80,7 +80,7 @@ artifacts = "es"
         "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
                    (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
         "review": {"mode": "never", "max_rounds": 3},
-        "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask"},
+        "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn"},
         "workspace": {"copy": []},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
@@ -193,6 +193,14 @@ def test_board_values_are_validated(tmp_path, text):
 @pytest.mark.parametrize(("key", "value"), [("integrate", "squash"), ("cleanup", "sometimes")])
 def test_invalid_integration_and_cleanup(tmp_path, key, value):
     assert f"git.{key}" in invalid(write(tmp_path, f'[git]\n{key} = "{value}"\n'))
+
+
+def test_code_scanning_defaults_to_warn_and_takes_off_warn_block(tmp_path):
+    assert load_config(write(tmp_path, ""))["git"]["code_scanning"] == "warn"
+    for mode in ("off", "warn", "block"):
+        assert load_config(write(tmp_path, f'[git]\ncode_scanning = "{mode}"\n'))["git"]["code_scanning"] == mode
+    assert "git.code_scanning" in invalid(write(tmp_path, '[git]\ncode_scanning = "strict"\n'))
+    assert "git.code_scanning" in invalid(write(tmp_path, '[git]\ncode_scanning = true\n'))
 
 
 def test_default_agents(tmp_path):

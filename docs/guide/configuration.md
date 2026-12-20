@@ -22,6 +22,7 @@ external tools.
 | `workspace.archive` | unset, a command | Run in the workspace before `task cleanup` removes it (120 s limit); a failure refuses the removal unless `--ignore-hook-failure`. Unset: `scripts.archive` of `orca.yaml` |
 | `git.pr_on_done` | `offer`, `always`, `never` | Whether the lead offers, always does, or never publishes a finished task |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
+| `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do, or never remove the workspace and local branch |
 | `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
 | `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |

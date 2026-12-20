@@ -146,6 +146,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
     monkeypatch.setenv("PATH", f"{FAKES}{os.pathsep}{os.environ['PATH']}")
     for variable, command in OVERRIDES.items():
         monkeypatch.setenv(variable, command)
+    monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", str(tmp_path / "nonexistent-agy"))
 
 
 def load_fake(name: str) -> ModuleType:
@@ -388,6 +389,16 @@ class FakeGh(FakeTool):
         prs = self.prs()
         next(p for p in prs if p["number"] == number).update(fields)
         (self.state / "prs.json").write_text(json.dumps(prs, indent=2))
+
+    def set_scanning(self, alerts: dict[str, list[dict[str, Any]]] | None = None, **fields: Any) -> None:
+        """Code scanning as GitHub answers it: alerts per ref (`refs/pull/1/merge`), or `error=` to fail."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "scanning.json").write_text(json.dumps({"alerts": alerts or {}, **fields}))
+
+    def scanning_calls(self) -> list[str]:
+        file = self.state / "calls.jsonl"
+        calls = [json.loads(line)["argv"] for line in file.read_text().splitlines()] if file.exists() else []
+        return [c[1] for c in calls if c[:1] == ["api"] and "/code-scanning/" in c[1]]
 
     def fail(self, message: str = "gh: authentication required") -> None:
         self.state.mkdir(parents=True, exist_ok=True)

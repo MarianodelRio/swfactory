@@ -437,3 +437,40 @@ def test_claude_mcp_reaches_the_launched_agent(tmp_path):
     idx = argv.index("--mcp-config")
     assert argv[idx - 1] == "--strict-mcp-config"
     assert json.loads(argv[idx + 1]) == {"mcpServers": {"context7": {"command": "echo"}}}
+
+
+def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypatch):
+    from swfactory import launcher
+
+    script = tmp_path / "fake_agy.py"
+    script.write_text(
+        "import json, os, sys, time\n"
+        "mode = os.environ.get('FAKE_AGY_MODE', 'ok')\n"
+        "if mode == 'sleep':\n"
+        "    time.sleep(2)\n"
+        "elif mode == 'fail':\n"
+        "    sys.exit(1)\n"
+        "elif mode == 'badjson':\n"
+        "    print('not json')\n"
+        "else:\n"
+        "    print(json.dumps({'argv': sys.argv[1:], 'status': 'SUCCESS'}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", json.dumps([sys.executable, str(script)]))
+
+    assert launcher.agent_usage("claude") is None
+    assert launcher.agent_usage("codex") is None
+    assert launcher.agent_usage("antigravity") == {"argv": ["usage", "--json"], "status": "SUCCESS"}
+
+    monkeypatch.setenv("FAKE_AGY_MODE", "fail")
+    assert launcher.agent_usage("antigravity") is None
+
+    monkeypatch.setenv("FAKE_AGY_MODE", "badjson")
+    assert launcher.agent_usage("antigravity") is None
+
+    monkeypatch.setenv("FAKE_AGY_MODE", "sleep")
+    monkeypatch.setattr(launcher, "USAGE_TIMEOUT", 0.1)
+    assert launcher.agent_usage("antigravity") is None
+
+    monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", str(tmp_path / "missing-agy"))
+    assert launcher.agent_usage("antigravity") is None
