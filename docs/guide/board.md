@@ -52,6 +52,17 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   approve` refuses too (`design_revising`) while it revises. If the designer left no session to resume, the
   request is refused (`session_unknown`) and the API can start a fresh designer with `fresh: true`; a design
   that was not started from a board idea has no designer to ask (`no_designer`): tell its agent in its own terminal.
+- **The design's summary, and requests item by item.** The design viewer opens with a summary built from
+  the design itself (no agent): the **Goal** (the first lines of "Goal and scope"), **What will be done**
+  (each task: id, title, first line of its brief, complexity, review yes/no, what it depends on), **How it
+  will be checked** (the acceptance criteria) and the status (awaiting approval, critical review running,
+  open blockers, revising). **Read the full design** is folded below it, and open by default only when the
+  summary cannot be built; a design that lacks a section shows the rest. When **Ask for changes** is offered,
+  each task has **Drop** and **Change…**, each criterion **Change…**, and there are **Add a task…** and **Add a
+  criterion…**: your requests pile up in a small list ("Drop CHG-0012-03", "CHG-0012-02: retry once"), where
+  you can edit or remove each one. Nothing is sent until you press **Ask for changes**, which sends them
+  numbered, in plain words, followed by any text in the box, and then clears the list. The designer applies
+  them; nothing changes the design directly. The API's `GET /api/design` carries the summary as `summary`.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
   opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
