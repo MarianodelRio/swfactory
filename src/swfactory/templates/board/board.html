@@ -1258,6 +1258,11 @@ function attentionAction(task) {
   }
   if (["blocked", "paused", "review_stuck"].includes(kind) && task.lead_run && task.liveness === "alive")
     return button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
+  if (kind === "category_approval" || kind === "approval_expired") {
+    const category = pendingApproval(task);
+    return category ? button(category.state === "outdated" ? "Approve again" : "Review & approve", { cls: "sm", key: `category:${task.id}:${category.category}`,
+      onclick: () => approveCategoryDialog(task, category) }) : null;
+  }
   if (kind === "design_changed") return button("Review design", { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
   if (["lead_closed", "interrupted", "blocked", "paused", "review_stuck"].includes(kind) && task.can_continue)
     return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
@@ -1328,9 +1333,16 @@ function startAll(tasks) {
 // What an agent's run record says it is doing (from swfactory's own hooks).
 const AGENT_STATES = { unstarted: "waiting for you to start it", starting: "starting", working: "working", waiting: "waiting for you in its terminal", asking: "asks you", waiting_review: "waiting for the review", idle: "finished", limited: "usage limit",
   error: "error", ended: "ended", stopped: "stopped", launch_failed: "did not start", setup_failed: "setup failed" };
+// A quiet tag for each sensitive category the task touches and the person has not approved yet (at most 2).
+function sensitiveTags(task) {
+  const open = (task.sensitive || []).filter((c) => c.state !== "approved");
+  if (!open.length) return null;
+  return [open.slice(0, 2).map((c) => h("span", { class: "tag", title: c.files.join(", ") }, "Approve: " + c.category)),
+    open.length > 2 ? h("span", { class: "tag" }, `+${open.length - 2} more`) : null];
+}
 function card(task) {
   const change = changeOf(task.change) || {};
-  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "design_changed"].includes(task.attention.kind));
+  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "design_changed", "category_approval", "approval_expired"].includes(task.attention.kind));
   const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
     : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") ? " teal" : "";
   const openKey = pressed(() => openTask(task.id));
@@ -1354,7 +1366,7 @@ function card(task) {
     asking && canAct() ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id,
       onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
-    ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing"].includes(kind) && canAct() ? attentionAction(task) : null,
+    ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
     checkNowButton(task),
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
@@ -1381,6 +1393,7 @@ function card(task) {
           task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, "CI passed") : null,
           task.rework && task.rework.length ? h("span", { class: "tag" }, `Round ${task.rework.length + 1}`) : null,
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
+          sensitiveTags(task),
           task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null),
         actions.length ? h("div", { class: "card-acts" }, actions) : null]);
   if (draggable) {
@@ -1570,7 +1583,7 @@ function taskDrawer(task) {
     !phone && task.review_diagnosis ? h("div", { class: "sec" }, h("h3", {}, "Review diagnosis"),
       h("div", { class: "callout" }, h("div", {}, `${task.review_diagnosis.failed_rounds}/${task.review_diagnosis.limit} failed review rounds`),
         h("div", { class: "dim" }, task.review_diagnosis.explanation))) : null,
-    phone ? null : categoriesSection(task),
+    categoriesSection(task),
     phone ? lazy("hist:" + task.id, "History", () => timeline(task) || []) : timeline(task),
     h("details", { class: "tech" }, h("summary", {}, "Technical details"),
       h("div", { class: "kv" },
@@ -1749,23 +1762,40 @@ function nextBox(task) {
   if (phone) return [h("div", { class: "callout" }, h("div", {}, text)), has ? h("div", { class: "pin" }, actions) : null];  // the action stays at the bottom
   return h("div", { class: "callout" }, h("div", {}, text), has ? h("div", { class: "actions" }, actions) : null);
 }
+const SENSITIVE_STATE = { needed: ["Approval needed", "amber"], outdated: ["Approval expired", "red"], approved: ["Approved", "green"] };
+// The category the person is asked about first: an expired approval, then one not given yet.
+const pendingApproval = (task) => (task.sensitive || []).find((c) => c.state === "outdated") || (task.sensitive || []).find((c) => c.state === "needed");
+function approveCategoryDialog(task, category) {
+  const values = {};
+  const key = `category:${task.id}:${category.category}`;
+  const commit = (category.approval && category.approval.commit) ? category.approval.commit.slice(0, 7) : null;
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      if (!(values.note || "").trim()) return toast("Write why you approve it", true); close();
+      act(key, "api/tasks/approve-category", { task: task.id, category: category.category, note: values.note.trim() },
+        () => toast(`${category.category} approved for ${shortId(task.id)}`)); } },
+    h("h2", {}, `Approve ${category.category} for ${shortId(task.id)}`),
+    category.description ? h("div", { class: "dim" }, category.description) : null,
+    category.state === "outdated" ? h("div", { class: "warn-line" }, `Your approval${commit ? " at " + commit : ""} expired: ${(category.changed || []).join(", ") || "its files"} changed since.`) : null,
+    h("div", { class: "faint", style: "font-size:12px" }, "You approve the changes to these files, as they are now. The approval ends if one of them changes; other files do not matter."),
+    h("ul", { class: "mono", style: "margin:0;padding-left:18px;font-size:12px" }, category.files.map((f) => h("li", {}, f))),
+    h("textarea", { class: "field", required: true, "data-key": key, placeholder: "Why you approve these changes (required)", oninput: (e) => { values.note = e.target.value; } }),
+    h("div", { class: "actions" }, cancelButton(close),
+      h("button", { class: "btn primary", type: "submit" }, `Approve ${category.category}`))));
+}
 function categoriesSection(task) {
-  const pending = (data.approval_categories || []);
-  if (!pending.length || !["in_progress", "in_review", "blocked", "interrupted"].includes(task.state)) return null;
-  const approved = Object.fromEntries((task.category_approvals || []).map((a) => [a.category, a]));
-  return h("div", { class: "sec" }, h("h3", {}, "Sensitive categories"), pending.map((category) => {
-    const done = approved[category.name];
-    const key = `category:${task.id}:${category.name}`;
-    const values = (ui.forms = ui.forms || {})[key] = (ui.forms || {})[key] || {};
+  const found = task.sensitive || [];
+  if (!found.length || !["in_progress", "in_review", "blocked", "interrupted"].includes(task.state)) return null;
+  return h("div", { class: "sec" }, h("h3", {}, "Sensitive approvals"), found.map((category) => {
+    const [label, tone] = SENSITIVE_STATE[category.state] || SENSITIVE_STATE.needed;
+    const done = category.approval;
     return h("div", { class: "callout" },
-      h("div", { class: "meta" }, h("span", { class: "mono", style: "color:var(--n12)" }, category.name),
-        h("span", { class: `st ${done ? "green" : "grey"}`, style: "font-size:12px" }, done ? ["Approved ", when(done.approved_at)] : "Not approved")),
+      h("div", { class: "meta" }, h("span", { class: "mono", style: "color:var(--n12)" }, category.category),
+        h("span", { class: `st ${tone}`, style: "font-size:12px" }, done && category.state === "approved" && done.legacy ? "Approved (earlier version)" : label)),
       category.description ? h("div", { class: "dim", style: "font-size:13px" }, category.description) : null,
-      done ? h("div", { class: "dim", style: "font-size:13px" }, "Note: " + done.note) : canAct() ? h("form", { class: "actions",
-          onsubmit: (e) => { e.preventDefault(); if (!(values.note || "").trim()) return toast("Write why you approve it", true);
-            act(key, "api/tasks/approve-category", { task: task.id, category: category.name, note: values.note.trim() }); } },
-        h("input", { class: "field", "data-key": key, style: "flex:1", placeholder: "Why you approve it (required)", value: values.note || "",
-          oninput: (e) => { values.note = e.target.value; } }), h("button", { class: "btn", type: "submit", disabled: busyWith(key) }, "Approve")) : null);
+      h("div", { class: "mono dim", style: "font-size:12px" }, category.files.join(", ")),
+      done && category.state === "approved" ? h("div", { class: "dim", style: "font-size:13px" }, "Note: " + done.note, done.commit ? ` · commit ${done.commit.slice(0, 7)}` : "", " · ", when(done.approved_at)) : null,
+      category.state !== "approved" && canAct() ? h("div", { class: "actions" },
+        button(category.state === "outdated" ? "Approve again" : "Review & approve", { cls: "sm", key: `category:${task.id}:${category.category}`, onclick: () => approveCategoryDialog(task, category) })) : null);
   }));
 }
 function formatSeconds(sec) {

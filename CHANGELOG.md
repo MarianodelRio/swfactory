@@ -13,6 +13,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 - Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
 
+### Changed
+
+- Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
+
 ## [4.1.0] - 2026-12-19
 
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).

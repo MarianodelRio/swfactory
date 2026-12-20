@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 from conftest import TASK, build_once, cli, set_home, worktree_paths
@@ -19,7 +20,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, critiques, design, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
-from swfactory.state import TaskStore
+from swfactory.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
 
@@ -862,7 +863,11 @@ def test_the_page_says_starting_and_why_a_start_failed():
     assert "api/tasks/dismiss-start" in page
 
 
-def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
+def fresh(project, home):
+    return task_in(collect(project, home))
+
+
+def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa: F811
     url, token, state = live
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
                           token)
@@ -873,15 +878,55 @@ def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "nope", "note": "ok"}, token)
     assert (status, answer["error"]["code"]) == (409, "category_unknown")
     assert "bookings" in answer["error"]["message"]
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
+                          token)
+    assert (status, answer["error"]["code"]) == (409, "category_not_touched")  # no change touches it
+    assert fresh(project, home)["sensitive"] == []
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    [found] = fresh(project, home)["sensitive"]
+    assert (found["category"], found["files"], found["state"]) == ("bookings", ["src/rules.py"], "needed")
+    assert fresh(project, home)["attention"] is None  # the agent works: a quiet tag, no amber card
     status, answer = post(url + "api/tasks/approve-category",
                           {"task": TASK, "category": "bookings", "note": "rules reviewed with ops"}, token)
     assert status == 200, answer
     [entry] = TaskStore(state).read_task(TASK)["category_approvals"]
     assert (entry["category"], entry["note"]) == ("bookings", "rules reviewed with ops")
-    shown = board_task(url)["category_approvals"]
-    assert [(a["category"], a["note"]) for a in shown] == [("bookings", "rules reviewed with ops")]
+    assert entry["files"] == ["src/rules.py"]
+    row = fresh(project, home)
+    shown = [(a["category"], a["note"]) for a in row["category_approvals"]]
+    assert shown == [("bookings", "rules reviewed with ops")]
+    assert row["sensitive"][0]["state"] == "approved"
+    project.commit("src/rules.py", "A = 2\n", "Change them", cwd=workspace)
+    row = fresh(project, home)
+    assert row["sensitive"][0]["state"] == "outdated"
+    assert row["attention"] == {"kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
     data = json.loads(get(url + "api/board")[1])
     assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
+
+
+def test_the_card_asks_for_a_needed_approval_only_while_the_lead_waits_for_it(live, project, home, capsys):  # noqa: F811
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    assert fresh(project, home)["attention"] is None
+    until = iso(time.time() + 600)
+    TaskStore(state).update_task(TASK, lambda s: {**s, "approval_wait": {"until": until}}, "approval_wait")
+    attention = fresh(project, home)["attention"]
+    assert attention["kind"] == "category_approval" and "src/rules.py" in attention["text"]
+
+
+def test_the_page_offers_only_the_categories_that_apply():
+    page = board.page()
+    assert "task.sensitive" in page and "Sensitive approvals" in page and "approveCategoryDialog" in page
+    section = page.split("function categoriesSection")[1].split("function formatSeconds")[0]
+    assert "data.approval_categories" not in section
+    for words in ("Approve: ", "Review & approve", "Approve again", "Why you approve these changes (required)",
+                  "Approved (earlier version)", "The approval ends if one of them changes"):
+        assert words in page
 
 
 def test_a_pull_request_is_a_link():
