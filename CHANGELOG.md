@@ -11,15 +11,12 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Added
 
+- The board shows Antigravity's Gemini quota from `agy usage --json` in a background cache when Orca is absent (with a 5-minute backoff on failure), and shows unavailable providers such as Claude as `not available` instead of `0%` (#187)
+- `swfactory agent reply <run> --stdin` gives your text to a lead or designer that asks or is idle: its agent resumes the same conversation in the same terminal with your answer, with clear refusals (busy, needs its terminal, reviewer, moved on, no session) and only a masked excerpt kept in the run's new `replies` (#183)
 - Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
 - Reject a design from the board, with a reason, and a folded **Rejected** section at the bottom of Planning that lists them (#189).
-
 ## [4.1.0] - 2026-12-19
-
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
-
-### Added
-
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
 - Ideas can have an optional short title (`swfactory idea add --title`, `swfactory idea edit`, and on the board when creating or editing); the board shows the title on the idea and on the reserved change until the design has its own, and it is passed to the designer (#176)
 - The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)

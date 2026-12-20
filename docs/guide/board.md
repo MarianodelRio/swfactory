@@ -41,10 +41,15 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 
 ## Usage
 
-When Orca is running, the header shows a compact pill for each signed-in provider's active-account
-usage, of the window closest to its limit (`Claude 41%`, or `Claude week 92%`), with both windows and
-the reset in its tooltip; amber from 80 %, red at 100 %, read at most once a minute. A narrow window hides it. Starting a task whose lead's provider
-is at 90 % or more warns you; it does not block.
+The header shows a compact pill for each provider's quota, of the window closest to its limit
+(`Claude 41%`, or `Claude week 92%`), with both windows and the reset in its tooltip; amber from
+80 %, red at 100 %, read in the background at most once a minute (backing off to 5 minutes on
+failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active
+account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from
+`agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while Claude and Codex
+show as `not available` (muted pill with the reason in its tooltip, never `0%`). A narrow window
+hides the pills. Starting a task whose lead's provider is at 90 % or more warns you; it does not
+block.
 
 A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
 **Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active

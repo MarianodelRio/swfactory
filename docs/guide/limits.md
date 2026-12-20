@@ -31,6 +31,7 @@ What swfactory cannot do, and the assumptions it works under.
 
 - Tested for real only on Ubuntu (agy 1.5.32). Windows and macOS are covered by automatic tests only.
 - Its usage-limit detection follows the message people report; it has not been seen for real.
+- Without Orca, the board reads Antigravity's quota from `agy usage --json` (the Gemini group's 5-hour and weekly windows, in a background cache so a slow or missing `agy` never blocks the board); Claude and Codex have no standalone quota source on the board yet and show as `not available`.
 - On Windows, if you have your own title command for `agy`, the board cannot show that it waits for a
   permission.
 - `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
