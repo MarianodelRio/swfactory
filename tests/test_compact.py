@@ -43,8 +43,10 @@ def subset(small, big):
 
 
 ARGUMENTS = {
-    "design register": [], "design show": [CHANGE], "design approve": [CHANGE], "design reject":
-    [CHANGE, "--reason", "r"], "idea add": ["x"], "idea drop": ["I-1"], "idea design": ["I-1"],
+    "design register": [], "design critique start": [CHANGE],
+    "design critique result": [CHANGE, "--verdict", "pass"], "design show": [CHANGE],
+    "design approve": [CHANGE], "design reject": [CHANGE, "--reason", "r"],
+    "idea add": ["x"], "idea drop": ["I-1"], "idea design": ["I-1"],
     "design group": [CHANGE, "g"], "task checkpoint": [TASK, "--done", "d", "--next", "n"],
     "task note": [TASK, "--text", "t"], "task block": [TASK, "--reason", "r"],
     "task review": [TASK],

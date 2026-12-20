@@ -19,7 +19,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, design, orca, planning, reviews, runs, spawn, tasks
+from swfactory import board, critiques, design, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 
@@ -1969,3 +1969,34 @@ def test_page_has_the_timeline_section():
     page = board.page()
     assert "api/timeline?task=" in page and "X-Swfactory-Token" in page
     assert "Older events not shown" in page
+
+
+def test_board_approve_with_a_critique_asks_then_confirms(live, project):  # noqa: F811
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    digest = design.digest(design_file.read_text())
+    critiques.start(state, "CHG-0012", digest)
+    critiques.result(state, "CHG-0012", None, "blockers", ["no rollback path"])
+    change = next(c for c in json.loads(get(url + "api/board")[1])["changes"] if c["id"] == "CHG-0012")
+    assert change["critique"]["status"] == "reviewed" and change["critique"]["blockers"] == ["no rollback path"]
+    assert "no rollback path" in " ".join(change["critique_warnings"])
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert (status, answer["error"]["code"]) == (409, "critique_unconfirmed")
+    assert "no rollback path" in " ".join(answer["error"]["details"])
+    assert post(url + "api/changes/approve", {"change": "CHG-0012", "confirm": "yes"}, token)[0] == 400
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "confirm": True}, token)
+    assert status == 200, answer
+
+
+def test_a_running_critique_shows_on_the_change_row(working, home):
+    folder = working.root / ".factory/changes/CHG-0013"
+    folder.mkdir()
+    valid = (working.root / ".factory/changes/CHG-0012/design.md").read_text().replace("CHG-0012", "CHG-0013")
+    (folder / "design.md").write_text(valid)
+    change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
+    assert change["critique"]["status"] == "none" and change["critique_warnings"] == []
+    critiques.start(working.root / ".factory" / "state", "CHG-0013", design.digest(valid))
+    change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
+    assert change["critique"]["status"] == "running"
+    assert change["attention"]["text"] == "The design is ready, but its review is still running"

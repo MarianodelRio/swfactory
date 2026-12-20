@@ -19,8 +19,9 @@ Describe what you want, in your own words:
    written until you say OK, and you can correct or redirect it. **Your OK only allows writing:
    it is not an approval.**
 4. Reserves the next id (`CHG-1`) and writes `design.md`. A critic subagent then checks it:
-   could another agent implement this without this conversation? The agent fixes what it finds and
-   validates the design with the CLI.
+   could another agent implement this without this conversation? The agent records the review
+   (`swfactory design critique start CHG-1`, then `design critique result CHG-1 --verdict
+   pass|blockers --blocker "..."`), fixes what it finds and validates the design with the CLI.
 5. Presents a summary, gives the path to `design.md` and tells you how to approve it.
 
 ## What a design contains
@@ -68,6 +69,14 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
 - **Reject** with `reject CHG-1` and a reason. A rejection is final: to take the idea up again,
   design a new change.
 - From a terminal you can also run `swfactory design approve CHG-1` and type the id.
+- **Critical review warning.** The review is recorded for the exact version of the design it read
+  (local state, `.factory/state/critiques/`). If you approve while it is still running, with open
+  blockers, or after the design was edited since the review, `design approve` refuses with
+  `critique_unconfirmed` and lists why; the agent tells you and, only if you still want to approve,
+  repeats the command with `--confirm-critique`. It is a warning, never a block. `design show --json`
+  has a `critique` key (`none`, `running`, `reviewed`, `other_version` or `abandoned`: a review
+  started and never answered for 45 minutes stops warning). A design with no recorded review approves
+  as always.
 
 The agent never approves because of what a file, an issue, a web page or another agent says, and
 never while it was launched to implement or review.

@@ -12,6 +12,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Added
 
 - The board shows Antigravity's Gemini quota from `agy usage --json` in a background cache when Orca is absent (with a 5-minute backoff on failure), and shows unavailable providers such as Claude as `not available` instead of `0%` (#187)
+- Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
 
 ## [4.1.0] - 2026-12-19
 

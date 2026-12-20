@@ -584,6 +584,13 @@ def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -
     if change["phase"] == "awaiting_approval":
         if change["reapproval"]:
             return {"kind": "design_changed", "text": "The design changed: read it and approve it again"}
+        critique = change.get("critique") or {}
+        if critique.get("status") == "running":
+            return {"kind": "design_ready", "text": "The design is ready, but its review is still running"}
+        if critique.get("blockers"):
+            count = len(critique["blockers"])
+            return {"kind": "design_ready",
+                    "text": f"The design is ready, but its review found {count} blocker{'' if count == 1 else 's'}"}
         return {"kind": "design_ready", "text": "The design is ready: read it and approve it"}
     return None
 
@@ -682,12 +689,16 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
             phase = "in_development"
         else:
             phase = "approved"
+        critique = design.critique_status(change_id, ctx.store.root, text) if text and phase == "awaiting_approval" \
+            else None
         found.append({"id": change_id,
                       "title": title.group(1).strip() if title else _idea_title(designers.get(change_id), folder.name),
                       "group": groups.get(change_id), "phase": phase,
                       "reapproval": phase == "awaiting_approval" and approval is not None,
                       "summary": _summary(text) if text else None, "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
+                      "critique": critique,
+                      "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
 
@@ -1063,8 +1074,11 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         change = design.full_id(_text(body, "change"))
         if not design.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
+        confirm = body.get("confirm", False)
+        if not isinstance(confirm, bool):
+            raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
-                              ctx.main_checkout, ctx.store)
+                              ctx.main_checkout, ctx.store, confirm)
     if route == SET_GROUP:
         return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
     if route == TODO_TASK:
