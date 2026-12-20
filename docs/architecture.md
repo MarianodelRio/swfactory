@@ -90,8 +90,14 @@ published to PyPI via GitHub Actions trusted publishing.
   events turned into those of `runs.py`, and the approval guard.
 - `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
-  ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`) that
-  `swfactory agent status|stop|restart` use. The only module that runs agent programs.
+  ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`, `reply`) that
+  `swfactory agent status|stop|restart|reply` use. `reply` is `restart` with the person's text as the prompt (same
+  session, terminal and run id), guarded: only a lead or designer that asks or is idle, only if the sender's
+  `expect` event time is still the last, and one request at a time, so of two replies one is delivered. The
+  only module that runs agent programs.
+- `replies.py` — the person's text to a run's agent: `launcher.reply` when its launcher is alive, else a new
+  run that resumes its session in the old opener (`resume_in_new_run`, shared with `limits`). The text is
+  never stored: `runs.note_reply` keeps a masked excerpt in the run's `replies`.
 - `spawn.py` — starts an agent: creates the run record, leaves the real prompt in a private side file
   (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked
   copy) and opens a terminal that runs the launcher (`swfactory agent run --run <id>`). Which terminal is the

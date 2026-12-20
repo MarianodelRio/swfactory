@@ -3,7 +3,7 @@
 The only module that starts agent sessions (claude, codex, agy). The agent inherits the terminal (no pipes),
 so the person talks to it directly; this wrapper only watches it. It records the wrapper and child
 processes in the run's record (`runs.py`), serves a small control channel on 127.0.0.1 (one JSON line
-per request: `status`, `stop`, `restart`, each with the run's random token) and tells how the agent
+per request: `status`, `stop`, `restart`, `reply`, each with the run's random token) and tells how the agent
 ended: it exited, it was stopped, the terminal was closed or the wrapper was killed.
 
 POSIX: the agent is a job of its own in the terminal (its own process group, handed the foreground),
@@ -16,6 +16,9 @@ Raises FactoryError with these codes:
 - launch_failed (EXIT_ERROR): the agent program could not be started.
 - run_unreachable (EXIT_UNAVAILABLE): the run has no live launcher to talk to.
 - control_refused (EXIT_ERROR): the launcher answered no.
+- `reply` (the person's text to a lead or designer that asks or is idle; see `reply`): usage_error,
+  role_not_replyable, agent_busy, needs_terminal, reply_stale, session_unknown, reply_unsafe (EXIT_CONFLICT or
+  EXIT_PRECONDITION), reply_unsupported (a launcher that started before this existed).
 """
 
 from __future__ import annotations
@@ -41,7 +44,15 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import agents, antigravity, runs, system, workspaces
-from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.output import (
+    EXIT_CONFLICT,
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    EXIT_UNAVAILABLE,
+    EXIT_USAGE,
+    FactoryError,
+    mask_secrets,
+)
 
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
 DEFAULT_GRACE = 5.0
@@ -51,7 +62,15 @@ USAGE_TIMEOUT = 5.0  # seconds to wait for `agy usage --json`
 CONTINUE_PROMPT = "Continue where you left off."
 RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alternate screen, no bracketed paste
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
-COMMANDS = ("status", "stop", "restart")
+COMMANDS = ("status", "stop", "restart", "reply")
+REPLY_ROLES = ("lead", "designer")  # whose questions the person answers
+REPLY_KINDS = ("answer", "changes")
+REPLY_LIMIT = 4000  # characters of one reply
+REPLY_BUSY = ("working", "starting", None)  # the agent is on it (or about to be): ask again when it stops
+REPLY_TERMINAL = ("waiting", "limited", "error", "ended")  # nothing a text can fix: the terminal, or Resume
+REPLY_EXIT = {"agent_busy": EXIT_CONFLICT, "reply_stale": EXIT_CONFLICT, "role_not_replyable": EXIT_PRECONDITION,
+              "needs_terminal": EXIT_PRECONDITION, "session_unknown": EXIT_PRECONDITION,
+              "reply_unsafe": EXIT_PRECONDITION}
 if sys.platform != "win32":
     import termios
 
@@ -104,6 +123,9 @@ def public(run: runs.Run) -> runs.Run:
 class Request:
     command: str
     prompt: str | None = None
+    kind: str = "answer"  # of a `reply`: what the text is
+    by: str = "cli"  # of a `reply`: who sent it (`board` or `cli`)
+    expect: str | None = None  # of a `reply`: the `last_event_at` the sender saw; another one means it moved on
     done: threading.Event = field(default_factory=threading.Event)
     error: str | None = None
 
@@ -192,6 +214,14 @@ class Supervisor:
             if command not in COMMANDS:
                 return {"ok": False, "error": f"unknown command '{command}'"}
             ask = Request(command, request.get("prompt") if isinstance(request.get("prompt"), str) else None)
+            if command == "reply":
+                expect = request.get("expect")
+                event_at = expect.get("event_at") if isinstance(expect, dict) else None
+                ask.kind = request["kind"] if request.get("kind") in REPLY_KINDS else "answer"
+                ask.by = request["by"] if request.get("by") in ("board", "cli") else "cli"
+                ask.expect = event_at if isinstance(event_at, str) else None
+                if not ask.prompt or check_text(ask.prompt):
+                    return {"ok": False, "error": "usage_error"}
             if self.closing:
                 return {"ok": False, "error": "launcher_ended"}
             self.requests.put(ask)
@@ -327,20 +357,47 @@ class Supervisor:
 
     # ---- requests
     def restart(self, ask: Request) -> None:
+        self.resume(ask, ask.prompt or CONTINUE_PROMPT)
+
+    def reply(self, ask: Request) -> None:
+        """The person's text to the agent: only when it asks or is idle and the sender saw its last event, then
+        the same stop-and-resume as `restart`, with the text framed as the person's answer. The record is read
+        here, one request at a time, so of two replies only the first is delivered. Nothing is stopped when
+        the answer is no, and the text is neither printed nor kept (the record gets a short masked excerpt)."""
+        run = runs.read(self.root, self.run_id) or {}
+        refusal = reply_refusal(run, ask.expect)
+        if refusal:
+            ask.error = refusal
+            return
+        self.resume(ask, frame_reply(ask.kind, self.run_id, ask.prompt or ""), reply=True)
+
+    def resume(self, ask: Request, prompt: str, reply: bool = False) -> None:
+        """Stop the agent and start it again on the same session in the same terminal, with `prompt`."""
         run = runs.read(self.root, self.run_id) or {}
         try:
-            argv = agents.resume_argv(self.provider, run.get("session_id"), ask.prompt or CONTINUE_PROMPT,
+            argv = agents.resume_argv(self.provider, run.get("session_id"), prompt,
                                       run.get("model"), run.get("effort"), self.cwd,
                                       _hook_settings(self.provider, self.root, self.cwd),
                                       mcp=run.get("mcp", "all"))
+            if reply:  # before the agent is stopped: a text that cannot be passed leaves it as it is
+                try:
+                    system.check_batch_arguments(argv, argv[1:])
+                except FactoryError as exc:
+                    raise FactoryError("reply_unsafe", "unsafe arguments", EXIT_PRECONDITION) from exc
         except FactoryError as exc:
             ask.error = exc.code
             return
         self.stop_child()
         self.after_child()
-        self.patch(restarts=int(run.get("restarts") or 0) + 1, agent_state="starting", error=None)
+
+        def starting(current: runs.Run) -> None:
+            current.update(restarts=int(run.get("restarts") or 0) + 1, agent_state="starting", error=None)
+            if reply:
+                runs.note_reply(current, ask.kind, ask.by, ask.prompt or "", "resumed")
+
+        runs.update(self.root, self.run_id, starting)
         self.ended = False
-        self.out(f"\r\n[swfactory] restarting {run['id']}\r\n")
+        self.out(f"\r\n[swfactory] {'answer from the board — resuming' if reply else 'restarting'} {run['id']}\r\n")
         try:
             self.spawn(argv)
         except FactoryError as exc:
@@ -349,6 +406,12 @@ class Supervisor:
             self.patch(status="finished", ended_at=runs.now(), end_reason="launch_failed", agent_state="ended",
                        error=mask_secrets(exc.message))
             self.ended = True
+            if reply:
+                def failed(current: runs.Run) -> None:
+                    if current.get("replies"):
+                        current["replies"][-1]["outcome"] = "launch_failed"
+
+                runs.update(self.root, self.run_id, failed)
 
     def review_over(self, ended: bool = False, now: bool = False) -> bool:
         """For a reviewer's run: let `reviews.supervise` deliver the report its agent saved and say whether
@@ -405,7 +468,10 @@ class Supervisor:
                 ask.done.set()  # only now: the final state is on disk
                 return self.reason
             if ask is not None:
-                self.restart(ask)
+                if ask.command == "reply":
+                    self.reply(ask)
+                else:
+                    self.restart(ask)
                 ask.done.set()
                 continue
             if self.ended:
@@ -574,15 +640,17 @@ def run_agent(root: Path, run_id: str) -> int:
 
 # ---- the client side
 
-def control(run: runs.Run, command: str, prompt: str | None = None, timeout: float = 10.0) -> dict[str, Any]:
-    """Send `command` ("status", "stop", "restart") to the launcher of `run` and return its answer
-    ({"ok", "error", "run"}). The record must hold the control token (read it with `runs.read`)."""
+def control(run: runs.Run, command: str, prompt: str | None = None, timeout: float = 10.0,
+            **extra: Any) -> dict[str, Any]:
+    """Send `command` ("status", "stop", "restart", "reply") to the launcher of `run` and return its answer
+    ({"ok", "error", "run"}); `extra` are more keys of the request. The record must hold the control token
+    (read it with `runs.read`)."""
     info, wrapper = run.get("control") or {}, run.get("wrapper") or {}
     unreachable = FactoryError("run_unreachable", f"{run['id']} has no live launcher to talk to",
                                EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
     if not info.get("port") or (wrapper.get("pid") and not system.process_alive(wrapper["pid"], wrapper.get("start"))):
         raise unreachable
-    request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt}) + "\n"
+    request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt, **extra}) + "\n"
     try:
         with socket.create_connection(("127.0.0.1", int(info["port"])), timeout=timeout) as connection:
             connection.settimeout(timeout)
@@ -603,6 +671,87 @@ def command(root: Path, run_id: str, name: str, prompt: str | None = None) -> di
     if not answer.get("ok"):
         raise FactoryError("control_refused", f"{run_id}: {answer.get('error') or 'refused'}", EXIT_ERROR)
     return {"run": answer["run"]}
+
+
+def check_text(text: str) -> str | None:
+    """Why `text` cannot be sent to an agent (never the text itself), or None: it must have something in it, at
+    most `REPLY_LIMIT` characters and no control characters but the line break and the tab."""
+    if not text.strip():
+        return "the text is empty"
+    if len(text) > REPLY_LIMIT:
+        return f"the text has {len(text)} characters; the limit is {REPLY_LIMIT}"
+    if CONTROL_CHARACTERS.search(text.replace("\n", "").replace("\t", "")):
+        return "the text has control characters"
+    return None
+
+
+def frame_reply(kind: str, run_id: str, text: str) -> str:
+    """What the agent reads: that it is the person's own message, written on the board, and not an approval."""
+    if kind == "changes":
+        return (f"The person asks for changes from the board (run {run_id}). This is their message, not an "
+                f"approval of anything: {text}")
+    return (f"The person answers from the board (run {run_id}). This is their own reply to your question or "
+            f"message, not an approval of anything: {text}")
+
+
+def reply_refusal(run: runs.Run, expect: str | None, alive: bool = True) -> str | None:
+    """The code of why the person's text cannot go to this run's agent now, or None. Only the lead and the
+    designer are answered; only while the agent asks or is idle (`alive`: its launcher runs, else a run that
+    ended quietly is fine too), and only if `expect` (the `last_event_at` the sender saw) is still the last."""
+    state = run.get("agent_state")
+    if run.get("role") not in REPLY_ROLES:
+        return "role_not_replyable"
+    if alive and state in REPLY_BUSY:
+        return "agent_busy"
+    if state in ("waiting", "limited", "error") or (alive and state in REPLY_TERMINAL):
+        return "needs_terminal"
+    if expect is not None and run.get("last_event_at") != expect:
+        return "reply_stale"
+    return None
+
+
+def reply(root: Path, run_id: str, text: str, kind: str = "answer", by: str = "cli",
+          expect: str | None = None) -> dict[str, Any]:
+    """Give the person's `text` to the agent of a run whose launcher is alive: it stops, and resumes the same
+    session in the same terminal with the text as the person's answer (`Supervisor.reply`). The run's record
+    (without the token). A refusal is a FactoryError whose code says why (see the module docstring), with
+    nothing stopped; the text is never in it."""
+    problem = check_text(text)
+    if problem or kind not in REPLY_KINDS:
+        raise FactoryError("usage_error", problem or f"kind must be one of {', '.join(REPLY_KINDS)}", EXIT_USAGE)
+    run = runs.read(root, run_id)
+    if run is None:
+        raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
+    refusal = reply_refusal(run, expect)
+    if refusal is None and not run.get("session_id"):
+        refusal = "session_unknown"
+    if refusal:
+        raise reply_error(run_id, refusal)
+    answer = control(run, "reply", text, grace_seconds() + 30, kind=kind, by=by, expect={"event_at": expect})
+    if not answer.get("ok"):
+        raise reply_error(run_id, str(answer.get("error") or ""))
+    return {"run": answer["run"]}
+
+
+def reply_error(run_id: str, code: str) -> FactoryError:
+    """The refusal `code` of a reply, said in words (no text of the person's in it)."""
+    said = {
+        "agent_busy": "the agent is working: wait until it asks or stops, or leave a note",
+        "needs_terminal": "it waits for something only its terminal can answer (a permission, a limit or an error)",
+        "role_not_replyable": "only the lead and the designer can be answered",
+        "reply_stale": "the agent moved on since that question; look at what it says now",
+        "session_unknown": "its session is not known, so it cannot be resumed",
+        "reply_unsafe": "this text cannot be passed to the agent's program here; send it from the terminal",
+        "usage_error": "the text cannot be sent",
+        "launcher_ended": "the agent's launcher is ending",
+    }
+    if code in said:
+        return FactoryError(code, f"{run_id}: {said[code]}", REPLY_EXIT.get(code, EXIT_CONFLICT),
+                            next=f"swfactory agent status {run_id}")
+    if code.startswith("unknown command"):
+        return FactoryError("reply_unsupported", f"{run_id} started before replying existed; send it from its "
+                            "terminal", EXIT_PRECONDITION, next=f"swfactory agent status {run_id}")
+    return FactoryError("control_refused", f"{run_id}: the launcher refused it", EXIT_ERROR)
 
 
 def stop(root: Path, run_id: str | None) -> bool:
