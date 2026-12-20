@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from conftest import TASK, build_once, cli, set_home, worktree_paths
-from launcher_support import set_liveness
+from launcher_support import set_liveness, wait_for, without_hooks
 from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
@@ -2091,6 +2091,180 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     assert change["attention"]["text"] == "The design is ready, but its review is still running"
 
 
+# --- Answering and discussing from the board (#183) -----------------------------------------------
+SECRET = "password=hunter2xyz"
+
+
+def reply_run(state, role="lead", agent_state="asking", subject=None, session="sess-1", **fields):
+    run = runs.create(state, subject or {"kind": "task", "id": TASK}, role, "claude", "hi", str(state), "title")
+    runs.update(state, run["id"], lambda r: r.update(agent_state=agent_state, session_id=session,
+                                                     last_event_at="2026-12-20T10:00:00Z", **fields))
+    return run["id"]
+
+
+def test_the_reply_route_gives_the_text_to_the_agent_as_the_board(live, monkeypatch):
+    url, token, state = live
+    sent = []
+    monkeypatch.setattr(board.replies, "send",
+                        lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
+    code, data = post(url + "api/runs/reply", {"run": "r-1", "text": f"use {SECRET}", "kind": "answer",
+                                              "expect": {"event_at": "2026-12-20T10:00:00Z"}}, token)
+    assert code == 200 and data["data"] == {"run": "r-1", "mode": "restarted"}
+    [(root, _context, run_id, text, kind, by, expect)] = sent
+    assert (root, run_id, text, kind, by, expect) == (state, "r-1", f"use {SECRET}", "answer", "board",
+                                                      "2026-12-20T10:00:00Z")
+    assert "hunter2xyz" not in json.dumps(data)
+    assert post(url + "api/runs/reply", {"run": "r-1", "text": "x"}, "wrong")[0] == 403
+
+
+def test_the_reply_route_hands_on_a_new_run_and_its_command(live, monkeypatch):
+    url, token, _ = live
+    monkeypatch.setattr(board.replies, "send", lambda *a: {"run": a[2], "mode": "new_run", "new_run": "r-2",
+                                                            "command": "claude --resume x", "terminal": {"x": 1}})
+    code, data = post(url + "api/runs/reply", {"run": "r-1", "text": "go on"}, token)
+    assert code == 200 and data["data"] == {"run": "r-1", "mode": "new_run", "new_run": "r-2",
+                                            "command": "claude --resume x"}
+
+
+@pytest.mark.parametrize(("make", "status", "code"), [
+    (dict(agent_state="working"), 409, "agent_busy"),
+    (dict(agent_state="waiting"), 409, "needs_terminal"),
+    (dict(role="reviewer"), 409, "role_not_replyable"),
+    (dict(expect="2026-12-20T09:00:00Z"), 409, "reply_stale"),
+    (dict(session=None), 409, "session_unknown"),
+])
+def test_the_reply_route_refuses_with_its_reason_and_sends_nothing(live, make, status, code):
+    url, token, state = live
+    make = dict(make)
+    expect = make.pop("expect", None)
+    run_id = reply_run(state, **make)
+    set_liveness(state, run_id, "alive")
+    body = {"run": run_id, "text": f"hello {SECRET}", "expect": {"event_at": expect or "2026-12-20T10:00:00Z"}}
+    got, data = post(url + "api/runs/reply", body, token)
+    assert (got, data["error"]["code"]) == (status, code)
+    assert "hunter2xyz" not in json.dumps(data) and data["error"]["message"]
+    after = runs.read(state, run_id)
+    assert after["restarts"] == 0 and not after.get("replies")
+
+
+def test_the_reply_route_refuses_bad_requests_and_old_launchers(live, monkeypatch):
+    url, token, state = live
+    run_id = reply_run(state)
+    set_liveness(state, run_id, "alive")
+    for body in ({"run": run_id}, {"run": run_id, "text": "   "}, {"run": run_id, "text": "x" * 4001},
+                 {"run": run_id, "text": "a\x07b"}, {"run": run_id, "text": "hi", "kind": "changes"},
+                 {"run": run_id, "text": "hi", "expect": {"event_at": 5}}, {"text": "hi"}):
+        got, data = post(url + "api/runs/reply", body, token)
+        assert (got, data["error"]["code"]) == (400, "usage_error"), body
+    assert post(url + "api/runs/reply", {"run": "CHG-99.1-lead-1", "text": "hi"}, token)[0] == 404
+    monkeypatch.setattr(board.launcher, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'reply'"})
+    got, data = post(url + "api/runs/reply", {"run": run_id, "text": "hi"}, token)
+    assert (got, data["error"]["code"]) == (409, "reply_unsupported")
+
+
+@pytest.mark.parametrize("role", ["lead", "designer"])
+def test_a_question_answered_from_the_board_reaches_the_agent(live, tmp_path, role):
+    from test_replies import seen_argv, start_waiting_agent, stop
+
+    url, token, state = live
+    run_id = reply_run(state, role, session=None)
+    seen = tmp_path / "seen.json"
+    wrapper = start_waiting_agent(state, run_id, FAKE_AGENT_OUT=str(seen))
+    try:
+        first = wait_for(lambda: (r := runs.read(state, run_id)) and r["child"] and r["control"] and r, what="start")
+        runs.update(state, run_id, lambda r: r.update(agent_state="asking", last_event_at="2026-12-20T10:00:00Z",
+                                                      session_id=first.get("session_id") or "sess-1"))
+        body = {"run": run_id, "text": f"the second one\nplease {SECRET}", "kind": "answer",
+                "expect": {"event_at": "2026-12-20T10:00:00Z"}}
+        code, data = post(url + "api/runs/reply", body, token)
+        assert code == 200 and data["data"] == {"run": run_id, "mode": "restarted"}
+        argv = without_hooks(wait_for(lambda: seen_argv(seen), what="the resumed agent"))
+        assert "the second one\nplease " + SECRET in argv[-1] and "The person answers from the board" in argv[-1]
+        after = runs.read(state, run_id)
+        assert after["restarts"] == 1 and [r["by"] for r in after["replies"]] == ["board"]
+        assert "hunter2xyz" not in (state / "runs" / f"{run_id}.json").read_text(encoding="utf-8")
+        # the same old question again: it moved on
+        again, refused = post(url + "api/runs/reply", {**body, "text": "again"}, token)
+        assert again == 409 and refused["error"]["code"] in ("agent_busy", "reply_stale")
+    finally:
+        stop(state, wrapper, run_id)
+
+
+def test_the_rows_say_whether_an_agent_can_be_answered_and_the_event_to_expect(working, home, capsys):
+    state = working.root / ".factory" / "state"
+    lead = lead_run(working)
+    runs.update(state, lead, lambda r: r.update(agent_state="asking", session_id="s1",
+                                                last_event_at="2026-12-20T10:00:00Z"))
+    agent = task_in(collect(working, home))["runs"][0]
+    assert (agent["can_reply"], agent["event_at"], agent["state"]) == (True, "2026-12-20T10:00:00Z", "asking")
+    runs.update(state, lead, lambda r: r.update(agent_state="idle"))
+    assert task_in(collect(working, home))["runs"][0]["can_reply"] is True
+    for busy in ("working", "waiting", "limited"):  # nothing to expect, so a busy agent's events do not move the page
+        runs.update(state, lead, lambda r, busy=busy: r.update(agent_state=busy, last_event_at="2026-12-20T10:00:09Z"))
+        agent = task_in(collect(working, home))["runs"][0]
+        assert (agent["can_reply"], agent["event_at"]) == (False, None)
+    runs.update(state, lead, lambda r: r.update(agent_state="asking", session_id=None))
+    assert task_in(collect(working, home))["runs"][0]["can_reply"] is False  # no session to resume
+    assert "hunter2xyz" not in json.dumps(collect(working, home))
+
+
+def test_the_designer_of_an_idea_and_of_a_change_can_be_answered_also_after_it_ended(working, home, capsys):
+    state, run = design_with_designer(working, capsys)
+    set_liveness(state, run, "alive")
+    runs.update(state, run, lambda r: r.update(agent_state="asking", session_id="s1", question="Which one?",
+                                               last_event_at="2026-12-20T10:00:00Z"))
+    [idea] = collect(working, home)["ideas"]
+    agent = idea["agent"]
+    assert (agent["can_reply"], agent["event_at"], agent["role"], agent["provider"]) == (
+        True, "2026-12-20T10:00:00Z", "designer", "codex")
+    change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["agent"]["run"] == run and found["agent"]["can_reply"] is True
+    runs.update(state, run, lambda r: r.update(agent_state="idle"))  # it did not ask: the person can still talk
+    assert next(c for c in collect(working, home)["changes"] if c["id"] == change)["agent"]["can_reply"] is True
+    set_liveness(state, run, "finished")  # ended with a known session: resumed in a new run
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert (found["agent"]["active"], found["agent"]["can_reply"]) == (False, True)
+    runs.update(state, run, lambda r: r.update(session_id=None))
+    assert next(c for c in collect(working, home)["changes"] if c["id"] == change)["agent"]["can_reply"] is False
+
+
+def test_the_conversation_route_serves_a_designers_run(live, tmp_path):
+    url, token, state = live
+    transcript = tmp_path / "designer.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "timestamp": "2026-10-28T10:00:01Z", "message": {
+        "role": "assistant", "model": "m", "content": [{"type": "text", "text": "SQLite is enough here"}]}}) + "\n",
+        encoding="utf-8")
+    run_id = reply_run(state, "designer", subject={"kind": "idea", "id": "I-1"}, transcript_path=str(transcript))
+    request = urllib.request.Request(url + f"api/conversation?run={run_id}", headers={board.TOKEN_HEADER: token})
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        assert [e["text"] for e in json.loads(answer.read())["entries"]] == ["SQLite is enough here"]
+
+
+def test_the_page_has_the_composer_and_the_designer_talk():
+    page = board.page()
+    assert "api/runs/reply" in page and "REPLY_TIMEOUT_MS" in page and "Ctrl+Enter sends" in page
+    for words in ("is reading", "This question is no longer open — the agent already moved on",
+                  "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions.",
+                  "is working — wait until it finishes its turn", "Message the designer", "function designerTalk"):
+        assert words in page, words
+
+
+COMPOSER_JS = Path(__file__).parent / "fixtures" / "board"
+
+
+def composer_page(tmp_path, name):
+    """Run a composer check of tests/fixtures/board/<name>.js (JavaScript that throws when wrong) in the page."""
+    prelude = (COMPOSER_JS / "composer_prelude.js").read_text(encoding="utf-8")
+    run_page(tmp_path, prelude + (COMPOSER_JS / f"{name}.js").read_text(encoding="utf-8"), token="t")
+
+
+def test_page_composer_states(tmp_path):
+    composer_page(tmp_path, "composer_states")
+
+
+def test_page_sends_the_reply_with_its_expect_and_shows_sent_on_a_slow_answer(tmp_path):
+    composer_page(tmp_path, "composer_send")
 def _scanning_view(mode, count, blocked=None):
     new = [{"number": n, "rule": "py/xss", "severity": "high", "path": "a.py", "line": n,
             "url": f"https://github.com/o/r/security/code-scanning/{n}", "message": ""} for n in range(1, count + 1)]
