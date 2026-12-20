@@ -105,6 +105,10 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "factory": {"installed": configured is not None},
         "detected_adr_location": _adr_location(root, configured),
     }
+    # Whether the repository uses GitHub code scanning (true, false, or null when it cannot be known): the
+    # `[git] code_scanning` decision is asked only when it does.
+    report["git"]["code_scanning"] = (git.code_scanning_enabled(root, 30)
+                                      if report["gh"]["authenticated"] else None)
     if not any(report["agents"].values()):
         warnings.append("no agent was found (claude, codex or agy): install one, or check that it is on PATH")
     if configured is not None and not configured["checks"]:
@@ -614,7 +618,7 @@ MARK = re.compile(r"<!-- factory-template: ([\w./-]+)@(\d+) -->")
 CONFIG_PATH = ".factory/config.toml"
 # Tables of `config.DEFAULTS` whose scalar keys an existing config gets when it lacks them.
 RECONCILED_TABLES = ("orca", "terminal", "review", "git", "language", "board", "agents", "verify")
-UNWRITTEN_KEYS = {("agents", "mcp")}  # optional settings the person adds by hand; their default needs no line
+UNWRITTEN_KEYS = {("agents", "mcp"), ("git", "code_scanning")}  # written only when chosen: the default needs no line
 
 
 @dataclass(frozen=True)

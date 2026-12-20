@@ -255,6 +255,9 @@
   .usage-pill.amber .usage-bar i { background: var(--amber-dot); }
   .usage-pill.red .usage-bar i { background: var(--red-dot); }
   .warn-line { font-size: 12px; color: var(--amber); }
+  .scan-alert { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12px; }
+  .scan-alert .sev { text-transform: uppercase; font-size: 10px; letter-spacing: .04em; color: var(--amber); }
+  .scan-alert.blocked .sev { color: var(--red); }
 
   /* Drawer, dialog, toasts */
   .scrim { position: fixed; inset: 0; z-index: 9; background: var(--overlay); opacity: 0; pointer-events: none;
@@ -892,6 +895,7 @@ function phaseOf(task) {
   if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
     ? { text: "Pull request closed", tone: "red" }
     : att && att.kind === "ci_failed" ? { text: "CI failed", tone: "red" }
+    : att && att.kind === "code_scanning_blocked" ? { text: "Auto-merge stopped", tone: "red" }
     : task.ci && task.ci.status === "pending" ? { text: "CI running", tone: "blue" }
     : { text: "Ready to merge", tone: "teal" };
   if (task.state === "done") return { text: "Merged", tone: "green" };
@@ -954,6 +958,29 @@ const checkMerge = (task) => act("check:" + task.id, "api/tasks/check-merge", { 
     : `PR #${d.pull_request} is not merged yet on GitHub`));
 const checkNowButton = (task) => waitsForMerge(task) && canAct()
   ? button("Check now", { cls: "sm", key: "check:" + task.id, onclick: () => checkMerge(task) }) : null;
+// New code scanning alerts of the PR (`[git] code_scanning`): warn shows them, block says auto-merge stopped.
+const scanning = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.count > 0 ? task.code_scanning : null;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function scanLine(task) {
+  const scan = scanning(task);
+  if (!scan || scan.blocked) return null;  // blocked is the card's own alert line
+  return h("div", { class: "warn-line" }, `${plural(scan.count, "new code scanning alert")} on PR #${task.pull_request.number}`);
+}
+function scanBox(task) {
+  const scan = scanning(task);
+  if (!scan) return null;
+  const shown = scan.new.slice(0, 5), url = safeUrl(scan.url);
+  return h("div", { style: "display:grid;gap:6px;margin-top:8px" },
+    h("div", { style: `font-weight:500;color:var(--${scan.blocked ? "red" : "amber"})` }, scan.blocked
+      ? `Automatic merge is stopped because this pull request introduces ${plural(scan.count, "new code scanning alert")} (policy: block).`
+      : `Code scanning · ${plural(scan.count, "new alert")} (warn only)`),
+    shown.map((a) => h("div", { class: "scan-alert" + (scan.blocked ? " blocked" : "") },
+      a.severity ? h("span", { class: "sev" }, a.severity) : null,
+      h("span", { class: "mono" }, a.rule), h("span", { class: "faint mono" }, `${a.path}:${a.line}`),
+      safeUrl(a.url) ? h("a", { class: "tag", href: safeUrl(a.url), target: "_blank", rel: "noopener noreferrer" }, "View", ICON.arrow()) : null)),
+    scan.count > shown.length && url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, `View all ${scan.count} on GitHub`) : null,
+    scan.blocked ? null : h("div", { class: "faint", style: "font-size:12px" }, "Warning only — automatic merge is still allowed."));
+}
 function prTag(task) {
   const pr = task.pull_request;
   if (!pr || !pr.number) return null;
@@ -1114,7 +1141,7 @@ const numId = (id) => Number((String(id).match(/\d+/) || [0])[0]);
 function progress(tasks) {
   if (!tasks.length) return null;
   const color = (t) => t.state === "done" ? "var(--green-dot)"
-    : t.state === "to_merge" ? ((t.ci && t.ci.status === "failed") || (t.pull_request && t.pull_request.closed) ? "var(--red-dot)"
+    : t.state === "to_merge" ? ((t.ci && t.ci.status === "failed") || (t.attention && t.attention.kind === "code_scanning_blocked") || (t.pull_request && t.pull_request.closed) ? "var(--red-dot)"
       : t.ci && t.ci.status === "pending" ? "var(--blue-dot)" : "var(--teal-dot)")
     : ["blocked", "interrupted"].includes(t.state) ? "var(--red-dot)"
     : ["in_progress", "in_review"].includes(t.state) ? "var(--blue-dot)" : null;
@@ -1292,7 +1319,7 @@ function attentionAction(task) {
   const kind = task.attention.kind;
   if (!canAct()) return null;
   if (kind === "usage_limit") return limitButtons(task);
-  if (["ready_to_merge", "ci_failed", "ci_pending"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
+  if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (kind === "needs_you") {
@@ -1420,11 +1447,13 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        mergeWaitLine(task),
+        mergeWaitLine(task), scanLine(task),
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, "CI running") : null,
           task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, "CI passed") : null,
+          scanning(task) ? (scanning(task).blocked ? h("span", { class: "tag bad" }, "Auto-merge stopped")
+            : h("span", { class: "tag warn" }, plural(scanning(task).count, "scanning alert"))) : null,
           task.rework && task.rework.length ? h("span", { class: "tag" }, `Round ${task.rework.length + 1}`) : null,
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
           task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null),
@@ -1776,10 +1805,11 @@ function nextBox(task) {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
     if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = att && att.kind === "ci_failed" ? att.text
+    text = att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
+    if (scanning(task)) text = [text, scanBox(task)];
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
       checkNowButton(task), button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {

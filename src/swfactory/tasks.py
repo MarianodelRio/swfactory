@@ -707,7 +707,9 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
-            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
+            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {}),
+            **({"code_scanning": scanning}
+               if record and record.get("published_at") and (scanning := code_scanning_status(record, ctx)) else {})}
 
 
 def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
@@ -838,6 +840,37 @@ CI_TIMEOUT_SHOW = 10.0
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
     return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
+
+
+def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: dict[str, Any]) -> dict[str, Any]:
+    """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
+    `alerts` (new ones), `ok` (none) or `unavailable` (with `why`); `blocked` when `block` stops the merge."""
+    if scan["status"] != "ok":
+        return {"mode": mode, "status": "unavailable", "why": scan["why"], "count": 0, "new": [], "blocked": False}
+    number, count = pull_request["number"], scan["count"]
+    url = str(pull_request.get("url") or "").rsplit("/pull/", 1)[0]
+    return {"mode": mode, "status": "alerts" if count else "ok", "count": count, "new": scan["new"],
+            "blocked": mode == "block" and count > 0,
+            "url": f"{url}/security/code-scanning?query=pr%3A{number}" if url.startswith("https://") else None}
+
+
+def scanning_line(scan: dict[str, Any], number: int) -> str:
+    """`PR #n adds N new code scanning alerts (rule path:line URL; ...)`, with what `block` did."""
+    count = scan["count"]
+    noun = f"new code scanning alert{'s' if count != 1 else ''}"
+    line = f"PR #{number} adds {count} {noun} ({landing.alert_places(scan)})"
+    return line + ("; automatic merge is stopped" if scan["blocked"] else "")
+
+
+def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
+    """The new code scanning alerts of a published task's PR, read live (never raises); None when
+    `[git] code_scanning` is `off`, or without a PR or a base."""
+    mode = str(_config(ctx)["git"]["code_scanning"])
+    pull_request, base = record.get("pull_request"), ctx.base()
+    if mode == "off" or not pull_request or base is None:
+        return None
+    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW)
+    return code_scanning_view(mode, scan, pull_request)
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -2043,6 +2076,9 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
     return [*warnings, warning]
 
 
+_SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
+
+
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
@@ -2069,6 +2105,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     ci: dict[str, Any] | None = None
     blocker: str | None = None
     conflicts: list[str] = []
+    scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
+    scan_mode = str(_config(ctx)["git"]["code_scanning"])
 
     def apply(state: State) -> State:
         _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
@@ -2096,13 +2134,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
-                checks=lambda folder: run_checks(folder, ctx)[0])
+                checks=lambda folder: run_checks(folder, ctx)[0], code_scanning=scan_mode)
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
+            scan = landed.code_scanning
             if landed.updated:
                 warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
                                 "recorded so far ran on the previous commit")
             if blocker:
                 warnings.append(blocker)
+        if scan is None and scan_mode != "off" and not merged:
+            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout, CI_TIMEOUT_SHOW)
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -2116,6 +2157,14 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if scan is not None and pull_request:
+        shown = code_scanning_view(scan_mode, scan, pull_request)
+        data["code_scanning"] = shown
+        if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
+            warnings.append(scanning_line(shown, pull_request["number"]))
+        elif shown["status"] == "unavailable" and scan_mode == "block":
+            warnings.append(f"code scanning could not be read ({_SCANNING_WHY.get(shown['why'], 'error')}): "
+                            "the merge was not stopped by it")
     if blocker:
         data["next_step"] = blocker
     if conflicts:
@@ -2267,6 +2316,11 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             row["review_status"].get("review") in ("running", "pending"))
         needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
                    if record and record["state"] in ACTIVE else None)
+        if record and row["state"] == "to_merge" and record.get("published_at") and (
+                scanning := code_scanning_status(record, ctx)):
+            row["code_scanning"] = scanning
+            if scanning["count"]:
+                attention.append(f"{task['id']}: {scanning_line(scanning, record['pull_request']['number'])}")
         row["needs_you"] = needing is not None
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
