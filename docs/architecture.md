@@ -30,6 +30,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
+- `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
+  (commit + digest of those files) still covers them; `tasks.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.

@@ -89,6 +89,7 @@ LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
+REJECT_DESIGN = "/api/changes/reject"
 SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
@@ -105,7 +106,7 @@ DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
 REPLY_RUN = "/api/runs/reply"
-ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
            REPLY_RUN)
 MAX_BODY = 16 * 1024
@@ -201,6 +202,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         finished = record is not None and record["state"] == "to_merge"
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
+        row["code_scanning"] = _code_scanning(ctx, task["id"], record) if finished and record else None
         row["merge_wait"] = _merge_wait(ctx, task["id"], record)
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
@@ -216,6 +218,8 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["can_continue"] = _can_continue(task, record, missing, run_index)
+        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared)) if active else []
+        row["approval_waiting"] = _approval_waiting(record)
         row["attention"] = _attention(row)
         row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
@@ -255,6 +259,10 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
+        "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
+                      "reason": c["rejection"]["reason"], "path": c["path"]}
+                     for c in sorted(changes, key=lambda c: str(c["rejection"]["at"] if c["rejection"] else ""),
+                                     reverse=True) if c["phase"] == "rejected" and c["rejection"]],
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
@@ -265,7 +273,9 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
 
 # What the board reuses between collects: all of it bounded by the repository's tasks.
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
+_sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
+_scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
 _merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
 
@@ -354,15 +364,49 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
             "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
 
 
+def _approval_waiting(record: dict[str, Any] | None) -> bool:
+    """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
+    until = ((record or {}).get("approval_wait") or {}).get("until")
+    try:
+        return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
+    except (ValueError, TypeError):
+        return False
+
+
+def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: tasks.Context,
+               stamps: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """The sensitive categories an active task touches (see `tasks.sensitive_state`), reused while its
+    record, config, base, workspace commit and uncommitted paths stay the same."""
+    if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
+        return []
+    cwd = tasks.workspace_path(record)
+    base = ctx.base()
+    if not cwd.is_dir() or base is None:
+        return []
+    try:
+        key = (*stamps, git.head(cwd), tuple(git.pending_paths(cwd)))
+        cache_key = (str(ctx.store.root), task_id)
+        cached = _sensitive_cache.get(cache_key)
+        if cached and cached[0] == key:
+            return cached[1]
+        found = tasks.sensitive_state(record, base, cwd, cfg)
+    except FactoryError:  # the board shows the task anyway
+        return []
+    _sensitive_cache[cache_key] = (key, found)
+    return found
+
+
 def _prune(ctx: tasks.Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_merge_checks]
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks, *_sensitive_cache]
                                  if k[0] == root and k[1] not in task_ids}
     for key in stale:
         _rows.pop(key, None)
         _ci_cache.pop(key, None)
+        _scan_cache.pop(key, None)
         _merge_checks.pop(key, None)
+        _sensitive_cache.pop(key, None)
 
 
 def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -379,12 +423,26 @@ def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, A
     return ci
 
 
+def _code_scanning(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+    """The new code scanning alerts of a published task's PR, asked to `gh` at most once per `CI_SECONDS`
+    unless the task changed (and never when `[git] code_scanning` is `off`)."""
+    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+        return None
+    key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
+    cached = _scan_cache.get(key)
+    if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
+        return cached[2]
+    scan = tasks.code_scanning_status(record, ctx)
+    _scan_cache[key] = (changed, time.monotonic(), scan)
+    return scan
+
+
 def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
     """Ask the CI answers that are due a few at a time, so `_ci` then finds them."""
     due = [(task_id, record) for task_id, record in records.items() if record and record["state"] == "to_merge"]
     if len(due) > 1:
         with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
-            list(pool.map(lambda item: _ci(ctx, *item), due))
+            list(pool.map(lambda item: (_ci(ctx, *item), _code_scanning(ctx, *item)), due))
 
 
 def _waits_for_merge(record: dict[str, Any] | None) -> bool:
@@ -532,6 +590,22 @@ def _column(row: dict[str, Any]) -> str:
     return "done" if state == "done" else "planning"
 
 
+def _approval_attention(row: dict[str, Any]) -> dict[str, str] | None:
+    """An approval that expired, or a sensitive category the lead waits for the person to approve.
+    A task that merely touches a category while its agent works only carries a quiet tag."""
+    found = row.get("sensitive") or []
+    for item in found:
+        if item["state"] == "outdated":
+            return {"kind": "approval_expired",
+                    "text": f"Approval expired: {', '.join(item['changed'] or item['files'])} changed"}
+    if row.get("approval_waiting"):
+        for item in found:
+            if item["state"] == "needed":
+                return {"kind": "category_approval",
+                        "text": f"Approve '{item['category']}' to continue: {', '.join(item['files'])}"}
+    return None
+
+
 def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     """What the person has to do for this task, if anything: its kind and the words to show."""
     state, reason = row["state"], str(row.get("reason") or "")
@@ -559,6 +633,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed: recover it with /factory-status"}
     if row["design_changed"]:
         return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+    if found := _approval_attention(row):
+        return found
     if row.get("needs_you"):
         return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "to_merge":
@@ -569,6 +645,12 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
             return {"kind": "ci_failed", "text": f"PR #{pull_request.get('number')}: CI failed, do not merge it"}
         if status == "pending":
             return None
+        scanning = row.get("code_scanning") or {}
+        if scanning.get("blocked"):
+            count = scanning["count"]
+            return {"kind": "code_scanning_blocked",
+                    "text": f"Auto-merge stopped: {count} new code scanning alert{'s' if count != 1 else ''} "
+                            f"on PR #{pull_request.get('number')}"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
@@ -702,10 +784,22 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
                       "reapproval": phase == "awaiting_approval" and approval is not None,
                       "summary": _summary(text) if text else None, "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
+                      "rejection": _rejection(folder) if phase == "rejected" else None,
                       "critique": critique,
                       "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
+
+
+def _rejection(folder: Path) -> dict[str, Any]:
+    """When, how and why a change was rejected, masked, for the page's Rejected section."""
+    try:
+        data = json.loads((folder / "rejection.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    return {"at": data.get("rejected_at"), "method": data.get("method"),
+            "reason": mask_secrets(str(data.get("reason") or ""))}
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
@@ -1075,7 +1169,6 @@ def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
 def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
-        # Approve only, never reject: a rejection needs the person's own words (chat only).
         change = design.full_id(_text(body, "change"))
         if not design.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
@@ -1084,6 +1177,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
             raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
                               ctx.main_checkout, ctx.store, confirm)
+    if route == REJECT_DESIGN:  # final; the reason is the person's own words, typed in the dialog
+        return _reject_design(body, ctx)
     if route == SET_GROUP:
         return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
     if route == TODO_TASK:
@@ -1155,6 +1250,28 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
+    then stop its designer if it is still running."""
+    change = design.full_id(_text(body, "change"))
+    if not design.CHANGE_ID.match(change):
+        raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
+    reason = _text(body, "reason")
+    data, warnings = design.reject(change, ctx.changes_dir, reason, ctx.main_checkout, ctx.store.root, "board")
+    try:
+        found = planning.read(ctx.store.root).get("designers")
+    except FactoryError:  # the rejection is done; with no planning file there is no designer to stop
+        found = None
+    holder = found.get(change) if isinstance(found, dict) else None
+    run = holder.get("run") if isinstance(holder, dict) else None
+    stopped = False
+    if isinstance(run, str) and run:
+        stopped = launcher.stop(ctx.store.root, run)
+        if not stopped:
+            warnings.append(f"{change} was rejected but its designer ({run}) could not be stopped: close its terminal")
+    return {**data, "designer_stopped": stopped}, warnings
 
 
 def _unless_unconfirmed(exc: FactoryError, message: str) -> None:

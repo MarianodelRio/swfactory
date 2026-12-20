@@ -81,6 +81,11 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
 
 ## Finish and publish
 
+0. If `sensitive` (`task show`) has a category not `approved` (`needed`, or `outdated` because a file it
+   covers changed), tell the person now, naming it and its files: only they approve it (board or
+   `approve-category`); never approve it yourself. Wait with `swfactory task wait <task> --approval
+   --timeout 1800 --json` (as for the review; run it again while `pending`); after changing an approved
+   file, ask again.
 1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
    `--memory none`). Tell the person any "changed outside the task scope" warning.
 2. `git.pr_on_done` decides: `offer` (default) ask first, `always` do it, `never` do not. With

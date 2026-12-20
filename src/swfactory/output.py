@@ -141,6 +141,8 @@ def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
 
 def _wait(data: dict[str, Any]) -> dict[str, Any]:
     """`task wait` without `--full`."""
+    if "sensitive" in data:  # `--approval`
+        return {key: data[key] for key in ("pending", "sensitive", "next_step") if key in data}
     if data["pending"]:
         return {"pending": True, **{key: data[key] for key in ("waiting_for_person", "next_step") if key in data}}
     if "limited" in data:
@@ -159,6 +161,10 @@ def _wait(data: dict[str, Any]) -> dict[str, Any]:
 def wait_line(data: dict[str, Any]) -> str:
     """`task wait` for a person: one line."""
     summary = _wait(data)
+    if "sensitive" in summary:
+        waiting = ", ".join(f"{c['category']} ({', '.join(c['files'])})" for c in summary["sensitive"]
+                            if c["state"] != "approved")
+        return f"approval pending: {waiting}" if waiting else "sensitive categories approved"
     if summary.get("pending"):
         return "review pending" + (f": {summary['waiting_for_person']}" if "waiting_for_person" in summary else "")
     if "stalled" in summary:

@@ -42,17 +42,21 @@ class Result:
     ci: dict[str, Any] | None = None  # the last CI answer
     updated: str | None = None  # the commit made by merging the base into the branch, if it did
     commit: str | None = None  # the head that was merged (or the last one tested)
+    code_scanning: dict[str, Any] | None = None  # `git.code_scanning_alerts` of the PR, when it was read
 
 
 def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base: str, main_checkout: Path,
          state_root: Path, task_id: str | None = None, deferred: str = "",
-         proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None) -> Result:
+         proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None,
+         code_scanning: str = "off") -> Result:
     """Merge pull request `number` of `branch` into `base`. `minutes` is the most it waits in total
     (the turn and the CI together; 0 waits for nothing). `worktree` is where the branch is checked
     out. `deferred` names what the task left to CI. A pull request without CI is merged as it is only
     at the commit `proven` (the one its checks already passed on); at any other, such as the base just
     merged in now or in an earlier try, `checks(folder)` runs the project checks in the worktree first
-    (`{"passed": bool, "checks": {...}}`). The task's verify lock is held while the worktree changes."""
+    (`{"passed": bool, "checks": {...}}`). The task's verify lock is held while the worktree changes.
+    `code_scanning` is `[git] code_scanning`: `block` refuses to merge a PR that adds code scanning alerts
+    (one that cannot be read does not stop it), `warn` reports them in the result, `off` asks nothing."""
     started = time.monotonic()
     deadline = started + minutes * 60
     who = task_id or branch
@@ -61,7 +65,7 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
         with locks.landing_turn(state_root, who) as (held, holder):
             if held:
                 return _land(branch, worktree, number, base, main_checkout, state_root, task_id, deferred,
-                             proven, checks, started, deadline)
+                             proven, checks, started, deadline, code_scanning)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             by = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
@@ -72,7 +76,8 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
 
 def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path, state_root: Path,
           task_id: str | None, deferred: str, proven: str | None,
-          checks: Callable[[Path], dict[str, Any]] | None, pushed: float, deadline: float) -> Result:
+          checks: Callable[[Path], dict[str, Any]] | None, pushed: float, deadline: float,
+          code_scanning: str = "off") -> Result:
     upstream = f"origin/{base}"
     updated: str | None = None
     while True:
@@ -111,12 +116,31 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
                               "no longer what would be merged; publish again (add --wait-ci <minutes> to wait "
                               "for the new CI)", ci=ci, updated=updated, commit=tip)
             continue
+        scan = git.code_scanning_alerts(number, base, main, CI_TIMEOUT) if code_scanning != "off" else None
+        if code_scanning == "block" and scan and scan["status"] == "ok" and scan["count"]:
+            return Result(False, scanning_blocker(number, scan), ci=ci, updated=updated, commit=tip,
+                          code_scanning=scan)
         try:
             git.pr_merge(number, main, tip)
         except FactoryError as exc:
             return Result(False, f"PR #{number} could not be merged ({exc.message}); it stays open for the person",
-                          ci=ci, updated=updated, commit=tip)
-        return Result(True, ci=ci, updated=updated, commit=tip)
+                          ci=ci, updated=updated, commit=tip, code_scanning=scan)
+        return Result(True, ci=ci, updated=updated, commit=tip, code_scanning=scan)
+
+
+def alert_places(scan: dict[str, Any], limit: int = 5) -> str:
+    """The first alerts of a scan as `rule path:line URL`, separated by `; `, with how many more there are."""
+    shown = [f"{a['rule']} {a['path']}:{a['line']} {a['url']}".strip() for a in scan["new"][:limit]]
+    more = scan["count"] - len(shown)
+    return "; ".join(shown) + (f"; and {more} more" if more > 0 else "")
+
+
+def scanning_blocker(number: int, scan: dict[str, Any]) -> str:
+    """Why `[git] code_scanning = "block"` stops the merge of PR `number`."""
+    count = scan["count"]
+    return (f"PR #{number} was not merged: it adds {count} new code scanning alert{'s' if count != 1 else ''} "
+            f"({alert_places(scan)}); fix them or dismiss them on GitHub, then publish again, or merge the PR "
+            "yourself")
 
 
 def _verify_lock(state_root: Path, task_id: str | None) -> AbstractContextManager[None]:

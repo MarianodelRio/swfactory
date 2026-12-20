@@ -19,9 +19,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from swfactory import system
-from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError, mask_secrets
 from swfactory.state import iso
 
 # Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
@@ -377,6 +378,18 @@ def changed_files(base: str, cwd: Path) -> list[str]:
     return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
 
 
+def blob_ids(commit: str, paths: list[str], cwd: Path) -> dict[str, str | None]:
+    """The blob id each of `paths` has in `commit` (None when it does not exist there)."""
+    found: dict[str, str | None] = dict.fromkeys(paths)
+    if not paths:
+        return found
+    for line in run(["ls-tree", "-r", "--full-name", commit, "--", *paths], cwd).splitlines():
+        meta, _, path = line.partition("\t")
+        if path in found:
+            found[path] = meta.split()[2]
+    return found
+
+
 def _untracked_lines(paths: list[str] | None, cwd: Path) -> list[str]:
     found = [p for p in uncommitted(cwd)[1] if (paths is None or p in paths) and (cwd / p).is_file()]
     return [line for p in found for line in (cwd / p).read_text(encoding="utf-8", errors="replace").splitlines()]
@@ -511,6 +524,83 @@ def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str,
     pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
     status = "failed" if failed else "pending" if pending else "passed" if checks else "none"
     return {"status": status, "failed": failed, "pending": pending}
+
+
+CODE_SCANNING_MAX = 20  # alerts kept of a pull request (the count is still the real one)
+CODE_SCANNING_ALERTS = "repos/{owner}/{repo}/code-scanning/alerts"
+
+
+def _scanning_failure(exc: FactoryError) -> str:
+    """Why code scanning could not be read, from a failed `gh api`: no_permission, not_enabled or error."""
+    text = exc.message.lower()
+    if exc.code == "gh_failed":
+        if any(w in text for w in ("advanced security", "not enabled", "no analysis found", "404")):
+            return "not_enabled"
+        if any(w in text for w in ("403", "401", "not authorized", "forbidden", "resource not accessible")):
+            return "no_permission"
+    return "error"
+
+
+def _open_alerts(ref: str, cwd: Path, timeout: float | None) -> list[dict[str, Any]]:
+    found = json.loads(_gh(["api", f"{CODE_SCANNING_ALERTS}?ref={ref}&state=open&per_page=100"], cwd, timeout))
+    if not isinstance(found, list):
+        raise ValueError("not a list")
+    return [alert for alert in found if isinstance(alert, dict)]
+
+
+def _alert(raw: dict[str, Any]) -> dict[str, Any]:
+    """One alert reduced to what swfactory shows, masked."""
+    rule = raw.get("rule") or {}
+    instance = raw.get("most_recent_instance") or {}
+    where = instance.get("location") or {}
+    text = (instance.get("message") or {}).get("text") or rule.get("description") or ""
+    return {"number": raw.get("number"), "rule": mask_secrets(str(rule.get("id") or "")),
+            "severity": str(rule.get("security_severity_level") or rule.get("severity") or "").lower(),
+            "path": mask_secrets(str(where.get("path") or "")), "line": where.get("start_line"),
+            "url": str(raw.get("html_url") or ""), "message": mask_secrets(str(text))[:200]}
+
+
+def _place(alert: dict[str, Any]) -> tuple[Any, ...]:
+    return (alert["rule"], alert["path"], alert["line"])
+
+
+def code_scanning_alerts(number: int, base: str, cwd: Path, timeout: float | None = NETWORK_TIMEOUT) -> dict[str, Any]:
+    """The code scanning alerts a pull request adds: those open on `refs/pull/<number>/merge` and not open
+    on `base` (the same alert number, or the same rule at the same place). Never raises:
+    `{"status": "ok", "new": [alerts, at most CODE_SCANNING_MAX], "count": n}` or
+    `{"status": "unavailable", "why": "no_permission" | "not_enabled" | "error"}`."""
+    try:
+        on_pr = _open_alerts(f"refs/pull/{number}/merge", cwd, timeout)
+        try:
+            on_base = _open_alerts(f"refs/heads/{quote(base, safe='/')}", cwd, timeout)
+        except FactoryError as exc:
+            if _scanning_failure(exc) != "not_enabled":
+                raise
+            on_base = []  # the base was never analysed: it has no alerts
+    except FactoryError as exc:
+        return {"status": "unavailable", "why": _scanning_failure(exc)}
+    except ValueError:  # malformed JSON
+        return {"status": "unavailable", "why": "error"}
+    numbers = {a.get("number") for a in on_base}
+    places = {_place(_alert(a)) for a in on_base}
+    found = [(a.get("number"), _alert(a)) for a in on_pr]
+    new = [alert for n, alert in found if n not in numbers and _place(alert) not in places]
+    return {"status": "ok", "new": new[:CODE_SCANNING_MAX], "count": len(new)}
+
+
+def code_scanning_enabled(cwd: Path, timeout: float | None = NETWORK_TIMEOUT) -> bool | None:
+    """Whether the repository uses code scanning (default setup configured, or any analysis uploaded);
+    None when it cannot be known (no permission, no gh)."""
+    try:
+        setup = json.loads(_gh(["api", "repos/{owner}/{repo}/code-scanning/default-setup"], cwd, timeout))
+        if isinstance(setup, dict) and setup.get("state") == "configured":
+            return True
+        analyses = json.loads(_gh(["api", "repos/{owner}/{repo}/code-scanning/analyses?per_page=1"], cwd, timeout))
+    except FactoryError as exc:
+        return False if _scanning_failure(exc) == "not_enabled" else None
+    except ValueError:
+        return None
+    return bool(analyses) if isinstance(analyses, list) else None
 
 
 def pr_head(number: int, cwd: Path, timeout: float | None = None) -> str:

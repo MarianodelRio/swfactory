@@ -61,6 +61,12 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   a merge commit, so it needs that method allowed.
 - Alternatives: `merge`; publish `always`, `offer` or `never`; cleanup `ask`, `always`, `never`.
 - Changes: `[git] integrate`, `pr_on_done`, `cleanup`.
+- Code scanning, only when `doctor`'s `git.code_scanning` is `true` (the repository uses it; `false` or
+  `null` means do not ask and write nothing): what a pull request's new alerts (open on the PR, not on
+  the base) do: `warn` (shown on the board, in `status` and in `task publish`; the merge goes on), `block`
+  (swfactory's automatic merge stops and says why) or `off`. Alerts that cannot be read never stop a
+  merge. Recommend `warn`; `block` if the repository already requires the code scanning check. Changes:
+  `[git] code_scanning`.
 
 ## 6. PR title and commit conventions
 

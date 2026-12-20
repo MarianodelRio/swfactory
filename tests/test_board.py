@@ -22,7 +22,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, critiques, design, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
-from swfactory.state import TaskStore
+from swfactory.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
 
@@ -748,6 +748,50 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
     assert (status, answer["error"]["code"]) == (409, "already_approved")
 
 
+def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    designers = {"CHG-0012": {"run": "run-1", "agent": "claude"}}
+    planning._update(state, lambda data: data.__setitem__("designers", designers))
+    stopped = []
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: stopped.append(run_id) or True)
+    assert post(url + "api/changes/reject", {"change": "CHG-0012"}, token)[0] == 400  # a reason is required
+    assert post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "  "}, token)[0] == 400
+    assert post(url + "api/changes/reject", {"change": "CHG-0099", "reason": "no"}, token)[0] == 404
+    assert not (design_file.parent / "rejection.json").exists() and stopped == []
+    status, answer = post(url + "api/changes/reject", {"change": "chg-0012", "reason": "Out of scope"}, token)
+    assert status == 200, answer
+    assert answer["data"]["designer_stopped"] is True and stopped == ["run-1"]
+    rejection = json.loads((design_file.parent / "rejection.json").read_text())
+    assert (rejection["method"], rejection["reason"]) == ("board", "Out of scope")
+    assert "Reject CHG-0012" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=project.root,
+                                               capture_output=True, text=True).stdout
+    data = json.loads(get(url + "api/board")[1])
+    assert next(c for c in data["changes"] if c["id"] == "CHG-0012")["phase"] == "rejected"
+    assert [(r["id"], r["reason"]) for r in data["rejected"]] == [("CHG-0012", "Out of scope")]
+    assert data["rejected"][0]["rejected_at"] and data["rejected"][0]["title"]
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "again"}, token)
+    assert (status, answer["error"]["code"]) == (409, "change_rejected")
+    assert stopped == ["run-1"]
+
+
+def test_rejecting_warns_when_the_designer_cannot_be_stopped(live, project, monkeypatch):  # noqa: F811
+    url, token, state = live
+    planning._update(state, lambda data: data.__setitem__("designers", {"CHG-0012": {"run": "run-1"}}))
+    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "no"}, token)
+    assert status == 200 and answer["data"]["designer_stopped"] is False
+    assert "could not be stopped" in " ".join(answer["warnings"])
+
+
+def test_page_has_the_reject_dialog_and_the_rejected_section():
+    page = board.page()
+    assert "api/changes/reject" in page and "Reject " in page
+    assert "Files stay in" in page and "no code is deleted" in page
+    assert "Rejected · " in page and "data.rejected" in page
+
+
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"
@@ -865,7 +909,11 @@ def test_the_page_says_starting_and_why_a_start_failed():
     assert "api/tasks/dismiss-start" in page
 
 
-def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
+def fresh(project, home):
+    return task_in(collect(project, home))
+
+
+def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa: F811
     url, token, state = live
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
                           token)
@@ -876,15 +924,55 @@ def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "nope", "note": "ok"}, token)
     assert (status, answer["error"]["code"]) == (409, "category_unknown")
     assert "bookings" in answer["error"]["message"]
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
+                          token)
+    assert (status, answer["error"]["code"]) == (409, "category_not_touched")  # no change touches it
+    assert fresh(project, home)["sensitive"] == []
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    [found] = fresh(project, home)["sensitive"]
+    assert (found["category"], found["files"], found["state"]) == ("bookings", ["src/rules.py"], "needed")
+    assert fresh(project, home)["attention"] is None  # the agent works: a quiet tag, no amber card
     status, answer = post(url + "api/tasks/approve-category",
                           {"task": TASK, "category": "bookings", "note": "rules reviewed with ops"}, token)
     assert status == 200, answer
     [entry] = TaskStore(state).read_task(TASK)["category_approvals"]
     assert (entry["category"], entry["note"]) == ("bookings", "rules reviewed with ops")
-    shown = board_task(url)["category_approvals"]
-    assert [(a["category"], a["note"]) for a in shown] == [("bookings", "rules reviewed with ops")]
+    assert entry["files"] == ["src/rules.py"]
+    row = fresh(project, home)
+    shown = [(a["category"], a["note"]) for a in row["category_approvals"]]
+    assert shown == [("bookings", "rules reviewed with ops")]
+    assert row["sensitive"][0]["state"] == "approved"
+    project.commit("src/rules.py", "A = 2\n", "Change them", cwd=workspace)
+    row = fresh(project, home)
+    assert row["sensitive"][0]["state"] == "outdated"
+    assert row["attention"] == {"kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
     data = json.loads(get(url + "api/board")[1])
     assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
+
+
+def test_the_card_asks_for_a_needed_approval_only_while_the_lead_waits_for_it(live, project, home, capsys):  # noqa: F811
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    assert fresh(project, home)["attention"] is None
+    until = iso(time.time() + 600)
+    TaskStore(state).update_task(TASK, lambda s: {**s, "approval_wait": {"until": until}}, "approval_wait")
+    attention = fresh(project, home)["attention"]
+    assert attention["kind"] == "category_approval" and "src/rules.py" in attention["text"]
+
+
+def test_the_page_offers_only_the_categories_that_apply():
+    page = board.page()
+    assert "task.sensitive" in page and "Sensitive approvals" in page and "approveCategoryDialog" in page
+    section = page.split("function categoriesSection")[1].split("function formatSeconds")[0]
+    assert "data.approval_categories" not in section
+    for words in ("Approve: ", "Review & approve", "Approve again", "Why you approve these changes (required)",
+                  "Approved (earlier version)", "The approval ends if one of them changes"):
+        assert words in page
 
 
 def test_a_pull_request_is_a_link():
@@ -2177,3 +2265,67 @@ def test_page_composer_states(tmp_path):
 
 def test_page_sends_the_reply_with_its_expect_and_shows_sent_on_a_slow_answer(tmp_path):
     composer_page(tmp_path, "composer_send")
+def _scanning_view(mode, count, blocked=None):
+    new = [{"number": n, "rule": "py/xss", "severity": "high", "path": "a.py", "line": n,
+            "url": f"https://github.com/o/r/security/code-scanning/{n}", "message": ""} for n in range(1, count + 1)]
+    return {"mode": mode, "status": "alerts" if count else "ok", "count": count, "new": new,
+            "blocked": mode == "block" and count > 0 if blocked is None else blocked,
+            "url": "https://github.com/o/r/security/code-scanning?query=pr%3A7"}
+
+
+def _to_merge(working, home, monkeypatch, view):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {
+        **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
+        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
+    calls = []
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: {"status": "passed", "failed": [], "pending": []})
+    monkeypatch.setattr(board.tasks, "code_scanning_status", lambda record, ctx: calls.append(1) or view)
+    board._ci_cache.clear()
+    board._scan_cache.clear()
+    return calls
+
+
+def test_warn_keeps_the_card_ready_to_merge_and_carries_the_alerts(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("warn", 2))
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["code_scanning"]["count"] == 2 and task["code_scanning"]["new"][0]["rule"] == "py/xss"
+
+
+def test_block_makes_the_card_say_auto_merge_stopped(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("block", 3))
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "code_scanning_blocked"
+    assert task["attention"]["text"] == "Auto-merge stopped: 3 new code scanning alerts on PR #7"
+
+
+def test_a_failed_ci_comes_before_blocked_scanning(working, home, monkeypatch):
+    _to_merge(working, home, monkeypatch, _scanning_view("block", 1))
+    failed = {"status": "failed", "failed": ["t"], "pending": []}
+    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: failed)
+    board._ci_cache.clear()
+    assert task_in(collect(working, home))["attention"]["kind"] == "ci_failed"
+
+
+def test_unreadable_or_off_scanning_adds_nothing_to_the_card(working, home, monkeypatch):
+    view = {"mode": "block", "status": "unavailable", "why": "no_permission", "count": 0, "new": [], "blocked": False}
+    _to_merge(working, home, monkeypatch, view)
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    _to_merge(working, home, monkeypatch, None)
+    board._scan_cache.clear()
+    assert task_in(collect(working, home))["code_scanning"] is None
+
+
+def test_the_scanning_answer_is_cached_like_the_ci(working, home, monkeypatch):
+    calls = _to_merge(working, home, monkeypatch, _scanning_view("warn", 1))
+    collect(working, home)
+    collect(working, home)
+    assert len(calls) == 1
+
+
+def test_the_page_shows_the_alerts_and_the_stop():
+    page = board.page()
+    assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
+    assert "new code scanning alert" in page and ".innerHTML" not in page

@@ -70,6 +70,7 @@ from swfactory import (
     reviews,
     runner,
     runs,
+    sensitive,
     spawn,
     sync,
     system,
@@ -88,7 +89,7 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
-from swfactory.state import State, TaskStore, now, parse
+from swfactory.state import State, TaskStore, iso, now, parse
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
@@ -707,7 +708,10 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
-            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {})}
+            "sensitive": _sensitive_shown(task_id, record, ctx),
+            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {}),
+            **({"code_scanning": scanning}
+               if record and record.get("published_at") and (scanning := code_scanning_status(record, ctx)) else {})}
 
 
 def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
@@ -741,6 +745,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         **_brief_parts(task),
     }
     if record and unfinished:
+        data["sensitive"] = _sensitive_shown(task_id, record, ctx)
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
         data["behind"] = _behind(record, ctx)
     if unfinished and (rework_round := _open_rework(stored)):
@@ -838,6 +843,37 @@ CI_TIMEOUT_SHOW = 10.0
 def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
     return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
+
+
+def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: dict[str, Any]) -> dict[str, Any]:
+    """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
+    `alerts` (new ones), `ok` (none) or `unavailable` (with `why`); `blocked` when `block` stops the merge."""
+    if scan["status"] != "ok":
+        return {"mode": mode, "status": "unavailable", "why": scan["why"], "count": 0, "new": [], "blocked": False}
+    number, count = pull_request["number"], scan["count"]
+    url = str(pull_request.get("url") or "").rsplit("/pull/", 1)[0]
+    return {"mode": mode, "status": "alerts" if count else "ok", "count": count, "new": scan["new"],
+            "blocked": mode == "block" and count > 0,
+            "url": f"{url}/security/code-scanning?query=pr%3A{number}" if url.startswith("https://") else None}
+
+
+def scanning_line(scan: dict[str, Any], number: int) -> str:
+    """`PR #n adds N new code scanning alerts (rule path:line URL; ...)`, with what `block` did."""
+    count = scan["count"]
+    noun = f"new code scanning alert{'s' if count != 1 else ''}"
+    line = f"PR #{number} adds {count} {noun} ({landing.alert_places(scan)})"
+    return line + ("; automatic merge is stopped" if scan["blocked"] else "")
+
+
+def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
+    """The new code scanning alerts of a published task's PR, read live (never raises); None when
+    `[git] code_scanning` is `off`, or without a PR or a base."""
+    mode = str(_config(ctx)["git"]["code_scanning"])
+    pull_request, base = record.get("pull_request"), ctx.base()
+    if mode == "off" or not pull_request or base is None:
+        return None
+    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW)
+    return code_scanning_view(mode, scan, pull_request)
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -1856,7 +1892,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if not task["approved"]:
         problems.append(f"the approval of {task['change']} is no longer valid")
     changed_files = git.changed_files(base, cwd)
-    problems += _unapproved_categories(task_id, record, changed_files, base, cwd, cfg)
+    problems += _unapproved_categories(task_id, record, cwd, base, cfg)
     if problems:
         raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
                            next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
@@ -1924,57 +1960,173 @@ def _evidence_exists(relative: str | None, ctx: Context) -> bool:
     return bool(relative) and (ctx.store.root / str(relative)).is_file()
 
 
-def _unapproved_categories(task_id: str, record: State, files: list[str], base: str, cwd: Path,
-                           cfg: dict[str, Any]) -> list[str]:
-    """A `finish` problem for each sensitive category the branch touches without its explicit
-    approval."""
-    approved = {entry.get("category") for entry in record.get("category_approvals") or []}
+def _unapproved_categories(task_id: str, record: State, cwd: Path, base: str, cfg: dict[str, Any]) -> list[str]:
+    """A `finish` problem for each sensitive category the branch touches without its approval, or
+    with an approval that a later change to the files that trigger it made outdated."""
     problems = []
-    for name in _touched_categories(files, base, cwd, cfg):
-        if name in approved:
+    for found in sensitive_state(record, base, cwd, cfg, worktree=False):
+        if found["state"] == sensitive.APPROVED:
             continue
-        category = cfg["approvals"]["categories"][name]
-        about = f" ({category['description']})" if category.get("description") else ""
-        problems.append(f"the change touches the sensitive category '{name}'{about}: the person approves it "
-                        f"with swfactory task approve-category {task_id} {name} --note '<why>'")
+        name, files = found["category"], ", ".join(found["files"])
+        if found["state"] == sensitive.OUTDATED:
+            problems.append(f"the approval of the sensitive category '{name}' is outdated: "
+                            f"{', '.join(found['changed'])} changed since commit {found['approval']['commit'][:7]}; "
+                            f"the person approves again with swfactory task approve-category {task_id} {name} "
+                            f"--note '<why>'")
+            continue
+        about = f" ({found['description']})" if found["description"] else ""
+        problems.append(f"the change touches the sensitive category '{name}'{about} in {files}: the person approves "
+                        f"it with swfactory task approve-category {task_id} {name} --note '<why>'")
     return problems
+
+
+def _touching(files: list[str], base: str, cwd: Path, cfg: dict[str, Any],
+              worktree: bool = False) -> dict[str, list[str]]:
+    """The sensitive categories (`approvals.categories`) the branch touches, with the files that
+    trigger each; with `worktree`, uncommitted changes count too."""
+    return sensitive.touching(files, cfg["approvals"]["categories"],
+                              lambda matched: git.changed_lines(base, matched, cwd, worktree))
 
 
 def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any],
                         worktree: bool = False) -> list[str]:
-    """The sensitive categories (`approvals.categories`) the branch touches: a changed file matches
-    its `paths` and, when it has `content_patterns`, an added or removed line of those files matches
-    one of them. With `worktree`, uncommitted changes count too."""
-    touched = []
-    for name, category in cfg["approvals"]["categories"].items():
-        matched = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in category["paths"])]
-        patterns = category.get("content_patterns") or []
-        if matched and patterns:
-            lines = git.changed_lines(base, matched, cwd, worktree)
-            matched = matched if any(re.search(p, line) for p in patterns for line in lines) else []
-        if matched:
-            touched.append(name)
-    return touched
+    return list(_touching(files, base, cwd, cfg, worktree))
+
+
+def sensitive_state(record: State | None, base: str, cwd: Path, cfg: dict[str, Any],
+                    worktree: bool = True) -> list[dict[str, Any]]:
+    """The sensitive categories the task touches, each with its files, `needed | approved | outdated`
+    (an approval ends when one of the files that triggered it changes) and its approval."""
+    categories = cfg["approvals"]["categories"]
+    if not categories or not cwd.is_dir():
+        return []
+    files = git.changed_files(base, cwd)
+    if worktree:
+        files = sorted({*files, *(path for found in git.uncommitted(cwd) for path in found)})
+    touched = _touching(files, base, cwd, cfg, worktree)
+    if not touched:
+        return []
+    head = git.head(cwd) or "HEAD"
+    entries: dict[str, dict[str, Any]] = {e["category"]: e for e in (record or {}).get("category_approvals") or []}
+    shown = []
+    for name, matched in touched.items():
+        entry = entries.get(name)
+        digest = sensitive.files_digest(git.blob_ids(head, matched, cwd))
+        state = sensitive.status(entry, digest)
+        changed: list[str] = []
+        if state == sensitive.OUTDATED and entry:
+            changed = _changed_since(entry, matched, head, cwd) or matched
+        shown.append({
+            "category": name, "description": categories[name].get("description"), "files": matched, "state": state,
+            "approval": {"approved_at": entry.get("approved_at"), "note": entry.get("note"),
+                         "commit": entry.get("commit"), "legacy": not entry.get("digest")} if entry else None,
+            "changed": changed,
+        })
+    return shown
+
+
+def _changed_since(entry: dict[str, Any], matched: list[str], head: str, cwd: Path) -> list[str]:
+    paths = sorted({*matched, *(entry.get("files") or [])})
+    try:
+        then = git.blob_ids(entry["commit"], paths, cwd)
+    except FactoryError:  # the approved commit is gone: nothing says which one changed
+        return []
+    now_ = git.blob_ids(head, paths, cwd)
+    return [path for path in paths if then[path] != now_[path]]
+
+
+def _sensitive_of(task_id: str, record: State | None, ctx: Context, worktree: bool = True) -> list[dict[str, Any]]:
+    """`sensitive_state` of a task with a workspace; nothing without one or when the base is unknown."""
+    cfg = _config(ctx)
+    if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
+        return []
+    base = ctx.base()
+    return sensitive_state(record, base, workspace_path(record), cfg, worktree) if base else []
+
+
+WAIT_APPROVAL_POLL = 1.0
+
+
+def _sensitive_shown(task_id: str, record: State | None, ctx: Context) -> list[dict[str, Any]]:
+    try:
+        return _sensitive_of(task_id, record, ctx)
+    except FactoryError:  # showing a task never fails for this
+        return []
+
+
+def wait_approval(task_id: str, timeout: float, ctx: Context) -> dict[str, Any]:
+    """Wait until every sensitive category the task touches is approved (`pending: true` on timeout).
+    While it waits the record says so, so the board can show the person that the agent is stuck on it."""
+    if not 0 <= timeout <= reviews.WAIT_MAX_SECONDS:
+        raise FactoryError("usage_error", f"wait timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds",
+                           EXIT_USAGE)
+    _started(task_id, ctx)
+
+    def mark(until: str | None) -> None:
+        def apply(state: State) -> State:
+            state["approval_wait"] = {"until": until} if until else None
+            return state
+        ctx.store.update_task(task_id, apply, "approval_wait")
+
+    deadline = time.monotonic() + timeout
+    waiting = False
+    try:
+        while True:
+            found = _sensitive_of(task_id, ctx.store.read_task(task_id), ctx)
+            todo = [c for c in found if c["state"] != sensitive.APPROVED]
+            if not todo or time.monotonic() >= deadline:
+                break
+            if not waiting:
+                waiting = True
+                mark(iso(time.time() + timeout))
+            time.sleep(min(WAIT_APPROVAL_POLL, max(0.0, deadline - time.monotonic())))
+    finally:
+        if waiting:
+            mark(None)
+    data: dict[str, Any] = {"task": task_id, "sensitive": found, "pending": bool(todo)}
+    if todo:
+        data["next_step"] = f"swfactory task wait {task_id} --approval --timeout 1800 --json"
+    return data
 
 
 def approve_category(task_id: str, category: str, note_text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Record the person's explicit approval of a sensitive category for this task, independent of
-    and in addition to the design approval. A category not in the config is refused."""
-    _started(task_id, ctx)
-    categories = _config(ctx)["approvals"]["categories"]
+    and in addition to the design approval. It covers the files that trigger the category, as they are
+    at the workspace's HEAD, and ends when one of them changes. Approving again replaces the entry.
+    A category not in the config, or that the task does not touch, is refused."""
+    _, record = _started(task_id, ctx)
+    cfg = _config(ctx)
+    categories = cfg["approvals"]["categories"]
     if category not in categories:
         known = ", ".join(sorted(categories)) or "none"
         raise FactoryError("category_unknown", f"no approval category '{category}' in .factory/config.toml "
                            f"(known: {known})", EXIT_PRECONDITION)
-    entry = {"category": category, "approved_at": now(), "note": note_text}
+    found = {c["category"]: c for c in _sensitive_of(task_id, record, ctx)}
+    if category not in found:
+        touched = ", ".join(sorted(found)) or "none"
+        raise FactoryError("category_not_touched", f"{task_id} does not touch the sensitive category '{category}' "
+                           f"(it touches: {touched}): an approval would cover nothing", EXIT_PRECONDITION,
+                           next="approve a category the change touches, or wait until the agent changes its files")
+    cwd, matched = workspace_path(record), found[category]["files"]
+    head = git.head(cwd) or "HEAD"
+    entry = {"category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
+             "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd))}
+    uncommitted = sorted(set(matched) & {p for kind in git.uncommitted(cwd) for p in kind})
+    replaced = False
 
     def apply(state: State) -> State:
+        nonlocal replaced
         _require(state, ACTIVE, "approve a category for")
-        state["category_approvals"] = [*(state.get("category_approvals") or []), entry]
+        others = [e for e in state.get("category_approvals") or [] if e.get("category") != category]
+        replaced = len(others) != len(state.get("category_approvals") or [])
+        state["category_approvals"] = [*others, entry]
         return state
 
-    record = ctx.store.update_task(task_id, apply, "category_approved")
-    return {"task": task_id, "approval": entry, "category_approvals": record["category_approvals"]}, []
+    updated = ctx.store.update_task(task_id, apply, "category_approved")
+    warnings = [f"{', '.join(uncommitted)} not committed yet: the approval covers the committed version"
+                ] if uncommitted else []
+    return {"task": task_id, "approval": entry, "replaced": replaced,
+            "category_approvals": updated["category_approvals"]}, warnings
 
 
 def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:
@@ -2043,6 +2195,9 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
     return [*warnings, warning]
 
 
+_SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
+
+
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
@@ -2069,6 +2224,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     ci: dict[str, Any] | None = None
     blocker: str | None = None
     conflicts: list[str] = []
+    scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
+    scan_mode = str(_config(ctx)["git"]["code_scanning"])
 
     def apply(state: State) -> State:
         _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
@@ -2096,13 +2253,16 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
-                checks=lambda folder: run_checks(folder, ctx)[0])
+                checks=lambda folder: run_checks(folder, ctx)[0], code_scanning=scan_mode)
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
+            scan = landed.code_scanning
             if landed.updated:
                 warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
                                 "recorded so far ran on the previous commit")
             if blocker:
                 warnings.append(blocker)
+        if scan is None and scan_mode != "off" and not merged:
+            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout, CI_TIMEOUT_SHOW)
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -2116,6 +2276,14 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if scan is not None and pull_request:
+        shown = code_scanning_view(scan_mode, scan, pull_request)
+        data["code_scanning"] = shown
+        if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
+            warnings.append(scanning_line(shown, pull_request["number"]))
+        elif shown["status"] == "unavailable" and scan_mode == "block":
+            warnings.append(f"code scanning could not be read ({_SCANNING_WHY.get(shown['why'], 'error')}): "
+                            "the merge was not stopped by it")
     if blocker:
         data["next_step"] = blocker
     if conflicts:
@@ -2267,6 +2435,11 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             row["review_status"].get("review") in ("running", "pending"))
         needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
                    if record and record["state"] in ACTIVE else None)
+        if record and row["state"] == "to_merge" and record.get("published_at") and (
+                scanning := code_scanning_status(record, ctx)):
+            row["code_scanning"] = scanning
+            if scanning["count"]:
+                attention.append(f"{task['id']}: {scanning_line(scanning, record['pull_request']['number'])}")
         row["needs_you"] = needing is not None
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"

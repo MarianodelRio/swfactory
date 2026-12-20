@@ -124,6 +124,17 @@ red.**
 repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
 the branch touches requires them to run and pass locally.
 
+### Sensitive approvals
+
+When the branch touches a category of `[approvals.categories]`, `swfactory task show` (also without
+`--full`) lists it under `sensitive` with the files that trigger it and its state: `needed`,
+`approved` or `outdated`. The board shows a quiet tag on the card while the agent works and turns it
+amber only when the agent waits for the approval (`swfactory task wait <task> --approval`) or an
+approval expired. You approve from the board (its dialog lists those files) or with
+`swfactory task approve-category <task> <category> --note "<why>"`; a category the task does not
+touch is refused. The approval covers those files at the approved commit: if one of them changes,
+`task finish` asks again; changing any other file does not. Approvals from earlier versions stay valid.
+
 ### Manual criteria
 
 For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
@@ -262,7 +273,7 @@ still running CI is not an error: the PR is published. A repository without CI a
 GitHub's grace period for checks to appear. If you merge the PR meanwhile, the task is recorded as merged.
 
 `git.pr_on_done` decides whether the agent offers it (`offer`), does it (`always`) or not (`never`).
-`swfactory task show <task> --full` and the board show the CI of a published task (`ci`).
+`swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, publish does not merge a PR that adds alerts and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
 The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
