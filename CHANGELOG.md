@@ -16,6 +16,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
 - A pull request's new code scanning alerts (open on the PR, not on the base) show in `task publish`, `swfactory status` and the board, and `[git] code_scanning = "warn" | "block" | "off"` (default `warn`) sets whether `block` stops the automatic merge; alerts that cannot be read never stop it, and `/factory-init` asks when the repository uses code scanning (#188).
 - Reject a design from the board, with a reason, and a folded **Rejected** section at the bottom of Planning that lists them (#189).
+
+### Changed
+
+- Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
+
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)

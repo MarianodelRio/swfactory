@@ -124,6 +124,17 @@ red.**
 repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
 the branch touches requires them to run and pass locally.
 
+### Sensitive approvals
+
+When the branch touches a category of `[approvals.categories]`, `swfactory task show` (also without
+`--full`) lists it under `sensitive` with the files that trigger it and its state: `needed`,
+`approved` or `outdated`. The board shows a quiet tag on the card while the agent works and turns it
+amber only when the agent waits for the approval (`swfactory task wait <task> --approval`) or an
+approval expired. You approve from the board (its dialog lists those files) or with
+`swfactory task approve-category <task> <category> --note "<why>"`; a category the task does not
+touch is refused. The approval covers those files at the approved commit: if one of them changes,
+`task finish` asks again; changing any other file does not. Approvals from earlier versions stay valid.
+
 ### Manual criteria
 
 For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)

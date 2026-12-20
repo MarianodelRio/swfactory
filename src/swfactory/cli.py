@@ -319,7 +319,8 @@ HANDLERS: dict[str, Handler] = {
     "task verify": task_verify,
     "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
     "task review-complete": review_complete,
-    "task wait": lambda a: (reviews.wait(a.task, a.review, a.timeout, task_context()), []),
+    "task wait": lambda a: (tasks.wait_approval(a.task, a.timeout, task_context()) if a.approval
+                            else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
     "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
     "task session-attach": session_attach,
     "task finish": lambda a: tasks.finish(a.task, a.memory, task_context()),
@@ -554,6 +555,8 @@ def build_parser() -> Parser:
     wait = command(task_cmds, "wait", "task wait", "wait for a review result without reading its terminal")
     wait.add_argument("task", type=task_id)
     wait.add_argument("--review", help="review id; default: the newest unfinished review")
+    wait.add_argument("--approval", action="store_true",
+                      help="wait for the person's approval of the sensitive categories the task touches")
     wait.add_argument("--timeout", type=float, default=300, help=f"seconds, up to {reviews.WAIT_MAX_SECONDS}")
 
     attach = command(task_cmds, "session-attach", "task session-attach", "associate an agent session with a task")

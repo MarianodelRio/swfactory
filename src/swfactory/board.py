@@ -214,6 +214,8 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["can_continue"] = _can_continue(task, record, missing, run_index)
+        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared)) if active else []
+        row["approval_waiting"] = _approval_waiting(record)
         row["attention"] = _attention(row)
         row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
@@ -267,6 +269,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
 
 # What the board reuses between collects: all of it bounded by the repository's tasks.
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
+_sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 _scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
@@ -357,16 +360,49 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
             "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
 
 
+def _approval_waiting(record: dict[str, Any] | None) -> bool:
+    """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
+    until = ((record or {}).get("approval_wait") or {}).get("until")
+    try:
+        return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
+    except (ValueError, TypeError):
+        return False
+
+
+def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: tasks.Context,
+               stamps: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """The sensitive categories an active task touches (see `tasks.sensitive_state`), reused while its
+    record, config, base, workspace commit and uncommitted paths stay the same."""
+    if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
+        return []
+    cwd = tasks.workspace_path(record)
+    base = ctx.base()
+    if not cwd.is_dir() or base is None:
+        return []
+    try:
+        key = (*stamps, git.head(cwd), tuple(git.pending_paths(cwd)))
+        cache_key = (str(ctx.store.root), task_id)
+        cached = _sensitive_cache.get(cache_key)
+        if cached and cached[0] == key:
+            return cached[1]
+        found = tasks.sensitive_state(record, base, cwd, cfg)
+    except FactoryError:  # the board shows the task anyway
+        return []
+    _sensitive_cache[cache_key] = (key, found)
+    return found
+
+
 def _prune(ctx: tasks.Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks]
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks, *_sensitive_cache]
                                  if k[0] == root and k[1] not in task_ids}
     for key in stale:
         _rows.pop(key, None)
         _ci_cache.pop(key, None)
         _scan_cache.pop(key, None)
         _merge_checks.pop(key, None)
+        _sensitive_cache.pop(key, None)
 
 
 def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -550,6 +586,22 @@ def _column(row: dict[str, Any]) -> str:
     return "done" if state == "done" else "planning"
 
 
+def _approval_attention(row: dict[str, Any]) -> dict[str, str] | None:
+    """An approval that expired, or a sensitive category the lead waits for the person to approve.
+    A task that merely touches a category while its agent works only carries a quiet tag."""
+    found = row.get("sensitive") or []
+    for item in found:
+        if item["state"] == "outdated":
+            return {"kind": "approval_expired",
+                    "text": f"Approval expired: {', '.join(item['changed'] or item['files'])} changed"}
+    if row.get("approval_waiting"):
+        for item in found:
+            if item["state"] == "needed":
+                return {"kind": "category_approval",
+                        "text": f"Approve '{item['category']}' to continue: {', '.join(item['files'])}"}
+    return None
+
+
 def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     """What the person has to do for this task, if anything: its kind and the words to show."""
     state, reason = row["state"], str(row.get("reason") or "")
@@ -577,6 +629,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed: recover it with /factory-status"}
     if row["design_changed"]:
         return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+    if found := _approval_attention(row):
+        return found
     if row.get("needs_you"):
         return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "to_merge":

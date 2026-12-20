@@ -379,3 +379,97 @@ def test_review_refuses_when_the_checks_changed_after_verify(ready_to_finish, ca
     out = json.loads(capsys.readouterr().out)
     assert code != 0, out
     assert "verification commands or acceptance bindings changed" in json.dumps(out)
+
+
+def show_sensitive(capsys, *flags):
+    assert main(["task", "show", TASK, "--json", *flags]) == 0
+    return json.loads(capsys.readouterr().out)["data"]["sensitive"]
+
+
+def test_a_touched_category_is_announced_before_finish_with_its_files(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    for flags in ([], ["--full"]):
+        [found] = show_sensitive(capsys, *flags)
+        assert (found["category"], found["files"], found["state"]) == ("bookings", ["src/bookings/model.py"], "needed")
+        assert found["description"] == "the booking model" and found["approval"] is None
+    details = failing_gates(capsys)
+    assert any("in src/bookings/model.py" in d for d in details)
+
+
+def test_an_unrelated_category_is_not_announced(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], '[approvals.categories.migrations]\npaths = ["db/*.sql"]\n')
+    assert show_sensitive(capsys) == []
+
+
+def test_an_approval_keeps_the_commit_and_the_digest_of_the_files_that_triggered_it(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    code, out = approve_category(capsys, "bookings")
+    assert code == 0, out
+    [entry] = ready_to_finish["store"].read_task(TASK)["category_approvals"]
+    assert entry["files"] == ["src/bookings/model.py"] and entry["digest"].startswith("sha256:")
+    assert entry["commit"] == git_head(ready_to_finish["workspace"]) and out["data"]["replaced"] is False
+    [found] = show_sensitive(capsys)
+    assert found["state"] == "approved" and found["approval"]["commit"] == entry["commit"]
+
+
+def git_head(workspace):
+    from swfactory import git
+    return git.head(workspace)
+
+
+def test_approving_again_replaces_the_entry(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    approve_category(capsys, "bookings", "first")
+    code, out = approve_category(capsys, "bookings", "second")
+    assert code == 0 and out["data"]["replaced"] is True
+    approvals = ready_to_finish["store"].read_task(TASK)["category_approvals"]
+    assert [(a["category"], a["note"]) for a in approvals] == [("bookings", "second")]
+
+
+def test_changing_an_approved_file_asks_for_the_approval_again_but_another_file_does_not(ready_to_finish, capsys):
+    repo, workspace = ready_to_finish["repo"], ready_to_finish["workspace"]
+    add_categories(repo, BOOKINGS)
+    approve_category(capsys, "bookings")
+    repo.commit("src/other.py", "X = 1\n", "Another file", cwd=workspace)
+    [found] = show_sensitive(capsys)
+    assert found["state"] == "approved"
+    repo.commit("src/bookings/model.py", "RULE = 'monthly'\n", "Change the approved file", cwd=workspace)
+    [found] = show_sensitive(capsys)
+    assert (found["state"], found["changed"]) == ("outdated", ["src/bookings/model.py"])
+    code, out = finish(capsys)
+    assert code == 3
+    assert any("approval of the sensitive category 'bookings' is outdated: src/bookings/model.py changed since commit"
+               in d for d in out["error"]["details"])
+    code, out = approve_category(capsys, "bookings", "again")
+    assert code == 0 and show_sensitive(capsys)[0]["state"] == "approved"
+
+
+def test_an_approval_from_an_earlier_version_stays_valid(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    old = {"category": "bookings", "approved_at": "2026-01-01T00:00:00Z", "note": "old"}
+    ready_to_finish["store"].update_task(TASK, lambda s: {**s, "category_approvals": [old]}, "old")
+    [found] = show_sensitive(capsys)
+    assert (found["state"], found["approval"]["legacy"]) == ("approved", True)
+    code, out = finish(capsys)
+    assert code == 0, out
+
+
+def test_approving_a_category_the_task_does_not_touch_is_refused(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS + '\n[approvals.categories.migrations]\npaths = ["db/*.sql"]\n')
+    code, out = approve_category(capsys, "migrations")
+    assert (code, out["error"]["code"]) == (3, "category_not_touched")
+    assert "bookings" in out["error"]["message"]
+    assert ready_to_finish["store"].read_task(TASK)["category_approvals"] == []
+
+
+def test_wait_approval_returns_when_approved_and_pending_on_timeout(ready_to_finish, capsys):
+    add_categories(ready_to_finish["repo"], BOOKINGS)
+    assert main(["task", "wait", TASK, "--approval", "--timeout", "1", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["pending"] is True and data["sensitive"][0]["state"] == "needed"
+    assert "wait" in data["next_step"] and "--approval" in data["next_step"]
+    assert ready_to_finish["store"].read_task(TASK)["approval_wait"] is None
+    approve_category(capsys, "bookings")
+    assert main(["task", "wait", TASK, "--approval", "--timeout", "5", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["pending"] is False and data["sensitive"][0]["state"] == "approved"

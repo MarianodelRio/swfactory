@@ -378,6 +378,18 @@ def changed_files(base: str, cwd: Path) -> list[str]:
     return run(["diff", "--name-only", start, "HEAD"], cwd).splitlines()
 
 
+def blob_ids(commit: str, paths: list[str], cwd: Path) -> dict[str, str | None]:
+    """The blob id each of `paths` has in `commit` (None when it does not exist there)."""
+    found: dict[str, str | None] = dict.fromkeys(paths)
+    if not paths:
+        return found
+    for line in run(["ls-tree", "-r", "--full-name", commit, "--", *paths], cwd).splitlines():
+        meta, _, path = line.partition("\t")
+        if path in found:
+            found[path] = meta.split()[2]
+    return found
+
+
 def _untracked_lines(paths: list[str] | None, cwd: Path) -> list[str]:
     found = [p for p in uncommitted(cwd)[1] if (paths is None or p in paths) and (cwd / p).is_file()]
     return [line for p in found for line in (cwd / p).read_text(encoding="utf-8", errors="replace").splitlines()]
