@@ -273,6 +273,9 @@
   .callout { padding: 12px 14px; background: var(--n2); border: 1px solid var(--n4); border-radius: 8px;
              display: flex; flex-direction: column; gap: 10px; }
   .callout .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn.reject { color: var(--red); margin-left: auto; }
+  .btn.reject:hover:not(:disabled) { color: var(--red); background: var(--red-bg); }
+  .rej-reason { color: var(--n11); font-size: 12px; }
   .critique-warn { padding: 9px 11px; border-radius: 6px; background: var(--amber-bg); border: 1px solid var(--amber-line);
                    color: var(--amber); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
   .critique-warn ul { margin: 2px 0 0; padding-left: 18px; color: var(--n12); }
@@ -708,6 +711,19 @@ function critiqueDialog(change, lines) {
     h("div", { class: "dim", style: "font-size:13px" }, "This is a warning, not a block. You can still approve now, or ask the designer for changes first."),
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn primary", type: "submit" }, "Approve anyway"))));
 }
+// Rejecting is final and needs the person's own words: the reason is required, as in `design reject`.
+function rejectDialog(change) {
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      const reason = ($("reject-reason").value || "").trim(); if (!reason) return; close();
+      act("reject:" + change.id, "api/changes/reject", { change: change.id, reason }, (d) => {
+        toast(`${change.id} rejected`); if (d && d.designer_stopped) toast("Its designer was stopped"); }); } },
+    h("h2", {}, `Reject ${change.id}?`),
+    h("div", { class: "dim", style: "font-size:13px" }, change.title),
+    h("label", { class: "sr", for: "reject-reason" }, "Reason for rejecting"),
+    h("textarea", { class: "field", id: "reject-reason", rows: 2, required: true, placeholder: "Reason for rejecting (required)" }),
+    h("div", { class: "faint", style: "font-size:12px" }, "Marks this design as rejected and moves it to Rejected, at the bottom of Planning. Files stay in .factory/changes/ and no code is deleted. A designer still working on it is stopped. This cannot be undone."),
+    h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn danger", type: "submit" }, "Reject design"))));
+}
 function approveControl(change, label, confirmLabel, cls) {
   const lines = change.critique_warnings || [];
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
@@ -990,7 +1006,25 @@ function planningView() {
         requestAnimationFrame(() => { const input = $("idea-input"); if (input) input.focus(); });
       } }) : null),
     ideasBlock(ideas),
-    sections.length ? sections : emptyNode);
+    sections.length ? sections : emptyNode,
+    rejectedBlock());
+}
+// Rejected designs, read-only, folded at the bottom of Planning (a search opens it).
+function rejectedBlock() {
+  const list = (data.rejected || []).filter((r) => matches(r.id, r.title, r.reason));
+  if (!list.length) return null;
+  const open = ui.open.has("rejected") || Boolean(ui.query.trim());
+  return h("section", { class: "block" },
+    h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(open), "data-key": "fold:rejected",
+      onclick: () => { toggleSet(ui.open, "rejected"); render(); } },
+      ICON.chevron(), h("span", { class: "label" }, `Rejected · ${list.length}`))),
+    open ? h("div", { class: "panel" }, list.map((r) => h("div", { class: "row", tabindex: 0, role: "button", "data-key": "rejected:" + r.id,
+      onclick: () => openChange(r.id), onkeydown: (e) => { if (e.key === "Enter") openChange(r.id); } },
+      ring("rejected"),
+      h("span", { class: "mono" }, r.id),
+      h("div", { class: "grow" }, h("div", { class: "clamp-2" }, r.title),
+        r.reason ? h("div", { class: "rej-reason clamp-2", title: r.reason }, r.reason) : null),
+      h("span", { class: "faint", style: "font-size:12px" }, when(r.rejected_at))))) : null);
 }
 // What a designer needs from the person, in words: its question when it asks one.
 const designerWords = (item) => item.attention.kind === "needs_you" && item.agent && item.agent.state === "asking" && item.agent.detail
@@ -1801,12 +1835,13 @@ function timeline(task) {
 // [what to read, the button]: on the phone the button comes after the design and stays at the bottom
 function approveBox(change) {
   const text = change.reapproval ? "The design changed after it was approved: its tasks in progress wait until you approve it again."
-    : "Read the design. Approving it makes its tasks ready to plan. To reject it, say so in the chat (/factory-design).";
+    : "Read the design. Approving it makes its tasks ready to plan. Or reject it, with a reason.";
   const approve = approveControl(change, `Approve ${change.id}`, `Confirm: approve ${change.id}`);
+  const reject = button("Reject", { cls: "ghost reject", key: "reject:" + change.id, onclick: () => rejectDialog(change) });
   const lines = change.critique_warnings || [];
   const note = lines.length ? critiqueWarning(lines) : change.critique && change.critique.status === "reviewed" ? h("div", { class: "faint", style: "font-size:12px" }, "✓ Critical review passed") : null;
-  return phone ? [h("div", { class: "callout" }, h("div", {}, text), note), h("div", { class: "pin" }, approve)]
-    : [h("div", { class: "callout" }, h("div", {}, text), note, h("div", { class: "actions" }, approve)), null];
+  return phone ? [h("div", { class: "callout" }, h("div", {}, text), note), h("div", { class: "pin" }, approve, reject)]
+    : [h("div", { class: "callout" }, h("div", {}, text), note, h("div", { class: "actions" }, approve, reject)), null];
 }
 // A <details> whose content is built only when it is open.
 function lazy(key, title, build) {
@@ -1853,6 +1888,9 @@ function changeDrawer(change) {
     h("div", {}, h("h2", { class: "d-title" }, change.title),
       h("div", { class: `st ${phase.tone}`, style: "margin-top:4px" }, ring(phase.ring), phase.label)),
     metaBar,
+    change.phase === "rejected" && change.rejection ? h("div", { class: "callout" },
+      h("div", {}, "Rejected", change.rejection.at ? [" · ", when(change.rejection.at)] : null),
+      change.rejection.reason ? h("div", { class: "dim" }, change.rejection.reason) : null) : null,
     approval && approval[0],
     h("div", { class: "md" }, body), approval && approval[1]);
 }

@@ -66,7 +66,8 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   (`approval.json` with your literal message, and `tasks.yaml`). Before committing, swfactory
   fetches `origin` and brings the base branch up to date; after it, it pushes the base branch so
   task workspaces start from it. It never pushes your own unpushed commits: then it only warns.
-- **Reject** with `reject CHG-1` and a reason. A rejection is final: to take the idea up again,
+- **Reject** with `reject CHG-1` and a reason, or with **Reject** in the board's design viewer
+  (it asks for the reason and stops a designer still working on it). A rejection is final: to take the idea up again,
   design a new change.
 - From a terminal you can also run `swfactory design approve CHG-1` and type the id.
 - **Critical review warning.** The review is recorded for the exact version of the design it read

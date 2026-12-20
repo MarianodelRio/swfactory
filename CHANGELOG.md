@@ -12,6 +12,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Added
 
 - Approving a design warns when its critical review is still running, left open blockers or saw another version of the design (`swfactory design critique start|result`, `design approve --confirm-critique`, a confirm dialog on the board) (#185).
+- Reject a design from the board, with a reason, and a folded **Rejected** section at the bottom of Planning that lists them (#189).
 
 ## [4.1.0] - 2026-12-19
 

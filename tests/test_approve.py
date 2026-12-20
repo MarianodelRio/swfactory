@@ -205,6 +205,7 @@ def test_reject(project, capsys):
     rejection = json.loads((project.root / FOLDER / "rejection.json").read_text())
     assert rejection["change"] == CHANGE
     assert rejection["reason"] == "Out of scope this quarter"
+    assert rejection["method"] == "chat"
     assert rejection["rejected_by"] == "person@example.com"
     assert "message" not in rejection
     assert sorted(committed_files(project)) == [f"{FOLDER}/design.md", f"{FOLDER}/rejection.json"]

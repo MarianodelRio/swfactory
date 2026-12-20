@@ -85,6 +85,7 @@ LAUNCH_VARIABLE = "SWFACTORY_BOARD_LAUNCH"
 LOG_FILE = "board.log"
 # The person's actions from the page (POST, JSON body, the page's action token in TOKEN_HEADER).
 APPROVE_DESIGN = "/api/changes/approve"
+REJECT_DESIGN = "/api/changes/reject"
 SET_GROUP = "/api/changes/group"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
@@ -100,7 +101,7 @@ EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
-ACTIONS = (APPROVE_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
@@ -200,6 +201,10 @@ def collect(ctx: tasks.Context, home: Path) -> dict[str, Any]:
         "planning_error": plan.get("error"),
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
+        "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
+                      "reason": c["rejection"]["reason"], "path": c["path"]}
+                     for c in sorted(changes, key=lambda c: str(c["rejection"]["at"] if c["rejection"] else ""),
+                                     reverse=True) if c["phase"] == "rejected" and c["rejection"]],
         "tasks": [_shown(row) for row in rows],
         "approval_categories": [{"name": name, "description": category.get("description")}
                                 for name, category in categories.items()],
@@ -646,10 +651,22 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
                       "reapproval": phase == "awaiting_approval" and approval is not None,
                       "summary": _summary(text) if text else None, "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
+                      "rejection": _rejection(folder) if phase == "rejected" else None,
                       "critique": critique,
                       "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
+
+
+def _rejection(folder: Path) -> dict[str, Any]:
+    """When, how and why a change was rejected, masked, for the page's Rejected section."""
+    try:
+        data = json.loads((folder / "rejection.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    return {"at": data.get("rejected_at"), "method": data.get("method"),
+            "reason": mask_secrets(str(data.get("reason") or ""))}
 
 
 def _idea_title(designer: Any, folder_name: str) -> str:
@@ -1019,7 +1036,6 @@ def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
 def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
-        # Approve only, never reject: a rejection needs the person's own words (chat only).
         change = design.full_id(_text(body, "change"))
         if not design.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
@@ -1028,6 +1044,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
             raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
                               ctx.main_checkout, ctx.store, confirm)
+    if route == REJECT_DESIGN:  # final; the reason is the person's own words, typed in the dialog
+        return _reject_design(body, ctx)
     if route == SET_GROUP:
         return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
     if route == TODO_TASK:
@@ -1097,6 +1115,28 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
+
+
+def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
+    then stop its designer if it is still running."""
+    change = design.full_id(_text(body, "change"))
+    if not design.CHANGE_ID.match(change):
+        raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
+    reason = _text(body, "reason")
+    data, warnings = design.reject(change, ctx.changes_dir, reason, ctx.main_checkout, ctx.store.root, "board")
+    try:
+        found = planning.read(ctx.store.root).get("designers")
+    except FactoryError:  # the rejection is done; with no planning file there is no designer to stop
+        found = None
+    holder = found.get(change) if isinstance(found, dict) else None
+    run = holder.get("run") if isinstance(holder, dict) else None
+    stopped = False
+    if isinstance(run, str) and run:
+        stopped = launcher.stop(ctx.store.root, run)
+        if not stopped:
+            warnings.append(f"{change} was rejected but its designer ({run}) could not be stopped: close its terminal")
+    return {**data, "designer_stopped": stopped}, warnings
 
 
 def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
