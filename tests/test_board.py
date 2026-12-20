@@ -2457,3 +2457,139 @@ def test_unblock_is_refused_while_the_design_is_not_approved(working, capsys):
         board.act(board.UNBLOCK_TASK, {"task": TASK}, ctx)
     assert refused.value.code == "approval_not_valid"
 
+
+
+# --- Ask the designer for changes -----------------------------------------------------------------
+
+
+def awaiting_designer(live, project, **fields):  # noqa: F811
+    """CHG-0012 waits for approval and was designed from idea I-1 by an idle designer: (url, token, state, run)."""
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    holder = {"CHG-0012": {"idea": "I-1", "agent": "claude"}}
+    planning._update(state, lambda data: data.__setitem__("designers", holder))
+    run = reply_run(state, "designer", "idle", {"kind": "idea", "id": "I-1"}, **fields)
+    set_liveness(state, run, "alive")
+    return url, token, state, run
+
+
+def change_row(url):
+    return next(c for c in json.loads(get(url + "api/board")[1])["changes"] if c["id"] == "CHG-0012")
+
+
+def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    sent = []
+    monkeypatch.setattr(planning.replies, "send",
+                        lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
+    assert change_row(url)["revising"] is False
+    code, data = post(url + "api/changes/request-changes", {"change": "chg-0012", "text": f"drop the cache {SECRET}",
+                                                            "expect": {"event_at": "2026-12-20T10:00:00Z"}}, token)
+    assert code == 200 and data["data"] == {"change": "CHG-0012", "run": run, "mode": "restarted"}
+    assert "hunter2xyz" not in json.dumps(data)
+    [(root, _context, run_id, text, kind, by, expect)] = sent
+    assert (root, run_id, text, kind, by, expect) == (state, run, f"drop the cache {SECRET}", "changes", "board",
+                                                      "2026-12-20T10:00:00Z")
+    stored = planning.read(state)["designers"]["CHG-0012"]
+    assert stored["idea"] == "I-1" and stored["revising"]["run"] == run and "hunter2xyz" not in json.dumps(stored)
+    # the resumed agent starts working: revising shows, and approve is refused until its turn ends
+    runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
+    row = change_row(url)
+    assert row["revising"] is True and row["attention"] is None  # not the person's turn: the row is not amber
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert (status, answer["error"]["code"]) == (409, "design_revising")
+    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="stop",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    row = change_row(url)
+    assert row["revising"] is False and row["attention"] is not None  # the person's turn again
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert status == 200, answer
+
+
+def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypatch):  # noqa: F811
+    url, _, state, run = awaiting_designer(live, project)
+    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
+    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    assert planning.revising(state, "CHG-0012")
+    runs.update(state, run, lambda r: r.update(agent_state="asking", last_event="stop",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    assert planning.revising(state, "CHG-0012") is None  # it asks the person something: its turn ended
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    assert planning.revising(state, "CHG-0012")
+    set_liveness(state, run, "finished")  # the launcher died mid-revision
+    assert planning.revising(state, "CHG-0012") is None and change_row(url)["revising"] is False
+    # idle since before the request: it has not started yet, for a while only; a restart's sessionend is no end
+    set_liveness(state, run, "alive")
+    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="sessionend",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    assert planning.revising(state, "CHG-0012")
+    monkeypatch.setattr(planning, "REVISING_GRACE", -1)
+    assert planning.revising(state, "CHG-0012") is None
+
+
+def test_ask_for_changes_refuses_with_its_reason_and_echoes_nothing(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    ask = lambda body: post(url + "api/changes/request-changes", body, token)  # noqa: E731
+    for body in ({"change": "CHG-0012"}, {"text": "x"}, {"change": "CHG-0012", "text": "  "},
+                 {"change": "CHG-0012", "text": "x" * 4001}, {"change": "CHG-0012", "text": "x", "fresh": "yes"},
+                 {"change": "CHG-0012", "text": "x", "expect": {"event_at": 5}}):
+        got, data = ask(body)
+        assert (got, data["error"]["code"]) == (400, "usage_error"), body
+    assert post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, "wrong")[0] == 403
+    got, data = ask({"change": "CHG-0099", "text": f"x {SECRET}"})
+    assert (got, data["error"]["code"]) == (404, "change_not_found") and "hunter2xyz" not in json.dumps(data)
+    planning._update(state, lambda d: d.__setitem__("designers", {}))  # designed in a terminal
+    got, data = ask({"change": "CHG-0012", "text": f"x {SECRET}"})
+    assert (got, data["error"]["code"]) == (409, "no_designer") and "hunter2xyz" not in json.dumps(data)
+    (project.root / ".factory/changes/CHG-0012/rejection.json").write_text("{}")
+    assert ask({"change": "CHG-0012", "text": "x"})[1]["error"]["code"] == "change_rejected"
+
+
+def test_ask_for_changes_to_a_busy_designer_marks_nothing(live, project):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    got, data = post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, token)
+    assert (got, data["error"]["code"]) == (409, "agent_busy")
+    assert "revising" not in planning.read(state)["designers"]["CHG-0012"]
+
+
+def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project, session=None)
+    started = []
+
+    def start(root, subject, role, provider, prompt, cwd, title, model, effort, where, **kw):
+        record = runs.create(root, subject, role, provider, prompt, cwd, title)
+        started.append((subject, role, prompt))
+        return record
+
+    monkeypatch.setattr(planning.spawn, "start", start)
+    monkeypatch.setattr(planning.tasks, "opener", lambda ctx, prefer=None: None)
+    body = {"change": "CHG-0012", "text": f"fewer tasks {SECRET}"}
+    got, data = post(url + "api/changes/request-changes", body, token)
+    assert (got, data["error"]["code"]) == (409, "session_unknown") and not started
+    got, data = post(url + "api/changes/request-changes", {**body, "fresh": True}, token)
+    assert got == 200 and data["data"]["mode"] == "new_run" and data["data"]["new_run"] != run, data
+    assert started == [({"kind": "idea", "id": "I-1"}, "designer",
+                        "/factory-design revise CHG-0012: the person asks for changes before approving: "
+                        + body["text"])]
+    new = runs.read(state, data["data"]["new_run"])
+    assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
+    assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["data"]["new_run"]
+    assert "hunter2xyz" not in (state / "planning.json").read_text()
+
+
+def test_the_cli_approve_waits_for_a_revising_designer_too(live, project, capsys, monkeypatch):  # noqa: F811
+    _, _, state, run = awaiting_designer(live, project)
+    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
+    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 3 and out["error"]["code"] == "design_revising"
+
+
+def test_the_page_asks_for_changes_and_waits_for_the_designer(tmp_path):
+    page = board.page()
+    assert "api/changes/request-changes" in page and "Ask for changes" in page and "Designer is revising…" in page
+    composer_page(tmp_path, "composer_changes")

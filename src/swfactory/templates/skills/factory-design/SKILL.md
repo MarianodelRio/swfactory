@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@18 -->
+<!-- factory-template: skills/factory-design@19 -->
 
 # /factory-design
 
@@ -44,6 +44,14 @@ suggest `/factory-quick` (pass the board idea `I-N` on if the brief names one).
 9. **Present** goal, decisions, risks, ACs and tasks, open the file (`orca file open <path>` in
    Orca, else give its path) and
    say how to approve: "approve <id>" ("apruebo <id>").
+
+**The person asked for changes before approving** (a message from the board, or in the chat, that asks for
+changes to a design that waits for approval): it is not an approval. Revise the same design file in place; do
+not register a new change. Then redo steps 7–9: `swfactory design register <id> --json` until it is clean, the
+critical review again (`swfactory design critique start <id> --json`, the critic for one round, then `result`:
+the earlier verdict belongs to a design that no longer exists), and present it again saying what changed.
+Approving stays theirs: the board does not let them approve while you are still revising, so end your turn when
+it is ready.
 
 Changes to an **approved** design: first read `references/approved-edits.md`.
 

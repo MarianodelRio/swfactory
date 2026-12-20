@@ -91,6 +91,7 @@ LOG_FILE = "board.log"
 APPROVE_DESIGN = "/api/changes/approve"
 REJECT_DESIGN = "/api/changes/reject"
 SET_GROUP = "/api/changes/group"
+REQUEST_CHANGES = "/api/changes/request-changes"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
 REWORK_TASK = "/api/tasks/rework"
@@ -109,7 +110,8 @@ REPLY_RUN = "/api/runs/reply"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
 NOTE_TASK = "/api/tasks/note"
-ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK, RESUME_TASK, APPROVE_CATEGORY,
+ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
+           RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
            REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK)
 MAX_BODY = 16 * 1024
@@ -243,6 +245,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
             change["designer"] = found["agent"]
         agent = activity.designer(run_index, found.get("idea")) if isinstance(found, dict) else None
         change["agent"] = _shown_agent(agent)
+        change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["attention"] = _change_attention(change, agent)
     ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")},
               **_idea_agent(idea, run_index)} for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
@@ -671,6 +674,8 @@ def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -
     if change["phase"] in ("in_design", "awaiting_approval") and (asks := _designer_asks(designer)):
         return asks
     if change["phase"] == "awaiting_approval":
+        if change.get("revising"):  # its designer is at work on the person's request: nothing to do yet
+            return None
         if change["reapproval"]:
             return {"kind": "design_changed", "text": "The design changed: read it and approve it again"}
         critique = change.get("critique") or {}
@@ -1179,10 +1184,13 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         confirm = body.get("confirm", False)
         if not isinstance(confirm, bool):
             raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
+        planning.refuse_if_revising(ctx.store.root, change)  # its designer is still editing it
         return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
                               ctx.main_checkout, ctx.store, confirm)
     if route == REJECT_DESIGN:  # final; the reason is the person's own words, typed in the dialog
         return _reject_design(body, ctx)
+    if route == REQUEST_CHANGES:  # the person's text to the designer, before approving: not an approval
+        return _request_changes(body, ctx)
     if route == SET_GROUP:
         return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
     if route == TODO_TASK:
@@ -1392,6 +1400,23 @@ def _note_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any]
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     tasks.note(task_id, text.strip(), False, ctx)
     return {"task": task_id, "saved": True}, []
+
+
+def _request_changes(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Ask the designer of a design waiting for approval to change it. The text goes on as it came and is never in
+    the answer or in an error."""
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
+    fresh = body.get("fresh", False)
+    if not isinstance(fresh, bool):
+        raise FactoryError("usage_error", "'fresh' must be true or false", EXIT_USAGE)
+    expect = body.get("expect")
+    event_at = expect.get("event_at") if isinstance(expect, dict) else None
+    if event_at is not None and not isinstance(event_at, str):
+        raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
+    sent, warnings = planning.request_changes(_text(body, "change"), text, fresh, ctx, event_at)
+    return {k: sent[k] for k in ("change", "run", "mode", "new_run", "command") if k in sent}, warnings
 
 
 def _text(body: dict[str, Any], field: str) -> str:
@@ -1728,7 +1753,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                     snapshot_cache.invalidate()
                 # One action at a time: each reads state, then changes it. A reply waits for the launcher
                 # (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
-                with contextlib.nullcontext() if self.path == REPLY_RUN else acting:
+                with contextlib.nullcontext() if self.path in (REPLY_RUN, REQUEST_CHANGES) else acting:
                     data, warnings = act(self.path, body, tasks.Context(main_checkout, TaskStore(state_dir)))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:

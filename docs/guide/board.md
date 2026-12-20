@@ -44,6 +44,14 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   or has ended its turn: while it works you see "is working — wait until it finishes its turn". If the question
   was answered already, the board says "This question is no longer open — the agent already moved on" and sends nothing.
   The same limits as `swfactory agent reply` apply (4000 characters; see [status](status.md)).
+- **Asking the designer for changes.** While a design waits for approval, the **Designer** box has **Ask for
+  changes** next to **Send**: your text goes to the designer as a request to revise the design before you
+  approve (never as an approval), and the viewer shows "Designer is revising…" with **Approve** disabled. The
+  designer edits the same `design.md`, validates it, runs the critical review again and tells you; when its turn
+  ends (or it asks you something, or its terminal closes) the box and **Approve** come back. `swfactory design
+  approve` refuses too (`design_revising`) while it revises. If the designer left no session to resume, the
+  request is refused (`session_unknown`) and the API can start a fresh designer with `fresh: true`; a design
+  that was not started from a board idea has no designer to ask (`no_designer`): tell its agent in its own terminal.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
   opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to

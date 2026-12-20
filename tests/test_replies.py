@@ -249,6 +249,19 @@ def test_a_run_that_is_not_alive_is_resumed_in_a_new_run_in_the_old_opener(tmp_p
     assert "hunter2xyz" in (runs.take_prompt(state, answer["new_run"]) or "")
 
 
+def test_changes_asked_of_a_designer_that_is_not_alive_are_framed_and_not_an_approval(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, agent_state="idle", session_id="s-1", last_event_at="t1", role="designer")
+    set_liveness(state, run["id"], "finished")
+    monkeypatch.setattr(tasks, "opener", lambda ctx, prefer=None: terminals.Manual())
+    answer = replies.send(state, context(state), run["id"], f"fewer tasks {SECRET}", "changes", "board", "t1")
+    new = runs.read(state, answer["new_run"])
+    real = runs.take_prompt(state, answer["new_run"]) or ""
+    assert "asks for changes from the board" in real and "not an approval" in real and "fewer tasks" in real
+    assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
+    assert [(r["kind"], r["by"]) for r in runs.read(state, run["id"])["replies"]] == [("changes", "board")]
+
+
 def test_a_run_that_is_not_alive_needs_a_session_and_still_obeys_the_guards(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path, agent_state="ended")
