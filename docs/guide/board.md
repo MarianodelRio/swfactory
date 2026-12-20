@@ -73,7 +73,7 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
   waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, or a changed design. It is **red**
   for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
-  with **Resume** when its session can continue) and teal when ready to merge. The lead's state shows on the card too:
+  with **Resume** when its session can continue, **Unblock** for a blocked or paused task and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
   for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub`.
   Only warnings that belong to no card go above the columns.
@@ -147,8 +147,14 @@ single-user machine.
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
 marks the tasks whose agents stopped at a usage limit. A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
-Merging stays on GitHub and deploying with `/factory-deploy`; notes, pauses and recovering an
-interrupted task are for `/factory-status`. Ideas, groups and the To do list live in
+**Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
+changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
+it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, and numbered steps:
+close the attempt and open the next one in the same workspace, then start a new lead agent that continues from the last
+checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
+or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
+`task recover` has no option for extra instructions to the new agent, so the dialog has none either.
+Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses are for `/factory-status`. Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).
 
 ## Where the information comes from

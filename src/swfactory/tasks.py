@@ -2360,15 +2360,17 @@ ACTIVE = ("in_progress", "in_review", "blocked", "interrupted")
 WORKING = ("in_progress", "in_review")
 
 
-def _liveness_and_interrupt(task: dict[str, Any], ctx: Context) -> tuple[str | None, State | None]:
+def _liveness_and_interrupt(task: dict[str, Any], ctx: Context,
+                            persist: bool = True) -> tuple[str | None, State | None]:
     """Ask Orca about the lead agent of an `in_progress` or `in_review` task; a session that
-    finished before `finish` moves the task to `interrupted` now."""
+    finished before `finish` moves the task to `interrupted` now (not with `persist` false: a
+    preview changes nothing)."""
     record = ctx.store.read_task(task["id"])
     if record is None or record["state"] not in WORKING:
         return None, record
     attempt = record["attempts"][-1]["id"]
     liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    if liveness == "finished":
+    if liveness == "finished" and persist:
         def interrupt(state: State) -> State:
             if state["state"] not in WORKING or state["attempts"][-1]["id"] != attempt:
                 return state  # something else changed the task meanwhile
@@ -2703,6 +2705,65 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
             "next_step": f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
                          "it continues from the last checkpoint"}
     return data, warnings
+
+
+def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
+    """What `recover --confirm` would do, for the board to show before the person agrees: the
+    recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
+    confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
+    task, _ = _started(task_id, ctx)
+    liveness, current = _liveness_and_interrupt(task, ctx, persist=False)
+    assert current is not None
+    record = current
+    _require(record, RECOVERABLE, "recover")
+    if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
+        _reject(record, "recover", "it is blocked by a design change: approve the design again first")
+    if record["state"] in ("interrupted", "blocked"):
+        liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
+    broken = _broken_link(record)
+    report = _recovery_report(task, record, liveness, broken, ctx)
+    refusal: dict[str, str] | None = None
+    if broken:
+        refusal = {"code": "workspace_missing", "message": f"the workspace of {task_id} no longer exists"}
+    elif ctx.store.read_claim(task_id) is None:
+        refusal = {"code": "not_claimed", "message": f"{task_id} has no claim to reassign"}
+    attempt = record["attempts"][-1]
+    previous = {k: attempt.get(k) for k in ("agent", "model", "reviewer")}
+    files = len(report["git_status"] or [])
+    commits = len(report["commits"] or [])
+    steps: list[str] = []
+    if liveness == "alive":
+        steps.append("Stop the previous agent: it is still running, and it will be stopped.")
+    elif liveness != "finished":
+        steps.append("Stop the previous agent if it is still running (swfactory cannot tell).")
+    if record["state"] == "blocked":
+        steps.append(f"Clear the block ('{record['blocked_reason']}').")
+    steps.append(f"Close attempt {attempt['id']} and open attempt {len(record['attempts']) + 1} on branch "
+                 f"{report['branch']}, in the same workspace: {files} uncommitted file{'s' if files != 1 else ''} "
+                 f"and {commits} commit{'s' if commits != 1 else ''} stay as they are.")
+    steps.append(f"Start a new {previous['agent'] or 'lead'} agent there; it continues from the last checkpoint.")
+    return {**report, "needs_replace": liveness == "alive", "refusal": refusal, "steps": steps}
+
+
+def unblock_preview(task_id: str, ctx: Context) -> dict[str, Any]:
+    """What `unblock` would do, for the board to show before the person agrees: where the task
+    returns to, what else changes, and `refusal` when it would be refused now. Changes nothing."""
+    task, record = _started(task_id, ctx)
+    _require(record, ("blocked",), "unblock")
+    reason, returns_to = record["blocked_reason"], record["blocked_from"]
+    refusal: dict[str, str] | None = None
+    if not task["approved"]:
+        refusal = {"code": "approval_not_valid",
+                   "message": f"{task['change']} is awaiting approval: approve the design again before unblocking"}
+    liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
+    steps = [f"Return the task to '{returns_to}'."]
+    if reason == REVIEW_NOT_CONVERGING:
+        steps.append("The reviews count again from zero: a new review period starts.")
+    steps.append("Nothing is launched: " + (
+        "its agent is still running; tell it in its terminal to continue." if liveness == "alive"
+        else "its agent is not running; recover the task afterwards to start a new one."))
+    return {"task": task_id, "state": record["state"], "blocked_reason": reason, "returns_to": returns_to,
+            "approved": task["approved"], "liveness": liveness, "refusal": refusal, "steps": steps}
 
 
 def _recovery_report(

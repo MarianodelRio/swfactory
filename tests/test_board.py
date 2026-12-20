@@ -2329,3 +2329,96 @@ def test_the_page_shows_the_alerts_and_the_stop():
     page = board.page()
     assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
     assert "new code scanning alert" in page and ".innerHTML" not in page
+
+
+def board_ctx(repo):
+    return tasks.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
+
+
+def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(working):
+    for route in (board.RECOVER_TASK, board.UNBLOCK_TASK):
+        assert route in board.ACTIONS
+    page = board.page()
+    for text in ("api/tasks/recover", "api/tasks/unblock", "What will happen:", "Recover task", "Unblock task",
+                 "preview: true"):
+        assert text in page
+    assert "Copy command" not in page  # the button that copied `/factory-status recover` is Recover now
+
+
+def test_the_recover_preview_changes_nothing(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")  # the lead stopped; the task is not yet `interrupted`
+    before = state_files(working)
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
+    assert data["liveness"] == "finished" and data["refusal"] is None and data["needs_replace"] is False
+    steps = " ".join(data["steps"])
+    assert "attempt 2" in steps and "Stop the previous agent" not in steps
+    assert store.read_task(TASK)["state"] == "in_progress" and len(store.read_task(TASK)["attempts"]) == 1
+    assert state_files(working) == before
+    assert len(orca_calls(fake_orca, "terminal create")) == 1  # nothing launched
+
+
+def test_recover_from_the_board_opens_a_new_attempt_and_launches_a_lead(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK}, board_ctx(working))
+    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "claude"
+    record = store.read_task(TASK)
+    assert [a["result"] for a in record["attempts"]] == ["interrupted", None]
+    assert record["attempts"][-1]["agent"] == "claude"
+    assert len(orca_calls(fake_orca, "terminal create")) == 2
+
+
+def test_recover_a_live_lead_needs_replace(working):
+    store = TaskStore(working.root / ".factory" / "state")
+    ctx = board_ctx(working)
+    preview, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, ctx)
+    assert preview["needs_replace"] is True and "will be stopped" in preview["steps"][0]
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.RECOVER_TASK, {"task": TASK}, ctx)
+    assert refused.value.code == "session_alive" and "--replace" in refused.value.message
+    assert len(store.read_task(TASK)["attempts"]) == 1
+    with pytest.raises(board.FactoryError) as bad:
+        board.act(board.RECOVER_TASK, {"task": TASK, "replace": "yes"}, ctx)
+    assert bad.value.code == "usage_error"
+
+
+def test_the_recover_preview_names_a_missing_workspace(working):
+    set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")
+    record = TaskStore(working.root / ".factory" / "state").read_task(TASK)
+    shutil.rmtree(tasks.workspace_path(record), ignore_errors=True)
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
+    assert data["refusal"]["code"] == "workspace_missing"
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.RECOVER_TASK, {"task": TASK}, board_ctx(working))
+    assert refused.value.code == "workspace_missing"
+
+
+def test_the_unblock_preview_changes_nothing_and_unblock_calls_the_cli_code(working, capsys):
+    store = TaskStore(working.root / ".factory" / "state")
+    ctx = board_ctx(working)
+    with pytest.raises(board.FactoryError) as running:  # not blocked: nothing to explain
+        board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert running.value.code == "invalid_transition"
+    cli(capsys, "task", "block", TASK, "--reason", "waiting for the API key")
+    before = state_files(working)
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert (data["blocked_reason"], data["returns_to"]) == ("waiting for the API key", "in_progress")
+    assert data["refusal"] is None
+    assert data["steps"][0] == "Return the task to 'in_progress'." and "Nothing is launched" in data["steps"][-1]
+    assert state_files(working) == before
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK}, ctx)
+    assert data == {"task": TASK, "state": "in_progress"} and store.read_task(TASK)["blocked_reason"] is None
+
+
+def test_unblock_is_refused_while_the_design_is_not_approved(working, capsys):
+    cli(capsys, "task", "block", TASK, "--reason", "stuck")
+    design_file = working.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more note.\n")
+    ctx = board_ctx(working)
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert data["refusal"]["code"] == "approval_not_valid"
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.UNBLOCK_TASK, {"task": TASK}, ctx)
+    assert refused.value.code == "approval_not_valid"
+
