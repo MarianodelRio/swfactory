@@ -15,6 +15,8 @@
 [![Linux, macOS and Windows](https://img.shields.io/badge/Linux_%7C_macOS_%7C_Windows-lightgrey)](https://github.com/MarianodelRio/swfactory#getting-started)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)
 
+⭐ If swfactory is useful to you, a star helps others find it.
+
 </div>
 
 You approve the design; the agents build it task by task, test it and review it; and you merge.
