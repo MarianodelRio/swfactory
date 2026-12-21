@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-21
+
+Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
+
 ### Added
 
 - The board's design viewer opens with a **summary** built from the design (goal, tasks as readable lines, acceptance criteria, status; `summary` in `GET /api/design`) and the full design folded below, and, while **Ask for changes** is offered, lets you build requests item by item (**Drop** / **Change…** on a task, **Change…** on a criterion, **Add a task…** / **Add a criterion…**), editable and removable, sent numbered with your text only when you press it (#225).
@@ -721,7 +725,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/MarianodelRio/swfactory/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/MarianodelRio/swfactory/compare/v3.5.0...v4.0.0
 [3.5.0]: https://github.com/MarianodelRio/swfactory/compare/v3.4.0...v3.5.0
