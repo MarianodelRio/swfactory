@@ -17,6 +17,7 @@ Each theme links to its issue; 👍 it or comment there. "help wanted" marks the
 - **[Run in CI](https://github.com/MarianodelRio/swfactory/issues/8)** — check evidence and reviews on pull requests.
 - **[Less rework, fewer tokens](https://github.com/MarianodelRio/swfactory/issues/9)** — use past task data to trim the process.
 - **[Parallel quality guards and large-board views](https://github.com/MarianodelRio/swfactory/issues/217)** — assertion-softening detection, per-worktree port isolation and collapsible/filtered board views.
+- **[Board guide assistant and conversational operator](https://github.com/MarianodelRio/swfactory/issues/227)** — read-only board drawer to explore the repo and bridge to tasks, later extensible to board actions without human-gate bypass.
 - **[Work in teams](https://github.com/MarianodelRio/swfactory/issues/10)** — more than one person on a repository.
 - **[The factory on a remote machine](https://github.com/MarianodelRio/swfactory/issues/146)** — an open discussion: tell us what you would use it for.
 
