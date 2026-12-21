@@ -15,6 +15,8 @@
 [![Linux, macOS and Windows](https://img.shields.io/badge/Linux_%7C_macOS_%7C_Windows-lightgrey)](https://github.com/MarianodelRio/swfactory#getting-started)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/MarianodelRio/swfactory/blob/main/LICENSE)
 
+⭐ If swfactory is useful to you, a star helps others find it.
+
 </div>
 
 You approve the design; the agents build it task by task, test it and review it; and you merge.
@@ -22,7 +24,7 @@ You approve the design; the agents build it task by task, test it and review it;
 Nothing is approved without you, and nothing is merged without you unless you turn on automatic
 merging, for one task or for the repository.
 
-![A feature from idea to merge on the swfactory board](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
+![A feature from idea to merge on the swfactory board: write an idea, design it, answer the designer, approve, start, answer the lead, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
 
 ## Getting started
 
@@ -40,14 +42,18 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
 2. **Prepare the repository.** In a session of your agent at its root, run `/factory-init`.
    It shows one plan and applies it after you confirm.
 3. **Open the board** with `/factory-board`.
-4. **Write an idea** in Planning and press **Design**. An agent turns it into a design with
-   acceptance criteria, split into tasks (three, in the example).
-5. **Read the design and press Approve.**
+4. **Write an idea** in Planning and press **Design**; pick the agent. It turns the idea into a
+   design with acceptance criteria, split into tasks, and asks you what it needs: answer from
+   the idea's row, no terminal needed.
+5. **Read the design's summary and press Approve.** Not right? **Ask for changes**, item by
+   item, or **Reject** it.
 6. **Send a task to To do and press Start** in Development. Choose who implements and who
    reviews. Each task gets its own branch and workspace, and each agent opens in a terminal: in
-   [Orca](https://github.com/stablyai/orca) if you use it, else in your system's.
-7. The task moves through In progress and In review, then lands in **Needs you** with its pull
-   request and its evidence. Open the PR and merge it.
+   [Orca](https://github.com/stablyai/orca) if you use it, else in your system's. If the lead
+   asks something, answer on its card.
+7. The task moves through In progress and In review, where another agent reviews it, then is
+   **Ready to merge** with its pull request and its evidence. Merge the PR and the card moves
+   to Done.
 
 The board runs only on your machine (`127.0.0.1`). You can also do every step in the terminal with
 the skills.

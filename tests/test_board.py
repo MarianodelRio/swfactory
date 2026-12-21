@@ -9,11 +9,12 @@ import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import TASK, build_once, cli, set_home, worktree_paths
-from launcher_support import set_liveness
+from launcher_support import set_liveness, wait_for, without_hooks
 from test_claim_launch import orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
@@ -21,7 +22,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory import board, critiques, design, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
-from swfactory.state import TaskStore
+from swfactory.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
 
@@ -908,7 +909,11 @@ def test_the_page_says_starting_and_why_a_start_failed():
     assert "api/tasks/dismiss-start" in page
 
 
-def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
+def fresh(project, home):
+    return task_in(collect(project, home))
+
+
+def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa: F811
     url, token, state = live
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
                           token)
@@ -919,15 +924,55 @@ def test_approve_a_category_from_the_board(live, project, capsys):  # noqa: F811
     status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "nope", "note": "ok"}, token)
     assert (status, answer["error"]["code"]) == (409, "category_unknown")
     assert "bookings" in answer["error"]["message"]
+    status, answer = post(url + "api/tasks/approve-category", {"task": TASK, "category": "bookings", "note": "ok"},
+                          token)
+    assert (status, answer["error"]["code"]) == (409, "category_not_touched")  # no change touches it
+    assert fresh(project, home)["sensitive"] == []
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    [found] = fresh(project, home)["sensitive"]
+    assert (found["category"], found["files"], found["state"]) == ("bookings", ["src/rules.py"], "needed")
+    assert fresh(project, home)["attention"] is None  # the agent works: a quiet tag, no amber card
     status, answer = post(url + "api/tasks/approve-category",
                           {"task": TASK, "category": "bookings", "note": "rules reviewed with ops"}, token)
     assert status == 200, answer
     [entry] = TaskStore(state).read_task(TASK)["category_approvals"]
     assert (entry["category"], entry["note"]) == ("bookings", "rules reviewed with ops")
-    shown = board_task(url)["category_approvals"]
-    assert [(a["category"], a["note"]) for a in shown] == [("bookings", "rules reviewed with ops")]
+    assert entry["files"] == ["src/rules.py"]
+    row = fresh(project, home)
+    shown = [(a["category"], a["note"]) for a in row["category_approvals"]]
+    assert shown == [("bookings", "rules reviewed with ops")]
+    assert row["sensitive"][0]["state"] == "approved"
+    project.commit("src/rules.py", "A = 2\n", "Change them", cwd=workspace)
+    row = fresh(project, home)
+    assert row["sensitive"][0]["state"] == "outdated"
+    assert row["attention"] == {"kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
     data = json.loads(get(url + "api/board")[1])
     assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
+
+
+def test_the_card_asks_for_a_needed_approval_only_while_the_lead_waits_for_it(live, project, home, capsys):  # noqa: F811
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
+    project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
+    assert fresh(project, home)["attention"] is None
+    until = iso(time.time() + 600)
+    TaskStore(state).update_task(TASK, lambda s: {**s, "approval_wait": {"until": until}}, "approval_wait")
+    attention = fresh(project, home)["attention"]
+    assert attention["kind"] == "category_approval" and "src/rules.py" in attention["text"]
+
+
+def test_the_page_offers_only_the_categories_that_apply():
+    page = board.page()
+    assert "task.sensitive" in page and "Sensitive approvals" in page and "approveCategoryDialog" in page
+    section = page.split("function categoriesSection")[1].split("function formatSeconds")[0]
+    assert "data.approval_categories" not in section
+    for words in ("Approve: ", "Review & approve", "Approve again", "Why you approve these changes (required)",
+                  "Approved (earlier version)", "The approval ends if one of them changes"):
+        assert words in page
 
 
 def test_a_pull_request_is_a_link():
@@ -1002,6 +1047,28 @@ def test_read_a_design_from_the_board(live, project):  # noqa: F811
     with pytest.raises(urllib.error.HTTPError) as missing:
         get(url + "api/design?change=CHG-0099")
     assert missing.value.code == 404
+
+
+def test_the_design_reader_carries_a_summary_built_from_the_design(live, project):  # noqa: F811
+    found = json.loads(get(live[0] + "api/design?change=chg-0012")[1])["summary"]
+    assert found["goal"] and [t["id"] for t in found["tasks"]] == ["CHG-0012-01", "CHG-0012-02"]
+    first, second = found["tasks"]
+    assert first["brief"] == "Add the rule." or first["brief"].startswith("Add the rule")
+    assert (first["complexity"], first["review"], first["depends_on"]) == ("normal", True, [])
+    assert second["depends_on"] == ["CHG-0012-01"] and second["complexity"] == "complex"
+    assert [c["id"] for c in found["criteria"]] == ["AC-01", "AC-02", "AC-03"]
+    assert all(c["text"] for c in found["criteria"])
+
+
+def test_a_design_summary_without_some_sections_and_with_secrets():
+    text = ("# CHG-0001 — x\n\n## Goal and scope\n\nUse the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123.\n"
+            "Second line.\nThird.\nFourth.\n\n## Acceptance criteria\n\n- AC-01: works\n")
+    summary = board.design_summary(text)
+    assert summary["tasks"] == [] and summary["criteria"] == [{"id": "AC-01", "text": "works"}]
+    assert "sk-ant-api03" not in summary["goal"] and len(summary["goal"].splitlines()) == 3
+    broken = text + "\n## Tasks\n\n```yaml\n- id: [unclosed\n```\n"
+    assert board.design_summary(broken)["criteria"] and board.design_summary(broken)["tasks"] == []
+    assert board.design_summary("# CHG-0001 — x\n\njust words\n") is None
 
 
 def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
@@ -2046,6 +2113,219 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     assert change["attention"]["text"] == "The design is ready, but its review is still running"
 
 
+# --- Answering and discussing from the board (#183) -----------------------------------------------
+SECRET = "password=hunter2xyz"
+
+
+def reply_run(state, role="lead", agent_state="asking", subject=None, session="sess-1", **fields):
+    run = runs.create(state, subject or {"kind": "task", "id": TASK}, role, "claude", "hi", str(state), "title")
+    runs.update(state, run["id"], lambda r: r.update(agent_state=agent_state, session_id=session,
+                                                     last_event_at="2026-12-20T10:00:00Z", **fields))
+    return run["id"]
+
+
+def test_the_reply_route_gives_the_text_to_the_agent_as_the_board(live, monkeypatch):
+    url, token, state = live
+    sent = []
+    monkeypatch.setattr(board.replies, "send",
+                        lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
+    code, data = post(url + "api/runs/reply", {"run": "r-1", "text": f"use {SECRET}", "kind": "answer",
+                                              "expect": {"event_at": "2026-12-20T10:00:00Z"}}, token)
+    assert code == 200 and data["data"] == {"run": "r-1", "mode": "restarted"}
+    [(root, _context, run_id, text, kind, by, expect)] = sent
+    assert (root, run_id, text, kind, by, expect) == (state, "r-1", f"use {SECRET}", "answer", "board",
+                                                      "2026-12-20T10:00:00Z")
+    assert "hunter2xyz" not in json.dumps(data)
+    assert post(url + "api/runs/reply", {"run": "r-1", "text": "x"}, "wrong")[0] == 403
+
+
+def test_the_reply_route_hands_on_a_new_run_and_its_command(live, monkeypatch):
+    url, token, _ = live
+    monkeypatch.setattr(board.replies, "send", lambda *a: {"run": a[2], "mode": "new_run", "new_run": "r-2",
+                                                            "command": "claude --resume x", "terminal": {"x": 1}})
+    code, data = post(url + "api/runs/reply", {"run": "r-1", "text": "go on"}, token)
+    assert code == 200 and data["data"] == {"run": "r-1", "mode": "new_run", "new_run": "r-2",
+                                            "command": "claude --resume x"}
+
+
+@pytest.mark.parametrize(("make", "status", "code"), [
+    (dict(agent_state="working"), 409, "agent_busy"),
+    (dict(agent_state="waiting"), 409, "needs_terminal"),
+    (dict(role="reviewer"), 409, "role_not_replyable"),
+    (dict(expect="2026-12-20T09:00:00Z"), 409, "reply_stale"),
+    (dict(session=None), 409, "session_unknown"),
+])
+def test_the_reply_route_refuses_with_its_reason_and_sends_nothing(live, make, status, code):
+    url, token, state = live
+    make = dict(make)
+    expect = make.pop("expect", None)
+    run_id = reply_run(state, **make)
+    set_liveness(state, run_id, "alive")
+    body = {"run": run_id, "text": f"hello {SECRET}", "expect": {"event_at": expect or "2026-12-20T10:00:00Z"}}
+    got, data = post(url + "api/runs/reply", body, token)
+    assert (got, data["error"]["code"]) == (status, code)
+    assert "hunter2xyz" not in json.dumps(data) and data["error"]["message"]
+    after = runs.read(state, run_id)
+    assert after["restarts"] == 0 and not after.get("replies")
+
+
+def test_the_note_route_saves_a_note_for_the_lead_without_pausing_it(live, capsys):
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    code, data = post(url + "api/tasks/note", {"task": TASK, "text": f"use UTC {SECRET}"}, token)
+    assert (code, data["data"]) == (200, {"task": TASK, "saved": True})
+    assert "hunter2xyz" not in json.dumps(data)
+    [note] = TaskStore(state).read_task(TASK)["notes"]
+    assert (note["pause"], note["read"], note["text"].startswith("use UTC")) == (False, False, True)
+    assert "hunter2xyz" not in note["text"]
+    row = board_task(url)
+    assert row["unread_notes"] == 1 and row["notes"][0]["text"] == note["text"]
+    assert post(url + "api/tasks/note", {"task": TASK, "text": "x"}, "wrong")[0] == 403
+
+
+@pytest.mark.parametrize(("body", "status", "code"), [
+    ({"task": TASK, "text": "  \n"}, 400, "usage_error"),
+    ({"task": TASK, "text": "x" * 4001}, 400, "usage_error"),
+    ({"task": TASK, "text": "a\x00b"}, 400, "usage_error"),
+    ({"task": TASK}, 400, "usage_error"),
+    ({"text": "hi"}, 400, "usage_error"),
+    ({"task": "CHG-99.1", "text": "hi"}, 404, "task_not_found"),
+])
+def test_the_note_route_refuses_bad_requests_and_saves_nothing(live, capsys, body, status, code):
+    url, token, state = live
+    cli(capsys, "task", "claim", TASK)
+    got, data = post(url + "api/tasks/note", body, token)
+    assert (got, data["error"]["code"]) == (status, code)
+    assert "hunter2" not in json.dumps(data)
+    assert not TaskStore(state).read_task(TASK)["notes"]
+
+
+def test_the_reply_route_refuses_bad_requests_and_old_launchers(live, monkeypatch):
+    url, token, state = live
+    run_id = reply_run(state)
+    set_liveness(state, run_id, "alive")
+    for body in ({"run": run_id}, {"run": run_id, "text": "   "}, {"run": run_id, "text": "x" * 4001},
+                 {"run": run_id, "text": "a\x07b"}, {"run": run_id, "text": "hi", "kind": "changes"},
+                 {"run": run_id, "text": "hi", "expect": {"event_at": 5}}, {"text": "hi"}):
+        got, data = post(url + "api/runs/reply", body, token)
+        assert (got, data["error"]["code"]) == (400, "usage_error"), body
+    assert post(url + "api/runs/reply", {"run": "CHG-99.1-lead-1", "text": "hi"}, token)[0] == 404
+    monkeypatch.setattr(board.launcher, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'reply'"})
+    got, data = post(url + "api/runs/reply", {"run": run_id, "text": "hi"}, token)
+    assert (got, data["error"]["code"]) == (409, "reply_unsupported")
+
+
+@pytest.mark.parametrize("role", ["lead", "designer"])
+def test_a_question_answered_from_the_board_reaches_the_agent(live, tmp_path, role):
+    from test_replies import seen_argv, start_waiting_agent, stop
+
+    url, token, state = live
+    run_id = reply_run(state, role, session=None)
+    seen = tmp_path / "seen.json"
+    wrapper = start_waiting_agent(state, run_id, FAKE_AGENT_OUT=str(seen))
+    try:
+        first = wait_for(lambda: (r := runs.read(state, run_id)) and r["child"] and r["control"] and r, what="start")
+        runs.update(state, run_id, lambda r: r.update(agent_state="asking", last_event_at="2026-12-20T10:00:00Z",
+                                                      session_id=first.get("session_id") or "sess-1"))
+        body = {"run": run_id, "text": f"the second one\nplease {SECRET}", "kind": "answer",
+                "expect": {"event_at": "2026-12-20T10:00:00Z"}}
+        code, data = post(url + "api/runs/reply", body, token)
+        assert code == 200 and data["data"] == {"run": run_id, "mode": "restarted"}
+        argv = without_hooks(wait_for(lambda: seen_argv(seen), what="the resumed agent"))
+        assert "the second one\nplease " + SECRET in argv[-1] and "The person answers from the board" in argv[-1]
+        after = runs.read(state, run_id)
+        assert after["restarts"] == 1 and [r["by"] for r in after["replies"]] == ["board"]
+        assert "hunter2xyz" not in (state / "runs" / f"{run_id}.json").read_text(encoding="utf-8")
+        # the same old question again: it moved on
+        again, refused = post(url + "api/runs/reply", {**body, "text": "again"}, token)
+        assert again == 409 and refused["error"]["code"] in ("agent_busy", "reply_stale")
+    finally:
+        stop(state, wrapper, run_id)
+
+
+def test_the_rows_say_whether_an_agent_can_be_answered_and_the_event_to_expect(working, home, capsys):
+    state = working.root / ".factory" / "state"
+    lead = lead_run(working)
+    runs.update(state, lead, lambda r: r.update(agent_state="asking", session_id="s1",
+                                                last_event_at="2026-12-20T10:00:00Z"))
+    agent = task_in(collect(working, home))["runs"][0]
+    assert (agent["can_reply"], agent["event_at"], agent["state"]) == (True, "2026-12-20T10:00:00Z", "asking")
+    runs.update(state, lead, lambda r: r.update(agent_state="idle"))
+    assert task_in(collect(working, home))["runs"][0]["can_reply"] is True
+    for busy in ("working", "waiting", "limited"):  # nothing to expect, so a busy agent's events do not move the page
+        runs.update(state, lead, lambda r, busy=busy: r.update(agent_state=busy, last_event_at="2026-12-20T10:00:09Z"))
+        agent = task_in(collect(working, home))["runs"][0]
+        assert (agent["can_reply"], agent["event_at"]) == (False, None)
+    runs.update(state, lead, lambda r: r.update(agent_state="asking", session_id=None))
+    assert task_in(collect(working, home))["runs"][0]["can_reply"] is False  # no session to resume
+    assert "hunter2xyz" not in json.dumps(collect(working, home))
+
+
+def test_the_designer_of_an_idea_and_of_a_change_can_be_answered_also_after_it_ended(working, home, capsys):
+    state, run = design_with_designer(working, capsys)
+    set_liveness(state, run, "alive")
+    runs.update(state, run, lambda r: r.update(agent_state="asking", session_id="s1", question="Which one?",
+                                               last_event_at="2026-12-20T10:00:00Z"))
+    [idea] = collect(working, home)["ideas"]
+    agent = idea["agent"]
+    assert (agent["can_reply"], agent["event_at"], agent["role"], agent["provider"]) == (
+        True, "2026-12-20T10:00:00Z", "designer", "codex")
+    change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert found["agent"]["run"] == run and found["agent"]["can_reply"] is True
+    runs.update(state, run, lambda r: r.update(agent_state="idle"))  # it did not ask: the person can still talk
+    assert next(c for c in collect(working, home)["changes"] if c["id"] == change)["agent"]["can_reply"] is True
+    set_liveness(state, run, "finished")  # ended with a known session: resumed in a new run
+    found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
+    assert (found["agent"]["active"], found["agent"]["can_reply"]) == (False, True)
+    runs.update(state, run, lambda r: r.update(session_id=None))
+    assert next(c for c in collect(working, home)["changes"] if c["id"] == change)["agent"]["can_reply"] is False
+
+
+def test_the_conversation_route_serves_a_designers_run(live, tmp_path):
+    url, token, state = live
+    transcript = tmp_path / "designer.jsonl"
+    transcript.write_text(json.dumps({"type": "assistant", "timestamp": "2026-10-28T10:00:01Z", "message": {
+        "role": "assistant", "model": "m", "content": [{"type": "text", "text": "SQLite is enough here"}]}}) + "\n",
+        encoding="utf-8")
+    run_id = reply_run(state, "designer", subject={"kind": "idea", "id": "I-1"}, transcript_path=str(transcript))
+    request = urllib.request.Request(url + f"api/conversation?run={run_id}", headers={board.TOKEN_HEADER: token})
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        assert [e["text"] for e in json.loads(answer.read())["entries"]] == ["SQLite is enough here"]
+
+
+def test_the_page_has_the_composer_and_the_designer_talk():
+    page = board.page()
+    assert "api/runs/reply" in page and "REPLY_TIMEOUT_MS" in page and "Ctrl+Enter sends" in page
+    for words in ("is reading", "This question is no longer open — the agent already moved on",
+                  "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions.",
+                  "is working — wait until it finishes its turn", "Message the designer", "function designerTalk"):
+        assert words in page, words
+
+
+COMPOSER_JS = Path(__file__).parent / "fixtures" / "board"
+
+
+def composer_page(tmp_path, name):
+    """Run a composer check of tests/fixtures/board/<name>.js (JavaScript that throws when wrong) in the page."""
+    prelude = (COMPOSER_JS / "composer_prelude.js").read_text(encoding="utf-8")
+    run_page(tmp_path, prelude + (COMPOSER_JS / f"{name}.js").read_text(encoding="utf-8"), token="t")
+
+
+def test_page_composer_states(tmp_path):
+    composer_page(tmp_path, "composer_states")
+
+
+def test_page_summarises_the_design_and_builds_requests_item_by_item(tmp_path):
+    composer_page(tmp_path, "composer_summary")
+
+
+def test_page_message_the_lead_box_is_a_reply_a_note_or_the_terminal(tmp_path):
+    composer_page(tmp_path, "composer_note")
+
+
+def test_page_sends_the_reply_with_its_expect_and_shows_sent_on_a_slow_answer(tmp_path):
+    composer_page(tmp_path, "composer_send")
 def _scanning_view(mode, count, blocked=None):
     new = [{"number": n, "rule": "py/xss", "severity": "high", "path": "a.py", "line": n,
             "url": f"https://github.com/o/r/security/code-scanning/{n}", "message": ""} for n in range(1, count + 1)]
@@ -2110,3 +2390,252 @@ def test_the_page_shows_the_alerts_and_the_stop():
     page = board.page()
     assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
     assert "new code scanning alert" in page and ".innerHTML" not in page
+
+
+def board_ctx(repo):
+    return tasks.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
+
+
+def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(working):
+    for route in (board.RECOVER_TASK, board.UNBLOCK_TASK):
+        assert route in board.ACTIONS
+    page = board.page()
+    for text in ("api/tasks/recover", "api/tasks/unblock", "What will happen:", "Recover task", "Unblock task",
+                 "preview: true"):
+        assert text in page
+    assert "Copy command" not in page  # the button that copied `/factory-status recover` is Recover now
+
+
+def test_the_recover_preview_changes_nothing(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")  # the lead stopped; the task is not yet `interrupted`
+    before = state_files(working)
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
+    assert data["liveness"] == "finished" and data["refusal"] is None and data["needs_replace"] is False
+    steps = " ".join(data["steps"])
+    assert "attempt 2" in steps and "Stop the previous agent" not in steps
+    assert store.read_task(TASK)["state"] == "in_progress" and len(store.read_task(TASK)["attempts"]) == 1
+    assert state_files(working) == before
+    assert len(orca_calls(fake_orca, "terminal create")) == 1  # nothing launched
+
+
+def test_recover_from_the_board_opens_a_new_attempt_and_launches_a_lead(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK}, board_ctx(working))
+    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "claude"
+    record = store.read_task(TASK)
+    assert [a["result"] for a in record["attempts"]] == ["interrupted", None]
+    assert record["attempts"][-1]["agent"] == "claude"
+    assert len(orca_calls(fake_orca, "terminal create")) == 2
+
+
+def test_recover_a_live_lead_needs_replace(working):
+    store = TaskStore(working.root / ".factory" / "state")
+    ctx = board_ctx(working)
+    preview, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, ctx)
+    assert preview["needs_replace"] is True and "will be stopped" in preview["steps"][0]
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.RECOVER_TASK, {"task": TASK}, ctx)
+    assert refused.value.code == "session_alive" and "--replace" in refused.value.message
+    assert len(store.read_task(TASK)["attempts"]) == 1
+    with pytest.raises(board.FactoryError) as bad:
+        board.act(board.RECOVER_TASK, {"task": TASK, "replace": "yes"}, ctx)
+    assert bad.value.code == "usage_error"
+
+
+def test_the_recover_preview_names_a_missing_workspace(working):
+    set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")
+    record = TaskStore(working.root / ".factory" / "state").read_task(TASK)
+    shutil.rmtree(tasks.workspace_path(record), ignore_errors=True)
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
+    assert data["refusal"]["code"] == "workspace_missing"
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.RECOVER_TASK, {"task": TASK}, board_ctx(working))
+    assert refused.value.code == "workspace_missing"
+
+
+def test_the_unblock_preview_changes_nothing_and_unblock_calls_the_cli_code(working, capsys):
+    store = TaskStore(working.root / ".factory" / "state")
+    ctx = board_ctx(working)
+    with pytest.raises(board.FactoryError) as running:  # not blocked: nothing to explain
+        board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert running.value.code == "invalid_transition"
+    cli(capsys, "task", "block", TASK, "--reason", "waiting for the API key")
+    before = state_files(working)
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert (data["blocked_reason"], data["returns_to"]) == ("waiting for the API key", "in_progress")
+    assert data["refusal"] is None
+    assert data["steps"][0] == "Return the task to 'in_progress'." and "Nothing is launched" in data["steps"][-1]
+    assert state_files(working) == before
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK}, ctx)
+    assert data == {"task": TASK, "state": "in_progress"} and store.read_task(TASK)["blocked_reason"] is None
+
+
+def test_unblock_is_refused_while_the_design_is_not_approved(working, capsys):
+    cli(capsys, "task", "block", TASK, "--reason", "stuck")
+    design_file = working.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more note.\n")
+    ctx = board_ctx(working)
+    data, _ = board.act(board.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
+    assert data["refusal"]["code"] == "approval_not_valid"
+    with pytest.raises(board.FactoryError) as refused:
+        board.act(board.UNBLOCK_TASK, {"task": TASK}, ctx)
+    assert refused.value.code == "approval_not_valid"
+
+
+
+# --- Ask the designer for changes -----------------------------------------------------------------
+
+
+def awaiting_designer(live, project, **fields):  # noqa: F811
+    """CHG-0012 waits for approval and was designed from idea I-1 by an idle designer: (url, token, state, run)."""
+    url, token, state = live
+    design_file = project.root / ".factory/changes/CHG-0012/design.md"
+    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
+    holder = {"CHG-0012": {"idea": "I-1", "agent": "claude"}}
+    planning._update(state, lambda data: data.__setitem__("designers", holder))
+    run = reply_run(state, "designer", "idle", {"kind": "idea", "id": "I-1"}, **fields)
+    set_liveness(state, run, "alive")
+    return url, token, state, run
+
+
+def change_row(url):
+    return next(c for c in json.loads(get(url + "api/board")[1])["changes"] if c["id"] == "CHG-0012")
+
+
+def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    sent = []
+    monkeypatch.setattr(planning.replies, "send",
+                        lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
+    assert change_row(url)["revising"] is False
+    code, data = post(url + "api/changes/request-changes", {"change": "chg-0012", "text": f"drop the cache {SECRET}",
+                                                            "expect": {"event_at": "2026-12-20T10:00:00Z"}}, token)
+    assert code == 200 and data["data"] == {"change": "CHG-0012", "run": run, "mode": "restarted"}
+    assert "hunter2xyz" not in json.dumps(data)
+    [(root, _context, run_id, text, kind, by, expect)] = sent
+    assert (root, run_id, text, kind, by, expect) == (state, run, f"drop the cache {SECRET}", "changes", "board",
+                                                      "2026-12-20T10:00:00Z")
+    stored = planning.read(state)["designers"]["CHG-0012"]
+    assert stored["idea"] == "I-1" and stored["revising"]["run"] == run and "hunter2xyz" not in json.dumps(stored)
+    # the resumed agent starts working: revising shows, and approve is refused until its turn ends
+    runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
+    row = change_row(url)
+    assert row["revising"] is True and row["attention"] is None  # not the person's turn: the row is not amber
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert (status, answer["error"]["code"]) == (409, "design_revising")
+    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="stop",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    row = change_row(url)
+    assert row["revising"] is False and row["attention"] is not None  # the person's turn again
+    status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
+    assert status == 200, answer
+
+
+def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypatch):  # noqa: F811
+    url, _, state, run = awaiting_designer(live, project)
+    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
+    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    assert planning.revising(state, "CHG-0012")
+    runs.update(state, run, lambda r: r.update(agent_state="asking", last_event="stop",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    assert planning.revising(state, "CHG-0012") is None  # it asks the person something: its turn ended
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    assert planning.revising(state, "CHG-0012")
+    set_liveness(state, run, "finished")  # the launcher died mid-revision
+    assert planning.revising(state, "CHG-0012") is None and change_row(url)["revising"] is False
+    # idle since before the request: it has not started yet, for a while only; a restart's sessionend is no end
+    set_liveness(state, run, "alive")
+    runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="sessionend",
+                                               last_event_at="2999-01-01T00:00:00Z"))
+    assert planning.revising(state, "CHG-0012")
+    monkeypatch.setattr(planning, "REVISING_GRACE", -1)
+    assert planning.revising(state, "CHG-0012") is None
+
+
+def test_ask_for_changes_refuses_with_its_reason_and_echoes_nothing(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    ask = lambda body: post(url + "api/changes/request-changes", body, token)  # noqa: E731
+    for body in ({"change": "CHG-0012"}, {"text": "x"}, {"change": "CHG-0012", "text": "  "},
+                 {"change": "CHG-0012", "text": "x" * 4001}, {"change": "CHG-0012", "text": "x", "fresh": "yes"},
+                 {"change": "CHG-0012", "text": "x", "expect": {"event_at": 5}}):
+        got, data = ask(body)
+        assert (got, data["error"]["code"]) == (400, "usage_error"), body
+    assert post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, "wrong")[0] == 403
+    got, data = ask({"change": "CHG-0099", "text": f"x {SECRET}"})
+    assert (got, data["error"]["code"]) == (404, "change_not_found") and "hunter2xyz" not in json.dumps(data)
+    planning._update(state, lambda d: d.__setitem__("designers", {}))  # designed in a terminal
+    got, data = ask({"change": "CHG-0012", "text": f"x {SECRET}"})
+    assert (got, data["error"]["code"]) == (409, "no_designer") and "hunter2xyz" not in json.dumps(data)
+    (project.root / ".factory/changes/CHG-0012/rejection.json").write_text("{}")
+    assert ask({"change": "CHG-0012", "text": "x"})[1]["error"]["code"] == "change_rejected"
+
+
+def test_ask_for_changes_to_a_busy_designer_marks_nothing(live, project):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project)
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    got, data = post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, token)
+    assert (got, data["error"]["code"]) == (409, "agent_busy")
+    assert "revising" not in planning.read(state)["designers"]["CHG-0012"]
+
+
+def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project, monkeypatch):  # noqa: F811
+    url, token, state, run = awaiting_designer(live, project, session=None)
+    started = []
+
+    def start(root, subject, role, provider, prompt, cwd, title, model, effort, where, **kw):
+        record = runs.create(root, subject, role, provider, prompt, cwd, title)
+        started.append((subject, role, prompt))
+        return record
+
+    monkeypatch.setattr(planning.spawn, "start", start)
+    monkeypatch.setattr(planning.tasks, "opener", lambda ctx, prefer=None: None)
+    body = {"change": "CHG-0012", "text": f"fewer tasks {SECRET}"}
+    got, data = post(url + "api/changes/request-changes", body, token)
+    assert (got, data["error"]["code"]) == (409, "session_unknown") and not started
+    got, data = post(url + "api/changes/request-changes", {**body, "fresh": True}, token)
+    assert got == 200 and data["data"]["mode"] == "new_run" and data["data"]["new_run"] != run, data
+    assert started == [({"kind": "idea", "id": "I-1"}, "designer",
+                        "/factory-design revise CHG-0012: the person asks for changes before approving: "
+                        + body["text"])]
+    new = runs.read(state, data["data"]["new_run"])
+    assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
+    assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["data"]["new_run"]
+    assert "hunter2xyz" not in (state / "planning.json").read_text()
+
+
+def test_the_cli_approve_waits_for_a_revising_designer_too(live, project, capsys, monkeypatch):  # noqa: F811
+    _, _, state, run = awaiting_designer(live, project)
+    monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
+    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    runs.update(state, run, lambda r: r.update(agent_state="working"))
+    code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
+    assert code == 3 and out["error"]["code"] == "design_revising"
+
+
+def test_the_page_asks_for_changes_and_waits_for_the_designer(tmp_path):
+    page = board.page()
+    assert "api/changes/request-changes" in page and "Ask for changes" in page and "Designer is revising…" in page
+    composer_page(tmp_path, "composer_changes")
+
+
+def test_cleanup_is_a_board_action_and_the_page_explains_first():
+    assert board.CLEANUP_TASK in board.ACTIONS
+    page = board.page()
+    for text in ("api/tasks/cleanup", "Clean up", "These ignored files will be deleted", "Remove workspace",
+                 "can_cleanup", "cleanupDialog"):
+        assert text in page
+    assert "ignore_hook_failure" not in page
+
+
+def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finished, home, capsys):  # noqa: F811
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is False  # not merged yet
+    subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge",
+                    TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]],
+                   check=True)
+    cli(capsys, "status")  # records the merge
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is True
+    cli(capsys, "task", "cleanup", TASK)
+    assert task_in(collect(finished["repo"], home))["can_cleanup"] is False

@@ -34,6 +34,35 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   critical review is still running, left open blockers or saw another version of the design, the
   viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
+- **Answering and discussing the design.** When a designer asks you something, the idea or feature row has a
+  box ("Reply to the designer…") and **Ctrl+Enter** sends it (Enter adds a line); the agent resumes the same
+  conversation with your text, and the row says "Sent · Claude is reading" with a short excerpt until it asks or
+  finishes again. The design viewer has a **Designer** section with the same box, also when the designer asked
+  nothing, to talk about the design ("why SQLite and not Postgres?") without asking for a revision, and
+  a folded **Conversation** with what you and the designer said. If the designer's terminal was closed but its
+  session is known, your message resumes it in a new agent run. A box is only offered while the designer asks
+  or has ended its turn: while it works you see "is working — wait until it finishes its turn". If the question
+  was answered already, the board says "This question is no longer open — the agent already moved on" and sends nothing.
+  The same limits as `swfactory agent reply` apply (4000 characters; see [status](status.md)).
+- **Asking the designer for changes.** While a design waits for approval, the **Designer** box has **Ask for
+  changes** next to **Send**: your text goes to the designer as a request to revise the design before you
+  approve (never as an approval), and the viewer shows "Designer is revising…" with **Approve** disabled. The
+  designer edits the same `design.md`, validates it, runs the critical review again and tells you; when its turn
+  ends (or it asks you something, or its terminal closes) the box and **Approve** come back. `swfactory design
+  approve` refuses too (`design_revising`) while it revises. If the designer left no session to resume, the
+  request is refused (`session_unknown`) and the API can start a fresh designer with `fresh: true`; a design
+  that was not started from a board idea has no designer to ask (`no_designer`): tell its agent in its own terminal.
+- **The design's summary, and requests item by item.** The design viewer opens with a summary built from
+  the design itself (no agent): the **Goal** (the first lines of "Goal and scope"), **What will be done**
+  (each task: id, title, first line of its brief, complexity, review yes/no, what it depends on), **How it
+  will be checked** (the acceptance criteria) and the status (awaiting approval, critical review running,
+  open blockers, revising). **Read the full design** is folded below it, and open by default only when the
+  summary cannot be built; a design that lacks a section shows the rest. When **Ask for changes** is offered,
+  each task has **Drop** and **Change…**, each criterion **Change…**, and there are **Add a task…** and **Add a
+  criterion…**: your requests pile up in a small list ("Drop CHG-0012-03", "CHG-0012-02: retry once"), where
+  you can edit or remove each one. Nothing is sent until you press **Ask for changes**, which sends them
+  numbered, in plain words, followed by any text in the box, and then clears the list. The designer applies
+  them; nothing changes the design directly. The API's `GET /api/design` carries the summary as `summary`.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
   opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
@@ -63,7 +92,7 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
   waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, or a changed design. It is **red**
   for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
-  with **Resume** when its session can continue) and teal when ready to merge. The lead's state shows on the card too:
+  with **Resume** when its session can continue, **Unblock** for a blocked or paused task and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
   for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub`.
   Only warnings that belong to no card go above the columns.
@@ -82,6 +111,19 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 - **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
   waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
+- **Answering an agent.** A card whose lead **asks you** something, or ended its turn (*Finished*), has a box on
+  the card and in the task panel's **Agents** section: write your reply and press **Send** or **Ctrl+Enter**. The
+  lead resumes its session in the same terminal with your text, marked as your own answer and not an approval; the
+  card shows "Sent · Claude is reading" with a short excerpt. The text goes to the agent's program as an argument,
+  like every prompt, and the run keeps only a masked excerpt (`replies`), never the text. **Permissions
+  cannot be answered here**: an agent that waits for one shows "Waiting for a permission in its terminal. Answer it
+  there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error.
+  In the task panel's **Agents** section the lead has **one box, "Message the lead"**: if it asks or ended its
+  turn the text goes as a reply (above); if it is **working** the same box says "It is working: it will read this at
+  its next checkpoint" and **Save note** leaves a note (`POST /api/tasks/note`, the same as
+  `swfactory task note`, never a pause), then "Note saved · it will read it at its next checkpoint"; the lead
+  reads notes when it records a checkpoint, nothing interrupts it, and the notes it has not read yet are listed
+  under the box. A lead that is not running has no box (use Resume or Unblock).
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
@@ -129,8 +171,19 @@ single-user machine.
 minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
 marks the tasks whose agents stopped at a usage limit. A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
-Merging stays on GitHub and deploying with `/factory-deploy`; notes, pauses and recovering an
-interrupted task are for `/factory-status`. Ideas, groups and the To do list live in
+**Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
+changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
+it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, and numbered steps:
+close the attempt and open the next one in the same workspace, then start a new lead agent that continues from the last
+checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
+or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
+`task recover` has no option for extra instructions to the new agent, so the dialog has none either.
+A **Done** card whose workspace is still there has **Clean up**: its dialog (also a preview that changes nothing) shows the workspace path,
+the local branch to delete, whether the archive hook runs, any uncommitted files and, in amber, the **ignored** files that will be deleted with the folder
+(`.env`, `node_modules/`, which `git status` does not show). It is refused, with the button disabled, while the workspace has uncommitted files
+(they are listed) or an agent (lead, reviewer, subagent) is still running in it (it says which). It runs the same code as `swfactory task cleanup`
+and never `--ignore-hook-failure`: if the archive hook fails the board says so and the workspace is kept.
+Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses are for `/factory-status`. Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).
 
 ## Where the information comes from

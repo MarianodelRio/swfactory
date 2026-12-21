@@ -124,6 +124,17 @@ red.**
 repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
 the branch touches requires them to run and pass locally.
 
+### Sensitive approvals
+
+When the branch touches a category of `[approvals.categories]`, `swfactory task show` (also without
+`--full`) lists it under `sensitive` with the files that trigger it and its state: `needed`,
+`approved` or `outdated`. The board shows a quiet tag on the card while the agent works and turns it
+amber only when the agent waits for the approval (`swfactory task wait <task> --approval`) or an
+approval expired. You approve from the board (its dialog lists those files) or with
+`swfactory task approve-category <task> <category> --note "<why>"`; a category the task does not
+touch is refused. The approval covers those files at the approved commit: if one of them changes,
+`task finish` asks again; changing any other file does not. Approvals from earlier versions stay valid.
+
 ### Manual criteria
 
 For a `manual` criterion, the agent checks it itself when it can (a screenshot, a page snapshot)
@@ -152,9 +163,19 @@ same one, so merging it never counts other tasks' work as this task's.
 `swfactory task update <task>` fetches and merges the base into the task branch (never a rebase,
 never a force push). It refuses uncommitted changes (`workspace_not_clean`). On a conflict it
 leaves the merge in progress and lists the files: resolve them, `git add`, `git commit`. It changes
-neither the task's state nor the design's approval. Code that arrives with the merge makes the
-evidence and the review stale, so verify and review again. A merge that only brings docs, project
-memory or `.factory/` files leaves them valid. A conflict resolved by hand in code, or in a memory document, counts as your change.
+neither the task's state nor the design's approval. What has to be repeated depends on what came in
+from the base (one rule, [ADR 0002](../decisions/0002-one-freshness-rule.md)):
+
+| What came in from the base | Verify and checks | Review |
+|---|---|---|
+| Only documentation, project memory or `.factory/` records | kept | kept |
+| Code the task does not touch | repeated | kept |
+| Code the task touches (files it changed, its `scope`), dependencies (`pyproject.toml`, lockfiles, `package*.json`, `requirements*.txt`...), configuration (`*.toml`, `*.yaml`, `*.ini`, `.env*`), migrations, CI workflows, the paths of `[approvals.categories]` or `[freshness] extra_risky_paths` | repeated | repeated, but only what came in: the reviewer gets those files and the diff since the reviewed commit |
+
+`swfactory task update` and `swfactory task show` say it in `freshness` (`since`, `incoming`, `kind`,
+`verify`, `review`, `reasons`: each reason is a file and why, for example `pyproject.toml: dependency
+manifest`) and `task update` prints it as a warning. A conflict resolved by hand in code, or in a memory
+document, counts as your change and makes the evidence and the review stale as any change of yours does.
 
 The lead agent does this before verifying and before finishing. If the task is still behind at
 `finish`, it finishes anyway with a warning.
@@ -191,7 +212,8 @@ security rules) that every review reads and applies; see [Configuration](configu
 
 The repeated review is a **delta** (same design and base): it looks at the change since the last
 one, at its open findings and at what the change could break, instead of the whole task again.
-After three deltas in a row the next one covers the whole task, as does one after a binary file
+A review made stale only because the base brought in code the task depends on is also a delta: the
+reviewer is given the incoming files and the diff since the reviewed commit. After three deltas in a row the next one covers the whole task, as does one after a binary file
 changed or requested with `task review --whole`.
 **After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
 and it is your call. `minor` findings don't block anything; they go in the PR description.
@@ -273,7 +295,7 @@ Without a usable `gh`, the branch is pushed and the PR (and the merge) is left t
 
 When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
 remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
-a workspace with uncommitted files.
+a workspace with uncommitted files, nor one where an agent (lead, reviewer, subagent) is still running (`workspace_in_use`: close or stop it first). Ignored files (`.env`, `node_modules/`) are deleted with the workspace; the board's **Clean up** dialog lists them first.
 
 Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
 dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run

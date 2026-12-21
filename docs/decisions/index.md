@@ -5,3 +5,4 @@
      security or performance trade-offs; not for local implementation details. -->
 
 - [0001 — Maintain swfactory with pull requests, not with swfactory itself](0001-maintain-with-pull-requests.md) — accepted
+- [0002 — One rule for what to repeat when the base branch moves](0002-one-freshness-rule.md) — accepted

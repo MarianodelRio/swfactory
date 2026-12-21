@@ -12,6 +12,9 @@ Raises FactoryError with these codes:
 - change_not_found (EXIT_PRECONDITION): no change folder has that id.
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
+- change_rejected / no_designer (EXIT_PRECONDITION) and the codes of `replies.send`: from asking a designer
+  for changes.
+- design_revising (EXIT_PRECONDITION): the designer is still revising a design the person asked changes to.
 - agent_missing (EXIT_USAGE) and the `orca_*` codes: from launching the agent.
 """
 
@@ -20,10 +23,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import agents, design, spawn, system, tasks
+from swfactory import agents, design, launcher, replies, runs, spawn, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -32,6 +36,7 @@ SCHEMA_VERSION = 1
 IDEA_MAX = 300
 IDEA_TITLE_MAX = 120
 GROUP_MAX = 60
+REVISING_GRACE = 600  # seconds a resumed designer may take to show its first sign of life
 
 
 def _file(state_dir: Path) -> Path:
@@ -213,6 +218,99 @@ def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
     except FactoryError as exc:
         return [f"the board idea was not retired: {exc.message}"]
     return []
+
+
+def _designer_run(root: Path, change_id: str) -> runs.Run | None:
+    """The last designer run of the idea the change came from, or None (a change designed in a terminal has none)."""
+    holder = read(root).get("designers")
+    holder = holder.get(change_id) if isinstance(holder, dict) else None
+    idea = holder.get("idea") if isinstance(holder, dict) else None
+    if not isinstance(idea, str) or not idea:
+        return None
+    mine = [r for r in runs.for_subject(root, "idea", idea) if r["role"] == "designer"]
+    return mine[-1] if mine else None
+
+
+def revising(root: Path, change_id: str, designers: object = None) -> dict[str, str] | None:
+    """`{run, at}` while the designer is revising the design after the person asked for changes, else None. Worked
+    out on every read, never cleared on write: it ends when that run's agent ended its turn after the request
+    (idle or asking), stopped at a limit or error, or its launcher is gone (ended or crashed), so a designer that
+    dies cannot leave the design unapprovable. A run that shows no sign of life for `REVISING_GRACE` does not count.
+    `designers` is the planning file's, when the caller has read it already."""
+    try:
+        holder = designers if designers is not None else read(root).get("designers")
+    except FactoryError:
+        return None
+    mark = holder.get(change_id) if isinstance(holder, dict) else None
+    mark = mark.get("revising") if isinstance(mark, dict) else None
+    if not isinstance(mark, dict) or not isinstance(mark.get("run"), str) or not isinstance(mark.get("at"), str):
+        return None
+    run = runs.read(root, mark["run"])
+    if run is None or runs.liveness(run) == "finished":
+        return None
+    state, event_at = run.get("agent_state"), run.get("last_event_at")
+    if state in ("starting", "working", "waiting"):
+        return {"run": mark["run"], "at": mark["at"]}
+    turn_ended = isinstance(event_at, str) and event_at > mark["at"] and run.get("last_event") != "sessionend"
+    if state == "idle" and not turn_ended:  # a session ending (the restart) is not the end of the turn
+        try:  # not started yet: the resumed agent has not said a word
+            waited = (datetime.now(UTC) - datetime.strptime(mark["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC))
+        except ValueError:
+            return None
+        if waited.total_seconds() <= REVISING_GRACE:
+            return {"run": mark["run"], "at": mark["at"]}
+    return None
+
+
+def refuse_if_revising(root: Path, change_id: str) -> None:
+    """Approving a design its designer is still editing would bind a half-written one."""
+    if revising(root, change_id):
+        raise FactoryError("design_revising", f"the designer is still revising {change_id}: approve it when it is "
+                           "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
+
+
+def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
+                    expect: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """The person asks the designer of a design waiting for approval to change it: the framed `changes` reply goes to
+    its run (as `agent reply --kind changes`) and the change is marked as being revised until that agent ends its
+    turn (`revising`). With `fresh`, and only if the designer left no session to resume, a new designer starts on
+    the change instead. The text is never in an error or an answer."""
+    change = design.full_id(change_id)
+    folder = design.change_folder(ctx.changes_dir, change) if design.CHANGE_ID.match(change) else None
+    if folder is None:
+        raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
+    design._refuse_rejected(change, folder)
+    root = ctx.store.root
+    problem = launcher.check_text(text)
+    if problem:
+        raise FactoryError("usage_error", problem, EXIT_USAGE)
+    run = _designer_run(root, change)
+    if run is None:
+        raise FactoryError("no_designer", f"no designer run is known for {change}: it was not designed from the board",
+                           EXIT_PRECONDITION, next=f"tell its designer in its own terminal, or run /factory-design "
+                                                   f"to revise {change}")
+    if fresh and not run.get("session_id"):
+        brief = f"/factory-design revise {change}: the person asks for changes before approving: {text}"
+        where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
+        started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
+                              run.get("model"), run.get("effort"), where, mcp=run.get("mcp", "all"))
+        excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
+        runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
+        runs.add_reply(root, run["id"], "changes", "board", text, "new_run")
+        sent = {"run": run["id"], "mode": "new_run", "new_run": started["id"], **spawn.receipt(started)}
+    else:
+        sent = replies.send(root, lambda: ctx, run["id"], text, "changes", "board", expect)
+    holder_run = str(sent.get("new_run") or run["id"])
+
+    def mark(data: dict[str, Any]) -> None:
+        designers = data.get("designers")
+        designers = designers if isinstance(designers, dict) else {}
+        found = designers.get(change)
+        designers[change] = {**(found if isinstance(found, dict) else {}), "revising": {"run": holder_run, "at": now()}}
+        data["designers"] = designers
+
+    _update(root, mark)
+    return {**sent, "change": change}, []
 
 
 def _group_name(name: str | None) -> str | None:

@@ -70,6 +70,10 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   (it asks for the reason and stops a designer still working on it). A rejection is final: to take the idea up again,
   design a new change.
 - From a terminal you can also run `swfactory design approve CHG-1` and type the id.
+- **Ask for changes before approving.** In the chat, say what to change; on the board, write it in the design
+  viewer's Designer box and press **Ask for changes**. The designer revises the same `design.md`, validates it,
+  runs the critical review again and tells you when it is ready. While it revises, approving (board or
+  `design approve`) is refused with `design_revising`; it ends when the designer ends its turn or stops.
 - **Critical review warning.** The review is recorded for the exact version of the design it read
   (local state, `.factory/state/critiques/`). If you approve while it is still running, with open
   blockers, or after the design was edited since the review, `design approve` refuses with

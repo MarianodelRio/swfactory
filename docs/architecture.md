@@ -30,6 +30,12 @@ published to PyPI via GitHub Actions trusted publishing.
 - `verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `file_policy.py` — shared scope/freshness policy for project memory.
+- `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
+  classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
+  verify and review are kept or repeated; `tasks.py` (verify, checks, finish, `task show`/`update`) and `reviews.py`
+  (`gates`, the delta) call it and keep no classifier of their own. Runs no `git` itself.
+- `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
+  (commit + digest of those files) still covers them; `tasks.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
@@ -41,7 +47,8 @@ published to PyPI via GitHub Actions trusted publishing.
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
   a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
-  sensitive category, add/drop/design an idea, focus/stop/reopen a run's terminal) that call exactly the
+  sensitive category, add/drop/design an idea, reply to a designer or lead, ask a designer for changes,
+  reject a design, leave a note, unblock, recover or clean up a task, focus/stop/reopen a run's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
   Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves

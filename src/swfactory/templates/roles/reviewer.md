@@ -1,4 +1,4 @@
-<!-- factory-template: roles/reviewer@2 -->
+<!-- factory-template: roles/reviewer@4 -->
 # Reviewer
 
 You review one change once, for conformance and quality. Read the approved design snapshot (when
