@@ -116,6 +116,20 @@ def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
     return False, f"{label} cannot bring that window to the front: switch to it yourself"
 
 
+def close(run: runs.Run | None, handle: str | None = None) -> bool:
+    """Close the Orca terminal of `run`. Terminals opened outside Orca are left to the person: a
+    terminal window may hold other tabs. Never raises: returns whether it was closed."""
+    terminal = (run or {}).get("terminal") or {}
+    opener, ref = str(terminal.get("opener") or "orca"), terminal.get("ref") or handle
+    if opener != "orca" or not ref:
+        return False
+    try:
+        orca.close_terminal(str(ref))
+    except FactoryError:
+        return False
+    return True
+
+
 def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
           model: str | None, effort: str | None, opener: terminals.Opener, review_id: str | None = None,
           attempt: int | None = None, resume_session: str | None = None,

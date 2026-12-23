@@ -2739,3 +2739,23 @@ const fromCfg = card({ ...base, reviewer: "antigravity",
 if (!fromCfg.includes("Reviewed by Antigravity") || fromCfg.includes("configured in")) throw new Error(fromCfg);
 """)
 
+
+def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
+    from swfactory import config
+
+    # Set cleanup = "always" and leave an uncommitted file so merge produces a warning.
+    cfg_path = finished["repo"].root / ".factory" / "config.toml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + '\n[git]\ncleanup = "always"\n', encoding="utf-8")
+    config.load_config.cache_clear() if hasattr(config.load_config, "cache_clear") else None
+    (finished["workspace"] / "notes.txt").write_text("not committed\n")
+    branch = TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]
+    subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge", branch],
+                   check=True)
+    ctx = tasks.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
+    tasks.record_merges(ctx)
+    row = task_in(collect(finished["repo"], home))
+    assert any("was kept" in w for w in row["merge_warnings"])
+    assert board.DISMISS_MERGE_WARNINGS in board.ACTIONS
+    board.act(board.DISMISS_MERGE_WARNINGS, {"task": TASK}, ctx)
+    assert task_in(collect(finished["repo"], home))["merge_warnings"] == []
+    assert "api/tasks/dismiss-merge-warnings" in board.page()
