@@ -129,6 +129,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings += models.unlisted_models(configured, Path.home(), config.MODEL_ROLES)
     warnings += _old_review_key_warnings(configured)
     warnings += _agents_mcp_warning(configured)
+    warnings += _antigravity_effort_warnings(configured)
     warnings += _permission_warnings(root)
     warnings += _stale_references(root)
     warnings += _shared_test_environment_warning(root)
@@ -454,6 +455,16 @@ def _agents_mcp_warning(configured: dict[str, Any] | None) -> list[str]:
     if lead == "claude" and reviewer in ("", "claude") and not other_models:
         return []
     return ["agents.mcp only applies to Claude Code; Codex and Antigravity ignore it"]
+
+
+def _antigravity_effort_warnings(configured: dict[str, Any] | None) -> list[str]:
+    if configured is None:
+        return []
+    table = configured.get("models", {}).get("antigravity", {})
+    if not isinstance(table, dict):
+        return []
+    return [f"{role}: Antigravity ignores effort; the model's default is used"
+            for role in config.MODEL_ROLES if str(table.get(f"{role}_effort") or "").strip()]
 
 
 def _stale_references(root: Path) -> list[str]:
