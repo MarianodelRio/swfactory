@@ -242,8 +242,18 @@ def test_the_prompt_is_light_and_complete(ctx):
     snapshot = str((ctx.store.root / stored["design_snapshot"]).resolve())  # native separators on Windows
     for needle in (snapshot, "review-complete", '"coverage"', '"finding_status"'):
         assert needle in prompt
-    for absent in ("task show", "verification_digest", "policy_digest", "task_definition"):
+    for absent in ("task show", "verification_digest", "policy_digest", "task_definition", "BypassSandbox"):
         assert absent not in prompt
+
+
+def test_antigravity_prompt_explains_sandbox_and_per_file_diff(ctx):
+    run = reserve(ctx, agent="antigravity")
+    prompt, stored = run["prompt"], run["run"]
+    assert len(prompt.encode()) < 4 * 1024
+    assert "BypassSandbox: true" in prompt
+    assert f"git diff {stored['base_commit']}..{stored['commit']} -- <path>" in prompt
+    assert "one file at a time" in prompt
+    assert "cuts long output" in prompt
 
 
 def test_the_prompt_names_the_repositorys_review_instructions(ctx):

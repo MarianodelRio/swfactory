@@ -83,7 +83,6 @@ def _codex_options(model: str | None, effort: str | None, settings: Settings, mc
 
 def _antigravity_options(model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all") -> list[str]:
     options = ["--model", model] if model else []
-    options += ["--effort", effort] if effort else []
     return options + (settings if isinstance(settings, list) else [])
 
 

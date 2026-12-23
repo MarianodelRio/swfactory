@@ -55,7 +55,9 @@ The prompt is the [reviewer role](../../src/swfactory/templates/roles/reviewer.m
 reviewer cannot get cheaply: the task, commit and base; the path of the design snapshot; the
 `git diff --stat` (without lockfiles and files marked `linguist-generated`) and `git log --oneline`
 of the change, with the command to read hunks file by file; each requirement with its status and
-evidence path; the open findings of earlier reviews; and the report command and schema. It is a few
+evidence path; the open findings of earlier reviews; for Antigravity reviewers, a note to run
+`swfactory` commands with `BypassSandbox: true` and read diffs one file at a time (since `agy` cuts
+long command output); and the report command and schema. It is a few
 kilobytes. Over 24 KB it is written to `review-<run id>.md` next to the evidence and a short prompt
 pointing there is launched.
 

@@ -279,6 +279,11 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         parts.append("Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
                      + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
                                  f"{' '.join(f['problem'].split())}" for f in open_findings))
+    if run.get("agent") == "antigravity":
+        parts.append(
+            "Antigravity: run `swfactory` commands with `BypassSandbox: true`; "
+            "read diffs one file at a time (`agy` cuts long output)."
+        )
     where = report_file(ctx.store.root, run["id"]).resolve()
     parts.append(
         f"Report: save this JSON as {where}\n(or outside the repository if you cannot), then run\n"

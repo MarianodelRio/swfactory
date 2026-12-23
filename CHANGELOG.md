@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
+
 ## [4.2.0] - 2026-12-21
 
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
