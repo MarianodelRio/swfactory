@@ -15,7 +15,7 @@ Closes #
 |  |  |  |
 
 - [ ] `uv run pytest`, `uv run ruff check .` and `uv run mypy src` pass
-- [ ] CHANGELOG updated, if the change is user-visible
+- [ ] A `changes/` fragment, if the change is user-visible
 - [ ] Skill or role template changed: its `@N` mark is bumped
 
 ## AI disclosure
