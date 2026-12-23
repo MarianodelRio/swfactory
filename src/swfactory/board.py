@@ -666,6 +666,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
                             f"on PR #{pull_request.get('number')}"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
+        if row.get("verify_lock"):  # not finished while a verify runs or waits
+            return None
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
     return None
 
@@ -719,6 +721,9 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                       "evidence": (stored.get(ac) or {}).get("evidence")}
                      for ac, how in task["acceptance"].items()],
         "checks": (record.get("checks") or {}).get("status"),
+        "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
+                          for run in record.get("verification_runs") or []
+                          if run.get("status") in ("failed", "not_run")],
         "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
                             "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
                             "findings": [{"severity": f.get("severity"), "file": f.get("file"),
@@ -1335,12 +1340,13 @@ def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, A
     agent is abandoned), then a new lead launched in the same workspace, as the CLI's next step says.
     `task recover` has no instructions option, so none is taken here."""
     task_id = design.full_id(_text(body, "task"))
+    agent = _agent(body, "agent")
     if _flag(body, "preview"):
-        return tasks.recover_preview(task_id, ctx), []
+        return tasks.recover_preview(task_id, ctx, agent=agent), []
     replace = _flag(body, "replace")
     record = ctx.store.read_task(task_id)
     previous = tasks.last_attempt(record)
-    agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
+    agent, reviewer = agent or previous.get("agent"), previous.get("reviewer")
     if record is not None:  # a bad choice must fail before the task is recovered
         tasks.launch_choices(agent, reviewer, ctx)
     data, warnings = tasks.recover(task_id, True, ctx, replace)

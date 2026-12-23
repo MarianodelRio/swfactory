@@ -2401,7 +2401,7 @@ def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(worki
         assert route in board.ACTIONS
     page = board.page()
     for text in ("api/tasks/recover", "api/tasks/unblock", "What will happen:", "Recover task", "Unblock task",
-                 "preview: true"):
+                 "preview: true", "providerForm(values, false)", "agent: values.agent"):
         assert text in page
     assert "Copy command" not in page  # the button that copied `/factory-status recover` is Recover now
 
@@ -2428,6 +2428,32 @@ def test_recover_from_the_board_opens_a_new_attempt_and_launches_a_lead(working,
     assert [a["result"] for a in record["attempts"]] == ["interrupted", None]
     assert record["attempts"][-1]["agent"] == "claude"
     assert len(orca_calls(fake_orca, "terminal create")) == 2
+
+
+def test_recover_from_the_board_with_another_agent_launches_and_records_it(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    ctx = board_ctx(working)
+    preview, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True, "agent": "codex"}, ctx)
+    assert "Start a new codex agent" in " ".join(preview["steps"])
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "agent": "codex"}, ctx)
+    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "codex"
+    record = store.read_task(TASK)
+    assert record["attempts"][-1]["agent"] == "codex"
+    created = orca_calls(fake_orca, "terminal create")
+    assert len(created) == 2
+    assert runs.read(store.root, data["launch"]["run"])["provider"] == "codex"
+
+
+def test_recover_from_the_board_refuses_an_unknown_agent(working):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    ctx = board_ctx(working)
+    for payload in ({"task": TASK, "preview": True, "agent": "bogus"}, {"task": TASK, "agent": "bogus"}):
+        with pytest.raises(board.FactoryError) as refused:
+            board.act(board.RECOVER_TASK, payload, ctx)
+        assert refused.value.code == "usage_error" and "bogus" in refused.value.message
+    assert len(store.read_task(TASK)["attempts"]) == 1
 
 
 def test_recover_a_live_lead_needs_replace(working):
@@ -2639,3 +2665,52 @@ def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finis
     assert task_in(collect(finished["repo"], home))["can_cleanup"] is True
     cli(capsys, "task", "cleanup", TASK)
     assert task_in(collect(finished["repo"], home))["can_cleanup"] is False
+
+
+def test_board_rows_name_the_failed_local_checks_until_they_pass(working, home):
+    store = TaskStore(working.root / ".factory" / "state")
+
+    def runs_of(status):
+        store.update_task(TASK, lambda s: {**s, "verification_runs": [
+            {"id": "check:test", "status": status, "commit": "x", "evidence": "e"},
+            {"id": "ac:AC-01", "status": "passed", "commit": "x", "evidence": "e"}]}, "x")
+        return task_in(collect(working, home))["checks_failed"]
+
+    assert runs_of("failed") == ["test"]
+    assert runs_of("passed") == []
+
+
+def test_no_finished_words_for_a_published_task_while_it_verifies():
+    row = {"state": "to_merge", "reason": "", "pull_request": None, "broken_link": False, "liveness": None,
+           "design_changed": False, "needs_you": False, "next_step": "publish it"}
+    assert board._attention(row)["text"].startswith("Finished")
+    assert board._attention({**row, "verify_lock": {"state": "running"}}) is None
+
+
+def test_page_shows_one_local_checks_line_and_never_finished_meanwhile(tmp_path):
+    run_page(tmp_path, """
+const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
+  agent: "claude", last_checkpoint: { done: ["wrote tests"], at: "2026-10-01T10:00:00Z" }, checks_failed: [],
+  runs: [{ run: "r", role: "lead", state: "idle", active: true, provider: "claude" }], acceptance: {} };
+const expect = (task, text) => {
+  const got = activityOf({ ...base, ...task }).text;
+  if (got !== text) throw new Error(got + " != " + text);
+};
+expect({}, "wrote tests");
+expect({ checks_failed: ["test", "lint"] }, "Local checks failed: test, lint");
+const queued = { state: "queued", position: 2, behind: "CHG-7.2", eta_seconds: 720 };
+expect({ verify_lock: queued, checks_failed: ["test"] },
+  "Local checks: waiting, 2nd after 7.2, starts in ~12 min");
+expect({ verify_lock: { state: "queued", position: 1 } }, "Local checks: waiting, next");
+const running = { state: "running", step: "test", elapsed_seconds: 480, expected_seconds: 1200 };
+expect({ verify_lock: running }, "Local checks: running test, 8 of ~20 min");
+expect({ verify_lock: { ...running, elapsed_seconds: 1500 } }, "Local checks: running test, 25 min, usually ~20");
+expect({ verify_lock: { state: "running", step: "test", elapsed_seconds: 0 } }, "Local checks: running test");
+expect({ verify_lock: { state: "running" }, state: "in_review" }, "Local checks: running");
+expect({ verify_lock: running, state: "to_merge" }, "Local checks: running test, 8 of ~20 min");
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+const shown = (task) => card({ ...base, ...task }).textContent;
+if (!shown({}).includes("Finished")) throw new Error("idle lead: " + shown({}));
+const busy = shown({ verify_lock: running });
+if (busy.includes("Finished") || busy.split("Local checks").length !== 2) throw new Error(busy);
+""")

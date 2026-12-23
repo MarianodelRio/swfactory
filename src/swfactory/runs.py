@@ -337,7 +337,7 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
                                         or name in ("subagentstart", "subagentstop")):
             state = None  # a helper or a idle reminder says nothing about an agent that waits or failed
         if name == "sessionend":  # Claude fires it on /clear and on resume: the launcher says when it ended
-            state = "idle"
+            state = None if current in ("error", "limited") else "idle"  # a failure stays until it works again
         if state:
             run["agent_state"] = state
             if state != "asking":

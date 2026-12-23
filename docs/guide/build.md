@@ -254,6 +254,10 @@ what is missing:
 Files changed outside the task's `scope` produce a warning, and the review decides if it is a
 deviation.
 
+Review findings that no later review marked as resolved (usually `minor` ones) are listed in
+`open_findings`, with a warning each. The agent asks you, for each one, whether to fix it now, save it
+as an idea or leave it.
+
 ## Publishing and integrating
 
 The task branch is on the remote from the start: claiming a task pushes it (so it shows on GitHub
@@ -290,8 +294,9 @@ The PR also gets a commit status, `swfactory/evidence`, that says what was prove
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
 protection rules. Quick changes get one too when their checks passed on what was committed.
-The PR body lists the criteria with their evidence, the checks, the reviews with their findings,
-the memory updates and what is still pending. Publishing again pushes later commits to the same PR.
+The PR body starts with the open findings, if any (not confirmed as fixed), and lists the criteria
+with their evidence, the checks, the reviews with their findings, the memory updates and what is still
+pending. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.
 
 When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to

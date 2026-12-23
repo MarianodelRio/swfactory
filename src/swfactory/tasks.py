@@ -45,6 +45,7 @@ import fnmatch
 import json
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -811,7 +812,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
 
 
 def _verify_lock(task_id: str, ctx: Context) -> dict[str, Any]:
-    """`verify_lock` of a task that holds or waits for the shared verify lock; nothing otherwise."""
+    """`verify_lock` of a task whose verify runs or waits its turn; nothing otherwise."""
     place = locks.verify_places(ctx.store.root).get(task_id)
     return {"verify_lock": place} if place else {}
 
@@ -1469,19 +1470,24 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
     with locks.task_verify(ctx.store.root, task_id):
+        locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
         if not cfg["verify"]["exclusive"]:
             return _run_verify(task_id, ctx, only, force, shared=True)
         try:  # a verify with nothing to run does not wait for another task's suite
             return _run_verify(task_id, ctx, only, force, shared=False)
-        except _NeedsSharedLock:
-            pass
-        with locks.shared_verify(ctx.store.root, task_id):
+        except _NeedsSharedLock as needed:
+            expected = needed.expected
+        with locks.shared_verify(ctx.store.root, task_id, expected):
             return _run_verify(task_id, ctx, only, force, shared=True)
 
 
 class _NeedsSharedLock(Exception):
     """Raised before anything is run or written: the verify has a check to run and must wait for the
-    shared lock first."""
+    shared lock first. `expected`: how long what it will run usually takes, when known."""
+
+    def __init__(self, expected: float | None) -> None:
+        super().__init__()
+        self.expected = expected
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1551,8 +1557,9 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     to_defer = [(number, entry) for number, entry in numbered
                 if entry["id"] in deferrable - running
                 and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
+    usual = _usual_seconds([entry for _, entry in to_run], record, ctx) if to_run else []
     if to_run and not shared:
-        raise _NeedsSharedLock
+        raise _NeedsSharedLock(_total(usual))
     if to_run:
         _require_ready(cfg, cwd, evidence_of_ready)
     reasons: dict[str, str] = {}  # why each execution run now did not pass
@@ -1566,9 +1573,10 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                           encoding="utf-8")
         deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
                                  "evidence": output.relative_to(ctx.store.root).as_posix()}
-    for number, entry in to_run:
+    for position, (number, entry) in enumerate(to_run):
         assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
+        locks.verify_step(ctx.store.root, task_id, entry["id"], usual[position], _total(usual[position + 1:]))
         _announce(f"verify: running {entry['id']} (output: {output})")
         began = time.monotonic()
         done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
@@ -1646,6 +1654,36 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
             "ran": list(ran), "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
             "failed": failures, "seconds": round(time.monotonic() - started),
             "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
+
+
+def _usual_seconds(entries: list[dict[str, Any]], record: State, ctx: Context) -> list[float | None]:
+    """How long each execution usually takes: this task's last run of it, else the median of the
+    last runs of the same command in the other tasks; None without history."""
+
+    def times(state: State | None) -> dict[tuple[Any, Any], float]:
+        return {(run.get("id"), run.get("command")): run["seconds"]
+                for run in (state or {}).get("verification_runs") or []
+                if isinstance(run.get("seconds"), int | float) and run.get("status") != "not_run"
+                and not run.get("timed_out")}
+
+    own = times(record)
+    others: list[dict[tuple[Any, Any], float]] = []
+    keys = [(entry["id"], entry["command"]) for entry in entries]
+    if any(key not in own for key in keys):
+        try:  # an estimate never fails a verify
+            others = [times(ctx.store.read_task(task)) for task in catalog(ctx, sync=False)]
+        except FactoryError:
+            pass
+    found: list[float | None] = []
+    for key in keys:
+        seen = [own[key]] if key in own else [known[key] for known in others if key in known]
+        found.append(statistics.median(seen) if seen else None)
+    return found
+
+
+def _total(seconds: list[float | None]) -> float | None:
+    known = [value for value in seconds if value is not None]
+    return sum(known) if len(known) == len(seconds) else None
 
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
@@ -2030,13 +2068,18 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
                         "do not merge on red")
     warnings += _untracked_warning(untracked)
+    unfixed = review_policy.open_findings(updated)
+    for finding in unfixed:
+        at = review_policy.where(finding)
+        warnings.append(f"open finding {finding['id']} ({finding['severity']}{f', {at}' if at else ''}): "
+                        f"{' '.join(finding['problem'].split())}")
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
                         "run `swfactory task update` and verify again")
     warnings += _card(task, updated, ctx)
     warnings += _push_quietly(updated["workspace"]["branch"], ctx)
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
-            "notes": delivered}
+            "notes": delivered, "open_findings": unfixed}
     return data, warnings
 
 
@@ -2457,8 +2500,14 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
         return language.text(lang, english, **fields)
 
     lines = [say("Task {task} of change {change} (design: `{design}`).",
-                 task=task["id"], change=task["change"], design=task["design"]),
-             "", f"## {say('Acceptance criteria')}", ""]
+                 task=task["id"], change=task["change"], design=task["design"])]
+    if unfixed := review_policy.open_findings(record):
+        lines += ["", f"## {say('Open findings (not confirmed as fixed)')}", ""]
+        for finding in unfixed:
+            at = review_policy.where(finding)
+            lines.append(f"- {finding['id']} {finding['severity']}{f' {at}' if at else ''}: "
+                         f"{' '.join(finding['problem'].split())}")
+    lines += ["", f"## {say('Acceptance criteria')}", ""]
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
         evidence = Path(entry["evidence"]).name if entry.get("evidence") else say("no evidence")
@@ -2477,8 +2526,7 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
         lines.append("- " + say("{type} by {reviewer}, round {round}: {verdict}", type=review["type"],
                                 reviewer=review["reviewer"], round=review["round"], verdict=review["verdict"]))
         for finding in review["findings"]:
-            where = f"{finding.get('file', '')}:{finding.get('line', '')}".strip(":")
-            lines.append(f"  - {finding['severity']} {where}: {finding['problem']}")
+            lines.append(f"  - {finding['severity']} {review_policy.where(finding)}: {finding['problem']}")
     lines += ["", f"## {say('Memory')}", "", str(record.get("memory") or say("none")), "", f"## {say('Pending')}", ""]
     pending = [say("changed outside the task scope: `{path}`", path=p) for p in record.get("scope_warnings") or []]
     lines += [f"- {p}" for p in pending] or [f"- {say('nothing')}"]
@@ -2841,7 +2889,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     return data, warnings
 
 
-def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
+def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dict[str, Any]:
     """What `recover --confirm` would do, for the board to show before the person agrees: the
     recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
     confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
@@ -2863,6 +2911,7 @@ def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
         refusal = {"code": "not_claimed", "message": f"{task_id} has no claim to reassign"}
     attempt = record["attempts"][-1]
     previous = {k: attempt.get(k) for k in ("agent", "model", "reviewer")}
+    chosen_agent = agent or previous["agent"]
     files = len(report["git_status"] or [])
     commits = len(report["commits"] or [])
     steps: list[str] = []
@@ -2875,7 +2924,7 @@ def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     steps.append(f"Close attempt {attempt['id']} and open attempt {len(record['attempts']) + 1} on branch "
                  f"{report['branch']}, in the same workspace: {files} uncommitted file{'s' if files != 1 else ''} "
                  f"and {commits} commit{'s' if commits != 1 else ''} stay as they are.")
-    steps.append(f"Start a new {previous['agent'] or 'lead'} agent there; it continues from the last checkpoint.")
+    steps.append(f"Start a new {chosen_agent or 'lead'} agent there; it continues from the last checkpoint.")
     return {**report, "needs_replace": liveness == "alive", "refusal": refusal, "steps": steps}
 
 

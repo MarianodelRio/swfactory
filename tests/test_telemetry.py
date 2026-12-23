@@ -102,6 +102,28 @@ def test_session_attachment_is_idempotent_and_rejects_conflicts_and_cycles(tmp_p
         sessions.attach(TASK, "codex", "b", "subagent", "a", store)
 
 
+def test_attaching_a_lead_records_the_attempts_agent_only_when_unknown(tmp_path):
+    _, store, _ = setup(tmp_path)
+
+    def agents():
+        return [a["agent"] for a in store.read_task(TASK)["attempts"]]
+
+    store.update_task(TASK, lambda s: {**s, "attempts": [{"id": 1, "agent": "codex"}, {"id": 2, "agent": None}]}, "t")
+    sessions.attach(TASK, "claude", "r", "review", None, store)
+    assert agents() == ["codex", None]
+    sessions.attach(TASK, "claude", "a", "lead", None, store)
+    assert agents() == ["codex", "claude"]
+    sessions.attach(TASK, "antigravity", "b", "lead", None, store)
+    assert agents() == ["codex", "claude"]
+
+
+def test_attaching_a_lead_to_a_task_without_attempts_changes_none(tmp_path):
+    _, store, _ = setup(tmp_path)
+    store.update_task(TASK, lambda s: {**s, "attempts": []}, "t")
+    sessions.attach(TASK, "claude", "a", "lead", None, store)
+    assert store.read_task(TASK)["attempts"] == []
+
+
 def test_lifecycle_counts_unblocks_separately_from_attempts(tmp_path):
     home, store, _ = setup(tmp_path)
     for _ in range(3):
