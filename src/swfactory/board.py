@@ -649,6 +649,9 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if found := _approval_attention(row):
         return found
     if row.get("needs_you"):
+        if any(r.get("kind") == "agent" and r.get("state") == "error" and r.get("error_kind") == "account"
+               for r in row.get("runs") or ()):
+            return {"kind": "agent_account", "text": row["needs_text"]}
         return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "to_merge":
         if pull_request.get("closed"):

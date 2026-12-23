@@ -128,3 +128,17 @@ def test_liveness_comes_from_the_run_and_missing_workspace_from_the_disk(tmp_pat
     assert activity.workspace_missing({"attempts": [], "workspace": {"path": str(tmp_path / "x")}}) is True
     assert activity.workspace_missing(record(workspace=tmp_path / "gone")) is True
     assert activity.workspace_missing({"attempts": [], "workspace": None}) is False
+
+
+def test_account_error_needs_words_and_agent_detail(tmp_path):
+    state = tmp_path / "state"
+    run = runs.create(state, {"kind": "task", "id": "CHG-1-1"}, "lead", "claude", "p", str(tmp_path), "t")
+    runs.record_event(state, run["id"], "StopFailure", {
+        "error": "oauth_org_not_allowed", "last_assistant_message": "Org is not allowed",
+    })
+    agent = activity.task_needing("CHG-1-1", {"attempts": [{"id": "a1", "run": run["id"]}]}, state)
+    assert agent is not None
+    assert (agent["state"], agent["error_kind"], agent["detail"]) == ("error", "account", "Org is not allowed")
+    assert activity.needs_words(agent) == (
+        "Claude cannot use your account: Org is not allowed. Fix the account, or continue with another agent"
+    )

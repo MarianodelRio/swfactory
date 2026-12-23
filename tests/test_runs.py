@@ -361,3 +361,29 @@ def test_a_question_tool_asks_for_sure_and_a_permission_only_waits(tmp_path, eve
     other = create(tmp_path)
     runs.record_event(tmp_path, other["id"], "PermissionRequest", {"tool_name": "Bash", "tool_input": {}})
     assert runs.read(tmp_path, other["id"])["agent_state"] == "waiting"
+
+
+@pytest.mark.parametrize("error", [
+    "oauth_org_not_allowed", "authentication_failed", "billing_error", "account_on_hold", "cloud_credential_error",
+])
+def test_account_errors_record_error_kind_and_clear_on_work(tmp_path, error):
+    assert error in runs.ACCOUNT_ERRORS
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "StopFailure", {
+        "error": error, "last_assistant_message": "Your account cannot be used",
+    })
+    failed = runs.read(tmp_path, run["id"])
+    assert (failed["agent_state"], failed["error"], failed["error_kind"]) == ("error", error, "account")
+    assert failed["last_message"] == "Your account cannot be used"
+    runs.record_event(tmp_path, run["id"], "SessionEnd", {})
+    assert runs.read(tmp_path, run["id"])["error_kind"] == "account"
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {})
+    again = runs.read(tmp_path, run["id"])
+    assert (again["agent_state"], again["error"], again.get("error_kind")) == ("working", None, None)
+
+
+@pytest.mark.parametrize("error", ["server_error", "rate_limit"])
+def test_non_account_errors_have_no_account_error_kind(tmp_path, error):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "StopFailure", {"error": error})
+    assert runs.read(tmp_path, run["id"]).get("error_kind") is None
