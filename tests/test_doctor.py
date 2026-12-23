@@ -439,6 +439,39 @@ def test_doctor_warns_once_for_agents_mcp_with_non_claude(project, tmp_path, mon
     assert not any("agents.mcp" in w for w in doctor(capsys)["warnings"])
 
 
+def test_doctor_warns_when_antigravity_effort_is_set(project, tmp_path, monkeypatch, capsys):
+    from conftest import set_home
+
+    set_home(monkeypatch, tmp_path / "empty-home")
+    (project.root / ".factory").mkdir(exist_ok=True)
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n'
+        '[models.claude]\nlead_effort = "high"\n'
+        '[models.antigravity]\nlead_effort = "high"\nreviewer_effort = "medium"\nadvisor_effort = ""\n',
+        encoding="utf-8",
+    )
+    warnings = [w for w in doctor(capsys)["warnings"] if "Antigravity ignores effort" in w]
+    assert warnings == [
+        "lead: Antigravity ignores effort; the model's default is used",
+        "reviewer: Antigravity ignores effort; the model's default is used",
+    ]
+
+    # Legacy [agents] *_effort keys targeting antigravity also warn; claude ones do not
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n'
+        '[agents]\nlead = "antigravity"\nlead_effort = "high"\nreviewer = "claude"\nreviewer_effort = "low"\n',
+        encoding="utf-8",
+    )
+    warnings = [w for w in doctor(capsys)["warnings"] if "Antigravity ignores effort" in w]
+    assert warnings == ["lead: Antigravity ignores effort; the model's default is used"]
+
+    # Without antigravity effort, no warning
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[models.claude]\nlead_effort = "high"\n', encoding="utf-8"
+    )
+    assert not any("Antigravity ignores effort" in w for w in doctor(capsys)["warnings"])
+
+
 def test_doctor_reports_whether_the_repository_uses_code_scanning(project, fake_gh, capsys):
     assert doctor(capsys)["git"]["code_scanning"] is False  # no analysis found
     fake_gh.set_scanning(default_setup={"state": "configured"})
