@@ -97,6 +97,33 @@ def worktree_paths(cwd: Path | None = None) -> list[Path]:
     return [Path(line[len(prefix) :]).resolve() for line in output.splitlines() if line.startswith(prefix)]
 
 
+def _parse_worktree_heads(output: str) -> dict[Path, str]:
+    """Parse `git worktree list --porcelain` into `{resolved_path: head_sha}`. A `prunable` worktree
+    (its folder lost its link to the clone) is left out, so the caller asks that folder itself."""
+    heads: dict[Path, str] = {}
+    current: Path | None = None
+    head: str | None = None
+    prunable = False
+    for line in [*output.splitlines(), ""]:
+        if line.startswith("worktree "):
+            current, head, prunable = Path(line[len("worktree ") :]).resolve(), None, False
+        elif line.startswith("HEAD "):
+            head = line[len("HEAD ") :].strip()
+        elif line.startswith("prunable"):
+            prunable = True
+        elif not line.strip():
+            if current is not None and head and not prunable:
+                heads[current] = head
+            current = None
+    return heads
+
+
+def worktree_heads(cwd: Path | None = None) -> dict[Path, str]:
+    """Resolved worktree path -> HEAD commit sha for every worktree of the clone."""
+    output = _try(["worktree", "list", "--porcelain"], cwd)
+    return _parse_worktree_heads(output) if output else {}
+
+
 def tracked_files(cwd: Path) -> list[str]:
     """Every file git tracks, relative to `cwd`'s root, with `/` separators."""
     return [path for path in run(["ls-files", "-z"], cwd).split("\0") if path]
