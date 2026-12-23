@@ -792,7 +792,6 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
                        "pending": pending},
-        "review_agent": reviews.review_agent(record, cfg),
         "review_status": statuses,
         "checks": _brief_checks(task, stored, cfg, ctx, unfinished),
         "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
