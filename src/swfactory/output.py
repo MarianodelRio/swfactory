@@ -117,6 +117,8 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
         notes = [n for n in data["attention"] if n.startswith((f"{row['id']} ", f"{row['id']}:"))]
         if "verify_lock" in row:
             kept["verify_lock"] = row["verify_lock"]
+        if row.get("unpublished"):
+            kept["unpublished"] = True
         rows.append({**kept, "attention": notes} if notes else kept)
     return {"summary": data["summary"], "tasks": rows}
 

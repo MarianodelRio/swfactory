@@ -102,6 +102,7 @@ FOCUS_TERMINAL = "/api/terminal"
 STOP_RUN = "/api/runs/stop"
 OPEN_RUN = "/api/runs/open"
 CHECK_MERGE = "/api/tasks/check-merge"
+PUBLISH_TASK = "/api/tasks/publish"
 ADD_IDEA = "/api/ideas/add"
 EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
@@ -114,8 +115,8 @@ NOTE_TASK = "/api/tasks/note"
 CLEANUP_TASK = "/api/tasks/cleanup"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
            RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA, DISMISS_START,
-           REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
+           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, PUBLISH_TASK, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA,
+           DISMISS_START, REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -668,6 +669,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
         if row.get("verify_lock"):  # not finished while a verify runs or waits
             return None
+        if row.get("unpublished"):
+            return {"kind": "unpublished", "text": "Not published"}
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
     return None
 
@@ -1311,6 +1314,8 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         return tasks.open_run(_text(body, "run"), ctx)
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
         return _check_merge(ctx, design.full_id(_text(body, "task")))
+    if route == PUBLISH_TASK:
+        return tasks.publish(design.full_id(_text(body, "task")), ctx)
     if route == ADD_IDEA:
         return planning.add_idea(ctx.store.root, _text(body, "text"), _optional(body, "title"))
     if route == EDIT_IDEA:

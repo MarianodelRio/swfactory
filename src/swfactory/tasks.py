@@ -765,6 +765,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
             "sensitive": _sensitive_shown(task_id, record, ctx),
+            "unpublished": _unpublished(task, record, cfg),
             **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {}),
             **({"code_scanning": scanning}
                if record and record.get("published_at") and (scanning := code_scanning_status(record, ctx)) else {})}
@@ -800,6 +801,8 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "last_checkpoint": stored.get("last_checkpoint"),
         **_brief_parts(task),
     }
+    if _unpublished(task, record, cfg):
+        data["unpublished"] = True
     if record and unfinished:
         data["sensitive"] = _sensitive_shown(task_id, record, ctx)
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
@@ -2141,10 +2144,29 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
                         "run `swfactory task update` and verify again")
+    pr_on_done = str(cfg["git"]["pr_on_done"])
+    integrate = _integrate_mode(task, cfg)
     warnings += _card(task, updated, ctx)
-    warnings += _push_quietly(updated["workspace"]["branch"], ctx)
-    data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
-            "notes": delivered, "open_findings": unfixed}
+    published: dict[str, Any] | None = None
+    next_step: str | None = None
+    if pr_on_done == "always" and integrate == "pr":
+        try:
+            published, pub_warnings = publish(task_id, ctx)
+            warnings += pub_warnings
+            next_step = published.get("next_step")
+        except FactoryError as exc:
+            warnings.append(f"finished, but publishing failed: {exc.message}")
+            next_step = f"swfactory task publish {task_id}"
+    else:
+        warnings += _push_quietly(updated["workspace"]["branch"], ctx)
+        if pr_on_done in ("offer", "always"):
+            next_step = f"swfactory task publish {task_id}"
+    data = {
+        "task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
+        "notes": delivered, "open_findings": unfixed, "published": published,
+    }
+    if next_step:
+        data["next_step"] = next_step
     return data, warnings
 
 
@@ -2437,6 +2459,21 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
 _SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
 
 
+def _integrate_mode(task: dict[str, Any], cfg: dict[str, Any]) -> str:
+    """Effective integration mode for a task: its own `integrate` or `git.integrate`."""
+    return str(task.get("integrate") or cfg["git"]["integrate"])
+
+
+def _unpublished(task: dict[str, Any], record: State | None, cfg: dict[str, Any]) -> bool:
+    """Whether a finished task integrates by PR and has not opened one yet."""
+    return (
+        record is not None
+        and record["state"] == "to_merge"
+        and _integrate_mode(task, cfg) == "pr"
+        and not record.get("pull_request")
+    )
+
+
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
@@ -2458,7 +2495,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = str(task.get("integrate") or _config(ctx)["git"]["integrate"])  # `pr` (the person merges) or `merge`
+    mode = _integrate_mode(task, _config(ctx))  # `pr` (the person merges) or `merge`
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
@@ -2754,6 +2791,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
         limit=(record or {}).get("limit"),
+        unpublished=_unpublished(task, record, cfg),
         next_step=_next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
     return row

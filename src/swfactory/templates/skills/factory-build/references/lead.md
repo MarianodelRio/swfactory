@@ -110,9 +110,12 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
 2. `git.pr_on_done` decides: `offer` (default) ask first, `always` do it, `never` do not. With
    integration (`integrate` in `task show`, else `git.integrate`) `pr` the person merges; with
    `merge`, publish merges once CI is green or there is none.
-   `swfactory task publish <task> --wait-ci 30 --json` (a long command; also when the person asks).
-3. If a PR was opened, run `gh pr view <number> --json mergeable,mergeStateStatus`. If it is not
-   `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md`.
+   With `always` and `pr`, `finish` already published (read `published`, or `warnings`/`next_step`
+   if it failed): do not publish twice. Otherwise, when `always` (`merge`), when the person accepts
+   (`offer`), or when the person asks, run `swfactory task publish <task> --wait-ci 30 --json` (a
+   long command).
+3. If a PR was opened (by `finish` or `publish`), run `gh pr view <number> --json mergeable,mergeStateStatus`.
+   If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md`.
 
 Never merge any other way or with CI red or running, never force push, never delete branches or
 workspaces.
