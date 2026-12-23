@@ -227,7 +227,7 @@ if argv[:2] == ["worktree", "create"]:
     wt_dir = state / "worktrees" / name
     wt_dir.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        ["git", "worktree", "add", "-b", f"orca/{name}", str(wt_dir), base],
+        ["git", "worktree", "add", "-b", flag("--branch") or f"orca/{name}", str(wt_dir), base],
         cwd=repo_sel or os.getcwd(), check=True, capture_output=True, text=True,
     )
     print(json.dumps({"ok": True, "result": {"worktree": {"path": str(wt_dir)}}}))
@@ -399,7 +399,10 @@ def test_assign_with_orca_uses_orca_worktree_create(dev_env: DevEnv, tmp_path: P
     wt = Path(res.stdout.strip())
     assert wt.is_dir()
     assert git("branch", "--show-current", cwd=wt) == "feat/101-orca-task"
-    assert any(c[:2] == ["worktree", "create"] for c in dev_env.orca_calls())
+    create = next(c for c in dev_env.orca_calls() if c[:2] == ["worktree", "create"])
+    assert create[create.index("--setup") + 1] == "skip"
+    assert create[create.index("--branch") + 1] == "feat/101-orca-task"  # no extra branch left behind
+    assert "--no-parent" in create
 
 
 def test_launch_terminal_and_orca(dev_env: DevEnv) -> None:

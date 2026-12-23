@@ -94,7 +94,8 @@ You can ask for changes at any time. The agent warns you first, because the chan
 **awaiting approval**:
 
 - Tasks in progress, in review or interrupted become `blocked` (`design_changed`) until you
-  approve again. Then they return to where they were.
+  approve again (and `design_change_requested` tasks stay blocked until then). When you approve,
+  they return to where they were and swfactory tells their leads to continue.
 - `to_merge` and `done` tasks are not touched.
 - Re-approval keeps the task ids. New tasks get new numbers, and approved tasks cannot be removed.
 - Edit in the main checkout, not a task worktree: `swfactory design` commands refuse a stale copy in

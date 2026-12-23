@@ -191,7 +191,10 @@ def cmd_assign(args: argparse.Namespace) -> int:
             "worktree", "create",
             "--name", wt_name,
             "--repo", f"path:{main_root}",
+            "--branch", branch,
             "--base-branch", "origin/main",
+            "--no-parent",
+            "--setup", "skip",  # Orca's own setup would add package files to the worktree
             "--json",
             cfg=cfg,
             cwd=main_root,
@@ -201,7 +204,6 @@ def cmd_assign(args: argparse.Namespace) -> int:
             return 1
         payload = json.loads(res.stdout)
         wt_path = Path(payload["result"]["worktree"]["path"]).resolve()
-        _git("checkout", "-B", branch, cwd=wt_path)
     else:
         wt_base = _worktrees_dir(main_root, cfg)
         wt_base.mkdir(parents=True, exist_ok=True)

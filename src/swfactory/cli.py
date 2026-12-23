@@ -307,7 +307,7 @@ HANDLERS: dict[str, Handler] = {
     "design critique result": design_critique_result,
     "design reject": design_reject,
     "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
-    "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title),
+    "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file),
     "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
     "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
     "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
@@ -328,8 +328,9 @@ HANDLERS: dict[str, Handler] = {
     "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
     "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
     "task note": lambda a: tasks.note(a.task, a.text, a.pause, task_context()),
-    "task block": lambda a: tasks.block(a.task, a.reason, task_context()),
+    "task block": lambda a: tasks.block(a.task, a.reason, task_context(), suggest=a.suggest),
     "task unblock": lambda a: tasks.unblock(a.task, task_context()),
+    "task redesign": lambda a: tasks.redesign(a.task, a.reason, task_context()),
     "task verify": task_verify,
     "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
     "task review-complete": review_complete,
@@ -466,6 +467,8 @@ def build_parser() -> Parser:
     idea_add = command(idea_cmds, "add", "idea add", "save an idea")
     idea_add.add_argument("text")
     idea_add.add_argument("--title", help="optional short one-line title")
+    idea_add.add_argument("--from", dest="from_task", type=task_id, help="task (CHG-N.M) where this idea came up")
+    idea_add.add_argument("--file", help="optional file or file:line where it was found")
     idea_edit = command(idea_cmds, "edit", "idea edit", "edit an idea's title or text")
     idea_edit.add_argument("idea")
     idea_edit.add_argument("--title", help="new short one-line title (empty to clear)")
@@ -533,6 +536,12 @@ def build_parser() -> Parser:
     block = command(task_cmds, "block", "task block", "move a task to blocked")
     block.add_argument("task", type=task_id)
     block.add_argument("--reason", required=True)
+    block.add_argument("--suggest", choices=tasks.BLOCK_SUGGESTIONS,
+                       help="optional suggestion for the person: continue, set_aside, or change_design")
+
+    redesign = command(task_cmds, "redesign", "task redesign", "request a design change and wait for approval")
+    redesign.add_argument("task", type=task_id)
+    redesign.add_argument("--reason", required=True)
 
     verify = command(task_cmds, "verify", "task verify", "run checks and acceptance criteria")
     verify.add_argument("task", type=task_id)

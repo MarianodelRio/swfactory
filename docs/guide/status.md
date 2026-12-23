@@ -92,11 +92,12 @@ agent starts; the run keeps only a masked excerpt of 120 characters (`replies`),
 
 ## Blocked tasks
 
-A task is blocked for a reason: `paused`, `design_changed`, `review_not_converging`,
-[`usage_limit`](#usage-limits), or a reason
-the lead gave (for example `missing dependency: …` when the design missed one). Once you have
-resolved it, unblocking returns the task to where it was. A `design_changed` task returns by itself
-when you approve the design again.
+A task is blocked for a reason: `paused`, `design_changed`, `design_change_requested`,
+`review_not_converging`, [`usage_limit`](#usage-limits), or a reason the lead gave with an optional
+suggestion (`--suggest continue|set_aside|change_design`). When a lead stops, it proposes the three
+choices in its terminal and waits for your decision: continue, set it aside as an idea, or request a
+design change (`swfactory task redesign`). A `design_changed` or `design_change_requested` task
+returns by itself when you approve the design again, and swfactory tells its lead to continue.
 
 **Changing the agent of a blocked task.** If the lead can't go on (it ran out of quota, it got
 stuck) and you want another agent or provider to take over, say "relaunch CHG-1.1 with claude"
