@@ -131,3 +131,12 @@ def test_init_keeps_a_team_table_check(repo, fake_orca, fake_gh, monkeypatch, ca
     code, out = cli(capsys, "init", "--apply", plan)
     assert code == 0, json.dumps(out)
     assert line in (repo.root / ".factory/config.toml").read_text()
+
+
+def test_the_plan_digest_changes_with_slot():
+    task = {"acceptance": {}}
+    default = verification.plan(task, {"lint": {"command": "ruff", "cwd": ""}})
+    light = verification.plan(task, {"lint": {"command": "ruff", "cwd": "", "slot": False}})
+    assert "slot" not in default[0]
+    assert light[0]["slot"] is False
+    assert verification.digest(default) != verification.digest(light)
