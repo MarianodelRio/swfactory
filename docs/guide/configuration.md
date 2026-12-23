@@ -8,6 +8,7 @@ external tools.
 | `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes, ci }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
 | `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
 | `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
+| `verify.max_parallel` | unset, or an integer of at least 1 | How many tasks' `verify` run at once; wins over `exclusive` ([verify](#verify)) |
 | `verify.ready` | unset, or a command or `{ command, cwd }` | Run first by `verify` and `check`; if it fails, the environment is not ready ([verify](#verify)) |
 | `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
 | `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
@@ -179,20 +180,29 @@ A task's `verify` never overlaps itself: while one runs, a second one of the sam
 with `verify_running`. The operating system releases that lock when the process ends, so a killed
 verify blocks nothing.
 
-With `exclusive = true` the verifies of different tasks also run one at a time, for tests that
-share a database server or slow each other down. They take their turn in the order they asked; a
-`verify` that was killed while waiting is skipped. A waiting `verify` says on stderr which task it
-waits for, since when and its position in the queue (then every minute), and gives up after 60
-minutes with `verify_busy`. `swfactory check` waits in the same queue when it has checks to run; a `verify` that reuses
-every result and runs nothing.
+`max_parallel` limits how many tasks verify at once, for tests that share a database server or slow
+each other down: `max_parallel = 2` runs two and makes the rest wait. Left unset, `exclusive = true`
+means 1 and otherwise there is no limit; when set, it wins over `exclusive`. Waiting verifies take a
+free slot in the order they asked; a verify that was killed, running or waiting, holds nothing. A
+waiting `verify` says on stderr which tasks it waits for, since when and its position in the queue
+(then every minute), and gives up after 60 minutes with `verify_busy`. `swfactory check` waits in the same queue when it has checks to
+run; a `verify` that reuses every result and runs nothing does not wait.
 
-While a task's verify runs or waits for this turn (with or without `exclusive`), its row in
+With a limit, the checks and acceptance commands of `verify` and `check` get `SWFACTORY_JOBS`: the
+cores divided by the slots, at least 1. A parallel test runner can use it (in a Makefile,
+`pytest -n $${SWFACTORY_JOBS:-4}`). `PYTEST_XDIST_AUTO_NUM_WORKERS` gets the same value unless you
+already set it, so that `pytest -n auto` does not use every core in each slot. Without a limit
+neither is set.
+
+An older swfactory running at the same time only knows one slot, and counts as holding it.
+
+While a task's verify runs or waits for this turn (with or without a limit), its row in
 `task show --json`, `status --json` and the board has `verify_lock`:
 `{"state": "running", "since": ..., "step": "test", "elapsed_seconds": 480, "expected_seconds": 1200,
 "eta_seconds": 780}` or `{"state": "queued", "position": 2, "behind": "CHG-0012-01", "since": ...,
 "expected_seconds": 1200, "eta_seconds": 720}`. `expected_seconds` comes from the task's earlier run
 of the same command, else from other tasks'; `eta_seconds` is the time until a running verify ends,
-or the work ahead of a queued one. Whatever is not known is left out; elapsed time and ETA are in
+or, for a queued one, the work ahead divided by the slots. Whatever is not known is left out; elapsed time and ETA are in
 whole minutes.
 
 `ready` says whether the environment your checks need is up. It follows the [rules of a

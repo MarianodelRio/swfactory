@@ -59,7 +59,8 @@ def _defaults() -> dict[str, Any]:
         # Where this repo's own ADRs live, if it already has a one-file-per-decision convention
         # swfactory should read instead of assuming `docs/decisions/`.
         "docs": {"adr": {}},
-        # `task verify`: `exclusive` runs one task's verify at a time (for a shared service), the
+        # `task verify`: `exclusive` runs one task's verify at a time (for a shared service),
+        # `max_parallel` (unset by default) that many, and it wins over `exclusive`; the
         # optional `ready` command (written like a check) says whether the environment is up,
         # `timeout_minutes` is how long one check or acceptance command may run before it is killed, and
         # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too.
@@ -137,6 +138,12 @@ def load_config(path: Path) -> dict[str, Any]:
     return config
 
 
+def verify_slots(config: dict[str, Any]) -> int | None:
+    """How many verifies may run at once; None: no limit."""
+    verify = config["verify"]
+    return verify.get("max_parallel") or (1 if verify["exclusive"] else None)
+
+
 def review_mode(old: dict[str, Any]) -> str:
     """The `mode` the old `quality` / `conformance` keys mean."""
     values = [old.get(key) for key in OLD_REVIEW_KEYS]
@@ -167,6 +174,8 @@ def _validate(config: dict[str, Any]) -> None:
     _choice("terminal.open", config["terminal"]["open"], ("auto", "orca", "manual", *terminals.names()))
     config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
     _bool("verify.exclusive", config["verify"]["exclusive"])
+    if "max_parallel" in config["verify"]:
+        _positive("verify.max_parallel", config["verify"]["max_parallel"])
     if "ready" in config["verify"]:
         ready = _check("verify.ready", config["verify"]["ready"])
         if "timeout_minutes" in ready:

@@ -43,6 +43,7 @@ import copy
 import datetime
 import fnmatch
 import json
+import os
 import re
 import shutil
 import statistics
@@ -1476,13 +1477,14 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
         _require_clean_code(task_id, workspace_path(record), cfg)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
-        if not cfg["verify"]["exclusive"]:
+        slots = config.verify_slots(cfg)
+        if slots is None:
             return _run_verify(task_id, ctx, only, force, shared=True)
         try:  # a verify with nothing to run does not wait for another task's suite
             return _run_verify(task_id, ctx, only, force, shared=False)
         except _NeedsSharedLock as needed:
             expected = needed.expected
-        with locks.shared_verify(ctx.store.root, task_id, expected):
+        with locks.shared_verify(ctx.store.root, task_id, expected, slots):
             return _run_verify(task_id, ctx, only, force, shared=True)
 
 
@@ -1582,6 +1584,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         raise _NeedsSharedLock(_total(usual))
     if to_run:
         _require_ready(cfg, cwd, evidence_of_ready)
+    env = _jobs_env(cfg)
     reasons: dict[str, str] = {}  # why each execution run now did not pass
     ran: dict[str, dict[str, Any]] = {}
     deferred: dict[str, dict[str, Any]] = {}
@@ -1599,7 +1602,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         locks.verify_step(ctx.store.root, task_id, entry["id"], usual[position], _total(usual[position + 1:]))
         _announce(f"verify: running {entry['id']} (output: {output})")
         began = time.monotonic()
-        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
+        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
         ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
                             "evidence": output.relative_to(ctx.store.root).as_posix(),
                             "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
@@ -1764,6 +1767,19 @@ def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
     return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
 
 
+def _jobs_env(cfg: dict[str, Any]) -> dict[str, str]:
+    """What tells a check how many processes to use when verifies are limited: the cores divided
+    by the slots, also as pytest-xdist's `-n auto` unless the person set that."""
+    slots = config.verify_slots(cfg)
+    if slots is None:
+        return {}
+    jobs = str(max(1, (os.cpu_count() or 1) // slots))
+    env = {"SWFACTORY_JOBS": jobs}
+    if "PYTEST_XDIST_AUTO_NUM_WORKERS" not in os.environ:
+        env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = jobs
+    return env
+
+
 def _announce(line: str) -> None:
     """Tell whoever is waiting where to follow the output; stdout is left to the result."""
     print(mask_secrets(line), file=sys.stderr, flush=True)
@@ -1838,12 +1854,14 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                            next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
     # Nothing is recorded here, so the end of the output goes in the error itself.
     results: dict[str, dict[str, Any]] = {}
+    env = _jobs_env(cfg)
     defer = cfg["verify"]["ci_checks"] == "defer"
     skipped = [name for name, check in checks.items() if defer and check.get("ci")]
     to_run = [(number, name, check) for number, (name, check) in enumerate(checks.items(), start=1)
               if name not in skipped]
-    lock = (locks.shared_verify(ctx.store.root, "swfactory check")
-            if to_run and cfg["verify"]["exclusive"] else contextlib.nullcontext())
+    slots = config.verify_slots(cfg)
+    lock = (locks.shared_verify(ctx.store.root, "swfactory check", slots=slots)
+            if to_run and slots else contextlib.nullcontext())
     with lock:
         if to_run:
             _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
@@ -1855,7 +1873,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                 _announce(f"check: running {name} (output: {log})")
                 started = time.monotonic()
                 done = runner.run(check["command"], cwd, check["cwd"], log,
-                                  _timeout_minutes({"checks": [name]}, cfg))
+                                  _timeout_minutes({"checks": [name]}, cfg), env)
                 kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
                 results[name] = {"command": check["command"], "status": done.status, "output": kept,
                                  "seconds": round(time.monotonic() - started, 1)}

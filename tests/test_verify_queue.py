@@ -1,6 +1,7 @@
 """The shared verify lock is first come, first served, and who holds or waits for it is visible."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -10,7 +11,8 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
-from swfactory import board, locks, tasks
+from swfactory import board, locks, system, tasks
+from swfactory.config import load_config, verify_slots
 from swfactory.state import TaskStore, iso
 
 A, B, C = "CHG-0012-02", "CHG-0012-03", "CHG-0012-04"
@@ -30,12 +32,12 @@ def waiting(root):
 class Waiter:
     """A thread that asks for the shared lock and keeps it until `done` is set."""
 
-    def __init__(self, root, task, order):
+    def __init__(self, root, task, order, slots=1):
         self.done, self.error = threading.Event(), None
 
         def run():
             try:
-                with locks.shared_verify(root, task):
+                with locks.shared_verify(root, task, slots=slots):
                     order.append(task)
                     self.done.wait(30)
             except BaseException as exc:  # reported by the test's thread
@@ -72,7 +74,7 @@ def test_waiters_take_the_lock_in_the_order_they_asked(tmp_path, capsys):
         until(lambda following=following: order[-1] == following)
     waiters[-1].finish()
     assert order == [TASK, A, B, C]
-    assert locks.verify_queue(tmp_path) == {"holder": None, "waiting": []}
+    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
     assert not list((tmp_path / "locks" / "verify-queue").iterdir())
     assert "position 3 in the queue" in capsys.readouterr().err
 
@@ -123,7 +125,7 @@ def test_a_leftover_holder_file_is_not_a_holder(tmp_path):
     (tmp_path / "locks").mkdir()
     (tmp_path / "locks" / "verify.lock").touch()
     (tmp_path / "locks" / "verify.holder").write_text(json.dumps({"task": A, "pid": 1, "started_at": "x"}))
-    assert locks.verify_queue(tmp_path) == {"holder": None, "waiting": []}
+    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
 
 
 def test_the_queue_shows_in_task_show_and_status(claimed, capsys):  # noqa: F811
@@ -247,3 +249,137 @@ def test_verify_records_the_step_and_what_it_took_before(claimed, store, capsys,
     step = seen[0]
     assert (step["step"], step["expected_seconds"], step["eta_seconds"]) == ("test", 90, 180)  # the AC command follows
     assert "verify_lock" not in cli(capsys, "task", "show", TASK)[1]["data"]
+
+
+# --- slots ([verify] max_parallel) ---------------------------------------------------------------
+
+D = "CHG-0012-05"
+
+
+def holding(root):
+    return [h["task"] for h in locks.verify_queue(root)["holders"]]
+
+
+def test_two_slots_run_two_and_the_rest_wait_in_order(tmp_path, capsys):
+    order = []
+    first = Waiter(tmp_path, A, order, slots=2)
+    until(lambda: order == [A])
+    second = Waiter(tmp_path, B, order, slots=2)
+    until(lambda: order == [A, B])
+    third = Waiter(tmp_path, C, order, slots=2)
+    until(lambda: waiting(tmp_path) == [C])
+    fourth = Waiter(tmp_path, D, order, slots=2)
+    until(lambda: waiting(tmp_path) == [C, D])
+    queue = locks.verify_queue(tmp_path)
+    assert queue["holder"]["task"] == A and holding(tmp_path) == [A, B]
+    places = locks.verify_places(tmp_path)
+    assert [places[t]["state"] for t in (A, B)] == ["running", "running"]
+    assert [(places[t]["position"], places[t]["behind"]) for t in (C, D)] == [(1, B), (2, C)]
+    second.finish()  # the second slot, not the first
+    until(lambda: order == [A, B, C])
+    assert waiting(tmp_path) == [D] and sorted(holding(tmp_path)) == [A, C]
+    first.finish()
+    until(lambda: order == [A, B, C, D])
+    third.finish()
+    fourth.finish()
+    assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
+    assert f"waiting for the verify of {A}" in capsys.readouterr().err
+
+
+def test_the_first_slot_is_the_lock_an_older_swfactory_takes(tmp_path):
+    with system.try_lock(tmp_path / "locks" / "verify.lock") as held:
+        assert held
+        order = []
+        one = Waiter(tmp_path, A, order, slots=2)
+        until(lambda: order == [A])
+        two = Waiter(tmp_path, B, order, slots=2)
+        until(lambda: waiting(tmp_path) == [B])
+        assert (tmp_path / "locks" / "verify-2.lock").exists()
+        one.finish()
+        until(lambda: order == [A, B])
+        two.finish()
+
+
+def test_a_killed_holder_frees_its_slot(tmp_path):
+    script = ("import sys, pathlib, time\nfrom swfactory import locks\n"
+              f"with locks.shared_verify(pathlib.Path(sys.argv[1]), {B!r}, slots=2):\n    time.sleep(60)\n")
+    order = []
+    holder = Waiter(tmp_path, A, order, slots=2)
+    until(lambda: order == [A])
+    process = subprocess.Popen([sys.executable, "-c", script, str(tmp_path)], stderr=subprocess.DEVNULL)
+    try:
+        until(lambda: holding(tmp_path) == [A, B])
+        after = Waiter(tmp_path, C, order, slots=2)
+        until(lambda: waiting(tmp_path) == [C])
+    finally:
+        process.kill()
+        process.wait()
+    until(lambda: order == [A, C])
+    assert sorted(holding(tmp_path)) == [A, C]
+    holder.finish()
+    after.finish()
+
+
+def test_the_work_ahead_is_divided_by_the_slots(tmp_path):
+    with (locks.task_verify(tmp_path, A), locks.shared_verify(tmp_path, A, slots=2),
+          locks.task_verify(tmp_path, B), locks.shared_verify(tmp_path, B, slots=2)):
+        locks.verify_step(tmp_path, A, "check:test", expected=600, rest=0)
+        locks.verify_step(tmp_path, B, "check:test", expected=1200, rest=0)
+        with locks._place(tmp_path, C, 600, slots=2), locks._place(tmp_path, D, slots=2):
+            places = locks.verify_places(tmp_path)
+            assert [places[t]["state"] for t in (A, B)] == ["running", "running"]
+            assert places[C]["eta_seconds"] == 900
+            assert places[D]["eta_seconds"] == 1200
+
+
+@pytest.mark.parametrize(("verify", "slots"), [
+    ("", None), ("exclusive = true", 1), ("max_parallel = 3", 3), ("exclusive = true\nmax_parallel = 2", 2),
+    ("exclusive = false\nmax_parallel = 1", 1)])
+def test_the_slots_the_config_means(tmp_path, verify, slots):
+    path = tmp_path / "config.toml"
+    path.write_text(f"schema_version = 1\n[verify]\n{verify}\n")
+    assert verify_slots(load_config(path)) == slots
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "true", '"2"'])
+def test_max_parallel_must_be_a_positive_integer(tmp_path, value):
+    path = tmp_path / "config.toml"
+    path.write_text(f"schema_version = 1\n[verify]\nmax_parallel = {value}\n")
+    with pytest.raises(locks.FactoryError, match="verify.max_parallel"):
+        load_config(path)
+
+
+SHOWS_ENV = ('python -c "import os; print(\'jobs=\' + os.environ.get(\'SWFACTORY_JOBS\', \'-\'), '
+             '\'xdist=\' + os.environ.get(\'PYTEST_XDIST_AUTO_NUM_WORKERS\', \'-\'))"')
+
+
+@pytest.mark.parametrize(("verify", "cores", "preset", "shown"), [
+    ({}, 8, None, "jobs=- xdist=-"),
+    ({"exclusive": True}, 8, None, "jobs=8 xdist=8"),
+    ({"max_parallel": 3}, 8, None, "jobs=2 xdist=2"),
+    ({"max_parallel": 4}, 2, None, "jobs=1 xdist=1"),
+    ({"max_parallel": 2}, 8, "7", "jobs=4 xdist=7")])
+def test_checks_are_told_how_many_jobs_to_use(claimed, store, capsys, monkeypatch,  # noqa: F811
+                                              verify, cores, preset, shown):
+    monkeypatch.delenv("SWFACTORY_JOBS", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    if preset:
+        monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", preset)
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    configure(claimed, {"test": SHOWS_ENV})
+    with (claimed.root / ".factory/config.toml").open("a") as config:
+        config.write("[verify]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in verify.items()))
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    run = next(r for r in store.read_task(TASK)["verification_runs"] if "test" in r["checks"])
+    assert shown in (store.root / run["evidence"]).read_text()
+    seen = []
+    real = tasks.runner.run
+
+    def spy(*args, **kwargs):
+        done = real(*args, **kwargs)
+        seen.append(done.output.strip())
+        return done
+
+    monkeypatch.setattr(tasks.runner, "run", spy)
+    assert cli(capsys, "check")[0] == 0
+    assert seen == [shown]
