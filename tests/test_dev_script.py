@@ -1,0 +1,713 @@
+"""Tests for scripts/dev.py (the maintainer's local helper)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import Repo, git
+
+pytestmark = pytest.mark.platform
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.py"
+
+FAKE_GH_CODE = r'''
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+state = Path(os.environ["FAKE_DEV_GH_DIR"])
+state.mkdir(parents=True, exist_ok=True)
+argv = sys.argv[1:]
+with (state / "calls.jsonl").open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
+
+def flag(name):
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+def load(name, default):
+    p = state / name
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
+
+def save(name, data):
+    (state / name).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+def head_of(pr):
+    if pr.get("head_sha"):
+        return pr["head_sha"]
+    done = subprocess.run(
+        ["git", "ls-remote", "origin", f"refs/heads/{pr['head']}"],
+        capture_output=True, text=True,
+    )
+    return done.stdout.split()[0] if done.stdout.strip() else ""
+
+prs = load("prs.json", [])
+
+if argv[:2] == ["repo", "view"]:
+    print(json.dumps({"nameWithOwner": "example/repo"}))
+    sys.exit(0)
+
+if argv[:2] == ["pr", "create"]:
+    body_file = flag("--body-file")
+    body = Path(body_file).read_text(encoding="utf-8") if body_file else (flag("--body") or "")
+    number = len(prs) + 1
+    head = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    pr = {
+        "number": number,
+        "url": f"https://github.com/example/repo/pull/{number}",
+        "head": head,
+        "base": flag("--base") or "main",
+        "title": flag("--title") or "",
+        "body": body,
+        "state": "OPEN",
+        "checks": [],
+    }
+    prs.append(pr)
+    save("prs.json", prs)
+    print(pr["url"])
+    sys.exit(0)
+
+if argv[:2] == ["pr", "list"]:
+    head = flag("--head")
+    st = flag("--state") or "open"
+    items = []
+    for p in prs:
+        if head and p.get("head") != head:
+            continue
+        if st == "open" and p.get("state", "OPEN") != "OPEN":
+            continue
+        items.append({
+            "number": p["number"],
+            "title": p.get("title", ""),
+            "headRefName": p.get("head", ""),
+            "state": p.get("state", "OPEN"),
+            "statusCheckRollup": p.get("rollup", []),
+        })
+    print(json.dumps(items))
+    sys.exit(0)
+
+if argv[:2] == ["pr", "view"]:
+    num = argv[2]
+    found = [p for p in prs if str(p["number"]) == num]
+    if not found:
+        print(f"no pull request {num}", file=sys.stderr)
+        sys.exit(1)
+    p = found[0]
+    out = {
+        "state": p.get("state", "OPEN"),
+        "headRefName": p.get("head", ""),
+        "mergeable": p.get("mergeable", "MERGEABLE"),
+        "mergeCommit": {"oid": p["merge_sha"]} if p.get("merge_sha") else None,
+    }
+    print(json.dumps(out))
+    sys.exit(0)
+
+if argv[:2] == ["pr", "checks"]:
+    num = argv[2]
+    found = [p for p in prs if str(p["number"]) == num]
+    if not found:
+        print(f"no pull request {num}", file=sys.stderr)
+        sys.exit(1)
+    checks = found[0].get("checks", [])
+    if checks and isinstance(checks[0], list):
+        cur = checks[0]
+        if len(checks) > 1:
+            found[0]["checks"] = checks[1:]
+            save("prs.json", prs)
+        checks = cur
+    pending = any(c.get("bucket") == "pending" for c in checks)
+    print(json.dumps(checks))
+    sys.exit(8 if pending else 0)
+
+if argv[:2] == ["pr", "merge"]:
+    num = argv[2]
+    found = [p for p in prs if str(p["number"]) == num]
+    if not found:
+        print(f"no pull request {num}", file=sys.stderr)
+        sys.exit(1)
+    p = found[0]
+    match = flag("--match-head-commit")
+    actual = head_of(p)
+    if match and actual and match != actual:
+        print("Head branch was modified", file=sys.stderr)
+        sys.exit(1)
+    merge_sha = p.get("next_merge_sha") or f"merge{num:03d}" + "a" * 32
+    p["state"] = "MERGED"
+    p["merge_sha"] = merge_sha
+    save("prs.json", prs)
+    # Advance main in the bare remote if configured
+    remote_dir = os.environ.get("FAKE_DEV_REMOTE")
+    if remote_dir:
+        # Advance main_sha in state so subsequent main checks see the new commit
+        save("main_sha.json", {"sha": merge_sha})
+    sys.exit(0)
+
+if argv[:2] == ["run", "list"]:
+    commit = flag("--commit")
+    runs = load("runs.json", {})
+    if commit:
+        entry = runs.get(commit)
+        print(json.dumps([{"databaseId": entry["id"], "headSha": commit}] if entry else []))
+    else:
+        latest = runs.get("__latest__")
+        print(json.dumps([{"databaseId": latest["id"], "headSha": latest.get("sha", "abc1234")}] if latest else []))
+    sys.exit(0)
+
+if argv[:2] == ["run", "view"]:
+    run_id = argv[2]
+    runs = load("runs.json", {})
+    for v in runs.values():
+        if str(v.get("id")) == str(run_id):
+            print(json.dumps({"jobs": v.get("jobs", []), "conclusion": v.get("conclusion")}))
+            sys.exit(0)
+    print(json.dumps({"jobs": [], "conclusion": None}))
+    sys.exit(0)
+
+if argv[:1] == ["api"]:
+    endpoint = argv[1]
+    if endpoint.endswith("/commits/main"):
+        data = load("main_sha.json", {"sha": "main000" + "0" * 33})
+        print(json.dumps(data))
+        sys.exit(0)
+    if "/rules/branches/" in endpoint:
+        rules = state / "rules.json"
+        if not rules.exists():
+            print("HTTP 403", file=sys.stderr)
+            sys.exit(1)
+        print(rules.read_text(encoding="utf-8"))
+        sys.exit(0)
+    if "/protection/required_status_checks" in endpoint:
+        prot = state / "protection.json"
+        if not prot.exists():
+            print("HTTP 404", file=sys.stderr)
+            sys.exit(1)
+        print(prot.read_text(encoding="utf-8"))
+        sys.exit(0)
+
+print(f"unsupported fake gh: {argv}", file=sys.stderr)
+sys.exit(1)
+'''
+
+FAKE_ORCA_CODE = r'''
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+state = Path(os.environ["FAKE_DEV_ORCA_DIR"])
+state.mkdir(parents=True, exist_ok=True)
+argv = sys.argv[1:]
+with (state / "calls.jsonl").open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"argv": argv, "cwd": os.getcwd()}) + "\n")
+
+def flag(name):
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+if argv[:2] == ["worktree", "create"]:
+    name = flag("--name") or "wt"
+    repo_sel = (flag("--repo") or "").removeprefix("path:")
+    base = flag("--base-branch") or "origin/main"
+    wt_dir = state / "worktrees" / name
+    wt_dir.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["git", "worktree", "add", "-b", f"orca/{name}", str(wt_dir), base],
+        cwd=repo_sel or os.getcwd(), check=True, capture_output=True, text=True,
+    )
+    print(json.dumps({"ok": True, "result": {"worktree": {"path": str(wt_dir)}}}))
+    sys.exit(0)
+
+if argv[:2] == ["terminal", "create"]:
+    print(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_fake_1"}}}))
+    sys.exit(0)
+
+print(f"unsupported fake orca: {argv}", file=sys.stderr)
+sys.exit(1)
+'''
+
+FAKE_UV_CODE = r'''
+import json
+import os
+import sys
+from pathlib import Path
+
+state = Path(os.environ["FAKE_DEV_UV_DIR"])
+state.mkdir(parents=True, exist_ok=True)
+with (state / "calls.jsonl").open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+'''
+
+
+def _setup_repo_files(repo: Repo) -> None:
+    """Copy helper templates and .github/scripts/pr_checks.py into the temp repo."""
+    for rel in (
+        Path(".github/scripts/pr_checks.py"),
+        Path("scripts/dev/assignment.md"),
+        Path("scripts/dev/antigravity-write.json"),
+        Path("scripts/dev/antigravity-read.json"),
+    ):
+        src = REPO_ROOT / rel
+        if src.exists():
+            dst = repo.root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    git("add", "-A", cwd=repo.root)
+    if git("status", "--porcelain", cwd=repo.root):
+        git("commit", "-q", "-m", "add helper files", cwd=repo.root)
+        git("push", "-q", "origin", "main", cwd=repo.root)
+
+
+class DevEnv:
+    def __init__(self, tmp_path: Path, repo: Repo) -> None:
+        self.repo = repo
+        self.tmp = tmp_path
+        self.gh_dir = tmp_path / "fake-dev-gh"
+        self.orca_dir = tmp_path / "fake-dev-orca"
+        self.uv_dir = tmp_path / "fake-dev-uv"
+        self.gh_script = tmp_path / "fake_dev_gh.py"
+        self.orca_script = tmp_path / "fake_dev_orca.py"
+        self.uv_script = tmp_path / "fake_dev_uv.py"
+        self.gh_script.write_text(FAKE_GH_CODE, encoding="utf-8")
+        self.orca_script.write_text(FAKE_ORCA_CODE, encoding="utf-8")
+        self.uv_script.write_text(FAKE_UV_CODE, encoding="utf-8")
+
+    def run(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env["DEV_GH"] = json.dumps([sys.executable, str(self.gh_script)])
+        env["DEV_ORCA"] = json.dumps([sys.executable, str(self.orca_script)])
+        env["DEV_UV"] = json.dumps([sys.executable, str(self.uv_script)])
+        env["FAKE_DEV_GH_DIR"] = str(self.gh_dir)
+        env["FAKE_DEV_ORCA_DIR"] = str(self.orca_dir)
+        env["FAKE_DEV_UV_DIR"] = str(self.uv_dir)
+        env["FAKE_DEV_REMOTE"] = str(self.repo.remote)
+        return subprocess.run(
+            [sys.executable, str(DEV_SCRIPT), *args],
+            cwd=cwd or self.repo.root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def write_gh(self, name: str, data: Any) -> None:
+        self.gh_dir.mkdir(parents=True, exist_ok=True)
+        (self.gh_dir / name).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def gh_calls(self) -> list[list[str]]:
+        f = self.gh_dir / "calls.jsonl"
+        return [json.loads(line)["argv"] for line in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    def orca_calls(self) -> list[list[str]]:
+        f = self.orca_dir / "calls.jsonl"
+        return [json.loads(line)["argv"] for line in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    def uv_calls(self) -> list[list[str]]:
+        f = self.uv_dir / "calls.jsonl"
+        return [json.loads(line)["argv"] for line in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+
+@pytest.fixture
+def dev_env(tmp_path: Path, repo: Repo) -> DevEnv:
+    _setup_repo_files(repo)
+    return DevEnv(tmp_path, repo)
+
+
+def test_pr_refuses_bad_title_before_commit(dev_env: DevEnv, tmp_path: Path) -> None:
+    wt = dev_env.repo.add_worktree("feat/42-demo")
+    (wt / "hello.txt").write_text("hi\n", encoding="utf-8")
+    body = tmp_path / "body.md"
+    body.write_text("Closes #42\n", encoding="utf-8")
+    before_head = git("rev-parse", "HEAD", cwd=wt)
+
+    res = dev_env.run("pr", str(wt), "--title", "Bad title without type", "--body", str(body))
+    assert res.returncode == 1
+    assert "pull request title" in res.stderr.lower()
+    assert git("rev-parse", "HEAD", cwd=wt) == before_head
+    assert git("status", "--porcelain", cwd=wt) != ""
+    assert not dev_env.gh_calls()
+
+
+def test_pr_commits_with_trailers_pushes_and_creates_pr(dev_env: DevEnv, tmp_path: Path) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[git]\ntrailers = ["Co-Authored-By: Helper <helper@example.com>"]\n',
+        encoding="utf-8",
+    )
+    wt = dev_env.repo.add_worktree("feat/42-demo")
+    (wt / "hello.txt").write_text("hi\n", encoding="utf-8")
+    body = tmp_path / "body.md"
+    body.write_text("Closes #42\n", encoding="utf-8")
+
+    res = dev_env.run(
+        "pr", str(wt),
+        "--title", "feat(cli): add demo",
+        "--body", str(body),
+        "--assisted-by", "TestTool (test-model)",
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "1"
+    msg = git("log", "-1", "--pretty=%B", cwd=wt)
+    assert "feat(cli): add demo" in msg
+    assert "Assisted-by: TestTool (test-model)" in msg
+    assert "Co-Authored-By: Helper <helper@example.com>" in msg
+
+
+def test_assign_without_orca_uses_git_worktree_add(dev_env: DevEnv, tmp_path: Path) -> None:
+    worktrees_dir = tmp_path / "custom-wts"
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        f'[worker]\nopener = "terminal"\nworktrees = {json.dumps(str(worktrees_dir))}\n',
+        encoding="utf-8",
+    )
+    brief = tmp_path / "brief.md"
+    brief.write_text("# Issue 99\nDo the thing.\n", encoding="utf-8")
+
+    res = dev_env.run("assign", "99", "sample-task", "--type", "fix", "--brief", str(brief))
+    assert res.returncode == 0, res.stderr
+    wt = Path(res.stdout.strip())
+    assert wt.is_dir()
+    assert wt.parent.resolve() == worktrees_dir.resolve()
+    assert git("branch", "--show-current", cwd=wt) == "fix/99-sample-task"
+    assignment = (wt / ".dev" / "assignment.md").read_text(encoding="utf-8")
+    assert "Do the thing." in assignment
+    assert "AGENTS.md" in assignment
+    assert git("status", "--porcelain", cwd=wt) == ""  # .dev/assignment.md is git-excluded
+    assert not dev_env.orca_calls()
+    assert any(call[:2] == ["sync", "-q"] for call in dev_env.uv_calls())
+
+
+def test_assign_with_orca_uses_orca_worktree_create(dev_env: DevEnv, tmp_path: Path) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "orca"\n',
+        encoding="utf-8",
+    )
+    res = dev_env.run("assign", "101", "orca-task", "--type", "feat")
+    assert res.returncode == 0, res.stderr
+    wt = Path(res.stdout.strip())
+    assert wt.is_dir()
+    assert git("branch", "--show-current", cwd=wt) == "feat/101-orca-task"
+    assert any(c[:2] == ["worktree", "create"] for c in dev_env.orca_calls())
+
+
+def test_launch_terminal_and_orca(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/55-launch")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Task instructions\n", encoding="utf-8")
+
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "terminal"\nagent = "antigravity"\nmodel = "test-model"\n',
+        encoding="utf-8",
+    )
+    res = dev_env.run("launch", str(wt))
+    assert res.returncode == 0, res.stderr
+    assert "agy" in res.stdout and "--prompt-interactive" in res.stdout and "test-model" in res.stdout
+
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[worker]\nopener = "orca"\nagent = "claude"\n',
+        encoding="utf-8",
+    )
+    res2 = dev_env.run("launch", str(wt))
+    assert res2.returncode == 0, res2.stderr
+    assert "term_fake_1" in res2.stdout
+    assert any(c[:2] == ["terminal", "create"] for c in dev_env.orca_calls())
+
+
+def test_queue_merges_in_order_and_reports_os_status(dev_env: DevEnv) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        "[queue]\npoll_seconds = 0\nmax_polls = 3\n",
+        encoding="utf-8",
+    )
+    wt1 = dev_env.repo.add_worktree("feat/10-one")
+    dev_env.repo.commit("one.txt", "1\n", "feat: one", cwd=wt1)
+    git("push", "-q", "-u", "origin", "feat/10-one", cwd=wt1)
+
+    wt2 = dev_env.repo.add_worktree("feat/11-two")
+    dev_env.repo.commit("two.txt", "2\n", "feat: two", cwd=wt2)
+    git("push", "-q", "-u", "origin", "feat/11-two", cwd=wt2)
+
+    main_sha = git("rev-parse", "origin/main", cwd=dev_env.repo.root)
+    merge1_sha = "1111111" + "a" * 33
+    merge2_sha = "2222222" + "b" * 33
+
+    dev_env.write_gh("main_sha.json", {"sha": main_sha})
+    dev_env.write_gh("rules.json", [{
+        "type": "required_status_checks",
+        "parameters": {
+            "required_status_checks": [
+                {"context": "build"},
+                {"context": "test (ubuntu-latest, Python 3.13)"},
+            ],
+        },
+    }])
+    dev_env.write_gh("prs.json", [
+        {
+            "number": 10, "head": "feat/10-one", "state": "OPEN", "next_merge_sha": merge1_sha,
+            "checks": [
+                {"name": "build", "bucket": "pass"},
+                {"name": "test (ubuntu-latest, Python 3.13)", "bucket": "pass"},
+            ],
+        },
+        {
+            "number": 11, "head": "feat/11-two", "state": "OPEN", "next_merge_sha": merge2_sha,
+            "checks": [
+                {"name": "build", "bucket": "pass"},
+                {"name": "test (ubuntu-latest, Python 3.13)", "bucket": "pass"},
+            ],
+        },
+    ])
+    dev_env.write_gh("runs.json", {
+        main_sha: {"id": 100, "jobs": [
+            {"name": "build", "conclusion": "success"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+        ]},
+        merge1_sha: {"id": 101, "jobs": [
+            {"name": "build", "conclusion": "success"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "test (macos-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "test (windows-latest, Python 3.13)", "conclusion": "failure"},
+        ]},
+        merge2_sha: {"id": 102, "jobs": [
+            {"name": "build", "conclusion": "success"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "test (macos-latest, Python 3.13)", "conclusion": None},
+            {"name": "test (windows-latest, Python 3.13)", "conclusion": None},
+        ]},
+    })
+
+    res = dev_env.run("queue", f"10:{wt1}", f"11:{wt2}")
+    assert res.returncode == 0, res.stdout + res.stderr
+    lines = res.stdout.splitlines()
+    assert any(line.startswith("MERGED 1111111") for line in lines)
+    assert any(line.startswith("MERGED 2222222") for line in lines)
+    # Non-blocking macOS/Windows summary at the end
+    assert any("1111111" in line and "success" in line and "failure" in line for line in lines)
+    assert any("2222222" in line and "pending" in line for line in lines)
+    merge_calls = [c for c in dev_env.gh_calls() if c[:2] == ["pr", "merge"]]
+    assert [c[2] for c in merge_calls] == ["10", "11"]
+    assert all("--squash" in c and "--match-head-commit" in c for c in merge_calls)
+
+
+def test_queue_stops_on_conflict_naming_files(dev_env: DevEnv) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[queue]\npoll_seconds = 0\nrequired = ["build"]\n',
+        encoding="utf-8",
+    )
+    wt = dev_env.repo.add_worktree("feat/20-conflict")
+    dev_env.repo.commit("README.md", "branch version\n", "branch edit", cwd=wt)
+    git("push", "-q", "-u", "origin", "feat/20-conflict", cwd=wt)
+
+    dev_env.repo.commit("README.md", "main version\n", "main edit", cwd=dev_env.repo.root)
+    git("push", "-q", "origin", "main", cwd=dev_env.repo.root)
+
+    res = dev_env.run("queue", f"20:{wt}")
+    assert res.returncode != 0
+    combined = res.stdout + res.stderr
+    assert "STOP" in combined
+    assert "README.md" in combined
+    assert not [c for c in dev_env.gh_calls() if c[:2] == ["pr", "merge"]]
+
+
+def test_queue_stops_on_red_check_using_toml_fallback(dev_env: DevEnv) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        '[queue]\npoll_seconds = 0\nmax_polls = 2\nrequired = ["build", "test (ubuntu-latest, Python 3.13)"]\n',
+        encoding="utf-8",
+    )
+    wt = dev_env.repo.add_worktree("feat/30-red")
+    dev_env.repo.commit("red.txt", "x\n", "red", cwd=wt)
+    git("push", "-q", "-u", "origin", "feat/30-red", cwd=wt)
+
+    main_sha = git("rev-parse", "origin/main", cwd=dev_env.repo.root)
+    dev_env.write_gh("main_sha.json", {"sha": main_sha})
+    dev_env.write_gh("runs.json", {
+        main_sha: {"id": 200, "jobs": [
+            {"name": "build", "conclusion": "success"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+        ]},
+    })
+    dev_env.write_gh("prs.json", [{
+        "number": 30, "head": "feat/30-red", "state": "OPEN",
+        "checks": [
+            {"name": "build", "bucket": "pass"},
+            {"name": "test (ubuntu-latest, Python 3.13)", "bucket": "fail"},
+        ],
+    }])
+
+    res = dev_env.run("queue", f"30:{wt}")
+    assert res.returncode != 0
+    combined = res.stdout + res.stderr
+    assert "STOP" in combined
+    assert "test (ubuntu-latest, Python 3.13)" in combined
+    assert not [c for c in dev_env.gh_calls() if c[:2] == ["pr", "merge"]]
+
+
+def test_changelog_joins_fragments_and_write_deletes_them(dev_env: DevEnv) -> None:
+    changelog = dev_env.repo.root / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Existing item (#1)\n\n## [1.0.0] - 2026-01-01\n\n- Init\n",
+        encoding="utf-8",
+    )
+    changes = dev_env.repo.root / "changes"
+    changes.mkdir()
+    f1 = changes / "10.added.md"
+    f2 = changes / "11.fixed.md"
+    f3 = changes / "12.removed.md"
+    f1.write_text("- New feature (#10)\n", encoding="utf-8")
+    f2.write_text("- Fixed crash (#11)\n", encoding="utf-8")
+    f3.write_text("- Dropped old flag (#12)\n", encoding="utf-8")
+
+    # Dry run (without --write)
+    res = dev_env.run("changelog")
+    assert res.returncode == 0, res.stderr
+    assert "- Existing item (#1)" in res.stdout
+    assert "- New feature (#10)" in res.stdout
+    assert "- Fixed crash (#11)" in res.stdout
+    assert "- Dropped old flag (#12)" in res.stdout
+    assert f1.exists() and f2.exists() and f3.exists()
+    assert "New feature" not in changelog.read_text(encoding="utf-8")
+
+    # With --write
+    res2 = dev_env.run("changelog", "--write")
+    assert res2.returncode == 0, res2.stderr
+    updated = changelog.read_text(encoding="utf-8")
+    assert "- Existing item (#1)" in updated
+    assert "- New feature (#10)" in updated
+    assert "### Fixed\n\n- Fixed crash (#11)" in updated
+    assert "### Removed\n\n- Dropped old flag (#12)" in updated
+    assert "## [1.0.0] - 2026-01-01" in updated
+    assert not f1.exists() and not f2.exists() and not f3.exists()
+
+
+def test_status_reports_prs_worktrees_and_main_ci(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/77-done")
+    dev_env.write_gh("prs.json", [
+        {
+            "number": 77, "head": "feat/77-done", "title": "feat: done", "state": "MERGED",
+        },
+        {
+            "number": 78, "head": "feat/78-open", "title": "feat: open", "state": "OPEN",
+            "rollup": [{"name": "build", "conclusion": "SUCCESS"}],
+        },
+    ])
+    dev_env.write_gh("runs.json", {
+        "__latest__": {"id": 500, "sha": "abcdef123456", "jobs": [
+            {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "test (macos-latest, Python 3.13)", "conclusion": "success"},
+            {"name": "test (windows-latest, Python 3.13)", "conclusion": "failure"},
+        ]},
+    })
+    res = dev_env.run("status")
+    assert res.returncode == 0, res.stderr
+    assert "#78" in res.stdout
+    assert str(wt.name) in res.stdout and "merged" in res.stdout.lower()
+    assert "ubuntu-latest" in res.stdout and "windows-latest" in res.stdout
+
+
+def test_link_creates_dev_skill_links_and_excludes_them(dev_env: DevEnv) -> None:
+    skill = dev_env.repo.root / ".agents" / "skills" / "dev-review"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# dev-review\n", encoding="utf-8")
+    other = dev_env.repo.root / ".agents" / "skills" / "other-skill"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text("# other\n", encoding="utf-8")
+
+    res = dev_env.run("link")
+    assert res.returncode == 0, res.stderr
+    linked = dev_env.repo.root / ".claude" / "skills" / "dev-review"
+    assert linked.exists()
+    assert (linked / "SKILL.md").read_text(encoding="utf-8") == "# dev-review\n"
+    assert not (dev_env.repo.root / ".claude" / "skills" / "other-skill").exists()
+    exclude = (dev_env.repo.root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert ".claude/skills/dev-review" in exclude
+
+
+def test_assign_from_linked_worktree_reads_main_config(dev_env: DevEnv, tmp_path: Path) -> None:
+    worktrees_dir = tmp_path / "from-wt-dir"
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        f'[worker]\nopener = "terminal"\nworktrees = {json.dumps(str(worktrees_dir))}\n',
+        encoding="utf-8",
+    )
+    existing_wt = dev_env.repo.add_worktree("feat/1-existing")
+    res = dev_env.run("assign", "2", "from-linked", "--type", "docs", cwd=existing_wt)
+    assert res.returncode == 0, res.stderr
+    wt = Path(res.stdout.strip())
+    assert wt.parent.resolve() == worktrees_dir.resolve()
+    assert git("branch", "--show-current", cwd=wt) == "docs/2-from-linked"
+
+
+def test_launch_antigravity_uses_write_and_read_only_settings(dev_env: DevEnv) -> None:
+    wt = dev_env.repo.add_worktree("feat/60-agy")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("Review the code.\n", encoding="utf-8")
+    (dev_env.repo.root / ".dev.local.toml").write_text('[worker]\nopener = "terminal"\n', encoding="utf-8")
+
+    res_write = dev_env.run("launch", str(wt), "--agent", "antigravity")
+    assert res_write.returncode == 0, res_write.stderr
+    assert "--settings" in res_write.stdout
+    assert "command(git push)" in res_write.stdout
+    assert f"write_file({wt.resolve()})" not in res_write.stdout
+
+    res_read = dev_env.run("launch", str(wt), "--agent", "antigravity", "--read-only")
+    assert res_read.returncode == 0, res_read.stderr
+    assert "--settings" in res_read.stdout
+    assert f"write_file({wt.resolve()})" in res_read.stdout
+
+
+def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        "[queue]\npoll_seconds = 0\nmax_polls = 5\n",
+        encoding="utf-8",
+    )
+    main_sha = git("rev-parse", "origin/main", cwd=dev_env.repo.root)
+    dev_env.write_gh("main_sha.json", {"sha": main_sha})
+    dev_env.write_gh("runs.json", {
+        main_sha: {
+            "id": 900,
+            "conclusion": "success",
+            "jobs": [
+                {"name": "build", "conclusion": "success"},
+                {"name": "test (ubuntu-latest, Python 3.13)", "conclusion": "success"},
+            ],
+        },
+    })
+    dev_env.write_gh("prs.json", [
+        {
+            "number": 41,
+            "head": "feat/41-ok",
+            "mergeable": "MERGEABLE",
+            "checks": [
+                [{"name": "build", "bucket": "pending"}],
+                [{"name": "build", "bucket": "pass"}],
+            ],
+        },
+        {
+            "number": 42,
+            "head": "feat/42-bad",
+            "mergeable": "MERGEABLE",
+            "checks": [
+                {"name": "build", "bucket": "pass"},
+                {"name": "lint", "bucket": "fail"},
+            ],
+        },
+    ])
+
+    res_ok = dev_env.run("wait", "--main", "41")
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+    assert f"main {main_sha[:7]}" in res_ok.stdout and "success" in res_ok.stdout
+    assert "#41" in res_ok.stdout and "pass=1" in res_ok.stdout
+
+    res_fail = dev_env.run("wait", "42")
+    assert res_fail.returncode == 1
+    assert "#42" in res_fail.stdout and "lint" in res_fail.stdout and "fail" in res_fail.stdout
