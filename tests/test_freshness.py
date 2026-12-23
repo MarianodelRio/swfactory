@@ -1,6 +1,7 @@
 """One rule for what to repeat when the base moves (ADR 0002): `freshness.decide` on real git repositories, and
 verify, checks and review asking it."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -11,8 +12,9 @@ from test_review_contract import deliver, status
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
+from test_shared_verification import command
 
-from swfactory import config, freshness, reviews, tasks
+from swfactory import config, freshness, landing, reviews, tasks
 from swfactory import git as gitmod
 
 KEEP = ("keep", "keep")
@@ -268,4 +270,114 @@ def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_pat
     code, refused = cli(capsys, "task", "verify", TASK)
     assert code != 0
     assert refused["error"]["code"] == "invalid_transition"
+
+
+@pytest.mark.parametrize("incoming,task_files,extra_cfg,after_update,pr_on_done,ci,expected_verify", [
+    ({"docs/guide.md": "d\n"}, [], {}, "local", "offer", False, "keep"),
+    ({"docs/guide.md": "d\n"}, [], {}, "ci", "offer", True, "keep"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "local", "offer", False, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "local", "offer", True, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "offer", False, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "never", True, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "offer", True, "keep"),
+    ({"src/a.py": "a = 2\n"}, ["src/a.py"], {}, "ci", "offer", True, "repeat"),
+    ({"pyproject.toml": "[project]\n"}, [], {}, "ci", "offer", True, "repeat"),
+    ({"config/app.yaml": "a: 1\n"}, [], {}, "ci", "offer", True, "repeat"),
+    ({"db/migrations/001.sql": "select 1;\n"}, [], {}, "ci", "offer", True, "repeat"),
+    ({"src/auth/keys.py": "k = 1\n"}, [],
+     {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}}, "ci", "offer", True, "repeat"),
+])
+def test_after_update_ci_matrix(tmp_path, incoming, task_files, extra_cfg, after_update, pr_on_done, ci,
+                                expected_verify):
+    root, since = _moved_base(tmp_path, incoming)
+    cfg = config.load_config(root / ".factory/config.toml")
+    cfg.update(extra_cfg)
+    cfg["verify"]["after_update"] = after_update
+    cfg["git"]["pr_on_done"] = pr_on_done
+    head = git("rev-parse", "HEAD", cwd=root)
+    decision = freshness.decide(since, head, base="main", task_files=task_files, scope=[], cfg=cfg, cwd=root, ci=ci)
+    assert decision.verify == expected_verify
+    if expected_verify == "keep" and decision.kind == "code":
+        assert decision.reasons == ["the PR's CI confirms"]
+        assert "the PR's CI confirms" in decision.summary()
+    else:
+        assert "the PR's CI confirms" not in decision.reasons
+
+
+def test_after_update_ci_keeps_passed_ci_check_and_tells_show_finish_and_publish(
+        ctx, tmp_path, working, capsys, fake_gh, monkeypatch):
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
+    counter = tmp_path / "count"
+    cfg_path = ctx.main_checkout / ".factory" / "config.toml"
+    cfg_path.write_text(
+        'schema_version = 1\n'
+        '[checks]\n'
+        'lint = "python -c \\"print(1)\\""\n'
+        f'test-full = {{ command = {json.dumps(command(counter))}, ci = true }}\n'
+        '[verify]\n'
+        'ci_checks = "local"\n'
+        'after_update = "ci"\n',
+        encoding="utf-8",
+    )
+    prove()
+    _reviewed(ctx, tmp_path)
+    assert counter.read_text() == "1"
+
+    working.commit("src/other.py", "o = 1\n", "unrelated code on base")
+    code, updated = cli(capsys, "task", "update", TASK)
+    assert code == 0, updated
+    assert updated["data"]["freshness"]["kind"] == "code"
+
+    # Non-ci check (lint) and ac:AC-01 must still re-run, while ci=true check (test-full) is reused!
+    code, verified = cli(capsys, "task", "verify", TASK)
+    assert code == 0, verified
+    assert verified["data"]["ran"] == ["check:lint", "ac:AC-01"]
+    assert verified["data"]["reused"] == ["check:test-full"]
+    assert counter.read_text() == "1"
+
+    full = cli(capsys, "task", "show", TASK, "--full")[1]["data"]
+    assert "test-full" in full["ci_owed"]["checks"]
+
+    assert cli(capsys, "task", "verify", TASK, "--manual", "AC-02", "--refresh", "--reason", "unrelated")[0] == 0
+    code, finished = cli(capsys, "task", "finish", TASK, "--memory", "none")
+    assert code == 0, finished
+    assert any("PR's CI" in w and "test-full" in w for w in finished["warnings"])
+
+    code, published = cli(capsys, "task", "publish", TASK)
+    assert code == 0, published
+    body = json.loads((fake_gh.state / "prs.json").read_text())[0]["body"]
+    assert "test-full" in body and "CI" in body
+
+    # With integrate = "merge", landing will not merge without CI checks when CI owes test-full.
+    cfg_path.write_text(cfg_path.read_text() + '\n[git]\nintegrate = "merge"\n', encoding="utf-8")
+    fake_gh.set_pr(1, checks=[])
+    code, merged = cli(capsys, "task", "publish", TASK)
+    assert code == 0, merged
+    assert merged["data"]["merged"] is False
+    assert any("no CI checks" in w and "test-full" in w for w in merged["warnings"])
+    assert not [c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]
+
+
+def test_after_update_ci_never_keeps_ci_check_on_overlap(ctx, tmp_path, working, capsys):
+    counter = tmp_path / "count"
+    cfg_path = ctx.main_checkout / ".factory" / "config.toml"
+    cfg_path.write_text(
+        'schema_version = 1\n'
+        '[checks]\n'
+        f'test-full = {{ command = {json.dumps(command(counter))}, ci = true }}\n'
+        '[verify]\n'
+        'ci_checks = "local"\n'
+        'after_update = "ci"\n',
+        encoding="utf-8",
+    )
+    prove()
+    _reviewed(ctx, tmp_path)
+    assert counter.read_text() == "1"
+
+    working.commit("pyproject.toml", "[project]\n", "dependency on base")
+    assert cli(capsys, "task", "update", TASK)[0] == 0
+    code, verified = cli(capsys, "task", "verify", TASK)
+    assert code == 0, verified
+    assert verified["data"]["ran"] == ["check:test-full", "ac:AC-01"]
+    assert counter.read_text() == "2"
 

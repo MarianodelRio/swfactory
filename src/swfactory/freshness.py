@@ -58,6 +58,8 @@ class Decision:
         if self.review == "repeat_incoming":
             return (f"code the task depends on came in from the base ({why}): verify again and review what came in "
                     f"({files})")
+        if self.verify == "keep":
+            return f"code came in from the base ({files}): {why}; the review still holds"
         return f"code came in from the base ({files}): verify again; the review still holds"
 
 
@@ -100,9 +102,11 @@ def classify(incoming: list[str], *, task_files: list[str], scope: list[str],
 
 
 def decide(since: str, head: str, *, base: str, task_files: list[str], scope: list[str], cfg: dict[str, Any],
-           cwd: Path) -> Decision:
+           cwd: Path, ci: bool = False) -> Decision:
     """What the evidence taken at `since` needs now that the branch is at `head`. `base` is the base branch's
-    name; `task_files` the files the task changed and `scope` its path globs."""
+    name; `task_files` the files the task changed and `scope` its path globs. With `ci=True`, a passed `ci = true`
+    check stays valid across an unrelated `code` base move when `[verify] after_update = "ci"` and the repository
+    uses a PR flow."""
     if since == head:
         return Decision(since, head)
     try:
@@ -114,23 +118,27 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], scope: li
     if kind in ("none", "records"):
         return Decision(since, head, incoming, kind)
     if kind == "code":
+        if (ci and cfg.get("verify", {}).get("after_update") == "ci"
+                and cfg.get("git", {}).get("pr_on_done") != "never"):
+            return Decision(since, head, incoming, kind, "keep", "keep", ["the PR's CI confirms"])
         return Decision(since, head, incoming, kind, "repeat", "keep",
                         [f"{p}: code the task does not touch" for p in incoming if file_policy.behavioral(p, cfg)])
     return Decision(since, head, incoming, kind, "repeat", "repeat_incoming", reasons)
 
 
-def judge(base: str, cwd: Path, cfg: dict[str, Any], scope: list[str]) -> Callable[[str], Decision]:
-    """`decide` for a task's branch as it is now, remembered per `since`: the evidence of a task is judged
+def judge(base: str, cwd: Path, cfg: dict[str, Any], scope: list[str]) -> Callable[..., Decision]:
+    """`decide` for a task's branch as it is now, remembered per `(since, ci)`: the evidence of a task is judged
     many times (every run, every check) against the same head."""
     head = git.run(["rev-parse", "HEAD"], cwd)
-    seen: dict[str, Decision] = {}
+    seen: dict[tuple[str, bool], Decision] = {}
     files: list[list[str]] = []
 
-    def judged(since: str) -> Decision:
-        if since not in seen:
+    def judged(since: str, *, ci: bool = False) -> Decision:
+        key = (since, ci)
+        if key not in seen:
             if not files:
                 files.append(git.changed_files(base, cwd))
-            seen[since] = decide(since, head, base=base, task_files=files[0], scope=scope, cfg=cfg, cwd=cwd)
-        return seen[since]
+            seen[key] = decide(since, head, base=base, task_files=files[0], scope=scope, cfg=cfg, cwd=cwd, ci=ci)
+        return seen[key]
 
     return judged
