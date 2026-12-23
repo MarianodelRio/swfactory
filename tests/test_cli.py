@@ -96,6 +96,12 @@ def test_usage_errors_point_to_the_commands_help(capsys, argv, command):
     assert error["next"] == f"{command} --help"
 
 
+@pytest.mark.parametrize("option", ["--agent", "--reviewer"])
+def test_task_review_takes_reviewer_as_an_alias_of_agent(option):
+    args = cli.build_parser().parse_args(["task", "review", "CHG-1.1", option, "codex"])
+    assert args.agent == "codex"
+
+
 def test_usage_error_without_json_goes_to_stderr(capsys):
     code, out, err = run(capsys, ["task", "nope"])
     assert code == 2
