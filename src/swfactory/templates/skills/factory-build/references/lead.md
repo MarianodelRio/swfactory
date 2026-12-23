@@ -39,6 +39,9 @@ When you need the person's answer, ask it with your question tool if you have on
 - If the design is wrong or must change, or a dependency is missing from the base
   (`missing dependency: <task>`), `swfactory task block <task> --reason "..." --json` and tell the
   person. Do not improvise architecture; never approve or reject.
+- If you find an out-of-scope problem (broken code or missing work unrelated to this task), do not
+  fix it: save it with `swfactory idea add "CHG-N.M: <problem, file:line>" --json` (max 300
+  characters) and keep working; reserve `task block` for a wrong design or missing dependency.
 - Before using an environment in `[[environments]]` or a shared service: read `environments.md`.
 
 ## Verify
@@ -95,7 +98,8 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    --timeout 1800 --json` (as for the review; run it again while `pending`); after changing an approved
    file, ask again.
 1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
-   `--memory none`). Tell the person any "changed outside the task scope" warning.
+   `--memory none`). Tell the person any "changed outside the task scope" warning, and list any
+   ideas you saved while working.
    If `open_findings` is not empty, ask the person with your question tool, per finding:
    - **fix now**: `swfactory task rework <task> --feedback "<the findings to fix>" --json`, continue
      in this session as the new attempt (verify, review, finish). When you already know the findings

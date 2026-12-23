@@ -134,6 +134,19 @@ def test_memory_rules_keep_adrs_and_agreements_under_the_persons_control():
     assert "save them only if the person accepts" in text
 
 
+def test_lead_saves_out_of_scope_problems_as_ideas():
+    text = flat_file("factory-build", "references/lead.md")
+    for needle in (
+        "out-of-scope problem",
+        "do not fix it",
+        'swfactory idea add "CHG-N.M: <problem, file:line>" --json',
+        "300",
+        "keep working",
+        "ideas you saved",
+    ):
+        assert needle in text
+
+
 def test_design_skill_outlines_before_writing():
     text = skill_dir("factory-design").joinpath("SKILL.md").read_text()
     outline, reserve = text.index("**Outline and wait**"), text.index("**Reserve the id**")
