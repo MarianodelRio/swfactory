@@ -101,6 +101,7 @@ class Check(TypedDict):
     timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
     ci: NotRequired[bool]  # only when true: the PR's CI proves this check
     quick: NotRequired[str]  # optional fast command (same cwd and timeout)
+    slot: NotRequired[bool]  # only when false: runs outside the shared verify slot
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -187,6 +188,8 @@ def _validate(config: dict[str, Any]) -> None:
             raise _invalid("verify.ready always runs here: remove its ci")
         if ready.get("quick"):
             raise _invalid("verify.ready has no quick mode: remove its quick")
+        if "slot" in ready:
+            raise _invalid("verify.ready runs before any check: remove its slot")
         if not ready["command"].strip():
             raise _invalid("verify.ready must be a non-empty command")
         config["verify"]["ready"] = ready
@@ -251,14 +254,14 @@ def _validate_agents_mcp(mcp: Any) -> None:
 
 def _check(key: str, value: Any) -> Check:
     """A check written as a command string or as a table with `command` and, optionally, `quick`,
-    `cwd`, `timeout_minutes` and `ci`."""
+    `cwd`, `timeout_minutes`, `ci` and `slot`."""
     if isinstance(value, str):
         return {"command": value, "cwd": ""}
     if not isinstance(value, dict):
         raise _invalid(f"{key} must be a string command or a table with command and cwd, got {value!r}")
     if unknown := sorted(set(value) - set(Check.__annotations__)):
         raise _invalid(f"{key} has unknown keys {', '.join(map(repr, unknown))}; "
-                       "use command, quick, cwd, timeout_minutes and ci")
+                       "use command, quick, cwd, timeout_minutes, ci and slot")
     command = value.get("command")
     if not isinstance(command, str) or not command.strip():
         raise _invalid(f"{key}.command must be a non-empty string, got {command!r}")
@@ -281,6 +284,10 @@ def _check(key: str, value: Any) -> Check:
         _bool(f"{key}.ci", value["ci"])
         if value["ci"]:
             check["ci"] = True
+    if "slot" in value:
+        _bool(f"{key}.slot", value["slot"])
+        if not value["slot"]:
+            check["slot"] = False
     return check
 
 

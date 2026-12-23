@@ -1,0 +1,224 @@
+"""Takes screenshots of the real swfactory board in headless Chromium with staged data.
+
+What it is:
+    Serves the real swfactory board HTML with Playwright request interception and staged
+    /api/* data (no board server, agent, or .factory state is touched), opens it in
+    Chromium, and saves screenshots of Planning, an open feature, Development, an open
+    task panel, the dark theme, and a mobile width while checking for page/console errors.
+
+When to use it:
+    Run this after a board UI change to visually inspect the rendered pages across viewports.
+
+How to run it:
+    uv run --with playwright playwright install chromium   # once
+    uv run --with playwright python scripts/dev/board_shots.py [--out DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+SCRIPTS_DEV = Path(__file__).resolve().parent
+REPO = SCRIPTS_DEV.parents[1]
+sys.path.insert(0, str(SCRIPTS_DEV))
+sys.path.insert(0, str(REPO / "src"))
+
+from board_stage import (  # noqa: E402
+    ORIGIN,
+    Q_LEAD,
+    agent,
+    change,
+    make_handler,
+    mk,
+    now,
+)
+
+from swfactory import board  # noqa: E402
+
+
+def _staged_data() -> tuple[dict, dict[str, dict]]:
+    state = {
+        "ideas": [
+            {
+                "id": "I-1",
+                "title": "Rate limiting",
+                "text": "Add rate limiting to the booking API",
+                "created_at": now(),
+                "state": "open",
+                "designing": None,
+            }
+        ],
+        "change": change("in_development", ["CHG-1.1", "CHG-1.2", "CHG-1.3", "CHG-1.4"]),
+        "tasks": [
+            mk(
+                "CHG-1.1",
+                "done",
+                agent="claude",
+                reviewer="codex",
+                branch="chg-1.1-add-waitlist-model-api",
+                acceptance={"verified": 2, "total": 2},
+                merged_at=now(),
+                updated_at=now(),
+                column="done",
+            ),
+            mk(
+                "CHG-1.2",
+                "in_progress",
+                agent="claude",
+                reviewer="codex",
+                branch="chg-1.2-offer-freed-place",
+                liveness="alive",
+                attempts=1,
+                started_at=now(),
+                updated_at=now(),
+                next_step="write waitlist expiry test",
+                last_checkpoint={
+                    "at": now(),
+                    "done": ["offer service written"],
+                    "next": "write waitlist expiry test",
+                },
+                acceptance={"verified": 1, "total": 2},
+                runs=[agent("R-lead", "lead", "claude", "working", "writing waitlist expiry test", task="CHG-1.2")],
+                column="in_progress",
+            ),
+            mk(
+                "CHG-1.3",
+                "in_review",
+                agent="claude",
+                reviewer="codex",
+                branch="chg-1.3-email-offer",
+                liveness="alive",
+                attempts=1,
+                started_at=now(),
+                updated_at=now(),
+                review_status={"review": "running"},
+                acceptance={"verified": 1, "total": 1},
+                runs=[
+                    agent("R-lead-3", "lead", "claude", "ended", active=False, task="CHG-1.3"),
+                    agent("R-rev-3", "reviewer", "codex", "working", "checking mailer tests", task="CHG-1.3"),
+                ],
+                column="in_review",
+            ),
+            mk(
+                "CHG-1.4",
+                "in_progress",
+                title="Expire unaccepted offers after 24 hours",
+                agent="claude",
+                reviewer="codex",
+                branch="chg-1.4-expire-offers",
+                liveness="alive",
+                attempts=1,
+                started_at=now(),
+                updated_at=now(),
+                needs_you=True,
+                needs_text="An agent asks you: " + Q_LEAD,
+                attention={"kind": "needs_you", "text": "An agent asks you: " + Q_LEAD},
+                acceptance={"verified": 0, "total": 1},
+                runs=[agent("R-lead-4", "lead", "claude", "asking", Q_LEAD, can_reply=True, task="CHG-1.4")],
+                column="in_progress",
+            ),
+        ],
+        "designer": None,
+    }
+    conversations = {
+        "R-lead": {
+            "entries": [
+                {"who": "person", "text": "Offer a freed place to the next person in line."},
+                {"who": "agent", "text": "Reading the existing booking model and waitlist table."},
+                {"who": "tool", "text": "Bash: uv run pytest -k waitlist"},
+                {"who": "agent", "text": "Offer service implemented; adding expiry tests next."},
+            ],
+            "truncated": False,
+        }
+    }
+    return state, conversations
+
+
+def capture_shots(out_dir: Path) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    page_html = board.page(token="stub-token")
+    state, conversations = _staged_data()
+    handler = make_handler(page_html, state=state, conversations=conversations)
+    errors: list[str] = []
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(viewport={"width": 1280, "height": 900}, color_scheme="light")
+        ctx.route("**/*", handler)
+        page = ctx.new_page()
+        page.on("popup", lambda pop: pop.close())
+        page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
+        page.on(
+            "console",
+            lambda msg: errors.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None,
+        )
+
+        page.goto(ORIGIN + "/")
+        page.wait_for_selector("#tab-planning")
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(out_dir / "1-planning.png"))
+
+        page.click(".feat-row")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out_dir / "2-feature.png"))
+
+        page.click("#tab-development")
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(out_dir / "3-development.png"))
+
+        page.evaluate("openTask('CHG-1.2')")
+        page.wait_for_selector(".agent-card")
+        page.click(".agent-conv summary")
+        page.wait_for_selector(".conv-line")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out_dir / "4-task.png"))
+
+        page.click("#drawer button[aria-label='Close']")
+        page.wait_for_timeout(200)
+        page.click("#theme")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out_dir / "5-dark.png"))
+
+        mobile_ctx = browser.new_context(viewport={"width": 390, "height": 800}, color_scheme="dark")
+        mobile_ctx.route("**/*", handler)
+        mobile = mobile_ctx.new_page()
+        mobile.on("pageerror", lambda exc: errors.append(f"mobile pageerror: {exc}"))
+        mobile.on(
+            "console",
+            lambda msg: errors.append(f"mobile console.{msg.type}: {msg.text}") if msg.type == "error" else None,
+        )
+        mobile.goto(f"{ORIGIN}/#CHG-1.2")
+        mobile.wait_for_selector(".agent-card")
+        mobile.wait_for_timeout(400)
+        mobile.screenshot(path=str(out_dir / "6-phone.png"))
+        overflow = mobile.evaluate("document.documentElement.scrollWidth")
+        print(f"Saved screenshots to: {out_dir}")
+        print(f"Mobile scrollWidth: {overflow}")
+        browser.close()
+
+    if errors:
+        print("Browser errors:", errors, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Capture screenshots of the swfactory board with staged data.")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory for PNG screenshots (default: a new temporary directory, printed)",
+    )
+    args = parser.parse_args()
+    out_dir = args.out if args.out is not None else Path(tempfile.mkdtemp(prefix="board-shots-"))
+    raise SystemExit(capture_shots(out_dir))
+
+
+if __name__ == "__main__":
+    main()

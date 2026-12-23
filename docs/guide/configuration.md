@@ -5,7 +5,7 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, cwd, timeout_minutes, ci }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, quick, cwd, timeout_minutes, ci, slot }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
 | `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
 | `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
 | `verify.max_parallel` | unset, or an integer of at least 1 | How many tasks' `verify` run at once; wins over `exclusive` ([verify](#verify)) |
@@ -137,7 +137,7 @@ e2e = { command = "make e2e", timeout_minutes = 60 }
 
 `cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
 or contain `..`. A folder that doesn't exist leaves the check `not_run`. The table takes no other
-keys than `command`, `quick`, `cwd`, `timeout_minutes` and `ci`.
+keys than `command`, `quick`, `cwd`, `timeout_minutes`, `ci` and `slot`.
 
 Every check command (`command` and `quick`) receives two environment variables when the base branch
 is known: `SWFACTORY_BASE` (the merge-base commit) and `SWFACTORY_CHANGED` (path of a temporary file
@@ -196,6 +196,11 @@ free slot in the order they asked; a verify that was killed, running or waiting,
 waiting `verify` says on stderr which tasks it waits for, since when and its position in the queue
 (then every minute), and gives up after 60 minutes with `verify_busy`. `swfactory check` waits in the same queue when it has checks to
 run; a `verify` that reuses every result and runs nothing does not wait.
+
+A check with `slot = false` (for example fast lint or typecheck) runs outside the shared verify
+slot. Both `verify` and `check` run light checks first without waiting in the queue; if any light
+check fails, slot checks are recorded `not_run` and no queue place is taken, and a `verify` or
+`check` with only light work never queues.
 
 With a limit, the checks and acceptance commands of `verify` and `check` get `SWFACTORY_JOBS`: the
 cores divided by the slots, at least 1. A parallel test runner can use it (in a Makefile,

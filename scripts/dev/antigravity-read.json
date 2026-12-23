@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "deny": [
+      "read_file({HOME}/.ssh)",
+      "read_file({HOME}/.claude)",
+      "read_file({HOME}/.claude.json)",
+      "read_file({HOME}/.codex)",
+      "read_file({HOME}/.config)",
+      "read_file({HOME}/.gnupg)",
+      "read_file({HOME}/.aws)",
+      "read_file({HOME}/.netrc)",
+      "read_file({HOME}/.kaggle)",
+      "read_file({HOME}/.docker)",
+      "read_file({HOME}/.git-credentials)",
+      "write_file({HOME}/.claude)",
+      "write_file({HOME}/.claude.json)",
+      "write_file({HOME}/.codex)",
+      "write_file({HOME}/.config)",
+      "write_file({HOME}/.ssh)",
+      "write_file({HOME}/.bashrc)",
+      "write_file({HOME}/.profile)",
+      "write_file({WORKTREE})",
+      "command(git push)",
+      "command(git commit)",
+      "command(git merge)",
+      "command(git rebase)",
+      "command(git reset)",
+      "command(git checkout)",
+      "command(git switch)",
+      "command(git worktree)",
+      "command(git stash)",
+      "command(gh)",
+      "command(orca)",
+      "command(claude)",
+      "command(ssh)",
+      "command(docker)",
+      "command(sudo)"
+    ],
+    "allow": [
+      "read_file({HOME}/.local/share/uv)"
+    ]
+  }
+}

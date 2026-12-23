@@ -1,0 +1,33 @@
+# Local maintainer settings for scripts/dev.py.
+# Copy this file to .dev.local.toml in the repository root (gitignored).
+
+[worker]
+# How to create worktrees and open workers: "terminal" (default) or "orca".
+opener = "terminal"
+# Directory for git worktrees when opener = "terminal" (default: ../<repo>-worktrees).
+# worktrees = "../swfactory-worktrees"
+# Default worker agent: "claude", "codex", or "antigravity".
+agent = "claude"
+# Default model passed to the worker agent (optional).
+# model = "your-model-id"
+# Path to the Orca CLI binary when opener = "orca" (default: "orca").
+# orca = "/path/to/orca"
+# Optional JSON settings template for Antigravity (trustedWorkspaces is filled per worktree).
+# agy_settings = "/path/to/agy-settings.json"
+
+[git]
+# Extra commit trailer lines added by `dev.py pr` (in addition to --assisted-by).
+# trailers = ["Co-Authored-By: Name <email@example.com>"]
+
+[queue]
+# Fallback required check names when branch protection cannot be read via `gh api`.
+required = [
+  "test (ubuntu-latest, Python 3.13)",
+  "build",
+  "template marks",
+  "pull request title",
+]
+# Seconds between CI polling attempts (default: 15).
+# poll_seconds = 15
+# Maximum polling attempts before stopping on timeout (default: 80).
+# max_polls = 80
