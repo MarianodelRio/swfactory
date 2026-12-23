@@ -1,6 +1,7 @@
 """Merging the base branch into a task branch: what came in from the base is not the task's own change."""
 
 from conftest import TASK, git
+from review_support import reviewed as _reviewed
 from test_review_contract import deliver, status
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
@@ -8,13 +9,6 @@ from test_review_runs import working as working  # noqa: F401
 
 from swfactory import git as gitmod
 from swfactory import tasks
-
-
-def _reviewed(ctx, tmp_path):
-    """The task has a passing review; returns its workspace."""
-    deliver(ctx, tmp_path, reserve(ctx))
-    assert status(ctx) == {"review": "passed"}
-    return tasks.workspace_path(ctx.store.read_task(TASK))
 
 
 def _evidence_covers(ctx, cwd):

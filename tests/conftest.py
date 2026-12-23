@@ -431,6 +431,12 @@ def cli(capsys, *argv):
     return code, json.loads(capsys.readouterr().out)
 
 
+def show(capsys):
+    code, out = cli(capsys, "task", "show", TASK)
+    assert code == 0, out
+    return out["data"]
+
+
 @pytest.fixture
 def project(repo, fake_orca, monkeypatch, capsys):
     """The main checkout with CHANGE's design approved (its tasks are ready)."""

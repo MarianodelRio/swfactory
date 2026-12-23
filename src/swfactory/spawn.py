@@ -18,8 +18,6 @@ from typing import Any
 from swfactory import agents, orca, runs, terminals
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 
-SETTINGS = ("auto", "orca", "manual")
-
 
 def launcher_argv(run_id: str) -> list[str]:
     """The command that supervises `run_id`: this `swfactory` (see `agents.swfactory_program`)."""

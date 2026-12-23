@@ -2,21 +2,8 @@ import json
 
 import pytest
 from conftest import git
-
-from swfactory.cli import main
-
-
-def doctor(capsys):
-    code = main(["doctor", "--json", "--full"])
-    out = json.loads(capsys.readouterr().out)
-    assert code == 0, out
-    return out["data"]
-
-
-@pytest.fixture
-def project(repo, fake_orca, fake_gh, monkeypatch):
-    monkeypatch.chdir(repo.root)
-    return repo
+from test_doctor import doctor
+from test_doctor import project as project  # noqa: F401
 
 
 def write(repo, files, track=True):

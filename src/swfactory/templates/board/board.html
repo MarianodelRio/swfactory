@@ -22,8 +22,8 @@
     --n7: #cfceca; --n8: #bcbbb5; --n9: #8d8d86; --n10: #6c6b66; --n11: #5c5b57; --n12: #21201c;
     --surface: #ffffff; --canvas: var(--n2); --overlay: rgba(33, 32, 28, .28);
     --blue: #0d74ce; --blue-bg: rgba(0, 144, 255, .09); --blue-dot: #0090ff; --blue-line: rgba(13, 116, 206, .3);
-    --teal: #0d7a72; --teal-bg: rgba(13, 148, 136, .1); --teal-dot: #12a594; --teal-line: rgba(13, 122, 114, .32);
-    --green: #218358; --green-bg: rgba(48, 164, 108, .1); --green-dot: #30a46c;
+    --teal: #0d7a72; --teal-dot: #12a594; --teal-line: rgba(13, 122, 114, .32);
+    --green: #218358; --green-dot: #30a46c;
     --amber: #ab6400; --amber-bg: rgba(255, 197, 61, .16); --amber-dot: #f5a524; --amber-line: rgba(171, 100, 0, .3);
     --red: #ce2c31; --red-bg: rgba(229, 72, 77, .09); --red-dot: #e5484d; --red-line: rgba(206, 44, 49, .3);
     --danger-bg: #ce2c31;
@@ -38,8 +38,8 @@
     --n7: #494844; --n8: #62605b; --n9: #6f6d66; --n10: #8e8d86; --n11: #b5b3ad; --n12: #eeeeec;
     --surface: #1b1b1a; --canvas: var(--n1); --overlay: rgba(0, 0, 0, .5);
     --blue: #70b8ff; --blue-bg: rgba(0, 144, 255, .14); --blue-line: rgba(112, 184, 255, .3);
-    --teal: #2dd4bf; --teal-bg: rgba(45, 212, 191, .14); --teal-dot: #2dd4bf; --teal-line: rgba(45, 212, 191, .32);
-    --green: #3dd68c; --green-bg: rgba(48, 164, 108, .15);
+    --teal: #2dd4bf; --teal-dot: #2dd4bf; --teal-line: rgba(45, 212, 191, .32);
+    --green: #3dd68c;
     --amber: #ffca16; --amber-bg: rgba(255, 197, 61, .1); --amber-line: rgba(255, 202, 22, .28);
     --red: #ff9592; --red-bg: rgba(229, 72, 77, .14); --red-line: rgba(255, 149, 146, .3);
     --danger-bg: #e5484d;
@@ -231,7 +231,7 @@
   .acs i.on { background: var(--green-dot); }
   .card-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .reply { display: flex; flex-direction: column; gap: 6px; min-width: 0; cursor: default; }
-  .row > .reply, .agent-row > .reply { flex-basis: 100%; }  /* a line of its own in a row; never in a column */
+  .row > .reply { flex-basis: 100%; }  /* a line of its own in a row; never in a column */
   .reply textarea.field { min-height: 0; width: 100%; box-sizing: border-box; }
   .reply-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; }
   .reply-foot .spacer { flex: 1; }
@@ -318,8 +318,6 @@
   .sum-item.dropped .sum-title { text-decoration: line-through; color: var(--n10); }
   .sum-title { overflow-wrap: anywhere; }
   .sum-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--n10); }
-  .sum-acts { display: flex; flex-wrap: wrap; gap: 4px; }
-  .sum-acts .btn { height: 24px; font-size: 12px; }
   .sum-edit { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .sum-edit input.field { flex: 1 1 200px; min-width: 0; box-sizing: border-box; }
   .req { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--n2); border: 1px solid var(--n4); border-radius: 8px; }

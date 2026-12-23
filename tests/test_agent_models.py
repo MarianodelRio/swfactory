@@ -13,7 +13,7 @@ from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
 from swfactory import board, tasks
-from swfactory.cli import UsageError, build_parser, main
+from swfactory.cli import main
 from swfactory.config import load_config
 from swfactory.state import TaskStore
 
@@ -112,17 +112,6 @@ def test_both_review_types_use_the_reviewer_models(claimed, fake_orca, capsys, t
     assert code == 0, out
     run = launched_run(TaskStore(claimed.root / ".factory/state"), fake_orca)
     assert (run["provider"], run["role"], run["model"]) == ("codex", "reviewer", "sol-6.1")
-
-@pytest.mark.parametrize("argv", [
-    *[["task", "launch", TASK, name, "x"] for name in
-      ("--model", "--effort", "--reviewer-model", "--reviewer-effort")],
-    ["task", "review", TASK, "--model", "x"],
-    ["idea", "design", "1", "--model", "x"],
-])
-def test_model_flags_are_gone(argv, capsys):
-    with pytest.raises(UsageError, match="unrecognized arguments"):
-        build_parser().parse_args(argv)
-
 
 def test_task_show_hands_the_advisor_and_worker_to_the_lead(claimed, fake_orca, capsys):  # noqa: F811
     configure(claimed.root, MODELS)

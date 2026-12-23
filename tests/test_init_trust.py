@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import cli
+from test_init import plan
 
 from swfactory import trust
 
@@ -27,12 +28,6 @@ def no_orca(monkeypatch, tmp_path):
 @pytest.fixture
 def agents(monkeypatch):
     monkeypatch.setattr(trust, "which", lambda name: f"/bin/{name}")
-
-
-def plan(capsys, *extra):
-    code, out = cli(capsys, "init", "--plan", *extra)
-    assert code == 0, out
-    return out["data"]
 
 
 def apply(capsys, plan_id, *extra):

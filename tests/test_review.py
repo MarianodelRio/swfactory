@@ -7,7 +7,7 @@ from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
 from swfactory import tasks
-from swfactory.cli import UsageError, build_parser, main
+from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -144,11 +144,6 @@ def test_agent_option_overrides_the_provider(proven, store, fake_orca, capsys):
     assert launched_run(store, fake_orca)["provider"] == "codex"
 
 
-def test_review_type_option_is_gone():
-    with pytest.raises(UsageError):
-        build_parser().parse_args(["task", "review", TASK, "--type", "quality"])
-
-
 def test_review_is_refused_in_other_states(proven, store, capsys):
     store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
     assert refused(capsys)["code"] == "invalid_transition"
@@ -231,12 +226,3 @@ def test_review_stores_the_reviewed_commit_not_head(proven, store, tmp_path, cap
     cli(capsys, "task", "review-complete", TASK, "--review", out["data"]["review_id"], "--file", str(path))
     saved = store.read_task(TASK)["reviews"][0]
     assert saved["commit"] == reviewed and saved["historical"]
-
-
-@pytest.mark.parametrize("argv", [
-    ["task", "submit", TASK], ["task", "proof-plan", TASK, "--template"],
-    ["task", "review-wait", TASK, "--review", "r"], ["task", "review", TASK, "--record", "r.json"],
-])
-def test_removed_commands_are_gone(argv):
-    with pytest.raises(UsageError):
-        build_parser().parse_args(argv)

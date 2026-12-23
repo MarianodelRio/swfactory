@@ -34,6 +34,20 @@ def agent_command(run_id: str) -> list[str]:
     return [sys.executable, "-m", "swfactory", "agent", "run", "--run", run_id]
 
 
+def start_waiting_agent(state: Path, run_id: str, **env: str) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(agent_command(run_id), env=fake_environment(state, **env), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def resumed_argv(seen: Path) -> list[str] | None:
+    """The arguments of the resumed agent; None while it has not written them whole."""
+    try:
+        argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
+    except (OSError, ValueError):
+        return None
+    return argv if argv[:1] == ["--resume"] else None
+
+
 def run_to_end(state: Path, run_id: str, timeout: float = 60, **env: str) -> subprocess.CompletedProcess[str]:
     """`swfactory agent run` without a terminal, until it ends."""
     return subprocess.run(agent_command(run_id), env=fake_environment(state, **env), capture_output=True, text=True,

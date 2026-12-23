@@ -12,7 +12,9 @@ from launcher_support import (
     agent_command,
     fake_environment,
     make_run,
+    resumed_argv,
     run_to_end,
+    start_waiting_agent,
     wait_for,
     without_hooks,
 )
@@ -145,11 +147,6 @@ def test_a_missing_run_and_a_busy_run(tmp_path):
     assert runs.read(state, run["id"])["status"] == "running"  # nothing was touched
 
 
-def start_waiting_agent(state, run_id, **env):
-    return subprocess.Popen(agent_command(run_id), env=fake_environment(state, **env), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 def test_control_channel_status_wrong_token_and_stop(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
@@ -212,15 +209,6 @@ def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tm
     finally:
         wrapper.kill()
         wrapper.wait()
-
-
-def resumed_argv(seen):
-    """The arguments of the resumed agent; None while it has not written them whole."""
-    try:
-        argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
-    except (OSError, ValueError):
-        return None
-    return argv if argv[:1] == ["--resume"] else None
 
 
 def test_restart_resumes_the_session_with_the_prompt(tmp_path):

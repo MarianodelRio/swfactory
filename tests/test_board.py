@@ -2301,7 +2301,8 @@ def test_the_reply_route_refuses_bad_requests_and_old_launchers(live, monkeypatc
 
 @pytest.mark.parametrize("role", ["lead", "designer"])
 def test_a_question_answered_from_the_board_reaches_the_agent(live, tmp_path, role):
-    from test_replies import seen_argv, start_waiting_agent, stop
+    from launcher_support import resumed_argv, start_waiting_agent
+    from test_replies import stop
 
     url, token, state = live
     run_id = reply_run(state, role, session=None)
@@ -2315,7 +2316,7 @@ def test_a_question_answered_from_the_board_reaches_the_agent(live, tmp_path, ro
                 "expect": {"event_at": "2026-12-20T10:00:00Z"}}
         code, data = post(url + "api/runs/reply", body, token)
         assert code == 200 and data["data"] == {"run": run_id, "mode": "restarted"}
-        argv = without_hooks(wait_for(lambda: seen_argv(seen), what="the resumed agent"))
+        argv = without_hooks(wait_for(lambda: resumed_argv(seen), what="the resumed agent"))
         assert "the second one\nplease " + SECRET in argv[-1] and "The person answers from the board" in argv[-1]
         after = runs.read(state, run_id)
         assert after["restarts"] == 1 and [r["by"] for r in after["replies"]] == ["board"]
