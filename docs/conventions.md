@@ -15,6 +15,9 @@
 - One test file per module/feature under `tests/`; fixtures (sample Claude/Codex transcripts) in
   `tests/fixtures/`.
 - `tests/test_release.py` checks that `CHANGELOG.md` has a section for the version in `pyproject.toml`.
+- `tests/test_structure.py` enforces repository boundaries with `ast`: process-spawning allow-list
+  and `git`/`gh`/`orca` command literals, no new import cycles or cross-module private accesses
+  (shrink-only allow-lists), and a per-file line-count ratchet.
 
 ## Commits and branches
 
