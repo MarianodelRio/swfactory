@@ -761,6 +761,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "models": _helper_models(attempts, cfg),
             "review_agent": reviews.review_agent(record, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
+            "review_integration": reviews.covers_whole_change(task, record, ctx),
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
@@ -2008,11 +2009,16 @@ FINDING_KINDS = ("quality", "conformance", "rule")
 VERDICTS = ("pass", "fail")
 
 
-def needs_review(task: dict[str, Any], cfg: dict[str, Any]) -> bool:
+def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None = None) -> bool:
     """The task's `review` field (true, or a non-empty list in older designs), with the config's
-    `always` / `never` applied."""
+    `always` / `never` applied. The last task of a multi-task change always gets a review unless
+    reviews are disabled (`mode = "never"`)."""
     mode = cfg["review"]["mode"]
-    return mode == "always" or (mode == "auto" and bool(task.get("review")))
+    if mode == "never":
+        return False
+    if mode == "always" or bool(task.get("review")):
+        return True
+    return ctx is not None and reviews.is_integration(task, ctx)
 
 
 def _config(ctx: Context) -> dict[str, Any]:
@@ -2141,6 +2147,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
                         "run `swfactory task update` and verify again")
+    if cfg["review"]["mode"] != "never" and reviews.missing_whole_change_review(task, updated, ctx):
+        warnings.append("no review covered the whole change")
     warnings += _card(task, updated, ctx)
     warnings += _push_quietly(updated["workspace"]["branch"], ctx)
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,

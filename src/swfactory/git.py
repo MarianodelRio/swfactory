@@ -215,6 +215,18 @@ def paths_in(revision_range: str, cwd: Path) -> set[str]:
     return {line for line in run(["log", "--format=", "--name-only", revision_range], cwd).splitlines() if line}
 
 
+def commits_files(commits: list[str], cwd: Path) -> list[str]:
+    """Files touched by `commits` (each a commit SHA), sorted and deduplicated. Clean merges from the
+    base are left out (`--cc`), and commits missing from this repository (e.g. after a squash merge)
+    are skipped."""
+    files: set[str] = set()
+    for sha in commits:
+        out = _try(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "--cc", sha], cwd)
+        if out:
+            files.update(line for line in out.splitlines() if line)
+    return sorted(files)
+
+
 def is_clean(cwd: Path) -> bool:
     """No changes to tracked files (untracked files do not count)."""
     return not run(["status", "--porcelain", "--untracked-files=no"], cwd)

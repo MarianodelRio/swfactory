@@ -511,3 +511,41 @@ def test_finish_without_findings_answers_an_empty_list(ready_to_finish, capsys):
     assert code == 0, out
     assert out["data"]["open_findings"] == []
     assert not any("open finding" in w for w in out["warnings"])
+
+
+def test_finish_warns_when_parallel_last_tasks_had_no_whole_change_review(ready_to_finish, capsys):
+    ready_to_finish["store"].update_task("CHG-0012-02", lambda s: {**s, "state": "to_merge"}, "test")
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert "no review covered the whole change" in out["warnings"]
+
+
+def test_finish_does_not_warn_when_an_integration_review_covered_the_change(ready_to_finish, capsys):
+    store = ready_to_finish["store"]
+    store.update_task("CHG-0012-02", lambda s: {**s, "state": "done", "merged_at": "2026-01-01T00:00:00Z"}, "test")
+    store.update_task(TASK, lambda s: {
+        **s, "review_runs": [{**r, "integration": True} for r in s["review_runs"]]}, "test")
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert "no review covered the whole change" not in out["warnings"]
+
+
+def test_last_task_with_review_false_still_requires_a_review(ready_to_finish, capsys):
+    import yaml
+
+    repo, store = ready_to_finish["repo"], ready_to_finish["store"]
+    compiled = repo.root / FOLDER / "tasks.yaml"
+    data = yaml.safe_load(compiled.read_text(encoding="utf-8"))
+    data["tasks"][0]["review"] = False
+    compiled.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    store.update_task(TASK, lambda s: {**s, "reviews": [], "review_runs": []}, "test")
+
+    # While CHG-0012-02 is done, CHG-0012-01 is the last task and must be reviewed despite review: false.
+    store.update_task("CHG-0012-02", lambda s: {**s, "state": "done", "merged_at": "2026-01-01T00:00:00Z"}, "test")
+    details = failing_gates(capsys)
+    assert any("review" in d and "missing" in d for d in details)
+
+    # When CHG-0012-02 is not done, review: false does not require a review.
+    store.update_task("CHG-0012-02", lambda s: {**s, "state": "in_progress"}, "test")
+    code, out = finish(capsys)
+    assert code == 0, out

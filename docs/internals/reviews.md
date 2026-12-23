@@ -97,6 +97,22 @@ cancel it first). A delta run records `delta: {from_run, from_commit}`, also in 
 `task review --json` answer. Its prompt shows the change since `from_commit` and the open findings. The report, its validation and the gates are
 the same: a passed delta run covers the current commit.
 
+## Whole-change (integration) reviews
+
+When a change has two or more tasks and every other task is `done` (merged), `task review` on the
+last task records `integration: true` on the run and adds a whole-change block to the prompt (normal
+prompts stay unchanged and under 4 KB). The block lists each earlier task's title and the files its
+recorded `commits` touched (falling back to `scope`) to read at `HEAD`, the change's other
+acceptance criteria, and cross-task checks (split clauses, failure paths to the user, shared data
+writers, one end-to-end trace and operational files). Report validation and `coverage` are
+unchanged: whole-change defects are ordinary findings.
+
+The first integration review is never a delta of a non-integration review; a later re-review of an
+integration review may be a delta. A last task with `review: false` still requires a review unless
+`[review] mode = "never"`. `task show --full` exposes `review_integration`. When parallel last tasks
+finish with every other task in `to_merge` or `done` and no integration review covered the change,
+`task finish` warns `no review covered the whole change`.
+
 ## Reviews recorded by 3.x
 
 3.x had two review types, `quality` and `conformance`. Their runs and reports stay in the record and
