@@ -64,6 +64,8 @@ Along the way it:
 - **Commits** each coherent step on the task branch.
 - **Stops and blocks the task** if something would change the design (a new requirement, an
   architecture decision), instead of improvising.
+- **Saves out-of-scope problems as ideas** (`swfactory idea add`) instead of fixing them or blocking
+  the task, and tells you when finishing.
 
 ## Verification and evidence
 
