@@ -1,0 +1,1 @@
+When a lead agent stops on a problem, it proposes continuing, setting it aside, or changing the design (`task block --suggest`, `task redesign`), and re-approving the design automatically tells the lead to continue.

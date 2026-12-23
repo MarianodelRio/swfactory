@@ -36,12 +36,23 @@ When you need the person's answer, ask it with your question tool if you have on
 - After each significant step, commit and
   `swfactory task checkpoint <task> --done "..." --next "..." --json`. Read `notes`; whenever an
   answer has `paused` true, stop and say so.
-- If the design is wrong or must change, or a dependency is missing from the base
-  (`missing dependency: <task>`), `swfactory task block <task> --reason "..." --json` and tell the
-  person. Do not improvise architecture; never approve or reject.
-- If you find an out-of-scope problem (broken code or missing work unrelated to this task), do not
-  fix it: save it with `swfactory idea add "CHG-N.M: <problem, file:line>" --json` (max 300
-  characters) and keep working; reserve `task block` for a wrong design or missing dependency.
+- When something stops you:
+  - **An out-of-scope problem that does not affect this task:** do not fix it; save it with
+    `swfactory idea add --from <task> --file <path:line> "<problem>" --json` (max 300 characters)
+    and keep working.
+  - **Otherwise, stop:**
+    - `swfactory task block <task> --reason "<problem in one line>" --suggest <continue|set_aside|change_design> --json`;
+    - tell the person in 3-5 lines: what you found, the three choices, your recommendation and why;
+    - wait.
+  - **Then do what the person chose:**
+    - **continue:** `swfactory task unblock <task> --json` and go on. If they accepted extra scope,
+      `swfactory task note <task> --text "..." --json` so the PR explains it.
+    - **set aside:** `swfactory idea add --from <task> ... --json`, then `swfactory task unblock <task> --json`
+      and go on.
+    - **change the design:** `swfactory task redesign <task> --reason "<what must change>" --json`, then wait.
+      You are told when it is approved; then read the design again and continue.
+  - **A missing dependency** is the same, with `--suggest continue` once it merges.
+  - Do not improvise architecture; never approve or reject a design.
 - Before using an environment in `[[environments]]` or a shared service: read `environments.md`.
 
 ## Verify

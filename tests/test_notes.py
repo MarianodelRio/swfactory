@@ -63,12 +63,32 @@ def test_unblock_returns_to_the_previous_state(claimed, store, capsys):
 
 
 def test_block_with_reason(claimed, store, fake_orca, capsys):
-    code, _ = cli(capsys, "task", "block", TASK, "--reason", "The design misses the timezone rule")
+    code, out = cli(capsys, "task", "block", TASK, "--reason", "The design misses the timezone rule")
     assert code == 0
+    assert out["data"]["suggestion"] is None
     record = store.read_task(TASK)
     assert record["blocked_reason"] == "The design misses the timezone rule"
+    assert "blocked_suggestion" not in record
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert card[card.index("--comment") + 1] == "The design misses the timezone rule"
+
+
+@pytest.mark.parametrize("suggest", ["continue", "set_aside", "change_design"])
+def test_block_with_suggest(claimed, store, capsys, suggest):
+    code, out = cli(capsys, "task", "block", TASK, "--reason", "Need a decision", "--suggest", suggest)
+    assert code == 0, out
+    assert out["data"]["suggestion"] == suggest
+    record = store.read_task(TASK)
+    assert record["blocked_suggestion"] == suggest
+    code, _ = cli(capsys, "task", "unblock", TASK)
+    assert code == 0
+    assert "blocked_suggestion" not in store.read_task(TASK)
+
+
+def test_block_with_invalid_suggest(claimed, capsys):
+    code, out = cli(capsys, "task", "block", TASK, "--reason", "Need a decision", "--suggest", "bogus")
+    assert code == 2
+    assert out["error"]["code"] == "usage_error"
 
 
 def test_unblock_needs_a_valid_approval(claimed, store, capsys):

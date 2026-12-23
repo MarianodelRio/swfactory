@@ -71,6 +71,7 @@ from swfactory import (
     models,
     orca,
     planning,
+    replies,
     review_policy,
     reviews,
     runner,
@@ -100,6 +101,9 @@ from swfactory.state import State, TaskStore, iso, now, parse
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 PAUSED = "paused"
 DESIGN_CHANGED = "design_changed"
+DESIGN_CHANGE_REQUESTED = "design_change_requested"
+DESIGN_BLOCK_REASONS = (DESIGN_CHANGED, DESIGN_CHANGE_REQUESTED)
+BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
 REVIEW_NOT_CONVERGING = "review_not_converging"
 
 # (state, action) -> next state. `block` records the previous state in
@@ -142,22 +146,28 @@ def transition(task: State, action: str, current: str | None = None, reason: str
         result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
 
     if action in RETURNS and state == "blocked":
-        if action == "reapprove" and task["blocked_reason"] != DESIGN_CHANGED:
+        if action == "reapprove" and task["blocked_reason"] not in DESIGN_BLOCK_REASONS:
             _reject(task, action, f"it is blocked for '{task['blocked_reason']}', not by a design change")
         result.update(state=task["blocked_from"], blocked_reason=None, blocked_from=None)
+        result.pop("blocked_suggestion", None)
+        result.pop("blocked_detail", None)
         return result
 
     target = TRANSITIONS.get((state, action))
     if target is None:
         _reject(task, action, f"not allowed from '{state}'")
     if state == "blocked" and action == "recover":
-        if task["blocked_reason"] == DESIGN_CHANGED:
+        if task["blocked_reason"] in DESIGN_BLOCK_REASONS:
             _reject(task, action, "it is blocked by a design change: approve the design again first")
         result.update(blocked_reason=None, blocked_from=None)
+        result.pop("blocked_suggestion", None)
+        result.pop("blocked_detail", None)
     if action == "block":
         if not reason:
             _reject(task, action, "a reason is required")
         result.update(blocked_reason=reason, blocked_from=state)
+        result.pop("blocked_suggestion", None)
+        result.pop("blocked_detail", None)
     result["state"] = target
     return result
 
@@ -173,19 +183,53 @@ def _reject(task: State, action: str, why: str) -> NoReturn:
                        next=f"swfactory task {command} {task['task']}")
 
 
-def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore) -> None:
+def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
+                          change_id: str | None, ctx: Context | None) -> str | None:
+    change = change_id or task_id.rsplit(".", 1)[0]
+    text = (f"The design of {change} was changed and approved again. "
+            f"Read it again (swfactory design show {change}), then continue this task.")
+    attempts = record.get("attempts") or []
+    run_id = attempts[-1].get("run") if attempts else None
+    try:
+        if run_id and runs.liveness_of(store.root, str(run_id)) == "alive":
+            receipt = replies.send(
+                store.root,
+                lambda: ctx or Context(store.root.parent.parent, store),
+                str(run_id),
+                text,
+                "note",
+                "factory",
+            )
+            store.update_task(task_id, lambda s: {**s, "lead_told": {**receipt, "at": now()}}, "lead_told")
+        else:
+            note_ctx = ctx or Context(store.root.parent.parent, store)
+            note(task_id, text, False, note_ctx)
+    except (FactoryError, OSError):
+        return f"lead_not_told: {task_id}"
+    return None
+
+
+def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
+                     change_id: str | None = None, ctx: Context | None = None) -> list[str]:
     """Keep the approved tasks of a change in step with its design: while the design does not match its
     approval, tasks in progress are blocked (`design_changed`); once it matches again (re-approval
-    or a reverted edit), those tasks return to their previous state. `done` tasks are not touched."""
+    or a reverted edit), those tasks return to their previous state and their leads are told.
+    `done` tasks are not touched."""
+    warnings: list[str] = []
     for task_id in task_ids:
         stored = store.read_task(task_id)
         if stored is None:
             continue
         if not approved and stored["state"] in BLOCKED_BY_DESIGN_CHANGE:
-            block = _if_state(BLOCKED_BY_DESIGN_CHANGE, "block", DESIGN_CHANGED)
-            store.update_task(task_id, block, "design_changed")
-        elif approved and stored["state"] == "blocked" and stored["blocked_reason"] == DESIGN_CHANGED:
-            store.update_task(task_id, _if_state(("blocked",), "reapprove", None), "reapproved")
+            block_fn = _if_state(BLOCKED_BY_DESIGN_CHANGE, "block", DESIGN_CHANGED)
+            store.update_task(task_id, block_fn, "design_changed")
+        elif approved and stored["state"] == "blocked" and stored.get("blocked_reason") in DESIGN_BLOCK_REASONS:
+            updated = store.update_task(task_id, _if_state(("blocked",), "reapprove", None), "reapproved")
+            if updated["state"] != "blocked":
+                warning = _tell_reapproved_lead(task_id, updated, store, change_id, ctx)
+                if warning:
+                    warnings.append(warning)
+    return warnings
 
 
 def _require(task: State, states: tuple[str, ...], action: str) -> None:
@@ -199,7 +243,7 @@ def _if_state(states: tuple[str, ...], action: str, reason: str | None) -> Calla
     def apply(task: State) -> State:
         if task["state"] not in states:
             return task
-        if action == "reapprove" and task["blocked_reason"] != DESIGN_CHANGED:
+        if action == "reapprove" and task["blocked_reason"] not in DESIGN_BLOCK_REASONS:
             return task
         return transition(task, action, reason=reason)
 
@@ -267,7 +311,8 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         approved = approval is not None and approval.get("design_digest") == current
         data = design.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
         if sync and approval is not None:
-            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store)
+            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store,
+                             change_id=change_id, ctx=ctx)
         for task in data.get("tasks", []):
             tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
                                       "design": f".factory/changes/{folder.name}/design.md",
@@ -1580,10 +1625,56 @@ def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, 
     return {"task": task_id, "note": text, "pause": pause}, []
 
 
-def block(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    if suggest is not None and suggest not in BLOCK_SUGGESTIONS:
+        raise FactoryError("usage_error", f"--suggest must be one of {', '.join(BLOCK_SUGGESTIONS)}", EXIT_USAGE)
     task, _ = _started(task_id, ctx)
-    record = ctx.store.update_task(task_id, lambda s: transition(s, "block", reason=reason), "block")
-    return {"task": task_id, "state": "blocked", "reason": reason}, _card(task, record, ctx)
+
+    def apply(state: State) -> State:
+        updated = transition(state, "block", reason=reason)
+        if suggest is not None:
+            updated["blocked_suggestion"] = suggest
+        return updated
+
+    record = ctx.store.update_task(task_id, apply, "block")
+    return {"task": task_id, "state": "blocked", "reason": reason, "suggestion": suggest}, _card(task, record, ctx)
+
+
+def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Ask the change's designer to revise the design and keep the task blocked with
+    `design_change_requested` until the new design is approved."""
+    problem = launcher.check_text(reason)
+    if problem:
+        raise FactoryError("usage_error", problem, EXIT_USAGE)
+    task, record = _started(task_id, ctx)
+    _require(record, ("in_progress", "blocked"), "redesign")
+    if record["state"] == "blocked" and record.get("blocked_reason") == limits.REASON:
+        _reject(record, "redesign", "it is blocked by a usage limit")
+    change = str(task["change"])
+    folder = design.change_folder(ctx.changes_dir, change)
+    if folder is None:
+        raise FactoryError("change_not_found", f"there is no change {change}", EXIT_PRECONDITION)
+
+    designer, warnings = planning.request_redesign(change, task_id, reason, ctx)
+
+    def apply(state: State) -> State:
+        if state["state"] == "blocked":
+            updated = copy.deepcopy(state)
+            updated["blocked_reason"] = DESIGN_CHANGE_REQUESTED
+            updated.pop("blocked_suggestion", None)
+        else:
+            updated = transition(state, "block", reason=DESIGN_CHANGE_REQUESTED)
+        updated["blocked_detail"] = reason
+        return updated
+
+    updated = ctx.store.update_task(task_id, apply, "redesign")
+    warnings += _card(task, updated, ctx)
+    return {
+        "task": task_id,
+        "state": "blocked",
+        "reason": DESIGN_CHANGE_REQUESTED,
+        "designer": designer,
+    }, warnings
 
 
 def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -3338,7 +3429,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     assert current is not None
     record = current
     _require(record, RECOVERABLE, "recover")
-    if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
+    if record["state"] == "blocked" and record["blocked_reason"] in DESIGN_BLOCK_REASONS:
         _reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
@@ -3391,7 +3482,7 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
     assert current is not None
     record = current
     _require(record, RECOVERABLE, "recover")
-    if record["state"] == "blocked" and record["blocked_reason"] == DESIGN_CHANGED:
+    if record["state"] == "blocked" and record["blocked_reason"] in DESIGN_BLOCK_REASONS:
         _reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))

@@ -2894,3 +2894,170 @@ def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys): 
     board.act(board.DISMISS_MERGE_WARNINGS, {"task": TASK}, ctx)
     assert task_in(collect(finished["repo"], home))["merge_warnings"] == []
     assert "api/tasks/dismiss-merge-warnings" in board.page()
+
+
+def test_blocked_card_shows_stopped_suggestion_and_single_action(working, home, tmp_path):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {**s, "state": "blocked", "blocked_reason": "missing dependency CHG-0006",
+                                       "blocked_from": "in_progress", "blocked_suggestion": "continue"}, "block")
+    task = task_in(collect(working, home))
+    assert task["attention"] == {
+        "kind": "blocked",
+        "text": "Stopped: missing dependency CHG-0006",
+        "suggestion": "continue",
+    }
+
+    store.update_task(TASK, lambda s: {**{k: v for k, v in s.items() if k != "blocked_suggestion"},
+                                       "blocked_reason": "needs API key"}, "block")
+    assert task_in(collect(working, home))["attention"] == {
+        "kind": "blocked",
+        "text": "Stopped: needs API key",
+    }
+
+    store.update_task(TASK, lambda s: {**s, "blocked_reason": "design_change_requested",
+                                       "blocked_detail": "Clarify timeout"}, "block")
+    req = task_in(collect(working, home))
+    assert req["attention"] == {"kind": "design_change_requested", "text": "Waiting for the design change"}
+    assert req["blocked_detail"] == "Clarify timeout"
+
+    run_page(tmp_path, """
+data = {
+  providers: { installed: ["claude", "codex"], configured: {} },
+  changes: [{ id: "CHG-0007", title: "Feat" }], tasks: []
+};
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+Element.prototype.showModal = () => {};
+Element.prototype.close = () => {};
+Element.prototype.querySelector = () => null;
+Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
+const findButtons = (n) => !n || typeof n === "string" ? []
+  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
+
+// The other attention kinds keep their own single action.
+const kindButtons = (attention, extra) => findButtons(card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [],
+  acceptance: {}, attention, ...extra,
+})).map((b) => b.textContent);
+const expected = [["design_changed", "Review design"], ["paused", "Open terminal"], ["review_stuck", "Open terminal"]];
+for (const [kind, want] of expected) {
+  const got = JSON.stringify(kindButtons({ kind, text: kind }));
+  if (got !== JSON.stringify([want])) throw new Error(kind + ": expected " + want + ", got " + got);
+}
+const approval = attentionAction({ id: "CHG-0007-01", attention: { kind: "category_approval" },
+  sensitive: [{ category: "deps", state: "needed" }] });
+if (!approval || !/approve/i.test(approval.textContent)) throw new Error("category_approval lost its button");
+
+const aliveCard = card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [], acceptance: {},
+  attention: { kind: "blocked", text: "Stopped: missing dependency", suggestion: "continue" }
+});
+if (!aliveCard.className.includes("amber")) throw new Error("expected amber card: " + aliveCard.className);
+if (!aliveCard.textContent.includes("Stopped: missing dependency · Suggests: Continue")) {
+  throw new Error("unexpected text: " + aliveCard.textContent);
+}
+const aliveBtns = findButtons(aliveCard).map((b) => b.textContent);
+if (JSON.stringify(aliveBtns) !== JSON.stringify(["Open terminal"])) {
+  throw new Error("expected only Open terminal, got: " + JSON.stringify(aliveBtns));
+}
+
+const setAside = card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  agent: "claude", liveness: "dead", lead_run: null, can_continue: true, checks_failed: [], runs: [], acceptance: {},
+  attention: { kind: "blocked", text: "Stopped: flaky test", suggestion: "set_aside" }
+});
+if (!setAside.textContent.includes("Stopped: flaky test · Suggests: Set it aside")) {
+  throw new Error("unexpected set_aside text: " + setAside.textContent);
+}
+const deadBtns = findButtons(setAside);
+if (JSON.stringify(deadBtns.map((b) => b.textContent)) !== JSON.stringify(["Start a new agent"])) {
+  throw new Error("expected only Start a new agent, got: " + JSON.stringify(deadBtns.map((b) => b.textContent)));
+}
+let posted = null;
+postAction = (route, body) => { posted = { route, body }; return Promise.resolve({ data: { steps: ["s"] } }); };
+deadBtns[0]._on.click({ stopPropagation() {} });
+if (!posted || posted.route !== "api/tasks/recover") {
+  throw new Error("expected Start a new agent to open recover dialog: " + JSON.stringify(posted));
+}
+
+const changeDesign = card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  checks_failed: [], runs: [], acceptance: {},
+  attention: { kind: "blocked", text: "Stopped: scope mismatch", suggestion: "change_design" }
+});
+if (!changeDesign.textContent.includes("Suggests: Change the design")) {
+  throw new Error("unexpected change_design text: " + changeDesign.textContent);
+}
+
+const reqCard = card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  checks_failed: [], runs: [], acceptance: {},
+  attention: { kind: "design_change_requested", text: "Waiting for the design change" }
+});
+if (!reqCard.className.includes("amber")) throw new Error("expected amber card for design_change_requested");
+if (!reqCard.textContent.includes("Waiting for the design change")) throw new Error(reqCard.textContent);
+let openedChange = null;
+switchView = () => {};
+openChange = (id) => { openedChange = id; };
+const reqBtns = findButtons(reqCard);
+if (!reqBtns.some((b) => b.textContent === "View design")) {
+  throw new Error("expected View design button, got: " + JSON.stringify(reqBtns.map((b) => b.textContent)));
+}
+reqBtns.find((b) => b.textContent === "View design")._on.click({ stopPropagation() {} });
+if (openedChange !== "CHG-0007") throw new Error("expected openChange(CHG-0007), got: " + openedChange);
+
+const limitCard = card({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  agent: "claude", checks_failed: [], runs: [], acceptance: {},
+  attention: { kind: "usage_limit", text: "Usage limit" }
+});
+const limitBtns = findButtons(limitCard).map((b) => b.textContent);
+if (!limitBtns.includes("Resume")) throw new Error("usage_limit card should keep Resume: " + limitBtns);
+
+const drawerEl = taskDrawer({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
+  can_continue: true, checks_failed: [], runs: [], acceptance: { verified: 0, total: 1 },
+  attention: { kind: "blocked", text: "Stopped: missing dependency", suggestion: "continue" }
+});
+const drawerBtns = findButtons(drawerEl).map((b) => b.textContent);
+for (const expected of ["Unblock", "Recover", "Resume"]) {
+  if (!drawerBtns.includes(expected)) throw new Error("drawer missing " + expected + ": " + drawerBtns);
+}
+""", token="tok")
+
+
+def test_ideas_show_origin_tag_and_open_task(working, home, tmp_path):
+    planning_path = working.root / ".factory" / "state" / "planning.json"
+    planning_data = (json.loads(planning_path.read_text(encoding="utf-8"))
+                     if planning_path.exists() else {"ideas": [], "groups": {}, "todo": []})
+    planning_data["ideas"] = [
+        {"id": "I-1", "title": None, "text": "Cache invalidation", "created_at": "2026-12-23T10:00:00Z",
+         "state": "open", "designing": None, "origin": {"task": "CHG-0007-01", "file": "cache.py:88"}},
+        {"id": "I-2", "title": None, "text": "Plain idea", "created_at": "2026-12-23T10:00:00Z",
+         "state": "open", "designing": None},
+    ]
+    planning_path.write_text(json.dumps(planning_data), encoding="utf-8")
+    ideas = collect(working, home)["ideas"]
+    assert ideas[0]["origin"] == {"task": "CHG-0007-01", "file": "cache.py:88"}
+    assert ideas[1].get("origin") is None
+
+    run_page(tmp_path, """
+data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
+Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
+const findButtons = (n) => !n || typeof n === "string" ? []
+  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
+const block = ideasBlock([
+  { id: "I-1", text: "Cache invalidation", state: "open", origin: { task: "CHG-7.3", file: "cache.py:88" } },
+  { id: "I-2", text: "Plain idea", state: "open" }
+]);
+if (!block.textContent.includes("from CHG-7.3 · cache.py:88")) {
+  throw new Error("missing origin tag in: " + block.textContent);
+}
+let opened = null;
+openTask = (id) => { opened = id; };
+const taskLink = findButtons(block).find((b) => b.textContent === "CHG-7.3");
+if (!taskLink) throw new Error("missing CHG-7.3 link button");
+taskLink._on.click({ stopPropagation() {} });
+if (opened !== "CHG-7.3") throw new Error("expected openTask(CHG-7.3), got: " + opened);
+""", token="tok")

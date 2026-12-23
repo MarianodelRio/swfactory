@@ -62,10 +62,11 @@ Along the way it:
 - **Checkpoints** after each significant step (what it did and what comes next). That is when it
   reads any notes you left.
 - **Commits** each coherent step on the task branch.
-- **Stops and blocks the task** if something would change the design (a new requirement, an
-  architecture decision), instead of improvising.
-- **Saves out-of-scope problems as ideas** (`swfactory idea add`) instead of fixing them or blocking
-  the task, and tells you when finishing.
+- **Stops and blocks the task** (`swfactory task block --suggest ...`) if something needs a
+  decision (continue, set aside as an idea, or request a design change with `swfactory task redesign`),
+  instead of improvising.
+- **Saves out-of-scope problems as ideas** (`swfactory idea add --from <task> --file <path:line>`)
+  instead of fixing them or blocking the task, and tells you when finishing.
 
 ## Verification and evidence
 
