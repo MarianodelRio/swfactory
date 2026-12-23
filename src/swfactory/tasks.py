@@ -1492,6 +1492,10 @@ class _NeedsSharedLock(Exception):
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = _started(task_id, ctx)
+    if record["state"] == "to_merge":
+        fresh = task_freshness(task, record, _config(ctx), ctx)
+        if fresh is not None and fresh["verify"] == "repeat":
+            return task, record
     _require(record, WORKING, "verify")
     return task, record
 
@@ -1596,7 +1600,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     def apply(state: State) -> State:
         nonlocal executions, discarded
-        if state["state"] not in WORKING:
+        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        if state["state"] not in allowed:
             _reject(state, "verify", f"it became {state['state']} while verifying")
         kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
         discarded = partial and not kept and bool(state.get("verification_runs"))
@@ -1896,7 +1901,8 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     changed, _ = git.uncommitted(cwd)
 
     def apply(state: State) -> State:
-        if state["state"] not in WORKING:
+        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        if state["state"] not in allowed:
             _reject(state, "verify", "the task changed while attaching evidence")
         state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit, "by": by,
                                    "dirty": bool(changed) or git.run(["rev-parse", "HEAD"], cwd) != commit}
@@ -1908,14 +1914,16 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
 
 def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Bind a `manual` AC's existing evidence to the current `HEAD`, recording why it still holds."""
-    cwd = workspace_path(_manual_ac(task_id, ac, ctx))
+    record = _manual_ac(task_id, ac, ctx)
+    cwd = workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     changed, _ = git.uncommitted(cwd)
     dirty = bool(changed)
     refreshed: State = {}
 
     def apply(state: State) -> State:
-        if state["state"] not in WORKING:
+        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        if state["state"] not in allowed:
             _reject(state, "verify", "the task changed while refreshing evidence")
         entry = state["acceptance"].get(ac) or {}
         if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):

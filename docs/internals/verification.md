@@ -13,7 +13,8 @@ Manual evidence is attached to a commit: after behavioral changes, repeat the ob
 manual evidence without commit metadata must be attached again before closing.
 
 Binding obligations should be explicit ACs. Optional `## Constraints` bullets such as
-`- C-01: Expose exactly the six public actions listed above.` apply to every task in the change.
+`- C-01: Expose exactly the six public actions listed above.` apply to every task in the change
+(a review marks one `not_applicable` when a task's change cannot meet or break it).
 Task-specific obligations belong in its ACs. The design critic checks for binding requirements
 hidden only in explanatory prose. All design changes still require explicit reapproval.
 
@@ -35,7 +36,8 @@ Reviewers use these reserved sources, and their report carries:
 ```
 
 Coverage must contain exactly every reserved obligation. Status is `satisfied`, `violated` or
-`unverified`. Each satisfied AC cites its bound, passing acceptance evidence; shared evidence is
+`unverified`, or, for a constraint only, `not_applicable`: it does not concern this task (it belongs
+to another one), the `note` says why, `evidence` may be empty and a pass allows it. Each satisfied AC cites its bound, passing acceptance evidence; shared evidence is
 allowed but its assertions must establish each claim. A constraint assessed through code inspection
 can cite the reserved `git:<target sha>` reference. A violated obligation fails the review, and a
 pass cannot leave one unverified. Changed definitions or policy invalidate the review; missing

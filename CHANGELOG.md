@@ -29,6 +29,11 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - With `[verify] exclusive`, verifies now run first come, first served (a later one can no longer overtake one that was waiting), the waiting notice says the position in the queue, and `task show --json`, `status --json` and the board show who runs and who waits (`verify_lock`) (#242)
 - One rule for what to repeat when the base branch moves (`freshness.decide`, [ADR 0002](docs/decisions/0002-one-freshness-rule.md)): only documentation or Factory records keep verify, checks and review; code that does not touch the task repeats verify and checks but keeps the review; code the task touches, dependencies, configuration or migrations repeat verify and review only what came in (a delta over the incoming files); `task show --json` and `task update --json` gain `freshness`, and `[freshness] extra_risky_paths` adds your own risky paths (#186)
 - Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
+
+### Fixed
+
+- A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
+
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
@@ -49,9 +54,12 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 
 ### Fixed
 
-- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- `swfactory task verify` now runs on a `to_merge` task when `task update` merged code from the base branch and `freshness` says verification must be repeated, updating the recorded evidence while keeping the task in `to_merge` (#243).
 ## [4.2.0] - 2026-12-21
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
+- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
+- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
 - Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
 - A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
 - Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
