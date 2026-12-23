@@ -58,7 +58,7 @@ def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_our
     saw = json.loads(seen.read_text())
     assert saw["run"] == run["id"] and saw["state"] == str(state)
     assert without_hooks(saw["argv"]) == [
-        "--session-id", record["session_id"], "--model", "opus", "--effort", "high", "do the work"]
+        "--session-id", record["session_id"], "--model", "opus", "--effort", "high", "--", "do the work"]
     assert saw["cwd"] == str(work.resolve()) or saw["cwd"] == str(work)
 
 
@@ -240,7 +240,7 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
         argv = wait_for(lambda: resumed_argv(seen), what="the resumed agent")
         assert "--settings" in argv  # the restart gets the hooks too
         assert without_hooks(argv) == [
-            "--resume", first["session_id"], "--model", "opus", "--effort", "high", "keep going"]
+            "--resume", first["session_id"], "--model", "opus", "--effort", "high", "--", "keep going"]
         assert launcher.control(second, "stop")["ok"]
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
     finally:
