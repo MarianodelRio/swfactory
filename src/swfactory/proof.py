@@ -37,7 +37,8 @@ def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-STATUSES = ("satisfied", "violated", "unverified")
+# `not_applicable` is for a change constraint (C-NN) that does not concern the task, never for its own AC.
+STATUSES = ("satisfied", "violated", "unverified", "not_applicable")
 
 
 def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
@@ -46,9 +47,11 @@ def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
         raise invalid("coverage must include exactly every reserved requirement")
     for key, row in coverage.items():
         if not isinstance(row, dict) or row.get("status") not in STATUSES:
-            raise invalid(f"{key}: coverage status must be satisfied, violated or unverified")
+            raise invalid(f"{key}: coverage status must be one of {', '.join(STATUSES)}")
         if not nonempty(row.get("note")):
             raise invalid(f"{key}: coverage needs a note")
+        if row["status"] == "not_applicable" and key.startswith("AC-"):
+            raise invalid(f"{key}: a criterion of this task cannot be not_applicable")
         evidence = row.get("evidence")
         if not isinstance(evidence, list) or not all(nonempty(p) for p in evidence):
             raise invalid(f"{key}: evidence must be a list of reserved evidence references")
@@ -63,5 +66,6 @@ def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
                 raise invalid(f"{key}: include the acceptance evidence bound to this criterion")
             if run.get("acceptance_status", {}).get(key) not in ("verified", "deferred"):
                 raise invalid(f"{key}: acceptance verification did not pass")
-    if report["verdict"] == "pass" and any(row["status"] != "satisfied" for row in coverage.values()):
+    accepted = ("satisfied", "not_applicable")
+    if report["verdict"] == "pass" and any(row["status"] not in accepted for row in coverage.values()):
         raise invalid("a pass cannot leave requirements unverified")

@@ -12,6 +12,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 ### Fixed
 
 - Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
 
 ## [4.2.0] - 2026-12-21
 

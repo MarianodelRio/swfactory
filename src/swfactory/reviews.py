@@ -287,8 +287,8 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         f'{{"commit": "{run["commit"]}", "verdict": "pass|fail",\n'
         ' "findings": [{"severity": "blocker|major|minor", "kind": "quality|conformance|rule", "problem": "...", '
         '"file": "...", "line": 1, "fix": "..."}],\n'
-        ' "coverage": {"AC-01": {"status": "satisfied|violated|unverified", "evidence": ["<reference above>"], '
-        '"note": "..."}},\n'
+        ' "coverage": {"AC-01": {"status": "satisfied|violated|unverified|not_applicable", '
+        '"evidence": ["<reference above>"], "note": "..."}},\n'
         ' "finding_status": {"<earlier id>": {"status": "resolved|unresolved|partial|disputed", "reason": "..."}},\n'
         ' "diagnosis": "on a fail, why"}\n'
         "coverage has every requirement above and no other; a satisfied AC cites its own evidence. findings holds "
