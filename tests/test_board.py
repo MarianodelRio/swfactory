@@ -609,6 +609,22 @@ def test_the_page_shows_the_waiting_line_and_check_now():
     assert "Cannot check GitHub for the merge" in page
 
 
+def test_unpublished_task_shows_not_published_and_publish_button_works(working, home, fake_gh):
+    store = TaskStore(working.root / ".factory" / "state")
+    store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
+    task = task_in(collect(working, home))
+    assert task["unpublished"] is True
+    assert task["attention"] == {"kind": "unpublished", "text": "Not published"}
+    page = board.page(token="t")
+    assert board.PUBLISH_TASK in board.ACTIONS and "api/tasks/publish" in page
+
+    ctx = tasks.Context(working.root, store)
+    data, _ = board.act(board.PUBLISH_TASK, {"task": TASK}, ctx)
+    assert data["pull_request"]["number"] == 1
+    assert store.read_task(TASK)["pull_request"]["number"] == 1
+    assert task_in(collect(working, home))["unpublished"] is False
+
+
 # --- The person's actions from the page -----------------------------------------------------------
 
 
@@ -1723,6 +1739,8 @@ const links = ol.children[0].children.filter((c) => c instanceof Element && c.ta
 if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw new Error("Link filtering failed");
 
 if (phaseOf({ state: "to_merge" }).tone !== "teal") throw new Error("Expected teal for ready_to_merge");
+const unpub = phaseOf({ state: "to_merge", unpublished: true });
+if (unpub.text !== "Not published" || unpub.tone !== "amber") throw new Error("Expected Not published / amber");
 if (phaseOf({ state: "to_merge", ci: { status: "pending" } }).tone !== "blue") {
   throw new Error("Expected blue for CI pending");
 }
@@ -2791,3 +2809,23 @@ if (!posted || posted.route !== "api/tasks/recover" || posted.body.agent !== "co
 }
 """, token="tok")
 
+
+def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
+    from swfactory import config
+
+    # Set cleanup = "always" and leave an uncommitted file so merge produces a warning.
+    cfg_path = finished["repo"].root / ".factory" / "config.toml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + '\n[git]\ncleanup = "always"\n', encoding="utf-8")
+    config.load_config.cache_clear() if hasattr(config.load_config, "cache_clear") else None
+    (finished["workspace"] / "notes.txt").write_text("not committed\n")
+    branch = TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]
+    subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge", branch],
+                   check=True)
+    ctx = tasks.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
+    tasks.record_merges(ctx)
+    row = task_in(collect(finished["repo"], home))
+    assert any("was kept" in w for w in row["merge_warnings"])
+    assert board.DISMISS_MERGE_WARNINGS in board.ACTIONS
+    board.act(board.DISMISS_MERGE_WARNINGS, {"task": TASK}, ctx)
+    assert task_in(collect(finished["repo"], home))["merge_warnings"] == []
+    assert "api/tasks/dismiss-merge-warnings" in board.page()
