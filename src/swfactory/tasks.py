@@ -918,7 +918,10 @@ def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
 
 def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: dict[str, Any]) -> dict[str, Any]:
     """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
-    `alerts` (new ones), `ok` (none) or `unavailable` (with `why`); `blocked` when `block` stops the merge."""
+    `alerts` (new ones), `ok` (none), `pending` (head not analysed yet) or `unavailable` (with `why`);
+    `blocked` when `block` stops the merge."""
+    if scan["status"] == "pending":
+        return {"mode": mode, "status": "pending", "count": 0, "new": [], "blocked": False}
     if scan["status"] != "ok":
         return {"mode": mode, "status": "unavailable", "why": scan["why"], "count": 0, "new": [], "blocked": False}
     number, count = pull_request["number"], scan["count"]
@@ -943,7 +946,10 @@ def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
     pull_request, base = record.get("pull_request"), ctx.base()
     if mode == "off" or not pull_request or base is None:
         return None
-    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW)
+    branch = record.get("branch")
+    head = (git.commit_of(f"refs/heads/{branch}", ctx.main_checkout) if branch else None) or (
+        record.get("commits") or [None])[-1]
+    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
     return code_scanning_view(mode, scan, pull_request)
 
 
@@ -2532,7 +2538,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             if blocker:
                 warnings.append(blocker)
         if scan is None and scan_mode != "off" and not merged:
-            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout, CI_TIMEOUT_SHOW)
+            head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -2551,6 +2558,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         data["code_scanning"] = shown
         if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
             warnings.append(scanning_line(shown, pull_request["number"]))
+        elif shown["status"] == "pending" and not (blocker and "code scanning" in blocker):
+            warnings.append(f"code scanning has not analysed PR #{pull_request['number']}'s head commit yet (pending)")
         elif shown["status"] == "unavailable" and scan_mode == "block":
             warnings.append(f"code scanning could not be read ({_SCANNING_WHY.get(shown['why'], 'error')}): "
                             "the merge was not stopped by it")

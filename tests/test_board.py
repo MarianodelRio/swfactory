@@ -2408,7 +2408,16 @@ def test_the_scanning_answer_is_cached_like_the_ci(working, home, monkeypatch):
 def test_the_page_shows_the_alerts_and_the_stop():
     page = board.page()
     assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
+    assert "Code scanning: pending" in page
     assert "new code scanning alert" in page and ".innerHTML" not in page
+
+
+def test_pending_scanning_keeps_card_ready_and_carries_pending_status(working, home, monkeypatch):
+    view = {"mode": "block", "status": "pending", "count": 0, "new": [], "blocked": False}
+    _to_merge(working, home, monkeypatch, view)
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["code_scanning"]["status"] == "pending"
 
 
 def board_ctx(repo):
