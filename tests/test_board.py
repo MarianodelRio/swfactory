@@ -2767,6 +2767,49 @@ if (!fromCfg.includes("Reviewed by Antigravity") || fromCfg.includes("configured
 """)
 
 
+def test_account_error_shows_agent_account_attention_and_continue_with_another_agent(working, home, tmp_path):
+    hook(working, "StopFailure", error="oauth_org_not_allowed", last_assistant_message="Org not allowed")
+    task = task_in(collect(working, home))
+    assert task["needs_you"] is True
+    assert task["attention"] == {
+        "kind": "agent_account",
+        "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent",
+    }
+
+    run_page(tmp_path, """
+data = { providers: { installed: ["claude", "codex"], configured: {} }, changes: [], tasks: [] };
+const t = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
+  agent: "claude", needs_you: true, checks_failed: [], acceptance: {},
+  attention: { kind: "agent_account",
+    text: "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent" },
+  runs: [{ run: "r-1", role: "lead", state: "error", error_kind: "account", active: true, provider: "claude",
+    detail: "Org not allowed" }] };
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+Element.prototype.showModal = () => {};
+Element.prototype.close = () => {};
+Element.prototype.querySelector = () => null;
+Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
+const el = card(t);
+if (!el.className.includes("amber")) throw new Error("expected amber card: " + el.className);
+const findButtons = (n) => !n || typeof n === "string" ? []
+  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
+const btns = findButtons(el);
+if (!btns.some((b) => b.textContent === "Continue with another agent")) {
+  throw new Error("missing button: " + btns.map((b) => b.textContent).join(", "));
+}
+const btn = btns.find((b) => b.textContent === "Continue with another agent");
+let posted = null;
+postAction = (route, body) => {
+  posted = { route, body };
+  return Promise.resolve({ data: { needs_replace: true, steps: ["s"] } });
+};
+btn._on.click({ stopPropagation() {} });
+if (!posted || posted.route !== "api/tasks/recover" || posted.body.agent !== "codex") {
+  throw new Error("unexpected recover preview: " + JSON.stringify(posted));
+}
+""", token="tok")
+
+
 def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
     from swfactory import config
 

@@ -281,3 +281,16 @@ def test_the_antigravity_lead_is_told_to_run_outside_the_sandbox_and_others_are_
     store = TaskStore(project.root / ".factory/state")
     lead = runs.read(store.root, store.read_task(TASK)["attempts"][-1]["run"])
     assert "BypassSandbox: true" in lead["prompt"] and lead["prompt"].startswith("/factory-build")
+
+
+def test_wait_returns_stalled_with_reason_when_reviewer_hits_account_error(ctx):
+    started = reserve(ctx)
+    agent_id = started["run"]["agent_run"]
+    runs.record_event(ctx.store.root, agent_id, "StopFailure", {
+        "error": "billing_error", "last_assistant_message": "Billing is past due",
+    })
+    answer = reviews.wait(TASK, started["review_id"], 0, ctx)
+    assert answer["pending"] is False
+    assert "cannot use your account: Billing is past due" in answer["stalled"]
+    assert "review-cancel" in answer["next_step"]
+    assert "task review" in answer["next_step"] and "--agent" in answer["next_step"]

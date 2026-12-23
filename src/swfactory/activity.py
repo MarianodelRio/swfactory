@@ -143,7 +143,8 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
     elif state == "asking":
         detail = run.get("question") or run.get("last_message")
     elif state in ("limited", "error", "setup_failed"):
-        detail = run.get("error") or run.get("last_message")
+        detail = ((run.get("last_message") or run.get("error")) if run.get("error_kind") == "account"
+                  else (run.get("error") or run.get("last_message")))
     else:
         detail = run.get("last_message")
     can_reply = _can_reply(run)
@@ -151,8 +152,8 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
             "model": run.get("model"), "label": _text(run.get("title")), "state": state, "status": run["status"],
             "task": (run.get("subject") or {}).get("id"),
             "since": run.get("started_at") or run["created_at"], "last_activity": run.get("last_event_at"),
-            "detail": _text(detail), "terminal": run.get("terminal"), "active": live,
-            "can_reply": can_reply, "event_at": run.get("last_event_at") if can_reply else None}
+            "detail": _text(detail), "error_kind": run.get("error_kind"), "terminal": run.get("terminal"),
+            "active": live, "can_reply": can_reply, "event_at": run.get("last_event_at") if can_reply else None}
 
 
 def _can_reply(run: run_records.Run) -> bool:
@@ -202,6 +203,12 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
         return f"{who} asks you: {agent.get('detail') or 'open its terminal and answer it'}"
     if agent["state"] == "limited":
         return f"{who} stopped at a usage limit"
+    if agent["state"] == "error" and agent.get("error_kind") == "account":
+        from swfactory.limits import NAMES  # limits imports this module
+
+        name = NAMES.get(str(agent.get("provider")), who)
+        return (f"{name} cannot use your account: {agent.get('detail') or 'account error'}. "
+                "Fix the account, or continue with another agent")
     if agent["state"] == "setup_failed":
         return ("The setup hook failed, so its agent never started: fix the cause and run "
                 f"swfactory task setup {agent.get('task')}")

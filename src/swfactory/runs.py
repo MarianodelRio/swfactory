@@ -42,6 +42,8 @@ SUBAGENT_LIMIT = 20  # subagents kept in a run: the newest
 REPLY_LIMIT = 20  # replies from the person kept in a run: the newest
 REPLY_EXCERPT = 120  # characters of a reply kept (masked): never the whole text
 RATE_LIMIT_ERRORS = ("rate_limit",)
+ACCOUNT_ERRORS = ("oauth_org_not_allowed", "authentication_failed", "billing_error",
+                  "account_on_hold", "cloud_credential_error")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STATE_VARIABLE = "SWFACTORY_STATE"
 RUN_VARIABLE = "SWFACTORY_RUN"
@@ -345,11 +347,17 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
         if name == "stop" and payload.get("last_assistant_message"):
             run["last_message"] = short(payload["last_assistant_message"])
         if name == "stopfailure":
-            run["error"] = short(payload.get("error") or payload.get("error_type") or "unknown", 120)
+            raw_error = str(payload.get("error") or payload.get("error_type") or "")
+            run["error"] = short(raw_error or "unknown", 120)
+            if raw_error in ACCOUNT_ERRORS:
+                run["error_kind"] = "account"
+            else:
+                run.pop("error_kind", None)
             if payload.get("last_assistant_message"):
                 run["last_message"] = short(payload["last_assistant_message"])
         elif state == "working":
             run["error"] = None
+            run.pop("error_kind", None)
         if name in ("subagentstart", "subagentstop"):
             _record_subagent(run, name, payload)
 

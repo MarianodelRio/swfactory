@@ -683,6 +683,10 @@ def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | Non
     agent = _agent_record(root, run) if run.get("agent_run") else None
     if not agent:
         return None
+    if agent.get("agent_state") == "error" and agent.get("error_kind") == "account":
+        reason = agent.get("last_message") or agent.get("error") or "account error"
+        name = limits.NAMES.get(str(agent.get("provider")), "The reviewer")
+        return "stalled", f"{name} cannot use your account: {reason}"
     if runs.liveness(agent) == "finished":
         since, how = agent.get("ended_at") or agent.get("last_event_at"), "ended"
     elif agent.get("agent_state") == "waiting":
