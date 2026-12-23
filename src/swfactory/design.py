@@ -10,6 +10,8 @@ Raises FactoryError with these codes:
 - approval_not_confirmed (EXIT_PRECONDITION): the id typed in the terminal is not the change id.
 - not_on_base_branch (EXIT_PRECONDITION): approve and reject only run on the base branch.
 - git_identity_missing (EXIT_PRECONDITION): `git config user.email` is not set.
+- design_copy_stale (EXIT_PRECONDITION): the change folder in this worktree differs from the
+  main checkout's; run the command from the main checkout.
 Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_branch_unknown).
 """
 
@@ -186,6 +188,41 @@ def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
 def change_folder(changes_dir: Path, change_id: str) -> Path | None:
     """The folder of `change_id` (with or without its slug), or None."""
     return next((folder for found, folder in change_folders(changes_dir) if found == change_id), None)
+
+
+CHANGE_FILES = ("design.md", "tasks.yaml", "approval.json", "rejection.json")
+
+
+def _folder_snapshot(folder: Path) -> tuple[bytes | None, ...]:
+    return tuple((folder / name).read_bytes() if (folder / name).is_file() else None for name in CHANGE_FILES)
+
+
+def resolve_changes_dir(
+    change_id: str,
+    local_changes: Path,
+    main_checkout: Path,
+    action: str,
+    *,
+    fallback_to_main: bool = True,
+) -> Path:
+    """Choose the changes directory for `change_id`: refuse a stale worktree copy with
+    `design_copy_stale`, and read a change that only exists in `main_checkout` from there."""
+    main = main_checkout.resolve()
+    main_changes = main / ".factory" / "changes"
+    if workspaces.same_folder(local_changes, main_changes):
+        return local_changes
+    local_folder = change_folder(local_changes, change_id)
+    main_folder = change_folder(main_changes, change_id)
+    if local_folder is None:
+        return main_changes if (fallback_to_main and main_folder is not None) else local_changes
+    if main_folder is not None and _folder_snapshot(local_folder) != _folder_snapshot(main_folder):
+        raise FactoryError(
+            "design_copy_stale",
+            f"the copy of {change_id} in this worktree differs from the main checkout {main}",
+            EXIT_PRECONDITION,
+            next=f"run it from the main checkout: cd {main} && swfactory design {action} {change_id}",
+        )
+    return local_changes
 
 
 def full_id(text: str) -> str:

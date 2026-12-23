@@ -165,3 +165,81 @@ def test_show_from_a_worktree_reads_shared_state(project, capsys, monkeypatch):
     monkeypatch.chdir(worktree)
     _, out = cli(capsys, "design", "show", CHANGE)
     assert out["data"]["tasks"][0]["state"] == "in_progress"
+
+
+def test_design_commands_refuse_stale_copy_in_worktree(project, capsys, monkeypatch):
+    known_dependency(project.root)
+    write_design(project.root)
+    project.commit(".factory/changes/CHG-0012/design.md",
+                   (project.root / ".factory/changes/CHG-0012/design.md").read_text(), "design")
+    project.commit(".factory/changes/CHG-0007/tasks.yaml",
+                   (project.root / ".factory/changes/CHG-0007/tasks.yaml").read_text(), "dep")
+    worktree = project.add_worktree("w1")
+    main_design = project.root / ".factory/changes/CHG-0012/design.md"
+    main_design.write_text(main_design.read_text() + "\nUpdated in main.\n")
+
+    monkeypatch.chdir(worktree)
+    commands = [
+        ("show", CHANGE),
+        ("register", CHANGE),
+        ("critique", "start", CHANGE),
+        ("critique", "result", CHANGE, "--verdict", "pass"),
+        ("approve", CHANGE, "--message", f"approve {CHANGE}"),
+        ("reject", CHANGE, "--reason", "no"),
+    ]
+    for args in commands:
+        code, out = cli(capsys, "design", *args)
+        assert code == 3, args
+        assert out["error"]["code"] == "design_copy_stale"
+        assert str(project.root.resolve()) in out["error"]["next"]
+        assert "swfactory design" in out["error"]["next"]
+
+
+def test_design_show_refuses_worktree_missing_tasks_yaml(project, capsys, monkeypatch):
+    known_dependency(project.root)
+    write_design(project.root)
+    project.commit(".factory/changes/CHG-0012/design.md",
+                   (project.root / ".factory/changes/CHG-0012/design.md").read_text(), "design")
+    worktree = project.add_worktree("w1")
+    (project.root / ".factory/changes/CHG-0012/tasks.yaml").write_text("change: CHG-0012\ntasks: []\n")
+
+    monkeypatch.chdir(worktree)
+    code, out = cli(capsys, "design", "show", CHANGE)
+    assert code == 3
+    assert out["error"]["code"] == "design_copy_stale"
+
+
+def test_design_commands_read_change_that_exists_only_in_main_checkout(project, capsys, monkeypatch):
+    worktree = project.add_worktree("w1")
+    known_dependency(project.root)
+    write_design(project.root)
+
+    monkeypatch.chdir(worktree)
+    code, out = cli(capsys, "design", "show", CHANGE)
+    assert code == 0, out
+    assert out["data"]["change"] == CHANGE
+
+    code, out = cli(capsys, "design", "register", CHANGE)
+    assert code == 0, out
+
+    code, out = cli(capsys, "design", "critique", "start", CHANGE)
+    assert code == 0, out
+
+    code, out = cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "pass")
+    assert code == 0, out
+
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", f"approve {CHANGE}")
+    assert code == 3
+    assert not (project.root / ".factory/changes/CHG-0012/approval.json").exists()
+
+
+def test_design_commands_work_when_change_exists_only_in_worktree(project, capsys, monkeypatch):
+    worktree = project.add_worktree("w1")
+    known_dependency(worktree)
+    write_design(worktree)
+
+    monkeypatch.chdir(worktree)
+    code, out = cli(capsys, "design", "show", CHANGE)
+    assert code == 0, out
+    code, out = cli(capsys, "design", "register", CHANGE)
+    assert code == 0, out
