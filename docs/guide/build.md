@@ -69,8 +69,10 @@ Along the way it:
 
 `swfactory task verify` runs the project checks and each AC command **in the task's workspace**,
 and saves the output as evidence, in a new folder for each run (`evidence/<task>/<time>/`), so the
-output of an earlier run is never overwritten. Commit before verifying: checks run while the
-workspace had uncommitted changes do not count for finishing.
+output of an earlier run is never overwritten. Commit before verifying: `task verify` refuses to run
+when behavioral files have uncommitted changes unless `--only` or `--dirty` is passed (documentation
+and Factory-only edits do not refuse, and checks run with uncommitted changes still do not count for
+finishing).
 
 It answers with one line, and the end of a failing command's output (20 lines) goes to stderr:
 
@@ -104,6 +106,7 @@ failure or a run with uncommitted changes, it runs again; so does everything whi
 and not committed.
 
 - `swfactory task verify <task> --force` runs everything again.
+- `swfactory task verify <task> --dirty` runs even when behavioral files have uncommitted changes (those results still cannot finish the task).
 - `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named
   `check:<name>`, `verification:<name>`, `ac:AC-NN` or by check name.
 
@@ -187,8 +190,10 @@ pending notes (a pause stops it) and moves the task to `in_review`. It does not 
 checks are proven for the current code and the manual evidence is current.
 
 There is **one review**, of conformance and quality together. swfactory launches the reviewer agent you
-chose (the lead's provider when you chose none), with the `reviewer` model of that provider, in the
-task's workspace. It judges:
+chose (the previous attempt's, else `[agents] reviewer`, else the lead's provider when none is
+configured), with the `reviewer` model of that provider, in the task's workspace; `task launch` warns
+when the reviewer differs from `[agents] reviewer`, and `task show` reports `review_agent` with
+where the choice came from (`chosen`, `previous`, `config` or `lead`) and why. It judges:
 
 - **conformance**: every criterion and constraint is implemented and proven by its evidence, nothing
   is out of scope, and the design and decision records are respected;

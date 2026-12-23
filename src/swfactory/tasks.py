@@ -43,6 +43,7 @@ import copy
 import datetime
 import fnmatch
 import json
+import os
 import re
 import shutil
 import statistics
@@ -758,6 +759,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
+            "review_agent": reviews.review_agent(record, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
@@ -1180,10 +1182,11 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"task": task_id, "setup": "done"}, []
 
 
-def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tuple[dict[str, str | None], list[str]]:
+def launch_choices(agent: str | None, reviewer: str | None, ctx: Context,
+                   previous: dict[str, Any] | None = None) -> tuple[dict[str, str | None], list[str]]:
     """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
-    each; a provider not given comes from `[agents]`, and the reviewer's else is the lead's. Raises the
-    usage error `launch` would give; the board checks this before claiming, so a bad choice claims
+    each; a provider not given comes from `previous` or `[agents]`, and the reviewer's else is the lead's.
+    Raises the usage error `launch` would give; the board checks this before claiming, so a bad choice claims
     nothing."""
     cfg = _config(ctx)
     agent = agent or cfg["agents"]["lead"] or None
@@ -1191,11 +1194,19 @@ def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tup
         raise FactoryError("agent_missing",
                            f"name the lead agent (--agent {'|'.join(config.AGENT_NAMES)}) or set agents.lead",
                            EXIT_USAGE)
-    reviewer = reviewer or cfg["agents"]["reviewer"] or agent
+    reviewer, reviewer_source = reviews.resolve_reviewer(reviewer, previous=previous, cfg=cfg, lead=agent)
+    assert reviewer is not None
     in_orca = orca_in_use(ctx)
     model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home(), in_orca)
     reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home(), in_orca)
-    return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
+    configured_reviewer = cfg["agents"]["reviewer"] or None
+    if configured_reviewer and reviewer != configured_reviewer:
+        warnings = warnings + [
+            f"reviewer is {limits.NAMES.get(reviewer, reviewer)} "
+            f"(config says {limits.NAMES.get(configured_reviewer, configured_reviewer)})"
+        ]
+    return {"agent": agent, "reviewer": reviewer, "reviewer_source": reviewer_source,
+            "model": model, "effort": effort,
             "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
 
 
@@ -1209,8 +1220,9 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
-    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer or previous.get("reviewer"), ctx)
+    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
+    reviewer_source = chosen["reviewer_source"]
     model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
     where = opener(ctx, terminal)
@@ -1227,9 +1239,10 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
             raise FactoryError("already_launched", message, EXIT_CONFLICT)
-        before.update({key: attempt.get(key) for key in (*AGENT_CHOICES, "inherited") if key in attempt})
+        before.update({key: attempt.get(key)
+                       for key in (*AGENT_CHOICES, "reviewer_source", "inherited") if key in attempt})
         attempt.pop("inherited", None)
-        attempt.update(agent=agent, reviewer=reviewer, model=model, effort=effort,
+        attempt.update(agent=agent, reviewer=reviewer, reviewer_source=reviewer_source, model=model, effort=effort,
                        reviewer_model=reviewer_model, reviewer_effort=reviewer_effort)
         return state
 
@@ -1257,10 +1270,12 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        _set_attempt(ctx, task_id, before, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed",
+                     drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     except FactoryError:
-        _set_attempt(ctx, task_id, before, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed",
+                     drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     _set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
     warnings += orca.update_card(workspace_path(record), task_id, task["title"], "in_progress",
@@ -1299,9 +1314,12 @@ def _short_id(task_id: str) -> str:
     return task_id.removeprefix("CHG-") if "." in task_id else task_id
 
 
-def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str) -> None:
+def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str,
+                 drop: tuple[str, ...] = ()) -> None:
     def apply(state: State) -> State:
         state["attempts"][-1].update(fields)
+        for key in drop:
+            state["attempts"][-1].pop(key, None)
         return state
 
     ctx.store.update_task(task_id, apply, event)
@@ -1455,29 +1473,35 @@ def workspace_path(record: State) -> Path:
 
 
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
-           force: bool = False) -> tuple[dict[str, Any], list[str]]:
+           force: bool = False, dirty: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run, in the task's workspace, the project checks and AC commands that are not proven for the
     code as it is; the others are reused. `force` runs all of them. An AC is `verified`
     only on exit code 0; a command that cannot run is `not_run`, never passed. In `ci_mode`
     `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`, unless `only`
     names it.
 
+    Refuses with `workspace_not_clean` before queueing or running anything when behavioral files
+    have tracked uncommitted changes, unless `--only` or `--dirty` is passed.
+
     `only` (execution ids or check names) runs just those and keeps the other results with the
     commit they ran on, so one that no longer covers the code is `stale`."""
-    task, _ = _verifiable(task_id, ctx)
+    task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
+    if only is None and not dirty:
+        _require_clean_code(task_id, workspace_path(record), cfg)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
-        if not cfg["verify"]["exclusive"]:
+        slots = config.verify_slots(cfg)
+        if slots is None:
             return _run_verify(task_id, ctx, only, force, shared=True)
         try:  # a verify with nothing to run does not wait for another task's suite
             return _run_verify(task_id, ctx, only, force, shared=False)
         except _NeedsSharedLock as needed:
             expected = needed.expected
-        with locks.shared_verify(ctx.store.root, task_id, expected):
+        with locks.shared_verify(ctx.store.root, task_id, expected, slots):
             return _run_verify(task_id, ctx, only, force, shared=True)
 
 
@@ -1488,6 +1512,21 @@ class _NeedsSharedLock(Exception):
     def __init__(self, expected: float | None) -> None:
         super().__init__()
         self.expected = expected
+
+
+def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
+    """Refuse `verify` when tracked behavioral files have uncommitted changes."""
+    changed, _ = git.uncommitted(cwd)
+    uncommitted_code = [path for path in changed if file_policy.behavioral(path, cfg)]
+    if uncommitted_code:
+        shown = ", ".join(uncommitted_code[:5]) + ("…" if len(uncommitted_code) > 5 else "")
+        raise FactoryError(
+            "workspace_not_clean",
+            f"the workspace of {task_id} has uncommitted changes ({shown}): commit them before verifying",
+            EXIT_PRECONDITION,
+            details=uncommitted_code,
+            next=f"commit first, then: swfactory task verify {task_id} (or pass --dirty or --only <id>)",
+        )
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1562,6 +1601,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         raise _NeedsSharedLock(_total(usual))
     if to_run:
         _require_ready(cfg, cwd, evidence_of_ready)
+    env = _jobs_env(cfg)
     reasons: dict[str, str] = {}  # why each execution run now did not pass
     ran: dict[str, dict[str, Any]] = {}
     deferred: dict[str, dict[str, Any]] = {}
@@ -1579,7 +1619,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         locks.verify_step(ctx.store.root, task_id, entry["id"], usual[position], _total(usual[position + 1:]))
         _announce(f"verify: running {entry['id']} (output: {output})")
         began = time.monotonic()
-        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg))
+        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
         ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
                             "evidence": output.relative_to(ctx.store.root).as_posix(),
                             "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
@@ -1744,6 +1784,19 @@ def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
     return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
 
 
+def _jobs_env(cfg: dict[str, Any]) -> dict[str, str]:
+    """What tells a check how many processes to use when verifies are limited: the cores divided
+    by the slots, also as pytest-xdist's `-n auto` unless the person set that."""
+    slots = config.verify_slots(cfg)
+    if slots is None:
+        return {}
+    jobs = str(max(1, (os.cpu_count() or 1) // slots))
+    env = {"SWFACTORY_JOBS": jobs}
+    if "PYTEST_XDIST_AUTO_NUM_WORKERS" not in os.environ:
+        env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = jobs
+    return env
+
+
 def _announce(line: str) -> None:
     """Tell whoever is waiting where to follow the output; stdout is left to the result."""
     print(mask_secrets(line), file=sys.stderr, flush=True)
@@ -1817,29 +1870,35 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
                            next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
     # Nothing is recorded here, so the end of the output goes in the error itself.
-    _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     results: dict[str, dict[str, Any]] = {}
+    env = _jobs_env(cfg)
     defer = cfg["verify"]["ci_checks"] == "defer"
     skipped = [name for name, check in checks.items() if defer and check.get("ci")]
-    folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
-    keep = False
-    try:
-        for number, (name, check) in enumerate(checks.items(), start=1):
-            if name in skipped:
-                continue
-            log = folder / f"check-{number}.txt"
-            _announce(f"check: running {name} (output: {log})")
-            started = time.monotonic()
-            done = runner.run(check["command"], cwd, check["cwd"], log,
-                              _timeout_minutes({"checks": [name]}, cfg))
-            kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
-            results[name] = {"command": check["command"], "status": done.status, "output": kept,
-                             "seconds": round(time.monotonic() - started, 1)}
-            if done.status != "passed":
-                results[name]["log"], keep = str(log), True
-    finally:
-        if not keep:
-            shutil.rmtree(folder, ignore_errors=True)
+    to_run = [(number, name, check) for number, (name, check) in enumerate(checks.items(), start=1)
+              if name not in skipped]
+    slots = config.verify_slots(cfg)
+    lock = (locks.shared_verify(ctx.store.root, "swfactory check", slots=slots)
+            if to_run and slots else contextlib.nullcontext())
+    with lock:
+        if to_run:
+            _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+        folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
+        keep = False
+        try:
+            for number, name, check in to_run:
+                log = folder / f"check-{number}.txt"
+                _announce(f"check: running {name} (output: {log})")
+                started = time.monotonic()
+                done = runner.run(check["command"], cwd, check["cwd"], log,
+                                  _timeout_minutes({"checks": [name]}, cfg), env)
+                kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+                results[name] = {"command": check["command"], "status": done.status, "output": kept,
+                                 "seconds": round(time.monotonic() - started, 1)}
+                if done.status != "passed":
+                    results[name]["log"], keep = str(log), True
+        finally:
+            if not keep:
+                shutil.rmtree(folder, ignore_errors=True)
     warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
     data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
     return data, warnings
@@ -2671,6 +2730,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         model=attempt.get("model"),
         reviewer=attempt.get("reviewer"),
         reviewer_model=attempt.get("reviewer_model"),
+        review_agent=reviews.review_agent(record, cfg),
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),

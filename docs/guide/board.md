@@ -130,7 +130,7 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   (until a newer run passes). The usual time is that of the task's earlier run of the same check, else of other
   tasks'; without history no estimate is shown. A card never says *Finished* while its verify runs or waits.
   A card that needs you (a question, a block) still says that first.
-- **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
+- **Each card** shows the feature, the agent building it (and reviewing it, with why when it was not taken from `[agents] reviewer`) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
   **Open again** for an unstarted run, **Resume** when it can continue, and its folded

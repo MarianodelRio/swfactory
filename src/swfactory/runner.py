@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -26,10 +27,11 @@ class Run(NamedTuple):
     exit_code: int | None = None  # of a command that ended by itself
 
 
-def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) -> Run:
+def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
+        env: dict[str, str] | None = None) -> Run:
     """Run `command` (an argument list, never a shell) in `root/subdir` and write `log`: each line
     as it arrives, then the whole log again, masked as a whole (also when interrupted); `Run.output` is the
-    tail of the output. After `timeout_minutes` the
+    tail of the output. `env` is added to this process's environment. After `timeout_minutes` the
     command and everything it started are killed and it is `failed`."""
     header = f"command: {command}\n" + (f"cwd: {subdir}\n" if subdir else "")
     if reason := system.shell_only(command):
@@ -40,7 +42,8 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int) 
         try:
             process = subprocess.Popen(
                 system.command_line(command), cwd=root / subdir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **system.own_group())
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                env={**os.environ, **env} if env else None, **system.own_group())
         except (ValueError, OSError) as exc:
             return _not_run(log, header, str(exc))
         try:
