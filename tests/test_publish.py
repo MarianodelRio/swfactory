@@ -185,3 +185,21 @@ def test_pr_body_stays_in_english_for_other_languages(done, fake_gh, capsys):
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
     assert "## Acceptance criteria" in body and "## Pending" in body
+
+
+def test_unpublished_flag_in_show_status_and_board_rows(done, fake_gh, capsys):
+    for cmd in (["task", "show", TASK, "--json"], ["task", "show", TASK, "--full", "--json"]):
+        assert main(cmd) == 0
+        assert json.loads(capsys.readouterr().out)["data"]["unpublished"] is True
+    assert main(["status", "--json"]) == 0
+    row = next(t for t in json.loads(capsys.readouterr().out)["data"]["tasks"] if t["id"] == TASK)
+    assert row["unpublished"] is True
+
+    publish(capsys)
+    assert main(["task", "show", TASK, "--json"]) == 0
+    assert not json.loads(capsys.readouterr().out)["data"].get("unpublished")
+    assert main(["task", "show", TASK, "--full", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["unpublished"] is False
+    assert main(["status", "--json"]) == 0
+    row = next(t for t in json.loads(capsys.readouterr().out)["data"]["tasks"] if t["id"] == TASK)
+    assert not row.get("unpublished")
