@@ -163,6 +163,8 @@ def mk(tid, state, reason=None, **extra):
         "code_scanning": None,
         "merge_wait": None,
         "design_changed": False,
+        "blocked_suggestion": None,
+        "blocked_detail": None,
         "runs": [],
         "needs_you": False,
         "needs_text": None,
