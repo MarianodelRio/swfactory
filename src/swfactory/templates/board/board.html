@@ -742,11 +742,14 @@ function critiqueWarning(lines) {
     blockers.length ? h("ul", {}, blockers.map((b) => h("li", {}, b.replace(/^blocker: /, "")))) : null);
 }
 function critiqueDialog(change, lines) {
+  const otherVersion = change.critique && change.critique.status === "other_version";
+  const note = (otherVersion ? "The design changed after its last critique. " : "")
+    + "This is a warning, not a block. You can still approve now, or ask the designer for changes first.";
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
       approveRequest(change, true); } },
     h("h2", {}, `Approve ${change.id} anyway?`),
     critiqueWarning(lines),
-    h("div", { class: "dim", style: "font-size:13px" }, "This is a warning, not a block. You can still approve now, or ask the designer for changes first."),
+    h("div", { class: "dim", style: "font-size:13px" }, note),
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn primary", type: "submit" }, "Approve anyway"))));
 }
 // Rejecting is final and needs the person's own words: the reason is required, as in `design reject`.
@@ -1064,10 +1067,12 @@ const checkNowButton = (task) => waitsForMerge(task) && canAct()
   ? button("Check now", { cls: "sm", key: "check:" + task.id, onclick: () => checkMerge(task) }) : null;
 // New code scanning alerts of the PR (`[git] code_scanning`): warn shows them, block says auto-merge stopped.
 const scanning = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.count > 0 ? task.code_scanning : null;
+const scanningPending = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.status === "pending" ? task.code_scanning : null;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function scanLine(task) {
   const scan = scanning(task);
-  if (!scan || scan.blocked) return null;  // blocked is the card's own alert line
+  if (!scan) return scanningPending(task) ? h("div", { class: "dim", style: "font-size:12px" }, "Code scanning: pending") : null;
+  if (scan.blocked) return null;  // blocked is the card's own alert line
   return h("div", { class: "warn-line" }, `${plural(scan.count, "new code scanning alert")} on PR #${task.pull_request.number}`);
 }
 function reviewerWhy(task) {
@@ -1086,7 +1091,7 @@ function reviewAgentLine(task) {
 }
 function scanBox(task) {
   const scan = scanning(task);
-  if (!scan) return null;
+  if (!scan) return scanningPending(task) ? h("div", { class: "dim", style: "margin-top:8px" }, "Code scanning: pending") : null;
   const shown = scan.new.slice(0, 5), url = safeUrl(scan.url);
   return h("div", { style: "display:grid;gap:6px;margin-top:8px" },
     h("div", { style: `font-weight:500;color:var(--${scan.blocked ? "red" : "amber"})` }, scan.blocked
@@ -2074,7 +2079,7 @@ function nextBox(task) {
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
-    if (scanning(task)) text = [text, scanBox(task)];
+    if (scanning(task) || scanningPending(task)) text = [text, scanBox(task)];
     if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
       checkNowButton(task), button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {

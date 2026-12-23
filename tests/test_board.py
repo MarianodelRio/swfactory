@@ -2098,6 +2098,7 @@ def test_board_approve_with_a_critique_asks_then_confirms(live, project):  # noq
     assert post(url + "api/changes/approve", {"change": "CHG-0012", "confirm": "yes"}, token)[0] == 400
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "confirm": True}, token)
     assert status == 200, answer
+    assert "The design changed after its last critique" in board.page()
 
 
 def test_a_running_critique_shows_on_the_change_row(working, home):
@@ -2389,7 +2390,16 @@ def test_the_scanning_answer_is_cached_like_the_ci(working, home, monkeypatch):
 def test_the_page_shows_the_alerts_and_the_stop():
     page = board.page()
     assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
+    assert "Code scanning: pending" in page
     assert "new code scanning alert" in page and ".innerHTML" not in page
+
+
+def test_pending_scanning_keeps_card_ready_and_carries_pending_status(working, home, monkeypatch):
+    view = {"mode": "block", "status": "pending", "count": 0, "new": [], "blocked": False}
+    _to_merge(working, home, monkeypatch, view)
+    task = task_in(collect(working, home))
+    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["code_scanning"]["status"] == "pending"
 
 
 def board_ctx(repo):

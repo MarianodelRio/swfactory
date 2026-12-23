@@ -30,6 +30,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Changed
 
+- The lead agent now saves out-of-scope problems it finds while working as ideas (`swfactory idea add`) instead of fixing them or blocking the task, and reports them when finishing; run `/factory-init` in each repository after upgrading (#275)
 - The reviewer role now checks asynchronous failure paths and what the person is told, callers and other readers/writers of modified data, each constraint clause by clause (including split constraints), and treats defects that can corrupt or lose data, open permissions, or break an operations script as at least `major`; run `/factory-init` in each repository after upgrading (#259)
 - `swfactory task verify` now refuses before queueing or running (`workspace_not_clean`) when tracked behavioral files have uncommitted changes unless `--only` or the new `--dirty` flag is passed (documentation-only edits still run), and `swfactory check` now waits in the same shared verify queue when `[verify] exclusive = true` (#248)
 - Designs and their critical review now require failure criteria for asynchronous or deferred actions (including exhausted retries), naming other writers of the data and the process (with credential, network and queue) that runs each write, proving collaborations with real parts, and ending multi-task user flows with an end-to-end reviewed task: run `/factory-init` in each repository after upgrading (#255)
@@ -39,6 +40,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- Code scanning now reports `pending` until CodeQL has analysed the pull request's head commit, so `[git] code_scanning = "block"` no longer merges before the scan finishes, `task publish` reports it, and the board shows `Code scanning: pending` (#272)
+- Critique records no longer allow overwriting an already-recorded round (`critique_already_recorded`), flag and warn when a result is recorded less than 60 seconds after starting (`too_fast`), record `critique` and `confirmed_over_warning` in `approval.json`, and clarify the board's `other_version` warning; run `/factory-init` in each repository after upgrading (#268)
 - `swfactory design` commands (`show`, `register`, `critique`, `approve`, `reject`) now refuse a stale copy of a change in a worktree (`design_copy_stale`) and read changes that exist only in the main checkout from there (#269)
 - A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
 ## [4.1.0] - 2026-12-19
