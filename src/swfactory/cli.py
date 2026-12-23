@@ -105,20 +105,25 @@ def design_register(args: argparse.Namespace) -> Result:
         reserved = design.reserve_change(paths.changes_dir(), args.slug)
         warnings = planning.retire_idea(state_dir(), args.idea, reserved["change"]) if args.idea else []
         return reserved, warnings
-    return design.register(args.change, paths.changes_dir())
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "register")
+    return design.register(args.change, changes)
 
 
 def design_show(args: argparse.Namespace) -> Result:
     store = TaskStore(state_dir())
-    return design.show(args.change, paths.changes_dir(), store, paths.main_checkout() / ".factory" / "changes"), []
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "show")
+    return design.show(args.change, changes, store, main / ".factory" / "changes"), []
 
 
 def design_critique_start(args: argparse.Namespace) -> Result:
-    return design.start_critique(args.change, paths.changes_dir(), state_dir(), args.agent), []
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique start")
+    return design.start_critique(args.change, changes, state_dir(), args.agent), []
 
 
 def design_critique_result(args: argparse.Namespace) -> Result:
-    return design.record_critique(args.change, paths.changes_dir(), state_dir(), args.round, args.verdict,
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique result")
+    return design.record_critique(args.change, changes, state_dir(), args.round, args.verdict,
                                   args.blocker, args.notes), []
 
 
@@ -127,11 +132,13 @@ def stdin_is_terminal() -> bool:
 
 
 def design_approve(args: argparse.Namespace) -> Result:
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
     if args.message is None:
         if not stdin_is_terminal():
             message = "without --message, approve asks the person to type the id in a terminal"
             raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-        for line in design.approval_warnings(args.change, paths.changes_dir(), state_dir()):
+        for line in design.approval_warnings(args.change, changes, state_dir()):
             print(line, file=sys.stderr)
         print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
         message, method = input(), "terminal"
@@ -139,8 +146,13 @@ def design_approve(args: argparse.Namespace) -> Result:
         message, method = args.message, "chat"
     store = TaskStore(state_dir())
     planning.refuse_if_revising(store.root, args.change)  # its designer is still editing it
-    return design.approve(args.change, paths.changes_dir(), message, method, paths.main_checkout(), store,
-                          args.confirm_critique)
+    return design.approve(args.change, changes, message, method, main, store, args.confirm_critique)
+
+
+def design_reject(args: argparse.Namespace) -> Result:
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "reject", fallback_to_main=False)
+    return design.reject(args.change, changes, args.reason, main, state_dir())
 
 
 def state_dir() -> Path:
@@ -291,8 +303,7 @@ HANDLERS: dict[str, Handler] = {
     "design approve": design_approve,
     "design critique start": design_critique_start,
     "design critique result": design_critique_result,
-    "design reject": lambda a: design.reject(a.change, paths.changes_dir(), a.reason, paths.main_checkout(),
-                                             state_dir()),
+    "design reject": design_reject,
     "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
     "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title),
     "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),

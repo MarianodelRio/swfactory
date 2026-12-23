@@ -95,6 +95,8 @@ You can ask for changes at any time. The agent warns you first, because the chan
   approve again. Then they return to where they were.
 - `to_merge` and `done` tasks are not touched.
 - Re-approval keeps the task ids. New tasks get new numbers, and approved tasks cannot be removed.
+- Edit in the main checkout, not a task worktree: `swfactory design` commands refuse a stale copy in
+  a worktree (`design_copy_stale`) and read changes that exist only in the main checkout from there.
 
 ---
 
