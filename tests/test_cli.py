@@ -118,3 +118,21 @@ def test_error_without_json_goes_to_stderr(capsys, monkeypatch):
     assert code == 1
     assert out == ""
     assert "some_error" in err
+
+
+@pytest.mark.parametrize("argv", [
+    ["task", "review", "CHG-0012-01", "--type", "quality"],
+    ["task", "submit", "CHG-0012-01"],
+    ["task", "proof-plan", "CHG-0012-01", "--template"],
+    ["task", "review-wait", "CHG-0012-01", "--review", "r"],
+    ["task", "review", "CHG-0012-01", "--record", "r.json"],
+    *[["task", "launch", "CHG-0012-01", name, "x"] for name in
+      ("--model", "--effort", "--reviewer-model", "--reviewer-effort")],
+    ["task", "review", "CHG-0012-01", "--model", "x"],
+    ["idea", "design", "1", "--model", "x"],
+])
+def test_removed_cli_options_and_commands_are_gone(argv):
+    # a removed model flag is refused itself, while the command around it still exists
+    model_flag = any(a in ("--model", "--effort", "--reviewer-model", "--reviewer-effort") for a in argv)
+    with pytest.raises(cli.UsageError, match="unrecognized arguments" if model_flag else None):
+        cli.build_parser().parse_args(argv)

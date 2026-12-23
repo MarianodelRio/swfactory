@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from conftest import TASK, cli, git
 from review_support import prove
+from review_support import reviewed as _reviewed
 from test_review_contract import deliver, status
 from test_review_runs import ctx as ctx  # noqa: F401
-from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
@@ -133,12 +133,6 @@ def test_the_branchs_own_change_after_a_merge_still_counts_as_its_own(tmp_path):
 
 
 # --- verify, checks and review asking the rule ---------------------------------------------------------
-
-
-def _reviewed(ctx, tmp_path):
-    deliver(ctx, tmp_path, reserve(ctx))
-    assert status(ctx) == {"review": "passed"}
-    return tasks.workspace_path(ctx.store.read_task(TASK))
 
 
 def _proof(ctx, cwd):

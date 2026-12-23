@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 from conftest import CHANGE, FOLDER, TASK, cli
-from review_support import report_data
+from review_support import quality
 from test_board import run_page
 from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, git, locks, reviews, tasks
+from swfactory import board, git, locks, tasks
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -83,14 +83,6 @@ def project(repo, fake_orca, monkeypatch, capsys, counters, tmp_path):
     ctx = tasks.Context(repo.root, store)
     capsys.readouterr()
     return {"repo": repo, "store": store, "ctx": ctx, "workspace": workspace}
-
-
-def quality(project, tmp_path, capsys):
-    run = reviews.start(TASK, None, project["ctx"])[0]
-    report = tmp_path / "quality.json"
-    report.write_text(json.dumps(report_data(run["run"])))
-    reviews.complete(TASK, run["review_id"], report, project["ctx"])
-    capsys.readouterr()
 
 
 def test_env_base_and_changed_passed_to_command_and_quick(project, counters, capsys, tmp_path):

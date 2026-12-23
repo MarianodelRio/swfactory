@@ -71,13 +71,29 @@ def report_data(run, findings=(), verdict="pass"):
             "findings": [{"kind": "quality", **f} for f in findings]}
 
 
-def deliver_review(tmp_path, findings=(), verdict="pass", task_id="CHG-0012-01", agent=None, **fields):
+def deliver_review(tmp_path, findings=(), verdict="pass", task_id="CHG-0012-01", agent=None, ctx=None, **fields):
     """Reserve a review and deliver its report, as the reviewer does."""
-    ctx = context()
+    ctx = ctx or context()
     started = reviews.start(task_id, agent, ctx)[0]
     path = tmp_path / f"{started['review_id']}.json"
     path.write_text(json.dumps({**report_data(started["run"], findings, verdict), **fields}))
     return reviews.complete(task_id, started["review_id"], path, ctx)
+
+
+def quality(project, tmp_path, capsys, task_id="CHG-0012-01"):
+    run = reviews.start(task_id, None, project["ctx"])[0]
+    report = tmp_path / "quality.json"
+    report.write_text(json.dumps(report_data(run["run"])))
+    reviews.complete(task_id, run["review_id"], report, project["ctx"])
+    capsys.readouterr()
+
+
+def reviewed(ctx, tmp_path, task_id="CHG-0012-01"):
+    """The task has a passing review; returns its workspace."""
+    deliver_review(tmp_path, task_id=task_id, ctx=ctx)
+    assert reviews.gates(tasks.catalog(ctx)[task_id], ctx.store.read_task(task_id), tasks._config(ctx), ctx) == {
+        "review": "passed"}
+    return tasks.workspace_path(ctx.store.read_task(task_id))
 
 
 def manual_evidence(task_id, tmp_path):

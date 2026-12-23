@@ -31,10 +31,6 @@ Run = dict[str, Any]
 
 SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer")
-PROVIDERS = ("claude", "codex", "antigravity")
-AGENT_STATES = ("starting", "working", "waiting", "asking", "idle", "limited", "error", "ended")
-END_REASONS = ("exited", "stopped", "terminal_closed", "wrapper_terminated", "launch_failed",
-               "setup_failed")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
 MANUAL_GRACE_SECONDS = 24 * 3600  # a manual run waits for the person to run its command
 MESSAGE_LIMIT = 300

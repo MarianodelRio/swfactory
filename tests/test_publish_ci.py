@@ -4,7 +4,7 @@ reports the CI status of a published task."""
 import json
 
 import pytest
-from conftest import TASK, cli
+from conftest import TASK, cli, show
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
@@ -225,12 +225,6 @@ def test_pr_mode_wait_without_gh_is_as_before(finished, capsys, clock, monkeypat
 def test_publish_ci_negative_wait_is_a_usage_error(finished, capsys):  # noqa: F811
     code, out = cli(capsys, "task", "publish", TASK, "--wait-ci", "-1")
     assert code == 2, out
-
-
-def show(capsys):
-    code, out = cli(capsys, "task", "show", TASK)
-    assert code == 0, out
-    return out["data"]
 
 
 def test_ci_status_in_task_show(opened, fake_gh, capsys):

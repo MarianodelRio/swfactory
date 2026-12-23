@@ -2764,7 +2764,7 @@ def _changed_since(entry: dict[str, Any], matched: list[str], head: str, cwd: Pa
     return [path for path in paths if then[path] != now_[path]]
 
 
-def _sensitive_of(task_id: str, record: State | None, ctx: Context, worktree: bool = True) -> list[dict[str, Any]]:
+def _sensitive_of(record: State | None, ctx: Context, worktree: bool = True) -> list[dict[str, Any]]:
     """`sensitive_state` of a task with a workspace; nothing without one or when the base is unknown."""
     cfg = _config(ctx)
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
@@ -2778,7 +2778,7 @@ WAIT_APPROVAL_POLL = 1.0
 
 def _sensitive_shown(task_id: str, record: State | None, ctx: Context) -> list[dict[str, Any]]:
     try:
-        return _sensitive_of(task_id, record, ctx)
+        return _sensitive_of(record, ctx)
     except FactoryError:  # showing a task never fails for this
         return []
 
@@ -2801,7 +2801,7 @@ def wait_approval(task_id: str, timeout: float, ctx: Context) -> dict[str, Any]:
     waiting = False
     try:
         while True:
-            found = _sensitive_of(task_id, ctx.store.read_task(task_id), ctx)
+            found = _sensitive_of(ctx.store.read_task(task_id), ctx)
             todo = [c for c in found if c["state"] != sensitive.APPROVED]
             if not todo or time.monotonic() >= deadline:
                 break
@@ -2830,7 +2830,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
         known = ", ".join(sorted(categories)) or "none"
         raise FactoryError("category_unknown", f"no approval category '{category}' in .factory/config.toml "
                            f"(known: {known})", EXIT_PRECONDITION)
-    found = {c["category"]: c for c in _sensitive_of(task_id, record, ctx)}
+    found = {c["category"]: c for c in _sensitive_of(record, ctx)}
     if category not in found:
         touched = ", ".join(sorted(found)) or "none"
         raise FactoryError("category_not_touched", f"{task_id} does not touch the sensitive category '{category}' "

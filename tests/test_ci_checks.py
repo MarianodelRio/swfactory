@@ -4,8 +4,8 @@ task or a sensitive category asks for local proof."""
 import json
 
 import pytest
-from conftest import CHANGE, FOLDER, TASK, cli
-from review_support import coverage, report_data
+from conftest import CHANGE, FOLDER, TASK, cli, show
+from review_support import coverage, quality
 from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
@@ -62,20 +62,6 @@ def verify(capsys, *argv):
 
 def statuses(out):
     return {e["id"]: e["status"] for e in out["data"]["executions"]}
-
-
-def show(capsys):
-    code, out = cli(capsys, "task", "show", TASK)
-    assert code == 0, out
-    return out["data"]
-
-
-def quality(project, tmp_path, capsys):
-    run = reviews.start(TASK, None, project["ctx"])[0]
-    report = tmp_path / "quality.json"
-    report.write_text(json.dumps(report_data(run["run"])))
-    reviews.complete(TASK, run["review_id"], report, project["ctx"])
-    capsys.readouterr()
 
 
 def test_ci_check_deferred_by_verify(project, counter, capsys):

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import TASK, build_once, cli, set_home
+from conftest import TASK, build_once, cli, set_home, show
 from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
@@ -119,12 +119,6 @@ def codex_rollout(home, cwd, *payloads, name="rollout-1.jsonl"):
     lines = [{"type": "session_meta", "payload": {"id": name, "cwd": str(cwd), "source": "cli"}}]
     lines += [{"timestamp": iso(datetime.now(UTC)), "type": "event_msg", "payload": p} for p in payloads]
     return write(folder / name, lines)
-
-
-def show(capsys):
-    code, out = cli(capsys, "task", "show", TASK)
-    assert code == 0, out
-    return out["data"]
 
 
 # --- orca.accounts --------------------------------------------------------------------------------

@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 from launcher_support import (
-    agent_command,
     fake_environment,
     make_run,
+    resumed_argv,
     set_liveness,
+    start_waiting_agent,
     wait_for,
     without_hooks,
 )
@@ -21,11 +22,6 @@ from swfactory import launcher, replies, runs, system, tasks, terminals
 from swfactory.output import FactoryError
 
 SECRET = "password=hunter2xyz"
-
-
-def start_waiting_agent(state, run_id, **env):
-    return subprocess.Popen(agent_command(run_id), env=fake_environment(state, **env), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def started(tmp_path, role="lead", state_name="asking", **env):
@@ -47,14 +43,6 @@ def stop(state, wrapper, run_id):
         wrapper.wait()
 
 
-def seen_argv(seen):
-    try:
-        argv = json.loads(seen.read_text(encoding="utf-8"))["argv"]
-    except (OSError, ValueError):
-        return None
-    return argv if argv[:1] == ["--resume"] else None
-
-
 @pytest.mark.parametrize("role", ["lead", "designer"])
 @pytest.mark.parametrize("state_name", ["asking", "idle"])
 def test_the_text_resumes_the_same_session_in_the_same_terminal(tmp_path, role, state_name):
@@ -66,7 +54,7 @@ def test_the_text_resumes_the_same_session_in_the_same_terminal(tmp_path, role, 
         assert second["id"] == first["id"] and second["restarts"] == 1 and second["status"] == "running"
         assert second["agent_state"] == "starting" and second["child"]["pid"] != first["child"]["pid"]
         assert not system.process_alive(first["child"]["pid"], first["child"]["start"])
-        argv = without_hooks(wait_for(lambda: seen_argv(seen), what="the resumed agent"))
+        argv = without_hooks(wait_for(lambda: resumed_argv(seen), what="the resumed agent"))
         assert argv[:2] == ["--resume", first["session_id"]]
         assert "use the second option\nplease" in argv[-1]
         assert "The person answers from the board" in argv[-1] and "not an approval" in argv[-1]
