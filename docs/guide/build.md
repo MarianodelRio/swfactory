@@ -226,6 +226,17 @@ changed or requested with `task review --whole`.
 **After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
 and it is your call. `minor` findings don't block anything; they go in the PR description.
 
+**Whole-change review on the last task.** When a change has two or more tasks and every other task
+is already `done` (merged), the last task's review automatically covers the whole change as well as
+its own diff — even when that task has `review: false` (unless `[review] mode = "never"`). The
+first whole-change review is never a delta from an earlier task-only review (later re-reviews may
+be deltas). The reviewer gets each earlier task's title and touched files to read at `HEAD`, all
+change acceptance criteria and constraints, and checks cross-task behaviour (split clauses, failure
+paths to the user, shared data writers, an end-to-end trace and operational files); any defect is
+reported as an ordinary finding on this task. `task show --full` reports `review_integration` when
+a review covers the whole change. If the last tasks run in parallel so none was reviewed after the
+others were merged, `task finish` warns `no review covered the whole change`.
+
 For how reviews are delivered and counted, see [Review internals](../internals/reviews.md).
 
 ## Memory

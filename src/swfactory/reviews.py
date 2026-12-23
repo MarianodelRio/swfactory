@@ -169,6 +169,44 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
     return not any(file_policy.memory(p, cfg) for p in changed)
 
 
+def _other_tasks(task: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
+    from swfactory import tasks
+
+    change, task_id = task.get("change"), task.get("id")
+    if not change or not task_id:
+        return []
+    return [t for t in tasks.catalog(ctx, sync=False).values() if t["change"] == change and t["id"] != task_id]
+
+
+def is_integration(task: dict[str, Any], ctx: Context) -> bool:
+    """Whether `task`'s review also covers the whole change: the change has 2 or more tasks and
+    every other task is `done` (merged)."""
+    others = _other_tasks(task, ctx)
+    return bool(others) and all((ctx.store.read_task(o["id"]) or {}).get("state") == "done" for o in others)
+
+
+def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context) -> bool:
+    """Whether the task's latest review covered the whole change (or, before any review, will)."""
+    if record:
+        active_runs = _runs(record)
+        if active_runs:
+            return bool(active_runs[-1].get("integration"))
+        if record.get("state") in ("to_merge", "done"):
+            return False
+    return is_integration(task, ctx)
+
+
+def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Context) -> bool:
+    """True when `task` is finishing with every other task of its multi-task change already
+    `to_merge` or `done`, and no integration review covered the whole change (parallel last tasks)."""
+    others = _other_tasks(task, ctx)
+    if not others:
+        return False
+    if not all((ctx.store.read_task(o["id"]) or {}).get("state") in ("to_merge", "done") for o in others):
+        return False
+    return not covers_whole_change(task, record, ctx)
+
+
 def _runs(record: State) -> list[dict[str, Any]]:
     """The review runs that count: not cancelled, and not of the two types of 3.x (history)."""
     return [r for r in record.get("review_runs", []) if r["type"] == REVIEW and r["status"] != "cancelled"]
@@ -181,7 +219,7 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     from swfactory import tasks
 
     runs = _runs(record)
-    if not runs and not tasks.needs_review(task, cfg):
+    if not runs and not tasks.needs_review(task, cfg, ctx):
         return {}
     cwd = tasks.workspace_path(record) if record.get("workspace") else None
     base = ctx.base() if cwd else None
@@ -240,6 +278,7 @@ def _delta(run: dict[str, Any], record: State, cwd: Path,
     report = _report(record, previous["id"])
     chain = len(list(takewhile(lambda r: "delta" in r, reversed(completed))))
     if (report is None or report.get("historical") or previous.get("empty_diff") or chain >= DELTA_MAX_CHAIN
+            or (run.get("integration") and not previous.get("integration"))
             or previous["design_digest"] != run["design_digest"]
             or previous["commit"] == run["commit"]
             or not git.is_ancestor(previous["commit"], run["commit"], cwd)):
@@ -326,6 +365,42 @@ def _requirements(run: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _integration_brief(task: dict[str, Any], run: dict[str, Any], cwd: Path, ctx: Context) -> str:
+    """Whole-change scope and instructions, added to the prompt only for an integration review."""
+    others = _other_tasks(task, ctx)
+    task_lines = []
+    for other in others:
+        record = ctx.store.read_task(other["id"]) or {}
+        files = git.commits_files(record.get("commits") or [], cwd)
+        if files:
+            listing = ", ".join(files)
+        elif scope := other.get("scope"):
+            listing = f"scope: {', '.join(scope)}"
+        else:
+            listing = "no files recorded"
+        task_lines.append(f"- {other['id']} ({other['title']}): {listing}")
+    snapshot_text = (ctx.store.root / run["design_snapshot"]).read_text(encoding="utf-8")
+    other_acs = [f"- {key}: {' '.join(text.split())}"
+                 for key, text in proof.all_acceptance_criteria(snapshot_text).items()
+                 if key not in run["requirements"]]
+    lines = [
+        f"Whole-change review: {task['id']} is the last task of {task['change']} (all other tasks are done). "
+        "Review this task's diff AND the whole change together. Read the earlier tasks' files at HEAD:",
+        *task_lines,
+    ]
+    if other_acs:
+        lines.append("Other change acceptance criteria (for whole-change review; do not add them to coverage):")
+        lines.extend(other_acs)
+    lines.append(
+        "Check across the whole change: all change ACs and constraints, clauses split across tasks, "
+        "the failure path to the user when a later or async step fails, data written by more than one task, "
+        "one end-to-end trace across tasks, and operational files (scripts, runbooks) that list what was added. "
+        "Report whole-change defects as ordinary findings (even outside this task's scope); "
+        "`coverage` still covers only this task's Requirements above."
+    )
+    return "\n".join(lines)
+
+
 def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path,
             ctx: Context) -> str:
     from swfactory import tasks
@@ -343,6 +418,8 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         "Other recorded evidence you may cite: "
         + ", ".join(p for p in run["evidence"] if p not in run["acceptance_evidence"].values()),
     ]
+    if run.get("integration"):
+        parts.append(_integration_brief(task, run, cwd, ctx))
     instructions = tasks._config(ctx)["review"].get("instructions", [])
     if instructions:
         parts.append("This repository's review instructions (read them in the checkout and apply them; a "
@@ -473,6 +550,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
+    if is_integration(task, ctx):
+        run["integration"] = True
     delta = None if whole else _delta(run, record, cwd, judge)
     if delta:
         run["delta"] = delta
@@ -499,6 +578,9 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
             if whole and "delta" in previous:
                 raise FactoryError("review_in_flight", f"review {previous['id']} is a delta already reserved; "
                                    "cancel it before reviewing the whole diff", EXIT_CONFLICT)
+            if run.get("integration") and not previous.get("integration"):
+                raise FactoryError("review_in_flight", f"review {previous['id']} did not cover the whole change; "
+                                   "cancel it before starting an integration review", EXIT_CONFLICT)
             selected.update(previous)
         else:
             if delta and delta != _delta(run, state, cwd, judge):

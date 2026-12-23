@@ -11,6 +11,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Added
 
+- In a multi-task change, the last task's review now also reviews the whole change once every other task is `done` (even when the last task has `review: false`): the run records `integration: true`, `task show --full` reports `review_integration`, the reviewer receives the earlier tasks' touched files (or `scope`) and all change criteria to check together without starting as a delta, and `task finish` warns `no review covered the whole change` when parallel last tasks finish without one (#263)
 - Account errors from Claude (`oauth_org_not_allowed`, `authentication_failed`, `billing_error`, `account_on_hold`, `cloud_credential_error`) are recorded with `error_kind: "account"` on the run, shown plainly on the board (with **Continue with another agent**, opening Recover on another installed agent while leaving the running agent and its stop-it checkbox to you) and in stalled reviewer reasons (#257)
 
 - Tasks and reviews record where the reviewer agent came from (`reviewer_source` on the attempt, `agent_source` on the review run, and `review_agent` with a one-line `why` in `task show --json` and board rows); `task launch` warns when it differs from `[agents] reviewer`, and the board card and panel show the reason when the reviewer was not taken from config (#258)

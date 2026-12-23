@@ -282,3 +282,39 @@ def test_the_prompt_says_when_a_constraint_is_not_applicable(ctx):
     prompt = reserve(ctx)["prompt"]
     assert "satisfied|violated|unverified|not_applicable" in prompt
     assert "another task" in prompt
+    assert "Whole-change review" not in prompt
+
+
+def test_integration_prompt_lists_other_tasks_files_and_whole_change_instructions(ctx, tmp_path, working):
+    import yaml
+
+    # Record a real commit for CHG-0012-02 on main and mark it done.
+    other_sha = working.commit("src/bookings/calendar.py", "SYNC = True\n", "calendar sync")
+    ctx.store.update_task("CHG-0012-02", lambda s: {**s, "state": "done", "commits": [other_sha]}, "test")
+
+    run = reserve(ctx)
+    prompt = run["prompt"]
+    assert run["run"].get("integration") is True
+    assert "Whole-change review" in prompt
+    assert "CHG-0012-02" in prompt
+    assert "Sync recurring bookings with calendar" in prompt
+    assert "src/bookings/calendar.py" in prompt
+    assert "AC-03" in prompt
+    assert "failure path" in prompt
+    assert "end-to-end" in prompt
+    assert "operational files" in prompt
+
+    # Coverage validation is unchanged: only this task's requirements belong in coverage.
+    saved = deliver(ctx, tmp_path, run)
+    assert saved["review"]["verdict"] == "pass"
+
+    # When recorded commits are missing/unreachable, fall back to the other task's scope.
+    reviews.cancel(TASK, run["review_id"], "recheck scope", ctx)
+    compiled = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).parent / "tasks.yaml"
+    data = yaml.safe_load(compiled.read_text(encoding="utf-8"))
+    data["tasks"][1]["scope"] = ["src/calendar/**"]
+    compiled.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    ctx.store.update_task("CHG-0012-02", lambda s: {**s, "state": "done", "commits": ["0" * 40]}, "test")
+
+    fallback = reserve(ctx)
+    assert "src/calendar/**" in fallback["prompt"]

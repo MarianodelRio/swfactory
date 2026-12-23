@@ -385,3 +385,62 @@ def test_review_run_records_agent_source_and_after_recover_falls_back_to_config(
     fallback = reserve(ctx)
     assert (fallback["agent"], fallback["run"]["agent_source"]) == ("antigravity", "config")
 
+
+def _mark_other_task(ctx, state, commits=()):
+    extra = {"merged_at": "2026-01-01T00:00:00Z"} if state == "done" else {}
+    ctx.store.update_task("CHG-0012-02", lambda s: {**s, "state": state, "commits": list(commits), **extra}, "test")
+
+
+def test_last_task_review_records_integration_and_is_not_a_delta_from_a_normal_review(ctx, tmp_path, working, capsys):
+    # While the other task is not done, this review is ordinary.
+    first = reserve(ctx)
+    assert "integration" not in first["run"]
+    reviews.complete(TASK, first["review_id"], report(tmp_path, first), ctx)
+
+    # New commit + re-verify, and now the other task is done: this task is last.
+    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    working.commit("src/bookings/extra.py", "EXTRA = 1\n", "more work", cwd=cwd)
+    prove()
+    _mark_other_task(ctx, "done")
+
+    # First integration review is always whole (no delta from the earlier non-integration review).
+    whole = reserve(ctx)
+    assert whole["run"].get("integration") is True
+    assert "delta" not in whole["run"]
+    assert main(["task", "show", TASK, "--full", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert shown["review_integration"] is True
+
+    # A later re-review of the integration review may be a delta and keeps integration: true.
+    reviews.complete(TASK, whole["review_id"], report(tmp_path, whole, "fail", [MAJOR]), ctx)
+    working.commit("src/bookings/extra.py", "EXTRA = 2\n", "fix finding", cwd=cwd)
+    prove()
+    delta = reserve(ctx)
+    assert delta["run"].get("integration") is True
+    assert delta["run"].get("delta", {}).get("from_run") == whole["review_id"]
+
+
+def test_parallel_last_task_with_other_to_merge_is_not_integration(ctx, capsys):
+    _mark_other_task(ctx, "to_merge")
+    run = reserve(ctx)
+    assert "integration" not in run["run"]
+    assert main(["task", "show", TASK, "--full", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert shown["review_integration"] is False
+
+
+def test_single_task_change_is_not_an_integration_review(ctx, capsys):
+    import yaml
+
+    task = tasks.catalog(ctx)[TASK]
+    compiled = (ctx.main_checkout / task["design"]).parent / "tasks.yaml"
+    data = yaml.safe_load(compiled.read_text(encoding="utf-8"))
+    data["tasks"] = [t for t in data["tasks"] if t["id"] == TASK]
+    compiled.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    run = reserve(ctx)
+    assert "integration" not in run["run"]
+    assert main(["task", "show", TASK, "--full", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert shown["review_integration"] is False
+

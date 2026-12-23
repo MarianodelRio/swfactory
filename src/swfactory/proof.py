@@ -33,6 +33,20 @@ def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
     return result
 
 
+def all_acceptance_criteria(text: str) -> dict[str, str]:
+    """Every AC-NN in the design's Acceptance criteria section."""
+    from swfactory import design
+
+    result: dict[str, str] = {}
+    body = design.section(design.normalize(text), "Acceptance criteria") or ""
+    pattern = design.requirement_line("AC")
+    for match in filter(None, map(pattern.match, body.splitlines())):
+        key, value = match.groups()
+        if value:
+            result[key] = value.strip()
+    return result
+
+
 def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
