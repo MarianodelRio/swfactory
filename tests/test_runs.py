@@ -296,6 +296,18 @@ def test_session_end_of_a_running_agent_is_idle_not_ended(tmp_path):
     assert runs.read(tmp_path, run["id"])["agent_state"] == "ended"
 
 
+@pytest.mark.parametrize("error, state", [("server_error", "error"), ("rate_limit", "limited")])
+def test_session_end_keeps_a_failed_agent_failed_until_it_works_again(tmp_path, error, state):
+    run = create(tmp_path)
+    runs.record_event(tmp_path, run["id"], "StopFailure", {"error": error})
+    runs.record_event(tmp_path, run["id"], "SessionEnd", {})
+    ended = runs.read(tmp_path, run["id"])
+    assert (ended["agent_state"], ended["error"], ended["last_event"]) == (state, error, "SessionEnd")
+    runs.record_event(tmp_path, run["id"], "UserPromptSubmit", {})
+    again = runs.read(tmp_path, run["id"])
+    assert (again["agent_state"], again["error"]) == ("working", None)
+
+
 @pytest.mark.parametrize("message, asks", [
     ("Which database do you want?", True),
     ("I changed the parser.\n\nShall I also update the docs? Tell me.", True),
