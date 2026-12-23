@@ -129,17 +129,11 @@ def swfactory_program() -> list[str]:
     return [sys.executable, "-m", "swfactory"]
 
 
-def _powershell(argv: list[str]) -> str:
-    """One PowerShell command: `& 'program' 'arg' ...` (single quotes, doubled inside)."""
-    quotes = {ord(c): c * 2 for c in "'\u2018\u2019\u201a\u201b"}  # PowerShell treats the curly ones as quotes
-    return "& " + " ".join("'" + part.translate(quotes) + "'" for part in argv)
-
-
 def _claude_hook(program: list[str], event: str, windows: bool) -> dict[str, object]:
     argv = [*program, "agent-event", event]
     # Claude runs a hook command through `sh -c` (macOS, Linux) and, on Windows, through Git Bash
     # when it is installed and PowerShell when not: ask for PowerShell, whose quoting we know.
-    hook: dict[str, object] = {"type": "command", "command": _powershell(argv) if windows else shlex.join(argv),
+    hook: dict[str, object] = {"type": "command", "command": system.powershell(argv) if windows else shlex.join(argv),
                                "timeout": HOOK_TIMEOUT}
     if windows:
         hook["shell"] = "powershell"

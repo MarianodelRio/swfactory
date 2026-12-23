@@ -16,7 +16,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from swfactory import limits, runs
+from swfactory import limits, runs, transcripts
 from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 MAX_BYTES = 256 * 1024
@@ -208,7 +208,7 @@ def tail(run: runs.Run) -> dict[str, Any]:
     """The last entries of `run`'s conversation (oldest first), masked and bounded."""
     path = _transcript_path(run)
     try:
-        raw, file_cut = limits.read_jsonl(path, MAX_BYTES, tail=True)
+        raw, file_cut = transcripts.read_jsonl(path, MAX_BYTES, tail=True)
     except OSError:
         raise FactoryError("conversation_unavailable", "the conversation transcript cannot be read",
                            EXIT_PRECONDITION) from None
