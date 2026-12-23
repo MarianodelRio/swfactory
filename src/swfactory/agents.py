@@ -71,7 +71,7 @@ def _claude_options(model: str | None, effort: str | None, settings: Settings, m
         options += ["--settings", settings]
     cfg_json, _ = mcp_config(mcp, cwd)
     if cfg_json is not None:
-        options += ["--strict-mcp-config", "--mcp-config", cfg_json]
+        options += ["--strict-mcp-config", "--mcp-config", cfg_json]  # takes several values: see `--` below
     return options
 
 
@@ -91,9 +91,9 @@ def launch_argv(provider: str, prompt: str, model: str | None, effort: str | Non
     """A new interactive session that starts with `prompt`. Claude gets the session id to use;
     Codex and Antigravity ignore it (they choose their own, and say so through SessionStart)."""
     command = program(provider)
-    if provider == "claude":
+    if provider == "claude":  # `--` ends the options, so none of them can take the prompt as its value
         sid = ["--session-id", session_id] if session_id else []
-        return [*command, *sid, *_claude_options(model, effort, settings, mcp, cwd), prompt]
+        return [*command, *sid, *_claude_options(model, effort, settings, mcp, cwd), "--", prompt]
     if provider == "antigravity":
         return [*command, *_antigravity_options(model, effort, settings, mcp), "--prompt-interactive", prompt]
     return [*command, *_codex_options(model, effort, settings, mcp), prompt]
@@ -107,7 +107,7 @@ def resume_argv(provider: str, session_id: str | None, prompt: str, model: str |
         raise FactoryError("session_unknown", f"the {provider} session id is not known yet, so it cannot be "
                            "resumed", EXIT_PRECONDITION)
     if provider == "claude":
-        return [*command, "--resume", session_id, *_claude_options(model, effort, settings, mcp, cwd), prompt]
+        return [*command, "--resume", session_id, *_claude_options(model, effort, settings, mcp, cwd), "--", prompt]
     if provider == "antigravity":
         return [*command, "--conversation", session_id, *_antigravity_options(model, effort, settings, mcp),
                 "--prompt-interactive", prompt]

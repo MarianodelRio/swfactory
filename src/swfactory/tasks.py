@@ -743,6 +743,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     task = _task(task_id, ctx)
     limits.refresh(task_id, ctx)
     shown = view(task, ctx)
+    shown.update(_verify_lock(task_id, ctx))
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
     cfg = _config(ctx)
@@ -805,7 +806,14 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         data["rework"] = rework_round
     if limits.limited(record):
         data["limit"] = stored.get("limit")
+    data.update(_verify_lock(task_id, ctx))
     return data
+
+
+def _verify_lock(task_id: str, ctx: Context) -> dict[str, Any]:
+    """`verify_lock` of a task that holds or waits for the shared verify lock; nothing otherwise."""
+    place = locks.verify_places(ctx.store.root).get(task_id)
+    return {"verify_lock": place} if place else {}
 
 
 def last_attempt(record: State | None) -> dict[str, Any]:
@@ -2543,6 +2551,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     awaiting = awaiting_approval(ctx)
     attention += [f"{change} is awaiting approval" for change in awaiting]
 
+    places = locks.verify_places(ctx.store.root)
     for task in all_tasks.values():
         liveness, record = _liveness_and_interrupt(task, ctx)
         if observe:
@@ -2557,6 +2566,8 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             row["code_scanning"] = scanning
             if scanning["count"]:
                 attention.append(f"{task['id']}: {scanning_line(scanning, record['pull_request']['number'])}")
+        if place := places.get(task["id"]):
+            row["verify_lock"] = place
         row["needs_you"] = needing is not None
         row["needs_note"] = needing and (
             f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"

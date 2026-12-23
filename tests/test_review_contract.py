@@ -267,3 +267,9 @@ def test_the_prompt_names_the_repositorys_review_instructions(ctx):
 
 def test_the_prompt_has_no_instructions_line_without_them(ctx):
     assert "review instructions" not in reserve(ctx)["prompt"]
+
+
+def test_the_prompt_says_when_a_constraint_is_not_applicable(ctx):
+    prompt = reserve(ctx)["prompt"]
+    assert "satisfied|violated|unverified|not_applicable" in prompt
+    assert "another task" in prompt

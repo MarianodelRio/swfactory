@@ -71,7 +71,7 @@ relative to `.factory/state/`, as `design_snapshot`.
 {"commit": "<sha>", "verdict": "pass|fail",
  "findings": [{"severity": "blocker|major|minor", "kind": "quality|conformance|rule",
                "problem": "...", "file": "...", "line": 1, "fix": "..."}],
- "coverage": {"AC-01": {"status": "satisfied|violated|unverified", "evidence": ["..."], "note": "..."}},
+ "coverage": {"AC-01": {"status": "satisfied|violated|unverified|not_applicable", "evidence": ["..."], "note": "..."}},
  "finding_status": {"<earlier id>": {"status": "resolved|unresolved|partial|disputed", "reason": "..."}},
  "diagnosis": "optional, why it failed"}
 ```
