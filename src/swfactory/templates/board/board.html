@@ -1012,6 +1012,13 @@ function activityOf(task) {
   if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
   return { text: task.agent ? `${agentName(task.agent)} is starting` : "Starting", at: task.started_at };
 }
+// With `[verify] exclusive`: whether this task's verify runs or waits its turn.
+function verifyLine(task) {
+  const lock = task.verify_lock;
+  if (!lock) return null;
+  if (lock.state === "running") return h("div", { class: "merge-wait" }, "Running the local checks (verify), others wait their turn");
+  return h("div", { class: "merge-wait" }, `Waiting to run the local checks: ${lock.position === 1 ? "next" : `number ${lock.position}`}${lock.behind ? `, after ${shortId(lock.behind)}` : ""}`);
+}
 function acDots(task) {
   const { verified, total } = task.acceptance || {};
   if (!total) return null;
@@ -1546,7 +1553,7 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        mergeWaitLine(task), scanLine(task),
+        mergeWaitLine(task), scanLine(task), verifyLine(task),
         leadReply,
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,

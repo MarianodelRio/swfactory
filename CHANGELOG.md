@@ -9,14 +9,6 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
-### Fixed
-
-- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
-
-## [4.2.0] - 2026-12-21
-
-Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
-
 ### Added
 
 - The board's design viewer opens with a **summary** built from the design (goal, tasks as readable lines, acceptance criteria, status; `summary` in `GET /api/design`) and the full design folded below, and, while **Ask for changes** is offered, lets you build requests item by item (**Drop** / **Change…** on a task, **Change…** on a criterion, **Add a task…** / **Add a criterion…**), editable and removable, sent numbered with your text only when you press it (#225).
@@ -33,18 +25,15 @@ Run `/factory-init` in each repository after upgrading: the skills and the desig
 
 ### Changed
 
+- With `[verify] exclusive`, verifies now run first come, first served (a later one can no longer overtake one that was waiting), the waiting notice says the position in the queue, and `task show --json`, `status --json` and the board show who runs and who waits (`verify_lock`) (#242)
 - One rule for what to repeat when the base branch moves (`freshness.decide`, [ADR 0002](docs/decisions/0002-one-freshness-rule.md)): only documentation or Factory records keep verify, checks and review; code that does not touch the task repeats verify and checks but keeps the review; code the task touches, dependencies, configuration or migrations repeat verify and review only what came in (a delta over the incoming files); `task show --json` and `task update --json` gain `freshness`, and `[freshness] extra_risky_paths` adds your own risky paths (#186)
 - Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
-
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
 - Ideas can have an optional short title (`swfactory idea add --title`, `swfactory idea edit`, and on the board when creating or editing); the board shows the title on the idea and on the reserved change until the design has its own, and it is passed to the designer (#176)
 - The board's task panel has a **Tokens** section, read from the agents' sessions only when you open it: what the task used by role (lead, helpers, reviewers) and by kind (new input, cached read, cache written, output), with a session that cannot be read shown as unknown instead of zero (#180)
 - Optional `[agents] mcp` setting in `.factory/config.toml` (`"all"`, `"none"`, or a list of server names from `.mcp.json`) to start Claude Code sessions without unneeded MCP servers (#182)
-
-### Changed
-
 - On the board, a task moves to In progress as *Starting…* as soon as Start is pressed (for every tab and after a reload), a second Start is refused while it runs, and a start that fails returns the card to its column with the reason in red, until Start is pressed again or it is dismissed (#174)
 - The board's task panel shows **History** as a round-by-round timeline of launches, folded checkpoints, verifies with durations, reviews, changes requested, PRs and merge, read from the task's events only when you open it (#179)
 - The board shows that a task ready to merge waits for the merge on GitHub (with the pull request's link), asks GitHub about those tasks every 15 seconds so a merge reaches Done within about 20, has a **Check now** button, and says when `gh` cannot be asked (#173)
@@ -59,6 +48,9 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 
 ### Fixed
 
+- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+## [4.2.0] - 2026-12-21
+Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
 - Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
 - A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
 - Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
