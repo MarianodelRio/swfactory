@@ -190,7 +190,8 @@ S: dict[str, Any] = {"ideas": [], "change": None, "tasks": [], "designer": None}
 USAGE = [
     {
         "provider": "claude",
-        "session": {"used_percent": 22, "resets_at": later(3)},
+        "plan": "pro",
+        "session": {"used_percent": 85, "resets_at": later(3)},
         "weekly": {"used_percent": 34, "resets_at": later(80)},
         "source": "orca",
         "as_of": now(),
@@ -198,11 +199,11 @@ USAGE = [
     },
     {
         "provider": "codex",
-        "session": {"used_percent": 41, "resets_at": later(2)},
-        "weekly": {"used_percent": 18, "resets_at": later(100)},
-        "source": "orca",
-        "as_of": now(),
-        "usage_status": "ok",
+        "session": None,
+        "weekly": None,
+        "source": None,
+        "as_of": None,
+        "usage_status": "not_available",
     },
     {
         "provider": "antigravity",

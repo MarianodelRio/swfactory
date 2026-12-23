@@ -142,14 +142,17 @@ def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
     for provider in config.AGENT_NAMES:
         found = accounts.get(provider) or {}
         if found.get("session") or found.get("weekly"):
-            entries.append({
+            entry: dict[str, Any] = {
                 "provider": provider,
                 "session": found.get("session"),
                 "weekly": found.get("weekly"),
                 "source": "orca",
                 "as_of": orca_at,
                 "usage_status": "ok",
-            })
+            }
+            if isinstance(found.get("plan"), str) and found["plan"].strip():
+                entry["plan"] = found["plan"].strip()
+            entries.append(entry)
         elif provider == "antigravity" and agy_usage and (agy_usage.get("session") or agy_usage.get("weekly")):
             entries.append({
                 "provider": provider,
