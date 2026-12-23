@@ -851,11 +851,14 @@ function reworkDialog(task) {
 // Recover and Unblock say what will happen first: the board answers a preview (it changes nothing), and the button comes after it.
 function explainDialog(task, o) {
   const st = { data: null, replace: false };
+  const values = o.values ? o.values(task) : {};
+  const fields = o.fields ? o.fields(values) : null;
+  const payload = (base) => (o.payload ? { ...base, ...o.payload(values) } : base);
   const box = h("div", { class: "explain" }, h("div", { class: "dim" }, "Checking what will happen…"));
   const ok = h("button", { class: "btn primary", type: "submit", disabled: true }, o.confirm);
   const sync = () => { ok.disabled = !st.data || Boolean(st.data.refusal) || Boolean(o.needsReplace && o.needsReplace(st.data) && !st.replace); };
   openDialog((close) => {
-    postAction(o.route, { task: task.id, preview: true }).then((answer) => {
+    postAction(o.route, payload({ task: task.id, preview: true })).then((answer) => {
       st.data = answer.data || {};
       box.replaceChildren(...[o.body(st.data),  // replaceChildren writes null and arrays as text
         st.data.refusal ? h("div", { class: "critique-warn", role: "alert" }, st.data.refusal.message) : null,
@@ -865,14 +868,18 @@ function explainDialog(task, o) {
       sync();
     }, (error) => box.replaceChildren(h("div", { class: "critique-warn", role: "alert" }, error.message || String(error))));
     return h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); if (ok.disabled) return; close();
-        act(o.key + ":" + task.id, o.route, { task: task.id, replace: st.replace }, o.done, o.failed); } },
-      h("h2", {}, `${o.title} ${shortId(task.id)}`), h("div", { class: "dim" }, task.title), box,
+        act(o.key + ":" + task.id, o.route, payload({ task: task.id, replace: st.replace }), o.done, o.failed); } },
+      h("h2", {}, `${o.title} ${shortId(task.id)}`), h("div", { class: "dim" }, task.title), fields, box,
       h("div", { class: "actions" }, cancelButton(close), ok));
   });
 }
 const stepList = (steps) => [h("div", { class: "faint", style: "font-size:12px" }, "What will happen:"),
   h("ol", { class: "steps" }, (steps || []).map((step) => h("li", {}, step)))];
 const recoverDialog = (task) => explainDialog(task, { title: "Recover", confirm: "Recover task", key: "recover", route: "api/tasks/recover",
+  values: (t) => { const installed = (data.providers && data.providers.installed) || [];
+    return { agent: installed.includes(t.agent) ? t.agent : undefined }; },
+  fields: (values) => providerForm(values, false),
+  payload: (values) => ({ agent: values.agent }),
   needsReplace: (d) => d.needs_replace,
   body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), d.git_status && d.git_status.length ? ` · ${d.git_status.length} uncommitted file${d.git_status.length === 1 ? "" : "s"} kept` : " · no uncommitted files"),
     stepList(d.steps), h("div", { class: "faint", style: "font-size:12px" }, "The new agent cannot be given extra instructions here: it continues from the last checkpoint.")],
@@ -1002,6 +1009,8 @@ function activityOf(task) {
   const cp = task.last_checkpoint;
   if (task.starting && !cp) return { text: "Starting…", at: task.starting.since };
   if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: task.attention.text, at: null, tone: "red" };
+  const local = localChecks(task);
+  if (local) return local;
   if (task.state === "to_merge") {
     const checks = task.checks === "passed" ? "Checks passed" : null;
     const reviewed = (task.review_status || {}).review;
@@ -1012,12 +1021,26 @@ function activityOf(task) {
   if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
   return { text: task.agent ? `${agentName(task.agent)} is starting` : "Starting", at: task.started_at };
 }
-// With `[verify] exclusive`: whether this task's verify runs or waits its turn.
-function verifyLine(task) {
+// The local checks (verify) in words, while they wait or run and after they fail; null otherwise.
+function localChecks(task) {
   const lock = task.verify_lock;
-  if (!lock) return null;
-  if (lock.state === "running") return h("div", { class: "merge-wait" }, "Running the local checks (verify), others wait their turn");
-  return h("div", { class: "merge-wait" }, `Waiting to run the local checks: ${lock.position === 1 ? "next" : `number ${lock.position}`}${lock.behind ? `, after ${shortId(lock.behind)}` : ""}`);
+  if (!lock) {
+    const failed = task.state === "done" ? [] : task.checks_failed || [];
+    return failed.length ? { text: `Local checks failed: ${failed.join(", ")}`, at: null, tone: "red" } : null;
+  }
+  const minutes = (seconds) => Math.round(seconds / 60);
+  if (lock.state === "queued") {
+    const n = lock.position;
+    const place = n === 1 ? "next" : n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+    const eta = lock.eta_seconds;
+    return { text: `Local checks: waiting, ${place}${lock.behind ? ` after ${shortId(lock.behind)}` : ""}`
+      + (eta === undefined ? "" : eta ? `, starts in ~${minutes(eta)} min` : ", starts soon"), at: null };
+  }
+  const done = minutes(lock.elapsed_seconds || 0);
+  const usual = lock.expected_seconds === undefined ? null : Math.max(1, minutes(lock.expected_seconds));
+  const time = usual === null ? (done ? `, ${done} min so far` : "")
+    : done > usual ? `, ${done} min, usually ~${usual}` : `, ${done || "under 1"} of ~${usual} min`;
+  return { text: "Local checks: running" + (lock.step ? ` ${lock.step}${time}` : ""), at: null };
 }
 function acDots(task) {
   const { verified, total } = task.acceptance || {};
@@ -1527,7 +1550,7 @@ function card(task) {
   const leadTag = task.needs_you ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? "The agent asked you something" : "An agent is waiting for you" },
       asking && asking.state === "asking" ? "Asks you" : "Needs you")
     : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: "Its agent waits in the background for the review" }, "Waiting for the review")
-    : lead && lead.state === "idle" && lead.active && task.state === "in_progress" ? h("span", { class: "tag", style: "margin-left:auto", title: "Its agent ended its turn without asking anything" }, "Finished")
+    : lead && lead.state === "idle" && lead.active && task.state === "in_progress" && !task.verify_lock ? h("span", { class: "tag", style: "margin-left:auto", title: "Its agent ended its turn without asking anything" }, "Finished")
     : null;
   const actions = task.column === "todo" ? [] : [
     asking && canAct() ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id,
@@ -1553,7 +1576,7 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        mergeWaitLine(task), scanLine(task), verifyLine(task),
+        mergeWaitLine(task), scanLine(task),
         leadReply,
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
@@ -1973,7 +1996,7 @@ function agentsSection(task) {
   const agents = (task.runs || []).filter((r) => r.kind !== "subagent");
   if (!agents.length) return null;
   return h("div", { class: "sec" }, h("h3", {}, "Agents"), h("div", { class: "agent-list" }, agents.map((r) => {
-    const stateLabel = AGENT_STATES[r.state] || r.state;
+    const stateLabel = task.verify_lock && r.role === "lead" && r.state === "idle" ? "running local checks" : AGENT_STATES[r.state] || r.state;
     const tone = agentTone(r.state);
     const cmd = r.status === "created" ? ui.commands[r.run] : null;
     const actions = [];
@@ -2026,7 +2049,7 @@ function nextBox(task) {
     text = task.state === "ready" ? "Approved and ready. Send it to To do when you want it in this round of work." : waitWords(task) + ".";
     if (canAct() && task.state !== "pending") actions = [button("Send to To do", { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? att.text
+    text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
       : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];

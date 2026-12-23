@@ -124,6 +124,12 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   `swfactory task note`, never a pause), then "Note saved · it will read it at its next checkpoint"; the lead
   reads notes when it records a checkpoint, nothing interrupts it, and the notes it has not read yet are listed
   under the box. A lead that is not running has no box (use Resume or Unblock).
+- **Local checks on the card.** While a task's verify runs or waits its turn, and after it failed, the card's
+  line says so before anything about the review, CI or the last checkpoint: *Local checks: waiting, 2nd after
+  7.1, starts in ~12 min*, *Local checks: running test, 8 of ~20 min* or *Local checks failed: test*
+  (until a newer run passes). The usual time is that of the task's earlier run of the same check, else of other
+  tasks'; without history no estimate is shown. A card never says *Finished* while its verify runs or waits.
+  A card that needs you (a question, a block) still says that first.
 - **Each card** shows the feature, the agent building it (and reviewing it) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
@@ -173,7 +179,7 @@ marks the tasks whose agents stopped at a usage limit. A task **Ready to merge**
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 **Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
 changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
-it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, and numbered steps:
+it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, an **Agent** picker (defaulting to the task's current agent, so you can continue with another provider when one fails), and numbered steps:
 close the attempt and open the next one in the same workspace, then start a new lead agent that continues from the last
 checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
 or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
