@@ -16,8 +16,8 @@ are not expected to hold secrets.
 behind: `verify-<task>.lock` so a task's verify never overlaps itself, and `verify.lock` so that
 with `[verify] exclusive` only one task verifies at a time. Who holds each is written next to it,
 in `<name>.holder`, only to name them in messages. Exclusive verifies take `verify.lock` in the order
-they asked: each waiter has a ticket in `verify-queue/` (`<token>.json` with its number) and holds an
-OS lock on `<token>.lock` for as long as it waits, so the ticket of a dead process shows as free and
+they asked: each waiter has a ticket in `verify-queue/` (`<pid>-<random>.json` with its number) and holds an
+OS lock on the matching `.lock` for as long as it waits, so the ticket of a dead process shows as free and
 is skipped. `.verify-queue.mutex` guards the numbering and every look at the queue. `landing.lock` is
 the turn to merge a pull request: one per repository, so what is merged was tested on top of the base
 as it is.
@@ -200,8 +200,8 @@ def _ticket(root: Path, task_id: str) -> Iterator[tuple[int, Callable[[], None]]
     """A place at the end of the shared verify queue: yields its number and a way to leave the
     queue early. It is left in any case when the block ends."""
     queue = _queue(root)
-    token = f"{os.getpid()}-{uuid.uuid4().hex}"
-    ticket, alive = queue / f"{token}.json", queue / f"{token}.lock"
+    stem = f"{os.getpid()}-{uuid.uuid4().hex}"
+    ticket, alive = queue / f"{stem}.json", queue / f"{stem}.lock"
 
     def leave() -> None:
         with system.exclusive_lock(_queue_mutex(root)), contextlib.suppress(OSError):
