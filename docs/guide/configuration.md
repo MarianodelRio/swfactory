@@ -11,6 +11,7 @@ external tools.
 | `verify.max_parallel` | unset, or an integer of at least 1 | How many tasks' `verify` run at once; wins over `exclusive` ([verify](#verify)) |
 | `verify.ready` | unset, or a command or `{ command, cwd }` | Run first by `verify` and `check`; if it fails, the environment is not ready ([verify](#verify)) |
 | `verify.ci_checks` | `defer`, `local` | Checks with `ci = true`: left to the PR's CI, or run locally too ([proven by CI](#checks-proven-by-ci)) |
+| `verify.after_update` | `local`, `ci` | After an unrelated base update (`kind = "code"`): re-run `ci = true` checks locally, or let the PR's CI confirm them ([verify](#verify)) |
 | `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
 | `review.instructions` | none | Repository file paths (for example `["docs/review-checklist.md"]`) that every review reads and applies; a violation is a `rule` finding |
 | `review.max_failed_rounds` | `2` | Applicable failures of the review since the last authorized continuation; `max_rounds` is the older name and is read when this one is absent |
@@ -218,6 +219,17 @@ check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the t
 and `check` run it before anything else (`verify` only when something has to run); if it exits non-zero, times out or can't run, they fail
 with `environment_not_ready`, run no check and record nothing. `verify` saves its output as
 evidence and gives the path. swfactory never starts the environment itself.
+
+`after_update` decides what happens to passed `ci = true` checks after `task update` brings in code
+from the base branch. With `"local"` (the default), any incoming behavioral code invalidates them
+([ADR 0002](https://github.com/swfactory/swfactory/blob/main/docs/decisions/0002-one-freshness-rule.md)).
+With `"ci"` (only when the repository uses a PR flow, `git.pr_on_done != "never"`), when the update
+brings only unrelated code (`kind = "code"` — nothing the task touches, and no dependencies,
+configuration, migrations, CI workflows, `[approvals.categories]` or `[freshness] extra_risky_paths`),
+a passed `ci = true` check stays valid (`verify: keep`, reason `"the PR's CI confirms"`), while
+checks without `ci = true` and any `overlap` update still re-run locally. `task show --full`
+(`ci_owed`), `task finish`, the PR body and `task publish` (with `integrate = "merge"`) still
+track those checks as owed by the PR's CI.
 
 ## Shared environments
 

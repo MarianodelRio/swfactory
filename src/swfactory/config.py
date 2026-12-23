@@ -62,9 +62,10 @@ def _defaults() -> dict[str, Any]:
         # `task verify`: `exclusive` runs one task's verify at a time (for a shared service),
         # `max_parallel` (unset by default) that many, and it wins over `exclusive`; the
         # optional `ready` command (written like a check) says whether the environment is up,
-        # `timeout_minutes` is how long one check or acceptance command may run before it is killed, and
-        # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too.
-        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
+        # `timeout_minutes` is how long one check or acceptance command may run before it is killed,
+        # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too, and
+        # `after_update` whether passed `ci = true` checks stay valid after an unrelated base update (`ci` vs `local`).
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
     }
 
 
@@ -86,6 +87,7 @@ INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
 CODE_SCANNING_MODES = ("off", "warn", "block")
 CI_CHECK_MODES = ("defer", "local")
+AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
@@ -218,6 +220,7 @@ def _validate(config: dict[str, Any]) -> None:
     _positive("board.idle_minutes", config["board"]["idle_minutes"])
     _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
     _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
+    _choice("verify.after_update", config["verify"]["after_update"], AFTER_UPDATE_MODES)
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])

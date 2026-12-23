@@ -12,11 +12,13 @@ task in progress (running tasks keep their own copy). `swfactory doctor` warns w
 **What happens.** It can take a while and use many tokens: the aim is that your first tasks meet
 no friction. Your feedback drives it, and every change it proposes comes with its reason.
 
-1. **Analysis, without changing anything.** `swfactory doctor` reports Git, the terminal agents will
-   open in (`[terminal] open`, and what it resolves to now), Orca when it is installed (it is
-   optional), the agents installed and whether each one trusts the repository, `gh`, the projects of
-   the repository and the commands they offer, CI jobs, Compose services, worktree hooks, GitHub's
-   settings, instructions and documentation, and a previous swfactory installation.
+1. **Analysis, without changing anything.** `swfactory doctor` reports Git, host CPU cores and memory
+   (`machine`), the terminal agents will open in (`[terminal] open`, and what it resolves to now),
+   Orca when it is installed (it is optional), the agents installed and whether each one trusts the
+   repository, `gh`, the projects of the repository and the commands they offer, CI jobs (and
+   `ci_parallel_tests`, whether CI runs `pytest` with `-n` or `--shard` while the local test
+   command does not), Compose services, worktree hooks, GitHub's settings, instructions and
+   documentation, and a previous swfactory installation.
 2. **Investigation.** The agent sends subagents (through
    [`/factory-swarm`](status.md#fanning-out-research-or-review-factory-swarm)), on a lighter model,
    to study one area each: stack and commands; tests, services and per-worktree isolation; CI;
@@ -160,8 +162,9 @@ With `--json` you get the workspace name, `branch` and `commit` (the start point
 before uncommitted changes were copied in), `setup` (`ran`, `failed` with the end of its output,
 or `none` without a hook), the `copied` paths,
 `ready`, each check's `command`, `ci`, `status` (`passed`, `failed`, `not_run` or `timed_out`),
-`seconds` and, unless it passed, the end of its output, and `passed` overall. A failed check or
-setup still exits 0; a missing config or checks, or a workspace that cannot be created, is an error.
+`seconds`, `busy_cores` and `peak_memory_mb` (sampled on Linux, `null` elsewhere) and, unless it
+passed, the end of its output, and `passed` overall. A failed check or setup still exits 0; a
+missing config or checks, or a workspace that cannot be created, is an error.
 
 ---
 

@@ -137,7 +137,8 @@ def test_doctor_reports_trust_per_agent_with_the_fix(project, no_orca, agents, c
     assert "/factory-init" in report["trust"]["codex"]["fix"]
     assert str(project.root.as_posix()) in report["trust"]["claude"]["fix"]
     assert any("claude does not trust this repository" in w for w in report["warnings"])
-    assert doctor(capsys) == report  # and it only reads
+    again = doctor(capsys)
+    assert {**again, "machine": None} == {**report, "machine": None}  # it only reads (free memory moves)
     assert not claude_json().exists() and not codex_toml().exists()
 
 

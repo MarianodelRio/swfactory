@@ -19,7 +19,7 @@ DEFAULTS = {
     "approvals": {"categories": {}},
     "freshness": {"extra_risky_paths": []},
     "docs": {"adr": {}},
-    "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
+    "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
 }
 
 
@@ -91,7 +91,7 @@ artifacts = "es"
         "approvals": {"categories": {}},
         "freshness": {"extra_risky_paths": []},
         "docs": {"adr": {}},
-        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer"},
+        "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
     }
 
 
@@ -160,9 +160,15 @@ def test_ci_checks_settings_are_read(tmp_path):
 
 
 @pytest.mark.parametrize("text, key", [('[checks]\ntest = { command = "t", ci = "yes" }\n', "checks.test.ci"),
-                                       ('[verify]\nci_checks = "skip"\n', "verify.ci_checks")])
+                                       ('[verify]\nci_checks = "skip"\n', "verify.ci_checks"),
+                                       ('[verify]\nafter_update = "skip"\n', "verify.after_update")])
 def test_ci_checks_settings_are_validated(tmp_path, text, key):
     assert key in invalid(write(tmp_path, text))
+
+
+def test_after_update_setting_is_read(tmp_path):
+    cfg = load_config(write(tmp_path, '[verify]\nafter_update = "ci"\n'))
+    assert cfg["verify"]["after_update"] == "ci"
 
 
 def test_invalid_min_version(tmp_path):
@@ -398,7 +404,7 @@ def test_check_cwd_invalid_forms(tmp_path, check, expected):
 
 def test_verify_options_default_to_off(tmp_path):
     assert load_config(tmp_path / "config.toml")["verify"] == {"exclusive": False, "timeout_minutes": 30,
-                                                               "ci_checks": "defer"}
+                                                               "ci_checks": "defer", "after_update": "local"}
 
 
 @pytest.mark.parametrize("ready, expected", [
@@ -407,7 +413,8 @@ def test_verify_options_default_to_off(tmp_path):
 ])
 def test_verify_ready_is_written_like_a_check(tmp_path, ready, expected):
     cfg = load_config(write(tmp_path, f"[verify]\nexclusive = true\nready = {ready}\n"))
-    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ci_checks": "defer", "ready": expected}
+    assert cfg["verify"] == {"exclusive": True, "timeout_minutes": 30, "ci_checks": "defer",
+                             "after_update": "local", "ready": expected}
 
 
 @pytest.mark.parametrize("line, key", [

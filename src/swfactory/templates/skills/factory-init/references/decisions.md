@@ -21,7 +21,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 - Evidence: the command, what it really runs, its folder, how long it takes.
 - Recommend: an existing target or script that passes in a fresh worktree; at least one check, or
-  no task can be finished.
+  no task can be finished. When `doctor`'s `ci_parallel_tests` is `true` (CI runs `pytest -n` or
+  `pytest --shard` while the local test command does not), recommend adopting the parallel test
+  runner locally first — speeding up each run helps more than running multiple verifies at once.
 - Alternatives: another command, a new Makefile target or script, none for that kind.
 - Quieter output (`doctor --full`'s `quiet_checks`): offer each command's quiet variant next to it,
   as shorter evidence with the same result; never rewrite a command without the person's OK.
@@ -37,21 +39,30 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   the repository has a faster affected-tests command, offer `quick` alongside `ci = true` so local
   `verify` runs the related tests and CI proves the full suite (warn when CI is not a required
   check; commands receive `SWFACTORY_BASE` and `SWFACTORY_CHANGED`, a file with one changed path
-  per line).
-- Alternatives: run everything locally; `ci_checks = "local"`; `ci = true` without `quick`.
-- Changes: `ci = true` and optional `quick` on the check, and `[verify] ci_checks` (`defer`, the
-  default, or `local`).
+  per line). When CI is required on pull requests (and `git.pr_on_done` is not `never`), also offer
+  `[verify] after_update = "ci"` (default `"local"`): after an unrelated base update (`kind =
+  "code"`), passed `ci = true` checks stay valid so the PR's CI confirms them instead of re-running
+  locally. Never offer `quick` or `after_update = "ci"` without required CI on pull requests.
+- Alternatives: run everything locally; `ci_checks = "local"`; `ci = true` without `quick`;
+  `after_update = "local"`.
+- Changes: `ci = true` and optional `quick` on the check, `[verify] ci_checks` (`defer`, the default,
+  or `local`), and `[verify] after_update` (`local`, the default, or `ci`).
 
 ## 4. Environment and worktree isolation
 
 - Evidence: services the tests need, Compose, `[workspace]` or `orca.yaml` hooks, per-worktree database and ports,
-  what a fresh worktree lacks.
+  what a fresh worktree lacks, and `doctor`'s `machine` (`cores`, `available_memory_mb`).
 - Recommend: a setup hook that leaves a new worktree ready (and an archive hook that removes what it
-  created); `ready` when a service must be up; `exclusive` when tasks would share one.
-- Alternatives: shared environment as it is, with its risk; no hook.
+  created); `ready` when a service must be up; `exclusive` when tasks would share one. Once
+  `init --trial` runs, propose `[verify] max_parallel` from `max(1, min(cores //
+  busy_cores_of_heaviest_check, available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores`
+  or `peak_memory_mb` is `null`); note that other load on the machine during the trial distorts
+  those numbers.
+- Alternatives: shared environment as it is, with its risk; no hook; another `max_parallel`.
 - Changes: `[verify] ready` (a command written like a check, failing within 2 minutes when the
-  service is down), `[verify] exclusive`, `[verify] timeout_minutes`, `[workspace]
-  setup`, `archive` and `copy` (untracked files such as `.env`); `orca.yaml` scripts are used if unset.
+  service is down), `[verify] exclusive`, `[verify] max_parallel`, `[verify] timeout_minutes`,
+  `[workspace] setup`, `archive` and `copy` (untracked files such as `.env`); `orca.yaml` scripts
+  are used if unset.
 
 ## 5. Integration
 
