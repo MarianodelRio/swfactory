@@ -16,8 +16,8 @@ are not expected to hold secrets.
 behind: `verify-<task>.lock` so a task's verify never overlaps itself, and `verify.lock` so that
 with `[verify] exclusive` only one task verifies at a time. Who holds each is written next to it,
 in `<name>.holder`, only to name them in messages. Exclusive verifies take `verify.lock` in the order
-they asked: each waiter has a ticket in `verify-queue/` (`<pid>-<random>.json` with its number) and holds an
-OS lock on the matching `.lock` for as long as it waits, so the ticket of a dead process shows as free and
+they asked: each waiter has a entry in `verify-queue/` (`<pid>-<random>.json` with its number) and holds an
+OS lock on the matching `.lock` for as long as it waits, so the entry of a dead process shows as free and
 is skipped. `.verify-queue.mutex` guards the numbering and every look at the queue. `landing.lock` is
 the turn to merge a pull request: one per repository, so what is merged was tested on top of the base
 as it is.
@@ -127,10 +127,10 @@ def shared_verify(root: Path, task_id: str) -> Iterator[None]:
     path = root / "locks" / "verify.lock"
     deadline = time.monotonic() + VERIFY_WAIT_SECONDS
     notice = time.monotonic()
-    with _ticket(root, task_id) as (number, leave):
+    with _place(root, task_id) as (number, leave):
         while True:
             with system.exclusive_lock(_queue_mutex(root)):
-                ahead = [t for t in _tickets(root, prune=True) if t["number"] < number]
+                ahead = [t for t in _waiters(root, prune=True) if t["number"] < number]
             if not ahead:
                 with system.try_lock(path) as held:
                     if held:
@@ -170,10 +170,10 @@ def verify_queue(root: Path) -> dict[str, Any]:
                     found = {} if free else _holder(path)  # a holder file of a free lock is a leftover
                 if found.get("task"):
                     holder = {"task": found["task"], "since": found.get("started_at")}
-            tickets = _tickets(root)
+            entries = _waiters(root)
     except OSError:
         return empty
-    waiting = [{"task": t.get("task"), "since": t.get("asked_at")} for t in tickets
+    waiting = [{"task": t.get("task"), "since": t.get("asked_at")} for t in entries
                if holder is None or t.get("task") != holder["task"]]
     return {"holder": holder, "waiting": waiting}
 
@@ -196,23 +196,23 @@ def verify_places(root: Path) -> dict[str, dict[str, Any]]:
 
 
 @contextlib.contextmanager
-def _ticket(root: Path, task_id: str) -> Iterator[tuple[int, Callable[[], None]]]:
+def _place(root: Path, task_id: str) -> Iterator[tuple[int, Callable[[], None]]]:
     """A place at the end of the shared verify queue: yields its number and a way to leave the
     queue early. It is left in any case when the block ends."""
     queue = _queue(root)
     stem = f"{os.getpid()}-{uuid.uuid4().hex}"
-    ticket, alive = queue / f"{stem}.json", queue / f"{stem}.lock"
+    entry, alive = queue / f"{stem}.json", queue / f"{stem}.lock"
 
     def leave() -> None:
         with system.exclusive_lock(_queue_mutex(root)), contextlib.suppress(OSError):
-            ticket.unlink(missing_ok=True)
+            entry.unlink(missing_ok=True)
 
     try:
         with system.try_lock(alive):  # a new name: always free
             try:
                 with system.exclusive_lock(_queue_mutex(root)):
-                    number = 1 + max((t["number"] for t in _tickets(root, prune=True)), default=0)
-                    _write(ticket, {"number": number, "task": task_id, "pid": os.getpid(), "asked_at": state.now()})
+                    number = 1 + max((t["number"] for t in _waiters(root, prune=True)), default=0)
+                    _write(entry, {"number": number, "task": task_id, "pid": os.getpid(), "asked_at": state.now()})
                 yield number, leave
             finally:
                 leave()
@@ -221,22 +221,22 @@ def _ticket(root: Path, task_id: str) -> Iterator[tuple[int, Callable[[], None]]
             alive.unlink(missing_ok=True)
 
 
-def _tickets(root: Path, prune: bool = False) -> list[dict[str, Any]]:
-    """The tickets of live waiters, oldest first; with `prune`, the dead ones are removed. Only
+def _waiters(root: Path, prune: bool = False) -> list[dict[str, Any]]:
+    """The entries of live waiters, oldest first; with `prune`, the dead ones are removed. Only
     under the queue mutex, so two probes never mistake each other for the owner."""
     live = []
     for path in _queue(root).glob("*.json"):
         alive = path.with_suffix(".lock")
         try:
-            ticket = _read(path)
+            entry = _read(path)
             dead = not alive.exists()
             if not dead:
                 with system.try_lock(alive) as free:
                     dead = free
         except OSError:  # Windows: something else has it open; it still counts next time
             continue
-        if not dead and ticket and isinstance(ticket.get("number"), int):
-            live.append(ticket)
+        if not dead and entry and isinstance(entry.get("number"), int):
+            live.append(entry)
         elif prune:
             for leftover in (path, alive):
                 with contextlib.suppress(OSError):

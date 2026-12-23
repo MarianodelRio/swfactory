@@ -78,7 +78,7 @@ def test_waiters_take_the_lock_in_the_order_they_asked(tmp_path, capsys):
 
 
 def test_a_later_one_does_not_take_a_free_lock_before_an_older_waiter(tmp_path, monkeypatch, capsys):
-    with locks._ticket(tmp_path, A):  # A waits and has not polled since the lock became free
+    with locks._place(tmp_path, A):  # A waits and has not polled since the lock became free
         monkeypatch.setattr(locks, "VERIFY_WAIT_SECONDS", 0.1)
         with pytest.raises(locks.FactoryError) as caught, locks.shared_verify(tmp_path, B):
             pytest.fail("overtook")
@@ -129,7 +129,7 @@ def test_a_leftover_holder_file_is_not_a_holder(tmp_path):
 def test_the_queue_shows_in_task_show_and_status(claimed, capsys):  # noqa: F811
     root = claimed.root / ".factory" / "state"
     assert "verify_lock" not in cli(capsys, "task", "show", TASK)[1]["data"]
-    with locks.shared_verify(root, A), locks._ticket(root, TASK):
+    with locks.shared_verify(root, A), locks._place(root, TASK):
         for full in ((), ("--full",)):
             shown = cli(capsys, "task", "show", TASK, *full)[1]["data"]["verify_lock"]
             assert (shown["state"], shown["position"], shown["behind"]) == ("queued", 1, A)
@@ -147,6 +147,6 @@ def test_the_board_row_says_who_waits(claimed, tmp_path):  # noqa: F811
         return next(r for r in board.collect(ctx, tmp_path, fetch_antigravity=False)["tasks"] if r["id"] == TASK)
 
     assert "verify_lock" not in row()
-    with locks.shared_verify(root, A), locks._ticket(root, TASK):
+    with locks.shared_verify(root, A), locks._place(root, TASK):
         assert row()["verify_lock"]["behind"] == A
     assert "verify_lock" not in row()  # though the rest of the row is reused
