@@ -19,11 +19,13 @@ import copy
 import json
 import os
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import system
+from swfactory.clock import iso as iso  # re-exported: other modules import the times from here
+from swfactory.clock import now as now
+from swfactory.clock import parse as parse
 from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_PRECONDITION, FactoryError, mask_secrets
 
 State = dict[str, Any]
@@ -31,22 +33,6 @@ State = dict[str, Any]
 # Every task state a task can show: the two computed ones (no state file yet) and those in
 # `tasks.TRANSITIONS`.
 TASK_STATES = ("pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done")
-
-
-STAMP = "%Y-%m-%dT%H:%M:%SZ"  # how every stored and shown time is written (UTC)
-
-
-def now() -> str:
-    return datetime.now(UTC).strftime(STAMP)
-
-
-def iso(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, UTC).strftime(STAMP)
-
-
-def parse(timestamp: str) -> datetime:
-    """The reverse of `iso`; ValueError for text written any other way."""
-    return datetime.strptime(timestamp, STAMP).replace(tzinfo=UTC)
 
 
 def empty_state(task_id: str) -> State:

@@ -14,6 +14,9 @@ published to PyPI via GitHub Actions trusted publishing.
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
+- `clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
+- `names.py` — display names of the agent providers.
+- `transcripts.py` — reads the JSONL files agents keep their sessions in (bounded head or tail).
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
@@ -92,7 +95,7 @@ published to PyPI via GitHub Actions trusted publishing.
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
   `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
-  a process is alive by pid and start time).
+  a process is alive by pid and start time), and the PowerShell quoting of a command (`powershell`).
 - `critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
   writer): each round's start and result tied to the design's digest, so approving can warn.
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs

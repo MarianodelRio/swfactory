@@ -13,14 +13,14 @@ Plus `approval_not_valid`, `invalid_transition`, `workspace_missing` and `not_cl
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, launcher, orca, replies, runs, spawn, system, workspaces
+from swfactory import activity, launcher, orca, replies, runs, spawn, system, transcripts, workspaces
+from swfactory.names import NAMES as NAMES  # re-exported: tasks.py reads limits.NAMES
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import State, iso, now
 
@@ -32,7 +32,6 @@ TAIL_BYTES = 64 * 1024  # detection reads no more than this of each transcript
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
 NEWEST = 12  # transcripts of one workspace read per provider
 UNFINISHED_RUNS = ("reserved", "running", "launch_unknown")
-NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
 WINDOWS = ("session", "weekly")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
@@ -133,32 +132,10 @@ def describe(limit: dict[str, Any] | None) -> str:
 CLAUDE_INTERNAL = ("<task-notification>", "<local-command", "<command-name>")
 
 
-def read_jsonl(path: Path, size: int, tail: bool) -> tuple[list[dict[str, Any]], bool]:
-    """The JSON objects in the last (or first) `size` bytes, and whether the file was longer than
-    `size`. A line cut in half is dropped; malformed lines are skipped. Raises OSError on read error."""
-    with path.open("rb") as handle:
-        length = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, length - size) if tail else 0)
-        data = handle.read(size)
-    cut = length > size
-    lines = data.split(b"\n")
-    if tail and cut:
-        lines = lines[1:]
-    found = []
-    for line in lines:
-        try:
-            entry = json.loads(line.decode("utf-8", errors="replace"))
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(entry, dict):
-            found.append(entry)
-    return found, cut
-
-
 def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
     """The JSON objects in the last (or first) `size` bytes; a line cut in half is dropped."""
     try:
-        return read_jsonl(path, size, tail)[0]
+        return transcripts.read_jsonl(path, size, tail)[0]
     except OSError:
         return []
 

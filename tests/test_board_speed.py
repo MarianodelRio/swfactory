@@ -111,7 +111,7 @@ def test_a_warm_collect_is_the_same_and_much_cheaper(twenty, home, counted):  # 
     assert stable(second) == stable(first)
     assert cold["yaml"] == 1  # one tasks.yaml, read by the catalog and by the changes
     assert counted["yaml"] == 0
-    assert counted["git"] == ACTIVE + 2  # each active workspace's commit, the base tips and `origin/HEAD`
+    assert counted["git"] == 3  # one worktree_heads call for all active workspaces, the base tips and `origin/HEAD`
     assert counted["git"] * 4 <= cold["git"]
 
 
@@ -137,7 +137,7 @@ def test_a_row_is_computed_again_when_its_inputs_change(twenty, home, counted, m
     assert review_status(repo, home, unreviewed) == {}
     counted["git"] = 0
     collect(repo, home)
-    assert counted["git"] == ACTIVE + 2
+    assert counted["git"] == 3
     settings.write_text('[review]\nmode = "always"\n')
     collect(repo, home)
     monkeypatch.setattr(board, "ROW_SECONDS", 0.0)  # the cap
@@ -297,3 +297,35 @@ def test_the_etag_ignores_what_the_page_never_prints_at_any_depth():
     snapshot.get()
     _, other = settled(snapshot)
     assert same == first and other != first
+
+
+def test_collect_falls_back_to_git_head_when_workspace_is_missing_from_worktree_heads(
+    twenty, home, monkeypatch,  # noqa: F811
+):
+    repo, _, workspaces = twenty
+    board._rows.clear()
+    first = collect(repo, home)
+    head_calls = []
+    real_head = swgit.head
+    monkeypatch.setattr(swgit, "worktree_heads", lambda cwd=None: {})
+    monkeypatch.setattr(swgit, "head", lambda cwd: head_calls.append(cwd.resolve()) or real_head(cwd))
+    second = collect(repo, home)
+    assert stable(second) == stable(first)
+    assert len(head_calls) == ACTIVE
+    assert set(head_calls) == {workspaces[f"{CHANGE}-{n:02}"].resolve() for n, s in enumerate(STATES, 1)
+                               if s in ("in_progress", "in_review")}
+
+
+def test_sensitive_reads_each_workspace_head_for_its_cache_key(twenty, home, monkeypatch):  # noqa: F811
+    # The approval-category cache never expires, so its key is the commit read now, not the poll's map
+    repo, _, _ = twenty
+    settings = repo.root / ".factory" / "config.toml"
+    settings.write_text('[approvals.categories.auth]\npaths = ["src/auth/**"]\n')
+    board._rows.clear()
+    board._sensitive_cache.clear()
+    collect(repo, home)
+    head_calls = []
+    real_head = swgit.head
+    monkeypatch.setattr(swgit, "head", lambda cwd: head_calls.append(cwd) or real_head(cwd))
+    collect(repo, home)
+    assert len(head_calls) == ACTIVE

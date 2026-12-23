@@ -35,6 +35,7 @@ from swfactory import (
     spawn,
     verification,
 )
+from swfactory.names import NAMES
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, TaskStore, now, parse
@@ -80,7 +81,7 @@ def resolve_reviewer(
 def _why(agent: str | None, source: str | None, configured: str | None, *, at_review: bool = False) -> str | None:
     if not agent or not source:
         return None
-    cfg_name = limits.NAMES.get(configured, configured) if configured else None
+    cfg_name = NAMES.get(configured, configured) if configured else None
     if source == "config":
         return "configured in [agents] reviewer"
     if source == "chosen":
@@ -767,7 +768,7 @@ def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | Non
         return None
     if agent.get("agent_state") == "error" and agent.get("error_kind") == "account":
         reason = agent.get("last_message") or agent.get("error") or "account error"
-        name = limits.NAMES.get(str(agent.get("provider")), "The reviewer")
+        name = NAMES.get(str(agent.get("provider")), "The reviewer")
         return "stalled", f"{name} cannot use your account: {reason}"
     if runs.liveness(agent) == "finished":
         since, how = agent.get("ended_at") or agent.get("last_event_at"), "ended"
