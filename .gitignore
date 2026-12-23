@@ -8,3 +8,4 @@ __pycache__/
 .venv/
 # This repository does not run swfactory on itself (docs/decisions/0001).
 .factory/
+.dev.local.toml
