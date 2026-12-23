@@ -37,6 +37,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- Critique records no longer allow overwriting an already-recorded round (`critique_already_recorded`), flag and warn when a result is recorded less than 60 seconds after starting (`too_fast`), record `critique` and `confirmed_over_warning` in `approval.json`, and clarify the board's `other_version` warning; run `/factory-init` in each repository after upgrading (#268)
 - A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).

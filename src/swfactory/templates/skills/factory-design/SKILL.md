@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@19 -->
+<!-- factory-template: skills/factory-design@20 -->
 
 # /factory-design
 
@@ -38,7 +38,8 @@ suggest `/factory-quick` (pass the board idea `I-N` on if the brief names one).
    unfinished or found blockers: `swfactory design critique start <id> --json` just before
    launching the critic, and when it answers `swfactory design critique result <id> --verdict
    pass|blockers --blocker "<text>" ...` (one `--blocker` per line of its `BLOCKERS:` block). Fix
-   the blockers, then record a second round only to confirm the fix.
+   the blockers, then record a second round only to confirm the fix. After editing a design that was
+   already critiqued, run a short new critique round before calling it ready.
 8. **Validate**: `swfactory design register <id> --json`; fix every error and warning and repeat
    until it is clean.
 9. **Present** goal, decisions, risks, ACs and tasks, open the file (`orca file open <path>` in
