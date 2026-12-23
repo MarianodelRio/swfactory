@@ -348,3 +348,50 @@ def test_human_output_shows_branch_and_commit(project, fake_orca, capsys):
     assert code == EXIT_OK, out
     assert "branch: main" in out
     assert f"commit: {git('rev-parse', 'main', cwd=project.root)}" in out
+
+
+def test_measures_cpu_and_memory_with_fake_reader(project, fake_orca, capsys, monkeypatch):
+    samples = iter([
+        (100, 1000, 8192 * 1024, 4096 * 1024),
+        (250, 1200, 8192 * 1024, 3072 * 1024),
+        (300, 1400, 8192 * 1024, 3584 * 1024),
+    ])
+    last = (300, 1400, 8192 * 1024, 3584 * 1024)
+    monkeypatch.setattr(trial, "SAMPLE_INTERVAL", 0.01)
+    monkeypatch.setattr(trial, "_read_proc", lambda: next(samples, last))
+    monkeypatch.setattr(trial.os, "cpu_count", lambda: 4)
+    configure(project, {"test": 'python -c "import time; time.sleep(0.05)"'})
+
+    code, out = run_trial(capsys)
+
+    assert code == EXIT_OK, out
+    check = out["data"]["checks"]["test"]
+    assert check["busy_cores"] == 2.0
+    assert check["peak_memory_mb"] == 1024.0
+
+
+def test_resource_measurements_are_none_off_linux(project, fake_orca, capsys, monkeypatch):
+    monkeypatch.setattr(trial.sys, "platform", "win32")
+    assert trial._read_proc() is None
+
+    monkeypatch.setattr(trial.sys, "platform", "darwin")
+    configure(project, {"test": PASS})
+
+    code, out = run_trial(capsys)
+
+    assert code == EXIT_OK, out
+    check = out["data"]["checks"]["test"]
+    assert check["busy_cores"] is None
+    assert check["peak_memory_mb"] is None
+
+
+def test_resource_measurements_are_none_when_unreadable(project, fake_orca, capsys, monkeypatch):
+    monkeypatch.setattr(trial, "_read_proc", lambda: None)
+    configure(project, {"test": PASS})
+
+    code, out = run_trial(capsys)
+
+    assert code == EXIT_OK, out
+    check = out["data"]["checks"]["test"]
+    assert check["busy_cores"] is None
+    assert check["peak_memory_mb"] is None
