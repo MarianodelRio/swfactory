@@ -56,7 +56,9 @@ When you need the person's answer, ask it with your question tool if you have on
    Its `reasons` say which files and why.
 3. Commit everything before running `swfactory task verify` (uncommitted behavioural changes are
    refused unless `--only` or `--dirty` is passed, and `--dirty` results cannot finish the task);
-   keep evidence files outside the repo. While coding run only the tests you touch. When done run
+   keep evidence files outside the repo. While iterating, use `swfactory task verify <task> --quick --json`
+   (runs each check's `quick` command without recording evidence, allows uncommitted changes and
+   takes a verify slot; pass `--only <check>` to include a non-CI check). When done, commit and run
    `swfactory task verify <task> --json` once, and again after a fix (it re-runs only what changed).
    Never run the whole suite yourself nor repeat a pass. In Claude Code, run a long verify in the
    background and end your turn with no polling, sleeps or scheduled wakeups until its single

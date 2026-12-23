@@ -479,8 +479,11 @@ def _check_command_warnings(root: Path) -> list[str]:
     commands = {f"checks.{name}": check for name, check in loaded["checks"].items()}
     if "ready" in loaded["verify"]:
         commands["verify.ready"] = loaded["verify"]["ready"]
-    return [f"{key} {reason}" for key, check in commands.items()
-            if (reason := system.shell_only(check["command"]))]
+    warnings = [f"{key} {reason}" for key, check in commands.items()
+                if (reason := system.shell_only(check["command"]))]
+    warnings += [f"{key}.quick {reason}" for key, check in commands.items()
+                 if check.get("quick") and (reason := system.shell_only(check["quick"]))]
+    return warnings
 
 
 # Doctor's file-reading warnings by fixed category. Public, so `swfactory report` can count them

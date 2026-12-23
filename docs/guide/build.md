@@ -109,6 +109,9 @@ and not committed.
 
 - `swfactory task verify <task> --force` runs everything again.
 - `swfactory task verify <task> --dirty` runs even when behavioral files have uncommitted changes (those results still cannot finish the task).
+- `swfactory task verify <task> --quick` runs each check's `quick` command (plus non-CI checks named
+  with `--only`) while iterating: it allows uncommitted changes, takes a verify slot, and records no
+  evidence or task state.
 - `swfactory task verify <task> --only test,ac:AC-02` runs only those executions, named
   `check:<name>`, `verification:<name>`, `ac:AC-NN` or by check name.
 
@@ -118,16 +121,18 @@ execution to pass.
 
 ### Checks left to CI
 
-A check with [`ci = true`](configuration.md#checks-proven-by-ci) is proven by the PR's CI. `verify`
-does not run it: its execution is `ci`, the criteria it verifies are `deferred`, and the checks are
-`passed` when everything run locally passed. `--only <check>` still runs one on request and records
-the result. `task finish` accepts them with a warning naming them, the reviewer is told
-which criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on
-red.**
+A check with [`ci = true`](configuration.md#checks-proven-by-ci) is proven by the PR's CI. Without
+`quick`, `verify` does not run it: its execution is `ci`, the criteria it verifies are `deferred`,
+and the checks are `passed` when everything run locally passed. With `quick`, `verify` runs `quick`
+locally (passing records `status: "ci"` with `quick: {status, seconds, evidence}`; failing fails
+`verify`), and `task finish`, the PR body and the board card say "related tests passed locally; full
+suite in CI". `--only <check>` still runs the full command on request and records the result.
+`task finish` accepts deferred checks with a warning naming them, the reviewer is told which
+criteria are deferred, and the PR body says what its CI proves. **Do not merge that PR on red.**
 
 `swfactory task show --full` reports `ci_checks`: `defer`, or `local` with `ci_checks_reason` when the
 repository (`[verify] ci_checks = "local"`), the task (`ci_checks: local`) or a sensitive category
-the branch touches requires them to run and pass locally.
+the branch touches requires the full command to run and pass locally (even when `quick` is set).
 
 ### Sensitive approvals
 

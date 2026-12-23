@@ -21,6 +21,8 @@ ES = {
     "Project checks: {status}.": "Comprobaciones del proyecto: {status}.",
     "**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.":
         "**Probado por la CI de esta PR** ({named}), no ejecutado en local: no la fusiones si está en rojo.",
+    "**Related tests passed locally; full suite in CI** ({named}): do not merge it on red.":
+        "**Tests relacionados pasados en local; suite completa en CI** ({named}): no la fusiones si está en rojo.",
     "Reviews": "Revisiones",
     "none required": "ninguna necesaria",
     "{type} by {reviewer}, round {round}: {verdict}": "{type} de {reviewer}, ronda {round}: {verdict}",

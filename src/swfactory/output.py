@@ -212,15 +212,29 @@ def _verify(data: dict[str, Any]) -> dict[str, Any]:
     """`task verify` after a run; `--manual` and `--refresh` are left as they are."""
     if "executions" not in data:
         return data
-    return {"status": data["status"], "ran": data["ran"], "reused": data["reused"],
-            "failed": [{"id": f["id"], "evidence": f["evidence"]} for f in data["failed"]],
-            "acceptance": _acceptance(data["acceptance"]), "seconds": data["seconds"]}
+    out: dict[str, Any] = {
+        "status": data["status"], "ran": data["ran"], "reused": data["reused"],
+        "failed": [{"id": f["id"], "evidence": f["evidence"]} for f in data["failed"]],
+        "seconds": data["seconds"],
+    }
+    if data.get("quick"):
+        out["quick"] = True
+    if "acceptance" in data:
+        out["acceptance"] = _acceptance(data["acceptance"])
+    return out
 
 
 def verify_line(data: dict[str, Any]) -> str | None:
     """The one line a person reads after `task verify`; None for `--manual` and `--refresh`."""
     if "executions" not in data:
         return None
+    if data.get("quick"):
+        if data["status"] == "pass":
+            return (f"{data['task']} verify --quick: PASS — ran {len(data['ran'])} checks "
+                    f"(no evidence recorded); {data['seconds']} s")
+        failed = ", ".join(f"{f['id'].removeprefix('check:')} ({f['reason']})"
+                           + (f" — log: {f['evidence']}" if f["evidence"] else "") for f in data["failed"])
+        return f"{data['task']} verify --quick: FAIL {failed}"
     ac = _acceptance(data["acceptance"])
     criteria = f"AC {ac['verified']}/{ac['total']} verified"
     if deferred := ac["total"] - ac["verified"] - len(ac["pending"]):

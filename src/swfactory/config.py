@@ -100,6 +100,7 @@ class Check(TypedDict):
     cwd: str  # relative to the checkout the check runs in; "" is its root
     timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
     ci: NotRequired[bool]  # only when true: the PR's CI proves this check
+    quick: NotRequired[str]  # optional fast command (same cwd and timeout)
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -184,6 +185,8 @@ def _validate(config: dict[str, Any]) -> None:
             raise _invalid("verify.ready has a fixed limit of 2 minutes: remove its timeout_minutes")
         if ready.get("ci"):
             raise _invalid("verify.ready always runs here: remove its ci")
+        if ready.get("quick"):
+            raise _invalid("verify.ready has no quick mode: remove its quick")
         if not ready["command"].strip():
             raise _invalid("verify.ready must be a non-empty command")
         config["verify"]["ready"] = ready
@@ -247,19 +250,24 @@ def _validate_agents_mcp(mcp: Any) -> None:
 
 
 def _check(key: str, value: Any) -> Check:
-    """A check written as a command string or as a table with `command` and, optionally, `cwd`,
-    `timeout_minutes` and `ci`."""
+    """A check written as a command string or as a table with `command` and, optionally, `quick`,
+    `cwd`, `timeout_minutes` and `ci`."""
     if isinstance(value, str):
         return {"command": value, "cwd": ""}
     if not isinstance(value, dict):
         raise _invalid(f"{key} must be a string command or a table with command and cwd, got {value!r}")
     if unknown := sorted(set(value) - set(Check.__annotations__)):
         raise _invalid(f"{key} has unknown keys {', '.join(map(repr, unknown))}; "
-                       "use command, cwd, timeout_minutes and ci")
+                       "use command, quick, cwd, timeout_minutes and ci")
     command = value.get("command")
     if not isinstance(command, str) or not command.strip():
         raise _invalid(f"{key}.command must be a non-empty string, got {command!r}")
     check: Check = {"command": command, "cwd": ""}
+    if "quick" in value:
+        quick = value["quick"]
+        if not isinstance(quick, str) or not quick.strip():
+            raise _invalid(f"{key}.quick must be a non-empty string, got {quick!r}")
+        check["quick"] = quick
     if "cwd" in value:
         cwd = value["cwd"]
         if (not isinstance(cwd, str) or not cwd.strip() or PurePosixPath(cwd).is_absolute()
