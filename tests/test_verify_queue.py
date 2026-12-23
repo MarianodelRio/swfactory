@@ -383,3 +383,106 @@ def test_checks_are_told_how_many_jobs_to_use(claimed, store, capsys, monkeypatc
     monkeypatch.setattr(tasks.runner, "run", spy)
     assert cli(capsys, "check")[0] == 0
     assert seen == [shown]
+
+
+def _write_exclusive_config(repo, checks):
+    lines = ["schema_version = 1", "[checks]"]
+    for name, table in checks.items():
+        fields = ", ".join(f"{k} = {json.dumps(v)}" for k, v in table.items())
+        lines.append(f"{name} = {{ {fields} }}")
+    lines.extend(["[verify]", "exclusive = true"])
+    (repo.root / ".factory").mkdir(exist_ok=True)
+    (repo.root / ".factory/config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_verify_with_only_light_checks_never_queues(claimed, store, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(locks, "VERIFY_WAIT_SECONDS", 0.1)
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "print(1)"', "slot": False},
+        "test": {"command": 'python -c "print(2)"'},
+    })
+    with locks.shared_verify(store.root, A):
+        code, out = cli(capsys, "task", "verify", TASK, "--only", "lint")
+    assert code == 0, out
+    assert out["data"]["ran"] == ["check:lint"]
+    assert store.read_task(TASK)["checks"]["results"]["lint"] == "passed"
+
+
+def test_verify_runs_light_checks_outside_slot_then_queues_for_slot_checks(claimed, store, capsys, monkeypatch):  # noqa: F811
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "print(1)"', "slot": False},
+        "test": {"command": 'python -c "print(2)"'},
+    })
+    seen = []
+    real = tasks.runner.run
+
+    def spy(command, *args, **kwargs):
+        seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(tasks.runner, "run", spy)
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert out["data"]["status"] == "pass"
+    assert seen[0] == ('python -c "print(1)"', False)
+    assert seen[1] == ('python -c "print(2)"', True)
+    assert len(seen) == 3  # lint (outside), test (inside), AC-01 (inside)
+
+
+def test_verify_light_check_failure_records_slot_checks_not_run_without_queuing(
+        claimed, store, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(locks, "VERIFY_WAIT_SECONDS", 0.1)
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "import sys; sys.exit(1)"', "slot": False},
+        "test": {"command": 'python -c "print(2)"'},
+    })
+    with locks.shared_verify(store.root, A):
+        code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert out["data"]["status"] == "fail"
+    record = store.read_task(TASK)
+    assert record["checks"]["results"] == {"lint": "failed", "test": "not_run"}
+    assert record["checks"]["status"] == "not_run"
+    assert record["acceptance"]["AC-01"]["status"] == "not_run"
+
+
+def test_check_light_checks_only_and_failure_never_queue(claimed, store, capsys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(locks, "VERIFY_WAIT_SECONDS", 0.1)
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "print(1)"', "slot": False},
+    })
+    with locks.shared_verify(store.root, A):
+        code, out = cli(capsys, "check")
+    assert code == 0, out
+    assert out["data"]["passed"] is True
+    assert out["data"]["checks"]["lint"]["status"] == "passed"
+
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "import sys; sys.exit(1)"', "slot": False},
+        "test": {"command": 'python -c "print(2)"'},
+    })
+    with locks.shared_verify(store.root, A):
+        code, out = cli(capsys, "check")
+    assert code == 0, out
+    assert out["data"]["passed"] is False
+    assert out["data"]["checks"]["lint"]["status"] == "failed"
+    assert out["data"]["checks"]["test"]["status"] == "not_run"
+
+
+def test_check_runs_light_checks_outside_slot_then_queues_for_slot_checks(claimed, store, capsys, monkeypatch):  # noqa: F811
+    _write_exclusive_config(claimed, {
+        "lint": {"command": 'python -c "print(1)"', "slot": False},
+        "test": {"command": 'python -c "print(2)"'},
+    })
+    seen = []
+    real = tasks.runner.run
+
+    def spy(command, *args, **kwargs):
+        seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(tasks.runner, "run", spy)
+    code, out = cli(capsys, "check")
+    assert code == 0, out
+    assert out["data"]["passed"] is True
+    assert seen == [('python -c "print(1)"', False), ('python -c "print(2)"', True)]

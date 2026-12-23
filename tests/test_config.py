@@ -490,3 +490,13 @@ def test_check_quick_is_read_and_validated(tmp_path):
     for bad in ('""', '"   "', "1", "true"):
         assert "checks.test.quick" in invalid(write(tmp_path, f'[checks]\ntest = {{ command = "t", quick = {bad} }}\n'))
     assert "verify.ready" in invalid(write(tmp_path, '[verify]\nready = { command = "r", quick = "q" }\n'))
+
+
+def test_check_slot_is_read_and_validated(tmp_path):
+    text = '[checks]\nlint = { command = "ruff", slot = false }\ntest = { command = "pytest", slot = true }\n'
+    cfg = load_config(write(tmp_path, text))
+    assert cfg["checks"]["lint"] == {"command": "ruff", "cwd": "", "slot": False}
+    assert cfg["checks"]["test"] == {"command": "pytest", "cwd": ""}
+    for bad in ('"no"', "0", "1"):
+        assert "checks.lint.slot" in invalid(write(tmp_path, f'[checks]\nlint = {{ command = "r", slot = {bad} }}\n'))
+    assert "verify.ready" in invalid(write(tmp_path, '[verify]\nready = { command = "r", slot = false }\n'))
