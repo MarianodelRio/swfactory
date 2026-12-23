@@ -1073,6 +1073,20 @@ function scanLine(task) {
   if (!scan || scan.blocked) return null;  // blocked is the card's own alert line
   return h("div", { class: "warn-line" }, `${plural(scan.count, "new code scanning alert")} on PR #${task.pull_request.number}`);
 }
+function reviewerWhy(task) {
+  const ra = task.review_agent;
+  if (!ra || !ra.why || !ra.source || ra.source === "config") return null;
+  return ra.why;
+}
+function reviewAgentLine(task) {
+  if (task.state !== "in_review") return null;
+  const ra = task.review_agent || {};
+  const provider = ra.agent || task.reviewer;
+  if (!provider) return null;
+  const why = reviewerWhy(task);
+  const text = why ? `Reviewed by ${agentName(provider)} (${why})` : `Reviewed by ${agentName(provider)}`;
+  return h("div", { class: "faint", style: "font-size:12px" }, text);
+}
 function scanBox(task) {
   const scan = scanning(task);
   if (!scan) return null;
@@ -1579,7 +1593,7 @@ function card(task) {
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
-        mergeWaitLine(task), scanLine(task),
+        mergeWaitLine(task), scanLine(task), reviewAgentLine(task),
         leadReply,
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
@@ -1773,7 +1787,14 @@ function taskDrawer(task) {
     taskIntro(task),
     task.agent ? h("div", { class: "people" },
       h("div", { class: "person" }, avatar(task.agent, { lg: true }), h("div", {}, h("small", {}, "Builds"), [agentName(task.agent), task.model].filter(Boolean).join(" · "))),
-      task.reviewer ? h("div", { class: "person" }, avatar(task.reviewer, { lg: true }), h("div", {}, h("small", {}, "Reviews"), [agentName(task.reviewer), task.reviewer_model].filter(Boolean).join(" · "))) : null) : null,
+      (() => {
+        const rev = (task.review_agent && task.review_agent.agent) || task.reviewer;
+        if (!rev) return null;
+        const why = reviewerWhy(task);
+        return h("div", { class: "person" }, avatar(rev, { lg: true }), h("div", {}, h("small", {}, "Reviews"),
+          [agentName(rev), task.reviewer_model].filter(Boolean).join(" · "),
+          why ? h("div", { class: "faint", style: "font-size:12px" }, `(${why})`) : null));
+      })()) : null,
     phone ? null : nextBox(task),
     agentsSection(task),
     tokensSection(task),

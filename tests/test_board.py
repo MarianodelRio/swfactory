@@ -2715,3 +2715,27 @@ if (!shown({}).includes("Finished")) throw new Error("idle lead: " + shown({}));
 const busy = shown({ verify_lock: running });
 if (busy.includes("Finished") || busy.split("Local checks").length !== 2) throw new Error(busy);
 """)
+
+
+def test_board_row_and_page_show_reviewer_and_why(working, tmp_path, capsys):
+    (working.root / ".factory/config.toml").write_text('[agents]\nreviewer = "antigravity"\n')
+    snap = board.collect(board_ctx(working), tmp_path)
+    row = next(t for t in snap["tasks"] if t["id"] == TASK)
+    assert row["review_agent"] == {
+        "agent": "claude", "source": "chosen", "config": "antigravity",
+        "why": "chosen at launch; config says Antigravity",
+    }
+
+    run_page(tmp_path, """
+const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_review", column: "in_review",
+  agent: "antigravity", reviewer: "claude", checks_failed: [], runs: [], acceptance: {} };
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+const chosen = card({ ...base, review_agent: { agent: "claude", source: "chosen", config: "antigravity",
+  why: "chosen at launch; config says Antigravity" } }).textContent;
+if (!chosen.includes("Reviewed by Claude (chosen at launch; config says Antigravity)")) throw new Error(chosen);
+const fromCfg = card({ ...base, reviewer: "antigravity",
+  review_agent: { agent: "antigravity", source: "config", config: "antigravity",
+  why: "configured in [agents] reviewer" } }).textContent;
+if (!fromCfg.includes("Reviewed by Antigravity") || fromCfg.includes("configured in")) throw new Error(fromCfg);
+""")
+

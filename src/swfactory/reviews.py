@@ -54,6 +54,82 @@ DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits bef
 DELIVERY_GRACE = 5.0
 
 
+def resolve_reviewer(
+    explicit: str | None = None,
+    *,
+    attempt: dict[str, Any] | None = None,
+    previous: dict[str, Any] | None = None,
+    cfg: dict[str, Any] | None = None,
+    lead: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve the reviewer provider and where it came from (`config`, `chosen`, `previous`, `lead`, or None)."""
+    configured = ((cfg or {}).get("agents") or {}).get("reviewer") or None
+    if explicit:
+        return explicit, ("config" if configured and explicit == configured else "chosen")
+    if attempt and attempt.get("reviewer"):
+        return str(attempt["reviewer"]), attempt.get("reviewer_source")
+    if previous and previous.get("reviewer"):
+        return str(previous["reviewer"]), "previous"
+    if configured:
+        return str(configured), "config"
+    if lead:
+        return str(lead), "lead"
+    return None, None
+
+
+def _why(agent: str | None, source: str | None, configured: str | None, *, at_review: bool = False) -> str | None:
+    if not agent or not source:
+        return None
+    cfg_name = limits.NAMES.get(configured, configured) if configured else None
+    if source == "config":
+        return "configured in [agents] reviewer"
+    if source == "chosen":
+        where = "chosen at review" if at_review else "chosen at launch"
+        return f"{where}; config says {cfg_name}" if cfg_name and configured != agent else where
+    if source == "previous":
+        return (f"kept from previous attempt; config says {cfg_name}"
+                if cfg_name and configured != agent else "kept from previous attempt")
+    if source == "lead":
+        return "same as lead; no [agents] reviewer configured"
+    return None
+
+
+def review_agent(record: State | None, cfg: dict[str, Any]) -> dict[str, Any]:
+    """The reviewer agent that a task uses (or would use), where it came from, and a one-line why."""
+    configured = ((cfg or {}).get("agents") or {}).get("reviewer") or None
+    if record is None:
+        if configured:
+            return {"agent": configured, "source": "config", "config": configured,
+                    "why": "configured in [agents] reviewer"}
+        return {"agent": None, "source": None, "config": None, "why": None}
+
+    attempts = record.get("attempts") or []
+    attempt = attempts[-1] if attempts else {}
+    attempt_id = attempt.get("id")
+    runs_for_attempt = [r for r in record.get("review_runs") or [] if r.get("attempt") == attempt_id]
+    latest_run = runs_for_attempt[-1] if runs_for_attempt else None
+
+    if latest_run and latest_run.get("agent"):
+        agent: str | None = str(latest_run["agent"])
+        source: str | None = latest_run.get("agent_source")
+        at_review = bool(attempt.get("reviewer") and agent != attempt.get("reviewer"))
+    elif attempt.get("reviewer"):
+        agent = str(attempt["reviewer"])
+        source = attempt.get("reviewer_source")
+        at_review = False
+    else:
+        agent, source = resolve_reviewer(None, cfg=cfg, lead=attempt.get("agent"))
+        at_review = False
+        if agent and len(attempts) > 1 and attempt.get("reviewer") is None:
+            why = ("no reviewer on this attempt after recover; falls back to [agents] reviewer"
+                   if source == "config" else
+                   "no reviewer on this attempt after recover; falls back to lead")
+            return {"agent": agent, "source": source, "config": configured, "why": why}
+
+    return {"agent": agent, "source": source, "config": configured,
+            "why": _why(agent, source, configured, at_review=at_review)}
+
+
 def delivery_grace() -> float:
     try:
         return max(0.0, float(os.environ.get(DELIVERY_VARIABLE, DELIVERY_GRACE)))
@@ -336,7 +412,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if not task["approved"]:
         raise proof.invalid("approve the current design before requesting a review")
     attempt = record["attempts"][-1]
-    agent = agent or attempt.get("reviewer") or cfg["agents"]["reviewer"] or attempt.get("agent")
+    agent, agent_source = resolve_reviewer(agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
     if not agent:
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     # Always the reviewer's model, never the lead's.
@@ -381,7 +457,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            "use --allow-empty-diff", EXIT_PRECONDITION)
     snapshot = _snapshot(task_id, text, ctx)
     # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
-    run = {"id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent,
+    run = {"id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent, "agent_source": agent_source,
            "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
            "base_commit": base_commit, "design_digest": design.digest(text),
            "status": "reserved", "requested_at": now(), "agent_run": None,

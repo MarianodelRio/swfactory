@@ -1268,12 +1268,12 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         feedback = _optional(body, "feedback", limit=4000) or ""
         record = ctx.store.read_task(task_id)
         previous = tasks.last_attempt(record)
-        agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
+        agent, explicit_reviewer = _agent(body, "agent") or previous.get("agent"), _agent(body, "reviewer")
         # a bad choice must fail before the task moves back to In progress
-        tasks.launch_choices(agent, reviewer, ctx)
+        tasks.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
         data, warnings = tasks.rework(task_id, feedback, ctx)
         try:
-            launched, more = tasks.launch(task_id, agent, reviewer, ctx)
+            launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
         except FactoryError as exc:
             _unless_unconfirmed(exc, f"changes were requested on {task_id} but its lead agent did not start: "
                                      f"{exc.message}. Launch it with /factory-build {task_id}")
@@ -1346,12 +1346,12 @@ def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, A
     replace = _flag(body, "replace")
     record = ctx.store.read_task(task_id)
     previous = tasks.last_attempt(record)
-    agent, reviewer = agent or previous.get("agent"), previous.get("reviewer")
+    agent, explicit_reviewer = agent or previous.get("agent"), _agent(body, "reviewer")
     if record is not None:  # a bad choice must fail before the task is recovered
-        tasks.launch_choices(agent, reviewer, ctx)
+        tasks.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
     data, warnings = tasks.recover(task_id, True, ctx, replace)
     try:
-        launched, more = tasks.launch(task_id, agent, reviewer, ctx)
+        launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
     except FactoryError as exc:
         _unless_unconfirmed(exc, f"{task_id} was recovered but its lead agent did not start: {exc.message}. "
                                  f"Launch it with /factory-build {task_id}")
