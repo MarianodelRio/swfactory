@@ -13,7 +13,7 @@ tagging, not after.
 1. **Check `main`**: clean and equal to `origin/main`, CI green for its latest commit on
    Linux, macOS and Windows (pull requests only require Linux), the last tag,
    `pyproject.toml` and the newest `CHANGELOG.md` section on the same version, and entries under
-   `## [Unreleased]`.
+   `## [Unreleased]` (first join the `changes/` fragments: `uv run scripts/dev.py changelog --write`).
 2. **Choose the version** from those entries: major if one breaks the public interface (below),
    minor for additions or behavior changes, patch for fixes only. Every changed skill or role
    template has its `@N` bumped; if skills or roles changed, the section tells people to run

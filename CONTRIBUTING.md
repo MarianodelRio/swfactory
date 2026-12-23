@@ -51,8 +51,9 @@ uv run pytest tests/test_skills.py tests/test_templates.py
 
 ## Pull requests
 
-Keep them small, with one concern each. Add a [CHANGELOG.md](CHANGELOG.md) line for any
-user-visible change. Everyone works through pull requests, the maintainer included: contributors
+Keep them small, with one concern each. For any user-visible change add a one-line fragment
+`changes/<issue>.<added|changed|fixed|removed>.md`; the release joins them into
+[CHANGELOG.md](CHANGELOG.md). Everyone works through pull requests, the maintainer included: contributors
 from a fork, the maintainer from a branch. CI on Linux (the required checks) plus review are the gate; macOS and
 Windows also run and must be green before a release,
 and the maintainer squash-merges.

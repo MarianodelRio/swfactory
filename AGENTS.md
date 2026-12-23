@@ -43,6 +43,12 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - A skill or role template change bumps its `@N` `factory-template` mark (CI checks it).
 - Never push a version tag without the maintainer's explicit OK (see `docs/releasing.md`).
 
+## Maintaining
+
+If the person asks you to lead (research, design, run other agents, review and land their work),
+follow [`docs/maintaining.md`](docs/maintaining.md). If you were given an assignment, you are a
+worker: follow it and the shared rules it starts with.
+
 ## Workflow (everyone, maintainer included)
 
 - Every change is a branch and a pull request to `main`; nothing is pushed to `main` directly, and
@@ -53,8 +59,8 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
   becomes the squash commit — see `docs/conventions.md` § Commits and branches.
 - Follow `.github/PULL_REQUEST_TEMPLATE.md`: what and why, and how it was verified — each
   acceptance criterion of the issue or design with the test, command or check that proves it.
-- Before proposing a PR: tests, lint and typecheck pass; a `CHANGELOG.md` `[Unreleased]` line for
-  user-visible changes; docs updated where behavior changed.
+- Before proposing a PR: tests, lint and typecheck pass; a `changes/` fragment for user-visible
+  changes (see `docs/maintaining.md`); docs updated where behavior changed.
 - PRs are reviewed for conformance (does it solve the issue, follow the design, stay in scope, prove
   each criterion?) and quality (correctness, tests that would catch a regression, the critical rules
   above).

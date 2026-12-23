@@ -1,6 +1,6 @@
 # 0001 — Maintain swfactory with pull requests, not with swfactory itself
 
-- Status: accepted
+- Status: accepted; its bullet on the maintainer's tooling is replaced by [ADR 0004](0004-lead-and-workers.md)
 - Date: 2026-12-08
 
 ## Context
