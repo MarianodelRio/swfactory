@@ -29,6 +29,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Changed
 
+- The reviewer role now checks asynchronous failure paths and what the person is told, callers and other readers/writers of modified data, each constraint clause by clause (including split constraints), and treats defects that can corrupt or lose data, open permissions, or break an operations script as at least `major`; run `/factory-init` in each repository after upgrading (#259)
 - `swfactory task verify` now refuses before queueing or running (`workspace_not_clean`) when tracked behavioral files have uncommitted changes unless `--only` or the new `--dirty` flag is passed (documentation-only edits still run), and `swfactory check` now waits in the same shared verify queue when `[verify] exclusive = true` (#248)
 - Designs and their critical review now require failure criteria for asynchronous or deferred actions (including exhausted retries), naming other writers of the data and the process (with credential, network and queue) that runs each write, proving collaborations with real parts, and ending multi-task user flows with an end-to-end reviewed task: run `/factory-init` in each repository after upgrading (#255)
 - With `[verify] exclusive`, verifies now run first come, first served (a later one can no longer overtake one that was waiting), the waiting notice says the position in the queue, and `task show --json`, `status --json` and the board show who runs and who waits (`verify_lock`) (#242)
