@@ -698,7 +698,8 @@ def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> 
     folder = change_folder(main_changes_dir, change_id)
     if folder is None or approval_of(folder) is None or not (folder / "design.md").exists():
         return
-    tasks.sync_with_design(approved_task_ids(folder), is_current(folder), store)
+    tasks.sync_with_design(approved_task_ids(folder), is_current(folder), store,
+                           change_id=change_id, ctx=tasks.Context(main_changes_dir.parent.parent, store))
 
 
 def is_current(folder: Path) -> bool:
@@ -814,7 +815,8 @@ def approve(
         "tasks.yaml": yaml.safe_dump(tasks_yaml, sort_keys=False, allow_unicode=True),
     }
     commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
-    tasks.sync_with_design(approved_task_ids(folder), True, store)
+    warnings += tasks.sync_with_design(approved_task_ids(folder), True, store,
+                                       change_id=change_id, ctx=tasks.Context(main_checkout, store))
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     warnings += brief_warnings(parsed["tasks"])

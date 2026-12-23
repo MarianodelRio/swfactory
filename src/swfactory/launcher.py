@@ -64,7 +64,7 @@ RESET_SCREEN = "\x1b[?25h\x1b[?1049l\x1b[?2004l"  # show cursor, leave the alter
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 COMMANDS = ("status", "stop", "restart", "reply")
 REPLY_ROLES = ("lead", "designer")  # whose questions the person answers
-REPLY_KINDS = ("answer", "changes")
+REPLY_KINDS = ("answer", "changes", "note")
 REPLY_LIMIT = 4000  # characters of one reply
 REPLY_BUSY = ("working", "starting", None)  # the agent is on it (or about to be): ask again when it stops
 REPLY_TERMINAL = ("waiting", "limited", "error", "ended")  # nothing a text can fix: the terminal, or Resume
@@ -690,6 +690,8 @@ def frame_reply(kind: str, run_id: str, text: str) -> str:
     if kind == "changes":
         return (f"The person asks for changes from the board (run {run_id}). This is their message, not an "
                 f"approval of anything: {text}")
+    if kind == "note":
+        return f"Note from swfactory (run {run_id}): {text}"
     return (f"The person answers from the board (run {run_id}). This is their own reply to your question or "
             f"message, not an approval of anything: {text}")
 
