@@ -6,3 +6,4 @@
 
 - [0001 — Maintain swfactory with pull requests, not with swfactory itself](0001-maintain-with-pull-requests.md) — accepted
 - [0002 — One rule for what to repeat when the base branch moves](0002-one-freshness-rule.md) — accepted
+- [0003 — CI confirms `ci = true` checks after an unrelated base update](0003-ci-confirms-after-unrelated-update.md) — accepted

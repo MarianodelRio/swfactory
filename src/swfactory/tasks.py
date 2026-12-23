@@ -835,6 +835,8 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         mode, why = ci_mode(task, record, cfg, ctx)
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
+    judge = _judge(task, record, cfg, ctx) if record else None
+    owed_checks, owed_acceptance = deferred_to_ci(record, judge) if record else ([], [])
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
@@ -844,6 +846,9 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
+            **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
+                            "summary": _named_deferred(owed_checks, owed_acceptance)}}
+               if owed_checks or owed_acceptance else {}),
             "sensitive": _sensitive_shown(task_id, record, ctx),
             "unpublished": _unpublished(task, record, cfg),
             **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {}),
@@ -937,7 +942,7 @@ def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx:
             if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
             judge = _judge(task, record, cfg, ctx)
-            if judge and judge(checks["commit"]).verify != "keep":
+            if judge and _stale_checks_reason(record, judge):
                 return "stale"  # code came in from the base after they ran
         except FactoryError:
             return "stale"  # the commit they ran on cannot be placed
@@ -978,9 +983,42 @@ def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx
     return "defer", None
 
 
-def deferred_to_ci(record: State) -> tuple[list[str], list[str]]:
-    """The checks and ACs the last verification left to the PR's CI."""
-    runs = [run for run in record.get("verification_runs", []) if run["status"] == "ci"]
+def _ci_kept_run(run: dict[str, Any]) -> bool:
+    """Whether `run` is a `ci = true` check that passed locally or was deferred to CI."""
+    return bool(run.get("ci")) and run.get("status") in ("passed", "ci")
+
+
+def _ci_kept_executions(record: State) -> set[str]:
+    """Execution ids that have a passed or CI-deferred `ci = true` result."""
+    return {str(r["id"]) for r in record.get("verification_runs", []) if _ci_kept_run(r)}
+
+
+def _stale_checks_reason(record: State, judge: Callable[..., freshness.Decision]) -> str | None:
+    """Why the recorded checks do not cover what came in from the base, or None when they still hold."""
+    runs = [r for r in record.get("verification_runs") or [] if r.get("checks")]
+    if runs:
+        for run in runs:
+            decision = judge(str(run["commit"]), ci=_ci_kept_run(run))
+            if decision.verify != "keep":
+                return _why_repeat(decision)
+        return None
+    checks = record.get("checks") or {}
+    decision = judge(str(checks["commit"]))
+    return _why_repeat(decision) if decision.verify != "keep" else None
+
+
+def deferred_to_ci(record: State,
+                   judge: Callable[..., freshness.Decision] | None = None) -> tuple[list[str], list[str]]:
+    """The checks and ACs the PR's CI still owes: either left to CI (`ci`), or passed locally before
+    an unrelated base update kept them under `[verify] after_update = "ci"`."""
+    runs = []
+    for run in record.get("verification_runs", []):
+        if run["status"] == "ci":
+            runs.append(run)
+        elif (judge is not None and _ci_kept_run(run) and run.get("commit")
+              and judge(str(run["commit"]), ci=False).verify != "keep"
+              and judge(str(run["commit"]), ci=True).verify == "keep"):
+            runs.append(run)
     return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
 
 
@@ -1048,7 +1086,7 @@ def _behind(record: State | None, ctx: Context) -> int | None:
 
 
 def _judge(task: dict[str, Any], record: State, cfg: dict[str, Any],
-           ctx: Context) -> Callable[[str], freshness.Decision] | None:
+           ctx: Context) -> Callable[..., freshness.Decision] | None:
     """`freshness.decide` for this task's branch as it is now; None without a workspace or base to ask."""
     base = ctx.base()
     if base is None or not record.get("workspace"):
@@ -1072,7 +1110,9 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
                     if e.get("commit")]
         oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
         since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
-        return judge(since).as_json()
+        runs = record.get("verification_runs") or []
+        ci_only = bool(runs) and all(_ci_kept_run(r) for r in runs if r.get("commit") == since)
+        return judge(since, ci=ci_only).as_json()
     except FactoryError:
         return None
 
@@ -1657,14 +1697,15 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
     judge = _judge(task, record, cfg, ctx)
 
-    seen: dict[tuple[Any, Any], bool] = {}
+    seen: dict[tuple[Any, Any, bool], bool] = {}
 
     def current(run: dict[str, Any]) -> bool:
         """Whether a result still speaks for the branch: taken on `HEAD`, or on committed code of
         this branch with only memory or docs committed since."""
-        key = (run["commit"], run.get("dirty"))
+        ci_ok = _ci_kept_run(run)
+        key = (run["commit"], run.get("dirty"), ci_ok)
         if key not in seen:
-            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd, judge)
+            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd, judge, ci=ci_ok)
                                                     and git.is_ancestor(run["commit"], commit, cwd))
         return seen[key]
 
@@ -2005,13 +2046,13 @@ def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
 
 
 def covers_behavior(entry: State, code_commit: str, cwd: Path,
-                    judge: Callable[[str], freshness.Decision] | None = None) -> bool:
+                    judge: Callable[..., freshness.Decision] | None = None, *, ci: bool = False) -> bool:
     """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
     task, and (with `judge`) nothing that must be verified again came in from the base since."""
     commit = str(entry.get("commit") or "")
     return (bool(commit) and not entry.get("dirty")
             and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd))
-            and (judge is None or judge(commit).verify == "keep"))
+            and (judge is None or judge(commit, ci=ci).verify == "keep"))
 
 
 def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
@@ -2163,10 +2204,11 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     code_commit = git.last_code_commit(base, cwd, cfg)
     judge = _judge(task, record, cfg, ctx)
     mode, why = ci_mode(task, record, cfg, ctx)
-    left_checks, left_acceptance = deferred_to_ci(record)
+    left_checks, _ = deferred_to_ci(record)
     if mode == "local" and left_checks:
         problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
                         f"({why}): run swfactory task verify {task_id} again")
+    ci_execs = _ci_kept_executions(record)
     for ac in task["acceptance"]:
         entry = record["acceptance"].get(ac) or {}
         status = entry.get("status", "pending")
@@ -2174,7 +2216,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
             problems.append(f"{ac} is {status}, not verified")
         elif not _evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
-        elif not covers_behavior(entry, code_commit, cwd, judge):
+        elif not covers_behavior(entry, code_commit, cwd, judge, ci=entry.get("execution") in ci_execs):
             if task["acceptance"][ac] == "manual":
                 problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
                                 "behavior; renew it with task verify --manual (--refresh --reason, or new "
@@ -2217,8 +2259,9 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     updated = ctx.store.update_task(task_id, apply, "finish")
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
-    if left_checks:
-        warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
+    owed_checks, owed_acceptance = deferred_to_ci(record, judge)
+    if owed_checks:
+        warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(owed_checks, owed_acceptance)}): "
                         "do not merge on red")
     warnings += _untracked_warning(untracked)
     unfixed = review_policy.open_findings(updated)
@@ -2274,9 +2317,9 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
     elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
         problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    elif (judge := _judge(task, record, cfg, ctx)) and judge(checks["commit"]).verify != "keep":
+    elif (judge := _judge(task, record, cfg, ctx)) and (stale_why := _stale_checks_reason(record, judge)):
         problems.append("the project checks passed before code came in from the base "
-                        f"({_why_repeat(judge(checks['commit']))}): run swfactory task verify again")
+                        f"({stale_why}): run swfactory task verify again")
     else:
         problems += [f"the evidence of the {name} check is missing: verify again"
                      for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
@@ -2574,8 +2617,10 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     try:
         git.gh_version(ctx.main_checkout)
         lang = _config(ctx)["language"]["artifacts"]
+        judge = _judge(task, record, _config(ctx), ctx)
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang)), ctx.main_checkout
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang, judge)),
+            ctx.main_checkout
         )
     except FactoryError as exc:
         if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
@@ -2610,7 +2655,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                        "--feedback \"<what changed>\", or merge the PR yourself")
             warnings.append(blocker)
         elif mode == "merge":
-            left_checks, left_acceptance = deferred_to_ci(record)
+            left_checks, left_acceptance = deferred_to_ci(record, _judge(task, record, _config(ctx), ctx))
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
             landed = landing.land(
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
@@ -2685,7 +2730,8 @@ def _proven_words(record: State) -> str:
                       *(["reviewed"] if record["reviews"] else [])])
 
 
-def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
+def pr_body(task: dict[str, Any], record: State, lang: str = "en",
+            judge: Callable[..., freshness.Decision] | None = None) -> str:
     """PR description from the task: change, AC with evidence, reviews with every finding, memory
     and what remains pending, in `[language] artifacts` (`lang`)."""
     def say(english: str, **fields: object) -> str:
@@ -2707,7 +2753,7 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
                                 status=entry.get("status", "pending"), evidence=evidence))
     checks = record.get("checks") or {}
     lines += ["", say("Project checks: {status}.", status=checks.get("status", "not run"))]
-    left_checks, left_acceptance = deferred_to_ci(record)
+    left_checks, left_acceptance = deferred_to_ci(record, judge)
     if left_checks:
         lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
                           named=_named_deferred(left_checks, left_acceptance))]

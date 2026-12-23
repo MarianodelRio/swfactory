@@ -666,7 +666,7 @@ artifacts = "es"
 MISSING_KEYS = {
     "orca.min_version", "terminal.open", "review.mode", "git.pr_on_done", "git.cleanup",
     "board.port", "board.idle_minutes", "agents.lead", "agents.reviewer", "verify.exclusive",
-    "verify.timeout_minutes", "verify.ci_checks",
+    "verify.timeout_minutes", "verify.ci_checks", "verify.after_update",
 }
 
 
