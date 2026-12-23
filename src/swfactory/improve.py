@@ -29,7 +29,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, git, init, runs, sessions, system, telemetry
+from swfactory import activity, config, git, init_skills, runs, sessions, system, telemetry
 from swfactory import tokens as tokens_of
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
@@ -880,7 +880,7 @@ def _repo_item(provider: str, session_id: str, fact: dict[str, Any], tools: dict
 
 def audit(base: Any = None) -> dict[str, Any]:
     """Structural checks over swfactory's own shipped `templates/skills/*` (the same source
-    `init.py`'s `_skill_files()` walks), extending `memory.py`'s plain, no-LLM pattern. `base`
+    `init_skills.py`'s `skill_files()` walks), extending `memory.py`'s plain, no-LLM pattern. `base`
     overrides the skills folder (for tests); the real command always reads the shipped package."""
     base = base if base is not None else resources.files("swfactory").joinpath("templates/skills")
     findings: list[dict[str, str]] = []
@@ -917,7 +917,7 @@ def audit_installed(root: Path) -> dict[str, Any]:
     by hand), `missing`, the `unknown` factory skills the CLI no longer ships, and the `rules` (lines
     saying must/never/always/do not) of the installed skills, `AGENTS.md` and `docs/conventions.md`
     for a subagent to compare. Code finds the lines; it never judges contradictions."""
-    bases = [base for base in init.SKILL_BASES if (root / base).is_dir()]
+    bases = [base for base in init_skills.SKILL_BASES if (root / base).is_dir()]
     findings: list[dict[str, str]] = []
     for base in bases:
         folder = root / base
@@ -928,7 +928,7 @@ def audit_installed(root: Path) -> dict[str, Any]:
     recorded = config.load_config(root / ".factory" / "config.toml").get("templates", {}) \
         if (root / ".factory").is_dir() else {}
     drifted, customized, missing = [], [], []
-    for file in init.skill_files_status(root, recorded):
+    for file in init_skills.skill_files_status(root, recorded):
         if file.missing:
             missing.append(file.path)
             continue
@@ -938,7 +938,7 @@ def audit_installed(root: Path) -> dict[str, Any]:
             drifted.append(file.path)
         if file.customized:
             customized.append(file.path)
-    shipped = {rel.split("/")[0] for rel in init._skill_files()}
+    shipped = {rel.split("/")[0] for rel in init_skills.skill_files()}
     unknown = sorted(f"{base}/{d.name}" for base in bases for d in (root / base).glob("factory-*")
                      if d.is_dir() and d.name not in shipped)
     return {"findings": findings,
@@ -971,7 +971,7 @@ def _rules(root: Path, bases: list[str]) -> list[dict[str, Any]]:
             text = (root / rel).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        key = (rel.partition("/")[2].partition("/")[2] if rel.startswith(init.SKILL_BASES) else rel, text)
+        key = (rel.partition("/")[2].partition("/")[2] if rel.startswith(init_skills.SKILL_BASES) else rel, text)
         if key in seen:
             continue
         seen.add(key)

@@ -65,8 +65,14 @@ published to PyPI via GitHub Actions trusted publishing.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
-- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore (for Antigravity it merges one approval hook into `.agents/hooks.json`; it reads `AGENTS.md` and `.agents/skills/` by itself). Orca is optional there:
-  its facts and actions appear only when it is installed (and the terminal setting allows them).
+- `init.py` — `swfactory doctor`/`init`: the entry points (`doctor`, `build_plan`, `apply_init`,
+  `restore`, `install_skill`). For Antigravity it merges one approval hook into `.agents/hooks.json`; it
+  reads `AGENTS.md` and `.agents/skills/` by itself. Orca is optional there: its facts and actions appear
+  only when it is installed (and the terminal setting allows them). The rest is split by concern:
+  `init_detect.py` (what `doctor` finds), `init_warnings.py` (its warnings and obsolete workarounds),
+  `init_skills.py` (shipped skill files and their installed state), `init_plan.py` (the `Plan` and its
+  steps), `init_docs.py` (the documentation steps), `init_config.py` (the text of `config.toml`),
+  `init_apply.py` (task workspaces, trust and backups on apply) and `init_files.py` (file helpers).
 - `trust.py` — first-time trust: marks the main checkout as trusted in each installed agent's own
   settings (Claude `.claude.json`, also each Orca account's home; Codex `config.toml`; Antigravity none, since its folder trust is given per launch), minimally, with a
   backup beside the file; also how `doctor` and `report` check it. Reads and writes only those files.

@@ -72,8 +72,8 @@ def test_unconditional_reference_in_description_is_flagged(base):
 
 
 def shipped_text(rel):
-    from swfactory import init
-    return init._skill_files()[rel]
+    from swfactory import init_skills
+    return init_skills.skill_files()[rel]
 
 
 def install(root, rel, text, base=".claude/skills"):
@@ -83,9 +83,11 @@ def install(root, rel, text, base=".claude/skills"):
 
 
 def test_installed_reports_drifted_customized_missing_and_unknown(tmp_path):
+    from swfactory import init_skills
+
     rel = "factory-help/SKILL.md"
     text = shipped_text(rel)
-    mark = improve.init.MARK.search(text)
+    mark = init_skills.MARK.search(text)
     older = text.replace(mark.group(0), f"<!-- factory-template: {mark.group(1)}@0 -->")
     install(tmp_path, rel, older)  # drifted (and different text: customized too)
     install(tmp_path, "factory-status/SKILL.md", shipped_text("factory-status/SKILL.md") + "\nlocal note\n")
@@ -100,8 +102,8 @@ def test_installed_reports_drifted_customized_missing_and_unknown(tmp_path):
 
 
 def test_installed_current_files_are_not_reported(tmp_path):
-    from swfactory import init
-    for rel, text in init._skill_files().items():
+    from swfactory import init_skills
+    for rel, text in init_skills.skill_files().items():
         install(tmp_path, rel, text)
         install(tmp_path, rel, text, ".agents/skills")
     result = improve.audit_installed(tmp_path)

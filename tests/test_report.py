@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from conftest import set_home
 
-from swfactory import report, trust
+from swfactory import init_warnings, report, trust
 from swfactory.cli import main
 
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
@@ -245,11 +245,11 @@ def test_default_board_port_is_omitted(project: Any, capsys: pytest.CaptureFixtu
 
 
 def test_template_drift(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
-    from swfactory import init
+    from swfactory import init_skills
 
     (project.root / ".factory").mkdir()
-    for rel, text in init._skill_files().items():
-        mark = init.MARK.search(text)
+    for rel, text in init_skills.skill_files().items():
+        mark = init_skills.MARK.search(text)
         if mark:
             file = project.root / ".claude/skills" / rel
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -468,10 +468,10 @@ def test_windows_paths_match_in_any_case_and_slash() -> None:
 @pytest.mark.skipif(sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
                     reason="needs permissions that are enforced")
 def test_an_unreadable_template_file_still_exits_zero(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
-    from swfactory import init
+    from swfactory import init_skills
 
     (project.root / ".factory").mkdir()
-    rel = next(rel for rel, text in init._skill_files().items() if init.MARK.search(text))
+    rel = next(rel for rel, text in init_skills.skill_files().items() if init_skills.MARK.search(text))
     file = project.root / ".claude/skills" / rel
     file.parent.mkdir(parents=True)
     file.write_text("x")
@@ -517,7 +517,7 @@ def test_a_failing_doctor_check_is_unavailable(project: Any, monkeypatch: pytest
     def boom(_root: Path) -> list[str]:
         raise OSError("planted_failure")
 
-    monkeypatch.setitem(report.init.DOCTOR_FILE_CHECKS, "stale_reference", boom)
+    monkeypatch.setitem(init_warnings.DOCTOR_FILE_CHECKS, "stale_reference", boom)
     data = leaks(capsys, "planted_failure")
     assert data["doctor"]["warnings"]["stale_reference"] == "unavailable"
 
