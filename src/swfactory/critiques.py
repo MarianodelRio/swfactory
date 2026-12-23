@@ -8,6 +8,7 @@ through `mask_secrets`. The warning wording lives in `design.critique_warnings`.
 
 Raises FactoryError with these codes:
 - critique_not_started (EXIT_PRECONDITION): `result` for a change with no round, or an unknown round.
+- critique_already_recorded (EXIT_PRECONDITION): `result` for a round that already has a result.
 - usage_error (EXIT_USAGE): a verdict that is not pass/blockers, or blockers that do not match it.
 """
 
@@ -78,6 +79,13 @@ def result(root: Path, change: str, round_id: str | None, verdict: str, blockers
         if not found:
             raise FactoryError("critique_not_started", f"{change} has no round {round_id}", EXIT_PRECONDITION)
         round_ = found[-1]
+        if round_.get("result") is not None:
+            raise FactoryError(
+                "critique_already_recorded",
+                f"{change} round {round_.get('id')} already has a result",
+                EXIT_PRECONDITION,
+                next=f"swfactory design critique start {change}",
+            )
         round_["result"] = {"at": now(), "verdict": verdict, "blockers": [b[:TEXT_LIMIT] for b in blockers],
                             "notes": (notes or "").strip()[:TEXT_LIMIT * 3] or None}
         _write(root, record)

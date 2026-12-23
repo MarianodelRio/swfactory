@@ -10,6 +10,8 @@ Raises FactoryError with these codes:
 - approval_not_confirmed (EXIT_PRECONDITION): the id typed in the terminal is not the change id.
 - not_on_base_branch (EXIT_PRECONDITION): approve and reject only run on the base branch.
 - git_identity_missing (EXIT_PRECONDITION): `git config user.email` is not set.
+- design_copy_stale (EXIT_PRECONDITION): the change folder in this worktree differs from the
+  main checkout's; run the command from the main checkout.
 Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_branch_unknown).
 """
 
@@ -106,8 +108,8 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
     (the latest review saw another version; it carries its blockers) or `abandoned` (started, never
     answered, older than CRITIQUE_STALE_MINUTES)."""
     current = digest(text)
-    shown: dict[str, Any] = {"status": "none", "round": None, "blockers": [], "reviewed_digest": None,
-                             "current_digest": current}
+    shown: dict[str, Any] = {"status": "none", "round": None, "verdict": None, "blockers": [],
+                             "reviewed_digest": None, "current_digest": current}
     rounds = (critiques.read(state_root, change_id) or {}).get("rounds") or []
     if not rounds:
         return shown
@@ -115,6 +117,7 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
     latest = same[-1] if same else rounds[-1]
     outcome = latest.get("result")
     shown.update(round=latest.get("id"), reviewed_digest=latest.get("design_digest"),
+                 verdict=outcome.get("verdict") if outcome else None,
                  blockers=list(outcome.get("blockers") or []) if outcome else [])
     if outcome is None:
         started = _parse_time(latest.get("started_at"))
@@ -122,6 +125,13 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
         shown["status"] = "abandoned" if stale else "running"
     else:
         shown["status"] = "reviewed" if same else "other_version"
+        started = _parse_time(latest.get("started_at"))
+        recorded = _parse_time(outcome.get("at"))
+        if started is not None and recorded is not None:
+            elapsed = (recorded - started).total_seconds()
+            if elapsed < 60:
+                shown["too_fast"] = True
+                shown["elapsed_seconds"] = max(0, int(elapsed))
     return shown
 
 
@@ -137,14 +147,21 @@ def critique_warnings(change_id: str, critique: dict[str, Any]) -> list[str]:
     passed, was never recorded or was abandoned. The only place the wording lives."""
     blockers: list[str] = critique["blockers"]
     count = f"{len(blockers)} blocker{'' if len(blockers) == 1 else 's'}"
+    warnings: list[str] = []
     if critique["status"] == "running":
-        return [f"The critical review of {change_id} is still running: its findings are not in yet"]
-    if critique["status"] == "other_version":
+        warnings = [f"The critical review of {change_id} is still running: its findings are not in yet"]
+    elif critique["status"] == "other_version":
         text = f"The design of {change_id} changed after its critical review: the reviewed version was another"
-        return [text + (f", and it had {count}" if blockers else "")] + [f"blocker: {b}" for b in blockers]
-    if critique["status"] == "reviewed" and blockers:
-        return [f"The critical review of {change_id} left {count} open"] + [f"blocker: {b}" for b in blockers]
-    return []
+        warnings = [text + (f", and it had {count}" if blockers else "")] + [f"blocker: {b}" for b in blockers]
+    elif critique["status"] == "reviewed" and blockers:
+        warnings = [f"The critical review of {change_id} left {count} open"] + [f"blocker: {b}" for b in blockers]
+    if critique.get("too_fast"):
+        n = critique.get("elapsed_seconds", 0)
+        warnings.append(
+            f"the critique of {change_id} was recorded {n} s after it started: "
+            "no critic could have read the design in that time"
+        )
+    return warnings
 
 
 def approval_warnings(change_id: str, changes_dir: Path, state_root: Path) -> list[str]:
@@ -186,6 +203,41 @@ def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
 def change_folder(changes_dir: Path, change_id: str) -> Path | None:
     """The folder of `change_id` (with or without its slug), or None."""
     return next((folder for found, folder in change_folders(changes_dir) if found == change_id), None)
+
+
+CHANGE_FILES = ("design.md", "tasks.yaml", "approval.json", "rejection.json")
+
+
+def _folder_snapshot(folder: Path) -> tuple[bytes | None, ...]:
+    return tuple((folder / name).read_bytes() if (folder / name).is_file() else None for name in CHANGE_FILES)
+
+
+def resolve_changes_dir(
+    change_id: str,
+    local_changes: Path,
+    main_checkout: Path,
+    action: str,
+    *,
+    fallback_to_main: bool = True,
+) -> Path:
+    """Choose the changes directory for `change_id`: refuse a stale worktree copy with
+    `design_copy_stale`, and read a change that only exists in `main_checkout` from there."""
+    main = main_checkout.resolve()
+    main_changes = main / ".factory" / "changes"
+    if workspaces.same_folder(local_changes, main_changes):
+        return local_changes
+    local_folder = change_folder(local_changes, change_id)
+    main_folder = change_folder(main_changes, change_id)
+    if local_folder is None:
+        return main_changes if (fallback_to_main and main_folder is not None) else local_changes
+    if main_folder is not None and _folder_snapshot(local_folder) != _folder_snapshot(main_folder):
+        raise FactoryError(
+            "design_copy_stale",
+            f"the copy of {change_id} in this worktree differs from the main checkout {main}",
+            EXIT_PRECONDITION,
+            next=f"run it from the main checkout: cd {main} && swfactory design {action} {change_id}",
+        )
+    return local_changes
 
 
 def full_id(text: str) -> str:
@@ -731,7 +783,8 @@ def approve(
     if method in ("chat", "board") and not _names_change(message, change_id):
         message = f"the approval message must name {change_id} explicitly (e.g. 'approve {change_id}')"
         raise FactoryError("approval_not_explicit", message, EXIT_PRECONDITION)
-    asked = critique_warnings(change_id, critique_status(change_id, store.root, text))  # same text as `current`
+    critique = critique_status(change_id, store.root, text)
+    asked = critique_warnings(change_id, critique)  # same text as `current`
     if asked and not confirm:
         raise FactoryError("critique_unconfirmed", f"{change_id} has a critical review to read before approving",
                            EXIT_PRECONDITION, asked,
@@ -746,6 +799,12 @@ def approve(
         "approved_at": now(),
         "method": method,
         "message": message,
+        "critique": {
+            "status": critique["status"],
+            "round": critique["round"],
+            "verdict": critique.get("verdict"),
+        },
+        "confirmed_over_warning": bool(asked and confirm),
     }
     import yaml
 

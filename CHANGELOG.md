@@ -11,6 +11,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Added
 
+- Tasks and reviews record where the reviewer agent came from (`reviewer_source` on the attempt, `agent_source` on the review run, and `review_agent` with a one-line `why` in `task show --json` and board rows); `task launch` warns when it differs from `[agents] reviewer`, and the board card and panel show the reason when the reviewer was not taken from config (#258)
 - Open review findings are no longer lost at the end of a task: `task finish` answers `open_findings` (every finding no later review resolved) with a warning each, the lead asks you per finding whether to fix it now, save it as an idea or leave it, and the PR body starts with an "Open findings (not confirmed as fixed)" section; run `/factory-init` to update the skills (#256)
 - `[verify] max_parallel` lets that many tasks verify at once, first come first served (unset: one with `exclusive = true`, else unlimited; when set it wins over `exclusive`); the queued ETA divides the work ahead by it, and checks get `SWFACTORY_JOBS` (cores divided by the slots, also as `PYTEST_XDIST_AUTO_NUM_WORKERS` unless already set) (#249)
 - The board's **Recover** dialog lets you pick which installed agent to continue with (defaulting to the task's current agent) and sends `agent` in both the preview and confirm `POST /api/tasks/recover` requests, refusing unknown agents (#241)
@@ -39,6 +40,8 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- Critique records no longer allow overwriting an already-recorded round (`critique_already_recorded`), flag and warn when a result is recorded less than 60 seconds after starting (`too_fast`), record `critique` and `confirmed_over_warning` in `approval.json`, and clarify the board's `other_version` warning; run `/factory-init` in each repository after upgrading (#268)
+- `swfactory design` commands (`show`, `register`, `critique`, `approve`, `reject`) now refuse a stale copy of a change in a worktree (`design_copy_stale`) and read changes that exist only in the main checkout from there (#269)
 - A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).

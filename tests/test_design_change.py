@@ -113,7 +113,8 @@ def test_show_from_a_worktree_does_not_lift_a_design_change(project, store, caps
     show(capsys)
     assert store.read_task("CHG-0012-01")["state"] == "blocked"
     monkeypatch.chdir(worktree)
-    show(capsys)
+    assert main(["design", "show", CHANGE, "--json", "--full"]) == 3
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "design_copy_stale"
     assert store.read_task("CHG-0012-01")["state"] == "blocked"
 
 
