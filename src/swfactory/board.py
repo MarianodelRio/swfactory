@@ -42,6 +42,7 @@ from swfactory import (
     git,
     launcher,
     limits,
+    locks,
     orca,
     planning,
     quick,
@@ -198,6 +199,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
     run_index = runs.by_subject(ctx.store.root)
+    places = locks.verify_places(ctx.store.root)
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
@@ -210,6 +212,8 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["code_scanning"] = _code_scanning(ctx, task["id"], record) if finished and record else None
         row["merge_wait"] = _merge_wait(ctx, task["id"], record)
+        if place := places.get(task["id"]):  # set every time: it changes without the task changing
+            row["verify_lock"] = place
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
                        if record and record.get("workspace") else [])
