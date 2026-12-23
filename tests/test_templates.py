@@ -31,6 +31,23 @@ def test_roles_ask_about_compatibility_with_what_exists(name):
         assert needle in text
 
 
+def test_reviewer_role_checks_failure_paths_consumers_constraints_and_severity():
+    text = role("reviewer")
+    for needle in (
+        "asynchronous step fails",
+        "person told",
+        "callers",
+        "readers/writers",
+        "clause by clause",
+        "split constraints",
+        "corrupt or lose data",
+        "open permissions",
+        "operations script",
+        "at least `major`",
+    ):
+        assert needle in text
+
+
 def test_design_critic_role_checks_repository_rules():
     text = role("design_critic")
     assert "`AGENTS.md`" in text and "`docs/conventions.md`" in text
