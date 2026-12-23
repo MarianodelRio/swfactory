@@ -201,3 +201,76 @@ def test_cleanup_is_refused_while_an_agent_runs_in_the_workspace(finished, capsy
     set_liveness(state, run["id"], "finished")
     assert cli(capsys, "task", "cleanup", TASK)[0] == 0
     assert not finished["workspace"].exists()
+
+
+def test_cleanup_always_closes_ended_terminals_and_cleans_up(finished, fake_orca, capsys):  # noqa: F811
+    from launcher_support import set_liveness
+
+    from swfactory import runs
+
+    set_git(finished["repo"], cleanup="always")
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(terminal={"opener": "orca", "ref": "term_1"}))
+    set_liveness(state, run["id"], "finished")
+    merge(finished, capsys)
+    assert not finished["workspace"].exists()
+    assert any(c[:3] == ["terminal", "close", "--terminal"] and c[3] == "term_1"
+               for c in fake_orca.calls())
+
+
+def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finished, fake_orca, capsys):  # noqa: F811
+    from launcher_support import set_liveness
+
+    from swfactory import config, runs, tasks
+
+    set_git(finished["repo"], cleanup="always")
+    state = finished["repo"].root / ".factory" / "state"
+    run1 = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run1["id"], lambda r: r.update(terminal={"opener": "orca", "ref": "term_1"}))
+    set_liveness(state, run1["id"], "finished")
+    run2 = runs.create(state, {"kind": "task", "id": TASK}, "reviewer", "claude", "p",
+                       str(finished["workspace"]), "review")
+    runs.update(state, run2["id"], lambda r: r.update(terminal={"opener": "orca", "ref": "term_2"}))
+    set_liveness(state, run2["id"], "alive")
+
+    task, _ = merge(finished, capsys)
+    assert finished["workspace"].exists()
+    assert not any(c[:2] == ["terminal", "close"] for c in fake_orca.calls())
+    cfg = config.load_config(finished["repo"].root / ".factory" / "config.toml")
+    record = finished["store"].read_task(TASK)
+    assert tasks.cleanup_pending(record, cfg) is True
+    assert "cleanup pending" in task["next_step"]
+    assert any("still runs" in w for w in (record.get("merge_warnings") or []))
+
+    # Once all runs have ended, the next sync closes their terminals and cleans up.
+    set_liveness(state, run2["id"], "finished")
+    code, out = cli(capsys, "sync")
+    assert code == 0, out
+    assert not finished["workspace"].exists()
+    closed = [c[3] for c in fake_orca.calls() if c[:3] == ["terminal", "close", "--terminal"]]
+    assert {"term_1", "term_2"}.issubset(set(closed))
+    assert merge_status(capsys)["next_step"] == "nothing: merged into main"
+    assert not (finished["store"].read_task(TASK).get("merge_warnings") or [])
+
+
+def test_cleanup_always_retries_after_uncommitted_files_removed(finished, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup="always")
+    note = finished["workspace"] / "notes.txt"
+    note.write_text("not committed\n")
+    merge(finished, capsys)
+    assert finished["workspace"].exists()
+    note.unlink()
+    code, out = cli(capsys, "sync")
+    assert code == 0, out
+    assert not finished["workspace"].exists()
+
+
+def test_retry_cleanups_never_raises_from_sync(finished, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup="always")
+    (finished["workspace"] / "notes.txt").write_text("not committed\n")
+    merge(finished, capsys)
+    code, out = cli(capsys, "sync")
+    assert code == 0, out
+    assert any("was kept" in w for w in out["warnings"])
+

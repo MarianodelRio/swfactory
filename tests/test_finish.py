@@ -549,3 +549,57 @@ def test_last_task_with_review_false_still_requires_a_review(ready_to_finish, ca
     store.update_task("CHG-0012-02", lambda s: {**s, "state": "in_progress"}, "test")
     code, out = finish(capsys)
     assert code == 0, out
+
+
+def _set_git_config(repo, pr_on_done: str, integrate: str = "pr") -> None:
+    cfg = repo.root / ".factory" / "config.toml"
+    cfg.write_text(cfg.read_text() + f'\n[git]\npr_on_done = "{pr_on_done}"\nintegrate = "{integrate}"\n')
+
+
+def test_finish_with_pr_on_done_always_and_integrate_pr_publishes_in_process(ready_to_finish, fake_gh, capsys):
+    _set_git_config(ready_to_finish["repo"], "always", "pr")
+    code, out = finish(capsys)
+    assert code == 0, out
+    pub = out["data"]["published"]
+    assert pub is not None and pub["pull_request"]["number"] == 1
+    assert len(fake_gh.prs()) == 1
+    assert ready_to_finish["store"].read_task(TASK)["pull_request"]["number"] == 1
+
+
+def test_finish_with_pr_on_done_always_publish_error_still_finishes(ready_to_finish, monkeypatch, capsys):
+    from swfactory import git as swgit
+    from swfactory.output import FactoryError
+
+    _set_git_config(ready_to_finish["repo"], "always", "pr")
+    monkeypatch.setattr(swgit, "push_branch", lambda *a, **kw: (_ for _ in ()).throw(
+        FactoryError("push_failed", "push rejected", 1)))
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["state"] == "to_merge"
+    assert out["data"]["published"] is None
+    assert out["data"]["next_step"] == f"swfactory task publish {TASK}"
+    assert any("push rejected" in w for w in out["warnings"])
+
+
+def test_finish_with_pr_on_done_always_and_integrate_merge_does_not_publish(ready_to_finish, fake_gh, capsys):
+    _set_git_config(ready_to_finish["repo"], "always", "merge")
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["published"] is None
+    assert fake_gh.prs() == []
+    assert f"swfactory task publish {TASK}" in out["data"]["next_step"]
+
+
+def test_finish_with_pr_on_done_offer_sets_next_step_to_publish(ready_to_finish, capsys):
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["published"] is None
+    assert out["data"]["next_step"] == f"swfactory task publish {TASK}"
+
+
+def test_finish_with_pr_on_done_never_has_null_published(ready_to_finish, capsys):
+    _set_git_config(ready_to_finish["repo"], "never", "pr")
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["published"] is None
+    assert "next_step" not in out["data"]

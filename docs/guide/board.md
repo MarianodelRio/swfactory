@@ -90,7 +90,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 **Development** is a kanban of the tasks you sent:
 - **Alerts are on the card**, in its column, not in a list on top. A card is **amber** (soft fill, clear border) when it needs you:
   an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
-  waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, or a changed design. It is **red**
+  waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, an account error (with
+  **Continue with another agent** to open Recover on another installed agent), or a changed design. It is **red**
   for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
   with **Resume** when its session can continue, **Unblock** for a blocked or paused task and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
@@ -117,7 +118,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   card shows "Sent · Claude is reading" with a short excerpt. The text goes to the agent's program as an argument,
   like every prompt, and the run keeps only a masked excerpt (`replies`), never the text. **Permissions
   cannot be answered here**: an agent that waits for one shows "Waiting for a permission in its terminal. Answer it
-  there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error.
+  there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error
+  (an account error also offers **Continue with another agent**).
   In the task panel's **Agents** section the lead has **one box, "Message the lead"**: if it asks or ended its
   turn the text goes as a reply (above); if it is **working** the same box says "It is working: it will read this at
   its next checkpoint" and **Save note** leaves a note (`POST /api/tasks/note`, the same as

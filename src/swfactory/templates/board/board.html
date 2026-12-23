@@ -797,6 +797,7 @@ function providerForm(values, withReviewer) {
     withReviewer ? reviews : null, warning];
 }
 const dismissStart = (task) => act("dismiss:" + task.id, "api/tasks/dismiss-start", { task: task.id });
+const dismissMergeWarnings = (task) => act("dismiss-warn:" + task.id, "api/tasks/dismiss-merge-warnings", { task: task.id });
 function startDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
@@ -878,8 +879,9 @@ function explainDialog(task, o) {
 }
 const stepList = (steps) => [h("div", { class: "faint", style: "font-size:12px" }, "What will happen:"),
   h("ol", { class: "steps" }, (steps || []).map((step) => h("li", {}, step)))];
-const recoverDialog = (task) => explainDialog(task, { title: "Recover", confirm: "Recover task", key: "recover", route: "api/tasks/recover",
+const recoverDialog = (task, preferredAgent) => explainDialog(task, { title: "Recover", confirm: "Recover task", key: "recover", route: "api/tasks/recover",
   values: (t) => { const installed = (data.providers && data.providers.installed) || [];
+    if (preferredAgent && installed.includes(preferredAgent)) return { agent: preferredAgent };
     return { agent: installed.includes(t.agent) ? t.agent : undefined }; },
   fields: (values) => providerForm(values, false),
   payload: (values) => ({ agent: values.agent }),
@@ -981,6 +983,7 @@ function phaseOf(task) {
     : att && att.kind === "ci_failed" ? { text: "CI failed", tone: "red" }
     : att && att.kind === "code_scanning_blocked" ? { text: "Auto-merge stopped", tone: "red" }
     : task.ci && task.ci.status === "pending" ? { text: "CI running", tone: "blue" }
+    : task.unpublished ? { text: "Not published", tone: "amber" }
     : { text: "Ready to merge", tone: "teal" };
   if (task.state === "done") return { text: "Merged", tone: "green" };
   if (task.todo) return task.state === "ready" ? { text: "To do", tone: "grey" } : { text: "To do · " + waitWords(task), tone: "grey" };
@@ -1065,6 +1068,9 @@ const checkMerge = (task) => act("check:" + task.id, "api/tasks/check-merge", { 
     : `PR #${d.pull_request} is not merged yet on GitHub`));
 const checkNowButton = (task) => waitsForMerge(task) && canAct()
   ? button("Check now", { cls: "sm", key: "check:" + task.id, onclick: () => checkMerge(task) }) : null;
+const publishTask = (task) => act("publish:" + task.id, "api/tasks/publish", { task: task.id }, (d) =>
+  toast(d.pull_request ? `${shortId(task.id)} published: PR #${d.pull_request.number}`
+    : `${shortId(task.id)} branch pushed`));
 // New code scanning alerts of the PR (`[git] code_scanning`): warn shows them, block says auto-merge stopped.
 const scanning = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.count > 0 ? task.code_scanning : null;
 const scanningPending = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.status === "pending" ? task.code_scanning : null;
@@ -1446,6 +1452,14 @@ function attentionAction(task) {
   const kind = task.attention.kind;
   if (!canAct()) return null;
   if (kind === "usage_limit") return limitButtons(task);
+  if (kind === "agent_account") {
+    const installed = (data.providers && data.providers.installed) || [];
+    const other = installed.find((p) => p !== task.agent);
+    return button("Continue with another agent", { cls: "sm", key: "recover:" + task.id,
+      onclick: () => recoverDialog(task, other) });
+  }
+  if (kind === "unpublished") return [button("Publish", { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }),
+    button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
@@ -1546,7 +1560,7 @@ function sensitiveTags(task) {
 }
 function card(task) {
   const change = changeOf(task.change) || {};
-  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "design_changed", "category_approval", "approval_expired"].includes(task.attention.kind));
+  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_account", "design_changed", "category_approval", "approval_expired", "unpublished"].includes(task.attention.kind));
   const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
     : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") ? " teal" : "";
   const openKey = pressed(() => openTask(task.id));
@@ -1554,8 +1568,12 @@ function card(task) {
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))),
-    task.can_cleanup && canAct() ? h("div", { class: "actions" }, button("Clean up", { cls: "sm", key: "cleanup:" + task.id,
-      onclick: () => cleanupDialog(task) })) : null);
+    (task.merge_warnings || []).length ? h("div", { class: "critique-warn" },
+      h("ul", {}, task.merge_warnings.map((w) => h("li", {}, w)))) : null,
+    (task.can_cleanup || (task.merge_warnings || []).length) && canAct() ? h("div", { class: "actions" },
+      task.can_cleanup ? button("Clean up", { cls: "sm", key: "cleanup:" + task.id, onclick: () => cleanupDialog(task) }) : null,
+      (task.merge_warnings || []).length ? button("Dismiss", { cls: "sm ghost", key: "dismiss-warn:" + task.id,
+        onclick: () => dismissMergeWarnings(task) }) : null) : null);
   const activity = activityOf(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
   const asking = ["in_progress", "in_review"].includes(task.column) && task.needs_you
@@ -1575,8 +1593,9 @@ function card(task) {
     asking && canAct() ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id,
       onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
-    ["design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
+    ["agent_account", "design_changed", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
     checkNowButton(task),
+    task.unpublished && canAct() ? button("Publish", { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
@@ -2077,10 +2096,14 @@ function nextBox(task) {
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
     text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? att.text
       : task.ci && task.ci.status === "pending" ? `${task.pull_request && task.pull_request.number ? `PR #${task.pull_request.number}: ` : ""}CI is still running`
-      : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes." : "Finished. " + (task.next_step || "");
+      : task.pull_request ? "Finished: review the pull request, then merge it on GitHub or request changes."
+      : task.unpublished ? "Not published. Publish to open a pull request."
+      : "Finished. " + (task.next_step || "");
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
     if (scanning(task) || scanningPending(task)) text = [text, scanBox(task)];
-    if (canAct()) actions = [task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
+    if (canAct()) actions = [
+      task.unpublished ? button("Publish", { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+      task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
       checkNowButton(task), button("Request changes", { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {
     text = attentionText(task);
