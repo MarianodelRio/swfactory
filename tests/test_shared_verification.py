@@ -176,3 +176,16 @@ def test_shared_flow_register_approve_verify_and_finish(repo, fake_orca, monkeyp
 
 def test_reference_description_for_board_and_pr():
     assert verification.describe({"check": "test"}) == "check:test"
+
+
+def test_quick_enters_plan_and_digest_only_when_set():
+    task = {"acceptance": {"AC-01": {"check": "test"}}}
+    without = verification.plan(task, {"test": {"command": "pytest", "cwd": "", "ci": True}})
+    assert "quick" not in without[0]
+    with_quick = verification.plan(task, {"test": {"command": "pytest", "cwd": "", "ci": True,
+                                                   "quick": "pytest -q"}})
+    assert with_quick[0]["quick"] == "pytest -q"
+    assert verification.digest(without) != verification.digest(with_quick)
+    # Digest without quick matches the exact legacy entry shape.
+    expected = [{"id": "check:test", "command": "pytest", "checks": ["test"], "acceptance": ["AC-01"], "ci": True}]
+    assert verification.digest(without) == verification.digest(expected)

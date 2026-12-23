@@ -729,6 +729,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                       "evidence": (stored.get(ac) or {}).get("evidence")}
                      for ac, how in task["acceptance"].items()],
         "checks": (record.get("checks") or {}).get("status"),
+        "checks_quick_ci": tasks.deferred_quick_passed(record),
         "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
                           for run in record.get("verification_runs") or []
                           if run.get("status") in ("failed", "not_run")],

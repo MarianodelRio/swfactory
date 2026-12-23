@@ -136,7 +136,12 @@ e2e = { command = "make e2e", timeout_minutes = 60 }
 
 `cwd` is relative to the repository root (in `verify`, the task's workspace). It can't be absolute
 or contain `..`. A folder that doesn't exist leaves the check `not_run`. The table takes no other
-keys than `command`, `cwd`, `timeout_minutes` and `ci`.
+keys than `command`, `quick`, `cwd`, `timeout_minutes` and `ci`.
+
+Every check command (`command` and `quick`) receives two environment variables when the base branch
+is known: `SWFACTORY_BASE` (the merge-base commit) and `SWFACTORY_CHANGED` (path of a temporary file
+with one changed repository path per line, including uncommitted files during `--quick` or
+`--dirty`).
 
 Every command has a time limit, a positive number of minutes: the check's own `timeout_minutes`,
 otherwise `[verify] timeout_minutes` (default 30), which also applies to acceptance commands. See
@@ -150,23 +155,26 @@ warns about it. Move it to a Makefile target or a script, or use `cwd`. Quoted t
 ### Checks proven by CI
 
 A check your pull requests' CI already runs, such as a slow suite or one that needs a service, can
-be left to it:
+be left to it, optionally with a faster `quick` command (same `cwd` and timeout) that runs locally:
 
 ```toml
 [checks]
 lint = "make lint"
-test-full = { command = "make test", ci = true }
+test = { command = "make test", quick = "make test-affected", ci = true }
 
 [verify]
 ci_checks = "defer"   # the default; "local" runs them here too
 ```
 
-With `defer`, `task verify` and `swfactory check` do not run `ci = true` checks (see
-[Checks left to CI](build.md#checks-left-to-ci)). A task still runs them when it sets
-`ci_checks: local` in the design, or when its branch touches a category of
-`[approvals.categories]`. Declare `ci = true` only for what the CI really runs on every pull
-request: swfactory does not read the workflows. With `integrate = "merge"`, a task that left checks to CI
-is not merged while its PR has no checks at all.
+With `defer`, `task verify` skips `ci = true` checks that have no `quick` command and runs `quick`
+for those that do (see [Checks left to CI](build.md#checks-left-to-ci)); `swfactory check` skips
+`ci = true` checks. A task still runs the full `command` locally when `[verify] ci_checks = "local"`,
+when it sets `ci_checks: local` in the design, or when its branch touches a category of
+`[approvals.categories]`. Without `ci = true`, a `quick` result is never recorded as evidence:
+normal `verify` runs `command`, and `quick` is used only by `task verify --quick`. Declare
+`ci = true` only for what the CI really runs on every pull request: swfactory does not read the
+workflows. With `integrate = "merge"`, a task that left checks to CI is not merged while its PR has
+no checks at all.
 
 ## Verify
 

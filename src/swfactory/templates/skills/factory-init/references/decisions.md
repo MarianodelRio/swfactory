@@ -33,9 +33,14 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 - Evidence: the jobs that run on pull requests, their duration, path filters and required checks.
 - Recommend: leave to CI only what its CI runs on every pull request and is slow or needs a
-  service. Without CI on pull requests, never `ci = true`.
-- Alternatives: run everything locally; `ci_checks = "local"`.
-- Changes: `ci = true` on the check and `[verify] ci_checks` (`defer`, the default, or `local`).
+  service. Without CI on pull requests, never `ci = true`. When CI is required on pull requests and
+  the repository has a faster affected-tests command, offer `quick` alongside `ci = true` so local
+  `verify` runs the related tests and CI proves the full suite (warn when CI is not a required
+  check; commands receive `SWFACTORY_BASE` and `SWFACTORY_CHANGED`, a file with one changed path
+  per line).
+- Alternatives: run everything locally; `ci_checks = "local"`; `ci = true` without `quick`.
+- Changes: `ci = true` and optional `quick` on the check, and `[verify] ci_checks` (`defer`, the
+  default, or `local`).
 
 ## 4. Environment and worktree isolation
 

@@ -1018,7 +1018,9 @@ function activityOf(task) {
   const local = localChecks(task);
   if (local) return local;
   if (task.state === "to_merge") {
-    const checks = task.checks === "passed" ? "Checks passed" : null;
+    const checks = task.checks === "passed"
+      ? (task.checks_quick_ci ? "Related tests passed locally; full suite in CI" : "Checks passed")
+      : null;
     const reviewed = (task.review_status || {}).review;
     return { text: [checks, reviewed ? "review passed" : null].filter(Boolean).join(" · ") || "Finished", at: task.updated_at };
   }

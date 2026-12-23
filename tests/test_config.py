@@ -469,3 +469,17 @@ def test_freshness_extra_risky_paths_are_validated(tmp_path):
     assert ok["freshness"]["extra_risky_paths"] == ["src/gen/*"]
     for bad in ('"src/gen/*"', '["/abs"]', '["../x"]', "[1]"):
         assert "freshness.extra_risky_paths" in invalid(write(tmp_path, f"[freshness]\nextra_risky_paths = {bad}\n"))
+
+
+def test_check_quick_is_read_and_validated(tmp_path):
+    text = '[checks]\ntest = { command = "make test", quick = "make test-affected", cwd = "app", ci = true }\n'
+    cfg = load_config(write(tmp_path, text))
+    assert cfg["checks"]["test"] == {
+        "command": "make test",
+        "quick": "make test-affected",
+        "cwd": "app",
+        "ci": True,
+    }
+    for bad in ('""', '"   "', "1", "true"):
+        assert "checks.test.quick" in invalid(write(tmp_path, f'[checks]\ntest = {{ command = "t", quick = {bad} }}\n'))
+    assert "verify.ready" in invalid(write(tmp_path, '[verify]\nready = { command = "r", quick = "q" }\n'))

@@ -51,7 +51,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -984,6 +984,13 @@ def deferred_to_ci(record: State) -> tuple[list[str], list[str]]:
     return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
 
 
+def deferred_quick_passed(record: State) -> bool:
+    """True when at least one CI-deferred check ran and passed its `quick` command locally."""
+    return any(run.get("status") == "ci" and isinstance(run.get("quick"), dict)
+               and run["quick"].get("status") == "passed"
+               for run in record.get("verification_runs", []))
+
+
 def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
     return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
 
@@ -1594,6 +1601,85 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
             return _run_verify(task_id, ctx, only, force, shared=True)
 
 
+def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Run each check's `quick` command (plus non-CI checks named with `only`) without recording
+    evidence or updating task state. Allows uncommitted changes and takes a verify slot."""
+    task, _ = _verifiable(task_id, ctx)
+    cfg = _config(ctx)
+    entries = verification.plan(task, cfg["checks"])
+    if only is not None:
+        _selected(only, entries)
+    with locks.task_verify(ctx.store.root, task_id):
+        locks.verify_step(ctx.store.root, task_id)
+        slots = config.verify_slots(cfg)
+        if slots is None:
+            return _run_verify_quick(task_id, ctx, only, shared=True)
+        try:
+            return _run_verify_quick(task_id, ctx, only, shared=False)
+        except _NeedsSharedLock as needed:
+            expected = needed.expected
+        with locks.shared_verify(ctx.store.root, task_id, expected, slots):
+            return _run_verify_quick(task_id, ctx, only, shared=True)
+
+
+def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
+                      shared: bool) -> tuple[dict[str, Any], list[str]]:
+    started = time.monotonic()
+    task, record = _verifiable(task_id, ctx)
+    cfg = _config(ctx)
+    cwd = workspace_path(record)
+    entries = verification.plan(task, cfg["checks"])
+    selected = None if only is None else _selected(only, entries)
+    to_run: list[tuple[int, dict[str, Any], str]] = []
+    for number, entry in enumerate(entries, start=1):
+        if selected is not None and entry["id"] not in selected:
+            continue
+        if entry.get("quick"):
+            to_run.append((number, entry, entry["quick"]))
+        elif selected is not None and not entry.get("ci"):
+            to_run.append((number, entry, entry["command"]))
+    if to_run and not shared:
+        raise _NeedsSharedLock(None)
+    if to_run:
+        _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+    executions: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    folder = Path(tempfile.mkdtemp(prefix="swfactory-quick-verify-")) if to_run else None
+    keep = False
+    try:
+        with _changed_env(ctx.base(), cwd) as changed_env:
+            env = {**_jobs_env(cfg), **changed_env}
+            for number, entry, cmd in to_run:
+                assert folder is not None
+                log = folder / f"quick-{number}.txt"
+                locks.verify_step(ctx.store.root, task_id, entry["id"])
+                _announce(f"verify --quick: running {entry['id']} (output: {log})")
+                began = time.monotonic()
+                done = runner.run(cmd, cwd, entry.get("cwd", ""), log, _timeout_minutes(entry, cfg), env)
+                secs = round(time.monotonic() - began, 1)
+                item: dict[str, Any] = {
+                    "id": entry["id"], "command": cmd, "status": done.status,
+                    "seconds": secs, "exit_code": done.exit_code, "timed_out": done.timed_out,
+                }
+                if done.status != "passed":
+                    keep = True
+                    reason = ("not run" if done.status == "not_run" else
+                              "timed out" if done.timed_out else f"exit {done.exit_code}")
+                    item["log"] = str(log)
+                    failures.append({"id": entry["id"], "evidence": str(log), "reason": reason})
+                    tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+                    _announce(f"verify --quick: {entry['id']} {reason}, last lines:\n{tail}")
+                executions.append(item)
+    finally:
+        if folder is not None and not keep:
+            shutil.rmtree(folder, ignore_errors=True)
+    warnings = [] if to_run else ["no checks have a quick command configured"]
+    return {"task": task_id, "quick": True, "status": "fail" if failures else "pass",
+            "ran": [e["id"] for e in executions], "reused": [],
+            "failed": failures, "seconds": round(time.monotonic() - started),
+            "executions": executions}, warnings
+
+
 class _NeedsSharedLock(Exception):
     """Raised before anything is run or written: the verify has a check to run and must wait for the
     shared lock first. `expected`: how long what it will run usually takes, when known."""
@@ -1669,32 +1755,42 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         return seen[key]
 
     kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
+    edited = any(file_policy.behavioral(path, cfg) for path in changed)
+
+    def deferred_quick_covered(entry_id: str) -> bool:
+        prev = kept_before.get(entry_id)
+        return (prev is not None and not edited and not prev["dirty"]
+                and prev["status"] in ("passed", "ci") and current(prev))
+
     if selected is None and not force:
         # Nothing is proven for code that is edited and not committed.
-        edited = any(file_policy.behavioral(path, cfg) for path in changed)
         proven = {key for key, run in kept_before.items()
                   if not edited and run["status"] == "passed" and not run["dirty"] and current(run)}
-        # A deferred check runs again only when it was run here and did not pass.
+        # A deferred check runs its full command again only when it was run here (not via quick) and did not pass.
         selected = {entry["id"] for entry in entries
                     if (kept_before.get(entry["id"], {}).get("status") in ("failed", "not_run")
+                        and not isinstance(kept_before.get(entry["id"], {}).get("quick"), dict)
                         if entry["id"] in deferrable else entry["id"] not in proven)}
     numbered = list(enumerate(entries, start=1))
     to_run = [(number, entry) for number, entry in numbered
               if (entry["id"] not in deferrable if selected is None else entry["id"] in selected)]
     running = {entry["id"] for _, entry in to_run}
+    to_defer_quick = [(number, entry) for number, entry in numbered
+                      if entry["id"] in deferrable - running and entry.get("quick")
+                      and not deferred_quick_covered(entry["id"])]
     to_defer = [(number, entry) for number, entry in numbered
-                if entry["id"] in deferrable - running
+                if entry["id"] in deferrable - running and not entry.get("quick")
                 and not (entry["id"] in kept_before and current(kept_before[entry["id"]]))]
-    usual = _usual_seconds([entry for _, entry in to_run], record, ctx) if to_run else []
-    if to_run and not shared:
+    to_execute = [*to_run, *to_defer_quick]
+    usual = _usual_seconds([entry for _, entry in to_execute], record, ctx) if to_execute else []
+    if to_execute and not shared:
         raise _NeedsSharedLock(_total(usual))
-    if to_run:
+    if to_execute:
         _require_ready(cfg, cwd, evidence_of_ready)
-    env = _jobs_env(cfg)
     reasons: dict[str, str] = {}  # why each execution run now did not pass
     ran: dict[str, dict[str, Any]] = {}
     deferred: dict[str, dict[str, Any]] = {}
-    evidence_dir = _evidence_dir(task_id, ctx) if to_run or to_defer else None
+    evidence_dir = _evidence_dir(task_id, ctx) if to_execute or to_defer else None
     for number, entry in to_defer:
         assert evidence_dir is not None
         output = evidence_dir / f"execution-{number}.txt"
@@ -1702,22 +1798,48 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                           encoding="utf-8")
         deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
                                  "evidence": output.relative_to(ctx.store.root).as_posix()}
-    for position, (number, entry) in enumerate(to_run):
-        assert evidence_dir is not None
-        output = evidence_dir / f"execution-{number}.txt"
-        locks.verify_step(ctx.store.root, task_id, entry["id"], usual[position], _total(usual[position + 1:]))
-        _announce(f"verify: running {entry['id']} (output: {output})")
-        began = time.monotonic()
-        done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
-        ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
-                            "evidence": output.relative_to(ctx.store.root).as_posix(),
-                            "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
-                            "timed_out": done.timed_out}
-        if done.status != "passed":
-            reasons[entry["id"]] = ("not run" if done.status == "not_run" else
-                                    "timed out" if done.timed_out else f"exit {done.exit_code}")
-            tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-            _announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
+    with _changed_env(base, cwd) as changed_env:
+        env = {**_jobs_env(cfg), **changed_env}
+        for position, (number, entry) in enumerate(to_run):
+            assert evidence_dir is not None
+            output = evidence_dir / f"execution-{number}.txt"
+            locks.verify_step(ctx.store.root, task_id, entry["id"], usual[position], _total(usual[position + 1:]))
+            _announce(f"verify: running {entry['id']} (output: {output})")
+            began = time.monotonic()
+            done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
+            base_entry = {k: v for k, v in entry.items() if k != "quick"}
+            ran[entry["id"]] = {**base_entry, "status": done.status, "commit": commit,
+                                "evidence": output.relative_to(ctx.store.root).as_posix(),
+                                "seconds": round(time.monotonic() - began, 1), "exit_code": done.exit_code,
+                                "timed_out": done.timed_out}
+            if done.status != "passed":
+                reasons[entry["id"]] = ("not run" if done.status == "not_run" else
+                                        "timed out" if done.timed_out else f"exit {done.exit_code}")
+                tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+                _announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
+        offset = len(to_run)
+        for index, (number, entry) in enumerate(to_defer_quick):
+            assert evidence_dir is not None
+            pos = offset + index
+            output = evidence_dir / f"execution-{number}.txt"
+            locks.verify_step(ctx.store.root, task_id, entry["id"], usual[pos], _total(usual[pos + 1:]))
+            _announce(f"verify: running {entry['id']} (quick, output: {output})")
+            began = time.monotonic()
+            done = runner.run(entry["quick"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
+            secs = round(time.monotonic() - began, 1)
+            evidence_rel = output.relative_to(ctx.store.root).as_posix()
+            quick_meta = {"status": done.status, "seconds": secs, "evidence": evidence_rel}
+            if done.status == "passed":
+                deferred[entry["id"]] = {**entry, "status": "ci", "commit": commit,
+                                         "evidence": evidence_rel, "quick": quick_meta}
+            else:
+                ran[entry["id"]] = {**entry, "status": done.status, "commit": commit,
+                                    "evidence": evidence_rel, "exit_code": done.exit_code,
+                                    "timed_out": done.timed_out, "quick": quick_meta}
+                reasons[entry["id"]] = ("not run" if done.status == "not_run" else
+                                        "timed out" if done.timed_out else f"exit {done.exit_code}")
+                tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
+                _announce(f"verify: {entry['id']} (quick) {reasons[entry['id']]}, last lines:\n{tail}")
     after_changed, after_untracked = git.uncommitted(cwd)
     changed_during_run = git.run(["rev-parse", "HEAD"], cwd) != commit
     dirty = dirty or bool(after_changed) or changed_during_run
@@ -1779,8 +1901,9 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         reason = reasons.get(key) or ("no result" if run is None else "stale" if not current(run) else "failed")
         evidence = str(ctx.store.root / run["evidence"]) if run else None
         failures.append({"id": key, "evidence": evidence, "reason": reason})
+    ran_ids = [*ran, *(key for key, item in deferred.items() if "quick" in item)]
     return {"task": task_id, "status": "fail" if failures else "pass",
-            "ran": list(ran), "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
+            "ran": ran_ids, "reused": [e["id"] for e in entries if e["id"] in passed - set(ran) - set(deferred)],
             "failed": failures, "seconds": round(time.monotonic() - started),
             "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
 
@@ -1871,6 +1994,27 @@ def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
     """A project check may set its own limit; AC commands use `verify.timeout_minutes`."""
     own = [cfg["checks"][name].get("timeout_minutes") for name in entry["checks"]]
     return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
+
+
+@contextlib.contextmanager
+def _changed_env(base: str | None, cwd: Path) -> Iterator[dict[str, str]]:
+    """`SWFACTORY_BASE` (the merge-base commit) and `SWFACTORY_CHANGED` (path of a temp file with one
+    changed path per line, committed since base plus uncommitted working-tree changes)."""
+    if not base:
+        yield {}
+        return
+    try:
+        merge_base = git.merge_base(base, cwd)
+        committed = git.changed_files(base, cwd)
+        changed, untracked = git.uncommitted(cwd)
+    except FactoryError:
+        yield {}
+        return
+    paths = sorted(set(committed) | set(changed) | set(untracked))
+    with tempfile.TemporaryDirectory(prefix="swfactory-changed-") as folder:
+        file = Path(folder) / "changed.txt"
+        file.write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
+        yield {"SWFACTORY_BASE": merge_base, "SWFACTORY_CHANGED": str(file)}
 
 
 def _jobs_env(cfg: dict[str, Any]) -> dict[str, str]:
@@ -1974,17 +2118,19 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
         keep = False
         try:
-            for number, name, check in to_run:
-                log = folder / f"check-{number}.txt"
-                _announce(f"check: running {name} (output: {log})")
-                started = time.monotonic()
-                done = runner.run(check["command"], cwd, check["cwd"], log,
-                                  _timeout_minutes({"checks": [name]}, cfg), env)
-                kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
-                results[name] = {"command": check["command"], "status": done.status, "output": kept,
-                                 "seconds": round(time.monotonic() - started, 1)}
-                if done.status != "passed":
-                    results[name]["log"], keep = str(log), True
+            with _changed_env(ctx.base(), cwd) as changed_env:
+                full_env = {**env, **changed_env}
+                for number, name, check in to_run:
+                    log = folder / f"check-{number}.txt"
+                    _announce(f"check: running {name} (output: {log})")
+                    started = time.monotonic()
+                    done = runner.run(check["command"], cwd, check["cwd"], log,
+                                      _timeout_minutes({"checks": [name]}, cfg), full_env)
+                    kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+                    results[name] = {"command": check["command"], "status": done.status, "output": kept,
+                                     "seconds": round(time.monotonic() - started, 1)}
+                    if done.status != "passed":
+                        results[name]["log"], keep = str(log), True
         finally:
             if not keep:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -2218,8 +2364,12 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
     if left_checks:
-        warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
-                        "do not merge on red")
+        if deferred_quick_passed(updated):
+            warnings.append(f"related tests passed locally; full suite in CI "
+                            f"({_named_deferred(left_checks, left_acceptance)}): do not merge on red")
+        else:
+            warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
+                            "do not merge on red")
     warnings += _untracked_warning(untracked)
     unfixed = review_policy.open_findings(updated)
     for finding in unfixed:
@@ -2709,8 +2859,12 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
     lines += ["", say("Project checks: {status}.", status=checks.get("status", "not run"))]
     left_checks, left_acceptance = deferred_to_ci(record)
     if left_checks:
-        lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
-                          named=_named_deferred(left_checks, left_acceptance))]
+        if deferred_quick_passed(record):
+            lines += ["", say("**Related tests passed locally; full suite in CI** ({named}): do not merge it on red.",
+                              named=_named_deferred(left_checks, left_acceptance))]
+        else:
+            lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
+                              named=_named_deferred(left_checks, left_acceptance))]
     lines += ["", f"## {say('Reviews')}", ""]
     if not record["reviews"]:
         lines.append(f"- {say('none required')}")

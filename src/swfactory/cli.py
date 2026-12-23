@@ -293,6 +293,8 @@ def task_verify(args: argparse.Namespace) -> Result:
         return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
                                    args.by or "agent")
     only = None if args.only is None else _ids(args.only)
+    if args.quick:
+        return tasks.verify_quick(args.task, task_context(), only)
     return tasks.verify(args.task, task_context(), only, args.force, args.dirty)
 
 
@@ -547,6 +549,8 @@ def build_parser() -> Parser:
                         help="run everything again, also what is already proven for the code as it is")
     verify.add_argument("--dirty", action="store_true",
                         help="run even when behavioral files have uncommitted changes")
+    verify.add_argument("--quick", action="store_true",
+                        help="run each check's quick command without recording evidence (allows uncommitted changes)")
 
     review = command(task_cmds, "review", "task review", "launch a review; the first one moves the task to in_review")
     review.add_argument("task", type=task_id)
@@ -714,8 +718,9 @@ FLAG_RULES: tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...] 
      "design register --idea only goes with reserving a new change (no id)"),
     ("design group", lambda a: (a.name is None) == (not a.clear), "swfactory design group: give a name or --clear"),
     ("task verify", lambda a: a.only is not None and a.force, "swfactory task verify: use --only or --force, not both"),
-    ("task verify", lambda a: (a.only is not None or a.force or a.dirty) and a.manual is not None,
-     "swfactory task verify: --only, --force and --dirty cannot be combined with --manual"),
+    ("task verify", lambda a: a.quick and a.force, "swfactory task verify: use --quick or --force, not both"),
+    ("task verify", lambda a: (a.only is not None or a.force or a.dirty or a.quick) and a.manual is not None,
+     "swfactory task verify: --only, --force, --dirty and --quick cannot be combined with --manual"),
     ("task verify", lambda a: a.only is not None and not _ids(a.only),
      "swfactory task verify: --only needs at least one id"),
     ("task verify", lambda a: a.refresh and (a.manual is None or not (a.reason or "").strip()),
