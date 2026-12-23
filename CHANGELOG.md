@@ -48,10 +48,11 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 
 ### Fixed
 
-- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
-- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
+- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
 ## [4.2.0] - 2026-12-21
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
+- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
 - Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
 - A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
 - Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
