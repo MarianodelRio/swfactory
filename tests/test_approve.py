@@ -290,9 +290,16 @@ def test_the_rejection_commit_follows_the_language(project, capsys, language, su
     assert last_subject(project) == subject
 
 
-def start_critique(capsys, verdict=None, *blockers):
+def start_critique(capsys, verdict=None, *blockers, project=None, too_fast=False):
     assert cli(capsys, "design", "critique", "start", CHANGE)[0] == 0
     if verdict:
+        if project is not None and not too_fast:
+            from datetime import UTC, datetime, timedelta
+            path = project.root / ".factory/state/critiques" / f"{CHANGE}.json"
+            stored = json.loads(path.read_text())
+            old = datetime.now(UTC) - timedelta(minutes=2)
+            stored["rounds"][-1]["started_at"] = old.strftime("%Y-%m-%dT%H:%M:%SZ")
+            path.write_text(json.dumps(stored))
         extra = [arg for b in blockers for arg in ("--blocker", b)]
         assert cli(capsys, "design", "critique", "result", CHANGE, "--verdict", verdict, *extra)[0] == 0
 
@@ -307,7 +314,12 @@ def test_approving_while_the_critique_runs_asks_to_confirm(project, capsys):
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--confirm-critique")
     assert code == 0, out
     approval = json.loads((project.root / FOLDER / "approval.json").read_text())
-    assert sorted(approval) == ["approved_at", "approved_by", "change", "design_digest", "message", "method"]
+    assert sorted(approval) == [
+        "approved_at", "approved_by", "change", "confirmed_over_warning", "critique",
+        "design_digest", "message", "method",
+    ]
+    assert approval["critique"] == {"status": "running", "round": "C1", "verdict": None}
+    assert approval["confirmed_over_warning"] is True
 
 
 def test_approving_lists_the_open_blockers(project, capsys):
@@ -327,9 +339,24 @@ def test_approving_after_editing_the_reviewed_design_warns(project, capsys):
 
 
 def test_a_passed_or_missing_critique_approves_as_today(project, capsys):
-    start_critique(capsys, "pass")
+    start_critique(capsys, "pass", project=project)
     code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
     assert code == 0, out
+    approval = json.loads((project.root / FOLDER / "approval.json").read_text())
+    assert approval["critique"] == {"status": "reviewed", "round": "C1", "verdict": "pass"}
+    assert approval["confirmed_over_warning"] is False
+
+
+def test_approving_a_too_fast_critique_asks_to_confirm(project, capsys):
+    start_critique(capsys, "pass", project=project, too_fast=True)
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
+    assert "no critic could have read the design in that time" in out["error"]["details"][0]
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--confirm-critique")
+    assert code == 0, out
+    approval = json.loads((project.root / FOLDER / "approval.json").read_text())
+    assert approval["critique"] == {"status": "reviewed", "round": "C1", "verdict": "pass"}
+    assert approval["confirmed_over_warning"] is True
 
 
 def test_terminal_approval_prints_the_warnings_before_asking(project, capsys, monkeypatch):

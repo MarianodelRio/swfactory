@@ -242,7 +242,7 @@ def test_verify_by_default_replaces_results_taken_with_uncommitted_changes(claim
     workspace = tasks.workspace_path(store.read_task(TASK))
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
     (workspace / "src/a.py").write_text("A = 2\n")
-    cli(capsys, "task", "verify", TASK)
+    cli(capsys, "task", "verify", TASK, "--dirty")
     git("checkout", "--", "src/a.py", cwd=workspace)
     cli(capsys, "task", "verify", TASK, "--only", "test")
     assert store.read_task(TASK)["checks"]["dirty"] is True  # lint still ran on the edited tree
@@ -368,7 +368,7 @@ def test_verify_does_not_reuse_over_uncommitted_code(claimed, store, capsys, tmp
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
     cli(capsys, "task", "verify", TASK)
     (workspace / "src/a.py").write_text("A = 2\n")
-    cli(capsys, "task", "verify", TASK)
+    cli(capsys, "task", "verify", TASK, "--dirty")
     assert lint.read_text() == "3" and test.read_text() == "3"
 
 

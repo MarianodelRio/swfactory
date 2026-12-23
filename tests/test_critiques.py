@@ -109,3 +109,32 @@ def test_the_module_writes_atomically_per_change(tmp_path):
     critiques.start(tmp_path, "CHG-1", "sha256:b")
     assert [r["id"] for r in critiques.read(tmp_path, "CHG-1")["rounds"]] == ["C1", "C2"]
     assert critiques.read(tmp_path, "CHG-2") is None
+
+
+def test_result_refuses_a_round_that_already_has_a_result(project, capsys):
+    cli(capsys, "design", "critique", "start", CHANGE)
+    assert cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "pass")[0] == 0
+    for extra in ([], ["--round", "C1"]):
+        code, out = cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "blockers",
+                        "--blocker", "late", *extra)
+        assert (code, out["error"]["code"]) == (3, "critique_already_recorded")
+        assert f"design critique start {CHANGE}" in out["error"]["next"]
+
+
+def test_too_fast_critique_adds_flag_and_warning(project, capsys):
+    cli(capsys, "design", "critique", "start", CHANGE)
+    cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "pass")
+    critique = shown(capsys)
+    assert critique.get("too_fast") is True
+    warnings = design.critique_warnings(CHANGE, critique)
+    assert len(warnings) == 1
+    assert f"the critique of {CHANGE} was recorded " in warnings[0]
+    assert "s after it started: no critic could have read the design in that time" in warnings[0]
+
+    stored = json.loads(record_path(project).read_text())
+    recorded = datetime.strptime(stored["rounds"][0]["result"]["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    stored["rounds"][0]["started_at"] = (recorded - timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record_path(project).write_text(json.dumps(stored))
+    critique = shown(capsys)
+    assert not critique.get("too_fast")
+    assert design.critique_warnings(CHANGE, critique) == []

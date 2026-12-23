@@ -1,4 +1,4 @@
-<!-- factory-template: design/design.md@10 -->
+<!-- factory-template: design/design.md@11 -->
 <!-- Replace CHG-N with the id reserved by `swfactory design register` (e.g. CHG-12; tasks CHG-12.1, CHG-12.2). Keep the design proportional
      to the change; delete these comments. Headings stay in English; the content is in the
      configured language (`[language] artifacts`). -->
@@ -11,6 +11,9 @@ Verified current behaviour, with file references.
 What changes. In scope / out of scope.
 
 ## Acceptance criteria
+<!-- For every asynchronous or deferred action (including a success message before it is applied),
+include an AC for what the person sees when it fails later and when retries run out. Prove two
+parts working together with both real parts; fake only external services. -->
 - AC-01: Given …, when …, then … — verified by: test/command
 - AC-02: Given …, when …, then … — verified by: manual/visual step
 
@@ -31,6 +34,7 @@ data and clients, if anything, and how this specific change could be rolled back
 wrong after it ships. Remove this section when unnecessary. -->
 
 ## Implementation notes
+<!-- Include who runs each write; who else writes this data (and check credential, network, queue). -->
 Files and modules to touch, patterns to follow (with paths),
 interfaces between tasks, known pitfalls.
 

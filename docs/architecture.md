@@ -16,8 +16,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
-  `task verify` (one per task, and a shared one with `[verify] exclusive`, taken in the order the
-  verifies asked) and the landing turn.
+  `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
+  in the order the verifies asked) and the landing turn.
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
   and `task resume` (same session or a fresh lead for usage limits, and continuing an interrupted
   task's lead session).

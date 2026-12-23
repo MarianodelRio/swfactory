@@ -39,6 +39,9 @@ When you need the person's answer, ask it with your question tool if you have on
 - If the design is wrong or must change, or a dependency is missing from the base
   (`missing dependency: <task>`), `swfactory task block <task> --reason "..." --json` and tell the
   person. Do not improvise architecture; never approve or reject.
+- If you find an out-of-scope problem (broken code or missing work unrelated to this task), do not
+  fix it: save it with `swfactory idea add "CHG-N.M: <problem, file:line>" --json` (max 300
+  characters) and keep working; reserve `task block` for a wrong design or missing dependency.
 - Before using an environment in `[[environments]]` or a shared service: read `environments.md`.
 
 ## Verify
@@ -51,12 +54,15 @@ When you need the person's answer, ask it with your question tool if you have on
    (dependencies, configuration, migrations, files it changed): then `task review` again, which looks
    only at the incoming files and the change since the last review. With `keep` for both, repeat nothing.
    Its `reasons` say which files and why.
-3. Commit everything; keep evidence files outside the repo. While coding run only the tests you
-   touch. When done run `swfactory task verify <task> --json` once, and again after a fix (it
-   re-runs only what changed). Never run the whole suite yourself nor repeat a pass. In Claude Code,
-   run a long verify in the background and end your turn with no polling until its single
+3. Commit everything before running `swfactory task verify` (uncommitted behavioural changes are
+   refused unless `--only` or `--dirty` is passed, and `--dirty` results cannot finish the task);
+   keep evidence files outside the repo. While coding run only the tests you touch. When done run
+   `swfactory task verify <task> --json` once, and again after a fix (it re-runs only what changed).
+   Never run the whole suite yourself nor repeat a pass. In Claude Code, run a long verify in the
+   background and end your turn with no polling, sleeps or scheduled wakeups until its single
    notification arrives (its output is the result); in Codex and Antigravity, give the shell tool
-   its longest timeout.
+   its longest timeout (or run it in the background and wait for its notification with no polling,
+   sleeps or wakeups).
    For `manual` ACs read `manual.md`; for `ci = true` checks or `environment_not_ready`,
    `verify.md`.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`).
@@ -92,7 +98,8 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    --timeout 1800 --json` (as for the review; run it again while `pending`); after changing an approved
    file, ask again.
 1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
-   `--memory none`). Tell the person any "changed outside the task scope" warning.
+   `--memory none`). Tell the person any "changed outside the task scope" warning, and list any
+   ideas you saved while working.
    If `open_findings` is not empty, ask the person with your question tool, per finding:
    - **fix now**: `swfactory task rework <task> --feedback "<the findings to fix>" --json`, continue
      in this session as the new attempt (verify, review, finish). When you already know the findings

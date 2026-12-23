@@ -370,3 +370,18 @@ def test_wait_waits_up_to_3600_seconds_and_300_by_default():
 def test_a_started_review_says_how_to_wait_for_it(ctx):
     run = reserve(ctx)
     assert run["next_step"] == f"swfactory task wait {TASK} --review {run['review_id']} --timeout 1800 --json"
+
+
+def test_review_run_records_agent_source_and_after_recover_falls_back_to_config(ctx, working, capsys):
+    # Override at review time wins over attempt reviewer.
+    cfg_path = working.root / ".factory/config.toml"
+    cfg_path.write_text(cfg_path.read_text() + '\n[agents]\nreviewer = "antigravity"\n')
+    run = reserve(ctx, agent="codex")
+    assert (run["agent"], run["run"]["agent_source"]) == ("codex", "chosen")
+    reviews.cancel(TASK, run["review_id"], "switching", ctx)
+
+    # After recover without launch (manual takeover), attempt has no reviewer and falls back to config.
+    cli(capsys, "task", "recover", TASK, "--confirm", "--replace")
+    fallback = reserve(ctx)
+    assert (fallback["agent"], fallback["run"]["agent_source"]) == ("antigravity", "config")
+

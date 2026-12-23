@@ -253,3 +253,30 @@ def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, st
     cli(capsys, "task", "claim", TASK)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
     assert launched_run(store, fake_orca)["prompt"] == f"/factory-implement {TASK} --reviewer claude"
+
+
+def test_launch_records_reviewer_source_and_warns_when_different_from_config(project, store, fake_orca, capsys):
+    (project.root / ".factory/config.toml").write_text('[agents]\nreviewer = "antigravity"\n')
+    cli(capsys, "task", "claim", TASK)
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "antigravity", "--reviewer", "claude")
+    assert code == 0, out
+    attempt = store.read_task(TASK)["attempts"][-1]
+    assert (attempt["reviewer"], attempt["reviewer_source"]) == ("claude", "chosen")
+    assert any("config says Antigravity" in w for w in out["warnings"])
+
+    # Recover and relaunch without --reviewer: keeps previous reviewer with source "previous".
+    cli(capsys, "task", "recover", TASK, "--confirm", "--replace")
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "antigravity")
+    assert code == 0, out
+    attempt = store.read_task(TASK)["attempts"][-1]
+    assert (attempt["reviewer"], attempt["reviewer_source"]) == ("claude", "previous")
+
+    # Without config and without --reviewer on a fresh task: falls back to lead.
+    (project.root / ".factory/config.toml").write_text("")
+    store.update_task("CHG-0012-01", lambda s: {**s, "state": "done"}, "test")
+    cli(capsys, "task", "claim", "CHG-0012-02")
+    code, out = cli(capsys, "task", "launch", "CHG-0012-02", "--agent", "codex")
+    assert code == 0, out
+    attempt2 = store.read_task("CHG-0012-02")["attempts"][-1]
+    assert (attempt2["reviewer"], attempt2["reviewer_source"]) == ("codex", "lead")
+
