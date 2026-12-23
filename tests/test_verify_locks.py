@@ -233,13 +233,31 @@ def test_verify_exclusive_off_ignores_the_shared_lock(claimed, capsys):  # noqa:
         holder.__exit__(None, None, None)
 
 
-def test_verify_exclusive_does_not_affect_check(claimed, capsys):  # noqa: F811
-    configure(claimed, exclusive=True)
+def test_verify_exclusive_off_does_not_affect_check(claimed, capsys):  # noqa: F811
+    configure(claimed)
     holder = held_by_other(claimed)
     try:
         assert cli(capsys, "check")[0] == 0
     finally:
         holder.__exit__(None, None, None)
+
+
+def test_verify_exclusive_queues_check(claimed, capsys, monkeypatch):  # noqa: F811
+    configure(claimed, exclusive=True)
+    holder = held_by_other(claimed)
+    waits = []
+
+    def release(seconds):
+        waits.append(seconds)
+        holder.__exit__(None, None, None)
+
+    monkeypatch.setattr(locks, "_sleep", release)
+    try:
+        assert cli(capsys, "check")[0] == 0
+    finally:
+        if not waits:
+            holder.__exit__(None, None, None)
+    assert len(waits) == 1
 
 
 def test_verify_exclusive_rejects_a_task_that_was_blocked_while_waiting(

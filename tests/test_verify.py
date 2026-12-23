@@ -223,7 +223,7 @@ def test_verify_records_uncommitted_files(claimed, store, capsys):
     assert store.read_task(TASK)["checks"]["dirty"] is False  # untracked: not part of the branch, a warning
     assert any(w.startswith("untracked files") and "draft.py" in w for w in out["warnings"])
     (workspace / "README.md").write_text("changed\n")
-    code, out = cli(capsys, "task", "verify", TASK)
+    code, out = cli(capsys, "task", "verify", TASK, "--dirty")
     assert store.read_task(TASK)["checks"]["dirty"] is True
     assert any("uncommitted changes" in w for w in out["warnings"])
 
@@ -243,3 +243,51 @@ def test_check_without_checks(repo, fake_orca, monkeypatch, capsys):
     monkeypatch.chdir(repo.root)
     assert main(["check", "--json"]) == 3
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "checks_missing"
+
+
+def test_verify_refuses_uncommitted_code_before_running_or_queueing(claimed, store, capsys, tmp_path):
+    marker = tmp_path / "ran"
+    (claimed.root / ".factory").mkdir(exist_ok=True)
+    (claimed.root / ".factory/config.toml").write_text(
+        f'schema_version = 1\n[checks]\ntest = "python -c \\"open(r\'{marker.as_posix()}\', \'w\').close()\\""\n'
+        "[verify]\nexclusive = true\n",
+        encoding="utf-8",
+    )
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
+    (workspace / "src/a.py").write_text("A = 2\n")
+    before = store.read_task(TASK)
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 3, out
+    assert out["error"]["code"] == "workspace_not_clean"
+    assert "commit first" in out["error"]["next"]
+    assert not marker.exists()
+    assert store.read_task(TASK) == before
+    assert not (store.root / "locks" / "verify-queue").exists()
+
+
+def test_verify_allows_uncommitted_docs_only_edits(claimed, store, capsys):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    claimed.commit("docs/guide.md", "# Guide\n", "Add guide", cwd=workspace)
+    (workspace / "docs/guide.md").write_text("# Guide\nupdated\n")
+
+    code, out = cli(capsys, "task", "verify", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["checks"]["status"] == "passed"
+
+
+def test_verify_dirty_and_only_still_run_with_uncommitted_code(claimed, store, capsys):
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    workspace = Path(store.read_task(TASK)["workspace"]["path"])
+    claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
+    (workspace / "src/a.py").write_text("A = 2\n")
+
+    code, out = cli(capsys, "task", "verify", TASK, "--only", "test")
+    assert code == 0, out
+    assert store.read_task(TASK)["checks"]["dirty"] is True
+
+    code, out = cli(capsys, "task", "verify", TASK, "--dirty")
+    assert code == 0, out
+    assert store.read_task(TASK)["checks"]["dirty"] is True

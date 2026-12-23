@@ -51,12 +51,15 @@ When you need the person's answer, ask it with your question tool if you have on
    (dependencies, configuration, migrations, files it changed): then `task review` again, which looks
    only at the incoming files and the change since the last review. With `keep` for both, repeat nothing.
    Its `reasons` say which files and why.
-3. Commit everything; keep evidence files outside the repo. While coding run only the tests you
-   touch. When done run `swfactory task verify <task> --json` once, and again after a fix (it
-   re-runs only what changed). Never run the whole suite yourself nor repeat a pass. In Claude Code,
-   run a long verify in the background and end your turn with no polling until its single
+3. Commit everything before running `swfactory task verify` (uncommitted behavioural changes are
+   refused unless `--only` or `--dirty` is passed, and `--dirty` results cannot finish the task);
+   keep evidence files outside the repo. While coding run only the tests you touch. When done run
+   `swfactory task verify <task> --json` once, and again after a fix (it re-runs only what changed).
+   Never run the whole suite yourself nor repeat a pass. In Claude Code, run a long verify in the
+   background and end your turn with no polling, sleeps or scheduled wakeups until its single
    notification arrives (its output is the result); in Codex and Antigravity, give the shell tool
-   its longest timeout.
+   its longest timeout (or run it in the background and wait for its notification with no polling,
+   sleeps or wakeups).
    For `manual` ACs read `manual.md`; for `ci = true` checks or `environment_not_ready`,
    `verify.md`.
 4. Re-read your whole diff (`git diff origin/<base>...HEAD`).
