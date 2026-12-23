@@ -186,9 +186,14 @@ waits for, since when and its position in the queue (then every minute), and giv
 minutes with `verify_busy`. `swfactory check` waits in the same queue when it has checks to run; a `verify` that reuses
 every result and runs nothing.
 
-While a task runs or waits for this turn, its row in `task show --json`, `status --json` and the
-board has `verify_lock`: `{"state": "running", "since": ...}` or
-`{"state": "queued", "position": 2, "behind": "CHG-0012-01", "since": ...}`.
+While a task's verify runs or waits for this turn (with or without `exclusive`), its row in
+`task show --json`, `status --json` and the board has `verify_lock`:
+`{"state": "running", "since": ..., "step": "test", "elapsed_seconds": 480, "expected_seconds": 1200,
+"eta_seconds": 780}` or `{"state": "queued", "position": 2, "behind": "CHG-0012-01", "since": ...,
+"expected_seconds": 1200, "eta_seconds": 720}`. `expected_seconds` comes from the task's earlier run
+of the same command, else from other tasks'; `eta_seconds` is the time until a running verify ends,
+or the work ahead of a queued one. Whatever is not known is left out; elapsed time and ETA are in
+whole minutes.
 
 `ready` says whether the environment your checks need is up. It follows the [rules of a
 check](#checks) (no shell, optional `cwd`) and has 2 minutes. `verify` (in the task's workspace)

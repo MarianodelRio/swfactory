@@ -8,10 +8,10 @@ import time
 
 import pytest
 from conftest import TASK, cli
-from test_verify import claimed, store  # noqa: F401 - fixtures
+from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
 from swfactory import board, locks, tasks
-from swfactory.state import TaskStore
+from swfactory.state import TaskStore, iso
 
 A, B, C = "CHG-0012-02", "CHG-0012-03", "CHG-0012-04"
 
@@ -182,3 +182,68 @@ def test_check_waits_for_the_shared_verify_queue_when_exclusive(claimed, store, 
     assert process.returncode == 0, stderr
     assert json.loads(stdout)["data"]["passed"] is True
     assert marker.exists()
+
+def stamp(seconds_ago):
+    return iso(time.time() - seconds_ago)
+
+
+def test_a_verify_without_the_shared_lock_shows_its_step_and_time_left(tmp_path):
+    with locks.task_verify(tmp_path, A):
+        assert locks.verify_places(tmp_path) == {}  # the lock alone (update, landing) is not a verify
+        locks.verify_step(tmp_path, A)
+        assert locks.verify_places(tmp_path)[A]["state"] == "running"
+        locks.verify_step(tmp_path, A, "check:test", expected=1200, rest=60)
+        holder = tmp_path / "locks" / f"verify-{A}.holder"
+        data = json.loads(holder.read_text())
+        holder.write_text(json.dumps({**data, "step_started_at": stamp(500)}))
+        place = locks.verify_places(tmp_path)[A]
+        assert (place["step"], place["elapsed_seconds"], place["expected_seconds"], place["eta_seconds"]) == (
+            "test", 480, 1200, 780)
+        locks.verify_step(tmp_path, A, "ac:AC-01")
+        place = locks.verify_places(tmp_path)[A]
+        assert place["step"] == "AC-01" and "expected_seconds" not in place and "eta_seconds" not in place
+    assert locks.verify_places(tmp_path) == {}
+
+
+def test_a_leftover_task_holder_is_not_a_running_verify(tmp_path):
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / f"verify-{A}.lock").touch()
+    (tmp_path / "locks" / f"verify-{A}.holder").write_text(json.dumps({"task": A, "verify": True}))
+    assert locks.verify_places(tmp_path) == {}
+
+
+def test_a_queued_verify_knows_the_work_ahead(tmp_path):
+    with locks.task_verify(tmp_path, A), locks.shared_verify(tmp_path, A):
+        locks.verify_step(tmp_path, A, "check:test", expected=600, rest=0)
+        with locks._place(tmp_path, B, 300), locks._place(tmp_path, C):
+            places = locks.verify_places(tmp_path)
+            assert (places[B]["expected_seconds"], places[B]["eta_seconds"]) == (300, 600)
+            assert places[C]["eta_seconds"] == 900 and "expected_seconds" not in places[C]
+            with locks._place(tmp_path, TASK):
+                assert "eta_seconds" not in locks.verify_places(tmp_path)[TASK]  # C's length is unknown
+
+
+def test_verify_records_the_step_and_what_it_took_before(claimed, store, capsys, monkeypatch):  # noqa: F811
+    configure(claimed, {"test": 'python -c "print(1)"'})
+    seen = []
+    real = tasks.runner.run
+
+    def spy(command, *args, **kwargs):
+        seen.append(locks.verify_places(store.root).get(TASK))
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(tasks.runner, "run", spy)
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    assert seen[0]["state"] == "running" and seen[0]["step"] == "test" and "expected_seconds" not in seen[0]
+
+    def took(state):
+        for run in state["verification_runs"]:
+            run["seconds"] = 90.0
+        return state
+
+    store.update_task(TASK, took, "x")
+    seen.clear()
+    assert cli(capsys, "task", "verify", TASK, "--force")[0] == 0
+    step = seen[0]
+    assert (step["step"], step["expected_seconds"], step["eta_seconds"]) == ("test", 90, 180)  # the AC command follows
+    assert "verify_lock" not in cli(capsys, "task", "show", TASK)[1]["data"]

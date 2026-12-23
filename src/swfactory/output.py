@@ -293,7 +293,7 @@ COMPACT: dict[str, Compact] = {
     "quick proof": Compact(payload=("output",)),
     "quick check": Compact(_checks, ("checks", "suggest_review")),
     "task checkpoint": Compact(payload=("notes",)),
-    "task finish": Compact(payload=("notes",)),
+    "task finish": Compact(payload=("notes", "open_findings")),
     "task verify": Compact(_verify, ("failed",)),
     "task review": Compact(_review_started, ("findings", "notes")),
     "task review-complete": Compact(_review_completed, ("findings",)),

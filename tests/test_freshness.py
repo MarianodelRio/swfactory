@@ -234,3 +234,38 @@ def test_finish_names_what_came_in_when_the_review_must_be_repeated(ctx, tmp_pat
         tasks.finish(TASK, "none", ctx)
     assert any("what came in from the base (pyproject.toml: dependency manifest)" in d
                for d in caught.value.details)
+
+
+def test_to_merge_task_can_verify_after_base_moves_with_code(ctx, tmp_path, working, capsys):
+    cwd = _reviewed(ctx, tmp_path)
+    finished, _ = tasks.finish(TASK, "none", ctx)
+    assert finished["state"] == "to_merge"
+    working.commit("src/other.py", "o = 1\n", "code on the base")
+    code, updated = cli(capsys, "task", "update", TASK)
+    assert code == 0, updated
+    assert updated["data"]["freshness"]["verify"] == "repeat"
+    assert any("verify again" in w for w in updated["warnings"])
+
+    code, verified = cli(capsys, "task", "verify", TASK)
+    assert code == 0, verified
+    assert verified["data"]["status"] == "pass"
+    head = git("rev-parse", "HEAD", cwd=cwd)
+    record = ctx.store.read_task(TASK)
+    assert record["state"] == "to_merge"
+    assert record["checks"]["commit"] == head
+    assert record["acceptance"]["AC-01"]["commit"] == head
+
+
+def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_path, working, capsys):
+    _reviewed(ctx, tmp_path)
+    finished, _ = tasks.finish(TASK, "none", ctx)
+    assert finished["state"] == "to_merge"
+    working.commit("docs/guide.md", "g\n", "docs on the base")
+    code, updated = cli(capsys, "task", "update", TASK)
+    assert code == 0, updated
+    assert updated["data"]["freshness"]["verify"] == "keep"
+
+    code, refused = cli(capsys, "task", "verify", TASK)
+    assert code != 0
+    assert refused["error"]["code"] == "invalid_transition"
+

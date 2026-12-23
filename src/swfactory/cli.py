@@ -539,7 +539,7 @@ def build_parser() -> Parser:
 
     review = command(task_cmds, "review", "task review", "launch a review; the first one moves the task to in_review")
     review.add_argument("task", type=task_id)
-    review.add_argument("--agent", choices=config.AGENT_NAMES)
+    review.add_argument("--agent", "--reviewer", choices=config.AGENT_NAMES)
     review.add_argument("--allow-empty-diff", action="store_true",
                         help="review even if the branch changes nothing against the base")
     review.add_argument("--whole", action="store_true",

@@ -96,6 +96,13 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    file, ask again.
 1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
    `--memory none`). Tell the person any "changed outside the task scope" warning.
+   If `open_findings` is not empty, ask the person with your question tool, per finding:
+   - **fix now**: `swfactory task rework <task> --feedback "<the findings to fix>" --json`, continue
+     in this session as the new attempt (verify, review, finish). When you already know the findings
+     from `task wait`, offer this before running `finish` instead: fix, verify and review.
+   - **save as idea**: `swfactory idea add "CHG-N.M <finding id>: <problem, file:line>" --json`, cut
+     to the 300 characters an idea holds.
+   - **leave it**: nothing to do; the PR lists it as not confirmed as fixed.
 2. `git.pr_on_done` decides: `offer` (default) ask first, `always` do it, `never` do not. With
    integration (`integrate` in `task show`, else `git.integrate`) `pr` the person merges; with
    `merge`, publish merges once CI is green or there is none.

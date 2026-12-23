@@ -473,3 +473,41 @@ def test_wait_approval_returns_when_approved_and_pending_on_timeout(ready_to_fin
     assert main(["task", "wait", TASK, "--approval", "--timeout", "5", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]
     assert data["pending"] is False and data["sensitive"][0]["state"] == "approved"
+
+
+BLOCKING = {"id": "r.F1", "severity": "major", "kind": "quality", "problem": "weekly rule is off by one", "fix": "fix"}
+SCRIPT = {"id": "r.F2", "severity": "minor", "kind": "quality", "file": "src/bookings/model.py", "line": 1,
+          "problem": "the restore script\nskips the worker", "fix": "add it"}
+NAMING = {"id": "r.F3", "severity": "minor", "kind": "quality", "problem": "name is vague", "fix": "rename"}
+
+
+def record_findings(store):
+    """Three findings in the task's review; a later assessment resolves the major one."""
+    def change(state):
+        first = {**state["reviews"][0], "findings": [BLOCKING, SCRIPT, NAMING]}
+        later = {**state["reviews"][0], "findings": [],
+                 "finding_status": {"r.F1": {"status": "resolved", "reason": "fixed"}}}
+        return {**state, "reviews": [first, later]}
+
+    store.update_task(TASK, change, "x")
+
+
+def test_finish_answers_the_open_findings_with_a_warning_each(ready_to_finish, capsys):
+    record_findings(ready_to_finish["store"])
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["open_findings"] == [
+        {"id": "r.F2", "severity": "minor", "file": "src/bookings/model.py", "line": 1,
+         "problem": "the restore script\nskips the worker"},
+        {"id": "r.F3", "severity": "minor", "file": None, "line": None, "problem": "name is vague"},
+    ]
+    found = [w for w in out["warnings"] if w.startswith("open finding")]
+    assert found == ["open finding r.F2 (minor, src/bookings/model.py:1): the restore script skips the worker",
+                     "open finding r.F3 (minor): name is vague"]
+
+
+def test_finish_without_findings_answers_an_empty_list(ready_to_finish, capsys):
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["open_findings"] == []
+    assert not any("open finding" in w for w in out["warnings"])

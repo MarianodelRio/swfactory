@@ -41,6 +41,9 @@ def attach(task_id: str, provider: str, session_id: str, role: str, parent: str 
                 visited.add(ancestor)
                 ancestor = ancestry.get(ancestor)
             registered.append({**item, "attached_at": now()})
+        attempts = state.get("attempts")
+        if role == "lead" and attempts and attempts[-1].get("agent") is None:  # started by hand, not by launch
+            attempts[-1]["agent"] = provider
         return state
 
     state = store.update_task(task_id, apply, "session_attached")
