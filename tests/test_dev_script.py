@@ -660,12 +660,14 @@ def test_launch_antigravity_uses_write_and_read_only_settings(dev_env: DevEnv) -
     assert res_write.returncode == 0, res_write.stderr
     assert "--settings" in res_write.stdout
     assert "command(git push)" in res_write.stdout
-    assert f"write_file({wt.resolve()})" not in res_write.stdout
+    # The settings are JSON inside the command line: a Windows path's backslashes are escaped there.
+    write_rule = f"write_file({json.dumps(str(wt.resolve()))[1:-1]})"
+    assert write_rule not in res_write.stdout
 
     res_read = dev_env.run("launch", str(wt), "--agent", "antigravity", "--read-only")
     assert res_read.returncode == 0, res_read.stderr
     assert "--settings" in res_read.stdout
-    assert f"write_file({wt.resolve()})" in res_read.stdout
+    assert write_rule in res_read.stdout
 
 
 def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
