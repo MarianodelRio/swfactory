@@ -257,7 +257,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         change["agent"] = _shown_agent(agent)
         change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["attention"] = _change_attention(change, agent)
-    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing")},
+    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
               **_idea_agent(idea, run_index)} for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
     return {
         "repo": ctx.main_checkout.name,
@@ -637,11 +637,16 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
             return {"kind": reason, "text": limits.describe(row.get("limit"))}
         if reason == tasks.DESIGN_CHANGED:
             return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
+        if reason == "design_change_requested":
+            return {"kind": "design_change_requested", "text": "Waiting for the design change"}
         if reason == tasks.PAUSED:
             return {"kind": "paused", "text": "Paused by you: continue in its terminal"}
         if reason == tasks.REVIEW_NOT_CONVERGING:
             return {"kind": "review_stuck", "text": "Its reviews do not converge: decide how to go on"}
-        return {"kind": "blocked", "text": f"Blocked: {reason}"}
+        att: dict[str, str] = {"kind": "blocked", "text": f"Stopped: {reason}"}
+        if suggestion := row.get("blocked_suggestion"):
+            att["suggestion"] = str(suggestion)
+        return att
     if state == "interrupted":
         return {"kind": "interrupted",
                 "text": "Its lead agent stopped before finishing: recover it with /factory-status"}
@@ -749,6 +754,8 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                    "pause": n.get("pause", False), "read": n["read"]}
                   for n in notes[-5:]],
         "unread_notes": sum(1 for n in notes if not n["read"]),
+        "blocked_suggestion": record.get("blocked_suggestion"),
+        "blocked_detail": mask_secrets(str(record["blocked_detail"])) if record.get("blocked_detail") else None,
     }
 
 
