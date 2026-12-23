@@ -14,6 +14,7 @@ from typing import Any
 
 from swfactory import launcher, orca, system, workspaces
 from swfactory import runs as run_records
+from swfactory.names import NAMES
 from swfactory.output import mask_secrets
 from swfactory.state import State, iso
 
@@ -204,8 +205,6 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     if agent["state"] == "limited":
         return f"{who} stopped at a usage limit"
     if agent["state"] == "error" and agent.get("error_kind") == "account":
-        from swfactory.limits import NAMES  # limits imports this module
-
         name = NAMES.get(str(agent.get("provider")), who)
         return (f"{name} cannot use your account: {agent.get('detail') or 'account error'}. "
                 "Fix the account, or continue with another agent")
