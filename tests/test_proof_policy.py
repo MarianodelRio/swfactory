@@ -102,3 +102,33 @@ def test_requirements_read_the_lines_the_design_check_accepts():
     with pytest.raises(FactoryError) as error:
         proof.requirements(text, task)
     assert "AC-01" in str(error.value.message)  # an empty line is no requirement, not the next line's text
+
+
+def _coverage_run():
+    return {"requirements": {"AC-01": "books weekly", "C-01": "exactly six operations"},
+            "evidence": ["evidence/ac.txt", "git:target"], "acceptance_evidence": {"AC-01": "evidence/ac.txt"},
+            "acceptance_status": {"AC-01": "verified"}}
+
+
+def _rows(**constraint):
+    return {"AC-01": {"status": "satisfied", "note": "inspected the test", "evidence": ["evidence/ac.txt"]},
+            "C-01": {"status": "not_applicable", "note": "the registry is task CHG-1.2's", "evidence": [],
+                     **constraint}}
+
+
+def test_a_pass_accepts_a_constraint_that_does_not_apply():
+    proof.validate_coverage({"verdict": "pass", "coverage": _rows()}, _coverage_run())
+
+
+@pytest.mark.parametrize("note", ["", "  ", None])
+def test_a_constraint_that_does_not_apply_needs_its_reason(note):
+    with pytest.raises(FactoryError, match="C-01: coverage needs a note"):
+        proof.validate_coverage({"verdict": "pass", "coverage": _rows(note=note)}, _coverage_run())
+
+
+@pytest.mark.parametrize("verdict", ["pass", "fail"])
+def test_the_tasks_own_criterion_cannot_be_not_applicable(verdict):
+    rows = _rows()
+    rows["AC-01"] = {"status": "not_applicable", "note": "not this task's", "evidence": []}
+    with pytest.raises(FactoryError, match="AC-01: .*cannot be not_applicable"):
+        proof.validate_coverage({"verdict": verdict, "coverage": rows}, _coverage_run())

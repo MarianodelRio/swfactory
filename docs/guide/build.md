@@ -199,7 +199,8 @@ task's workspace. It judges:
 It reads the evidence of this commit instead of running the checks again, and never edits product
 files. It delivers its verdict, findings (`blocker`, `major`, `minor`) and a line per criterion
 directly to swfactory under its reserved review id. The review passes only when the reviewer says
-`pass`, there are no `blocker` or `major` findings and every criterion is satisfied. Otherwise the
+`pass`, there are no `blocker` or `major` findings and every criterion is satisfied (a
+change constraint that does not concern the task is marked `not_applicable`, with the reason). Otherwise the
 agent fixes them, verifies again and reviews again. Each finding has a `kind`: `quality`,
 `conformance` or `rule` (a repository rule was broken).
 
