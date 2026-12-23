@@ -42,7 +42,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run mypy src
-      - run: uv run pytest -q
+      - run: uv run pytest -q --durations=30
         env:
           # The tests themselves write files without naming an encoding; the code under test
           # always names UTF-8, so this only affects the test fixtures on Windows.

@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import system
+from swfactory.clock import iso
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
-from swfactory.state import iso
 
 TIMEOUT = 120
 ACCOUNTS_TIMEOUT = 10.0
@@ -371,9 +371,7 @@ def command_line(argv: list[str], windows: bool | None = None) -> str:
     """`argv` as one command for the shell Orca types it into: POSIX `exec 'prog' 'arg' ...` (the shell
     is replaced by the program), Windows PowerShell `& 'prog' 'arg' ...` (quotes doubled)."""
     if system.WINDOWS if windows is None else windows:
-        from swfactory.agents import _powershell  # it also doubles the curly quotes PowerShell takes as quotes
-
-        return _powershell(argv)
+        return system.powershell(argv)
     return "exec " + shlex.join(argv)
 
 

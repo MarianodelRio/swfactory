@@ -31,6 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
+from swfactory import system
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
 WINDOWS_TERMINAL_WINDOW = "swfactory"
@@ -107,9 +108,7 @@ def command_line(argv: list[str]) -> str:
     """`argv` as one line to paste in the person's shell: quoted for POSIX shells, and on Windows the PowerShell
     form `& 'program' 'arg' ...` (PowerShell is the default shell; `cmd` does not run it)."""
     if platform() == "win32":
-        from swfactory.agents import _powershell  # PowerShell is the default shell: the call operator `&`
-
-        return _powershell(argv)
+        return system.powershell(argv)  # PowerShell is the default shell: the call operator `&`
     return shlex.join(argv)
 
 

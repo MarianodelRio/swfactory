@@ -14,6 +14,9 @@ published to PyPI via GitHub Actions trusted publishing.
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: digest, ids and the task block of `design.md`.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
+- `clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
+- `names.py` — display names of the agent providers.
+- `transcripts.py` — reads the JSONL files agents keep their sessions in (bounded head or tail).
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
@@ -62,8 +65,14 @@ published to PyPI via GitHub Actions trusted publishing.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
-- `init.py` — `swfactory doctor`/`init`: analysis, plan, apply, backups and restore (for Antigravity it merges one approval hook into `.agents/hooks.json`; it reads `AGENTS.md` and `.agents/skills/` by itself). Orca is optional there:
-  its facts and actions appear only when it is installed (and the terminal setting allows them).
+- `init.py` — `swfactory doctor`/`init`: the entry points (`doctor`, `build_plan`, `apply_init`,
+  `restore`, `install_skill`). For Antigravity it merges one approval hook into `.agents/hooks.json`; it
+  reads `AGENTS.md` and `.agents/skills/` by itself. Orca is optional there: its facts and actions appear
+  only when it is installed (and the terminal setting allows them). The rest is split by concern:
+  `init_detect.py` (what `doctor` finds), `init_warnings.py` (its warnings and obsolete workarounds),
+  `init_skills.py` (shipped skill files and their installed state), `init_plan.py` (the `Plan` and its
+  steps), `init_docs.py` (the documentation steps), `init_config.py` (the text of `config.toml`),
+  `init_apply.py` (task workspaces, trust and backups on apply) and `init_files.py` (file helpers).
 - `trust.py` — first-time trust: marks the main checkout as trusted in each installed agent's own
   settings (Claude `.claude.json`, also each Orca account's home; Codex `config.toml`; Antigravity none, since its folder trust is given per launch), minimally, with a
   backup beside the file; also how `doctor` and `report` check it. Reads and writes only those files.
@@ -86,7 +95,7 @@ published to PyPI via GitHub Actions trusted publishing.
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
   `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
 - `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
-  a process is alive by pid and start time).
+  a process is alive by pid and start time), and the PowerShell quoting of a command (`powershell`).
 - `critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
   writer): each round's start and result tied to the design's digest, so approving can warn.
 - `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs

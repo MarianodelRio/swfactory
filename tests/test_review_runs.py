@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from conftest import TASK, cli
+from conftest import TASK, build_once, cli
 from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
@@ -17,10 +17,13 @@ from swfactory.state import TaskStore
 
 
 @pytest.fixture
-def ctx(working, capsys):
+def ctx(working, capsys, tmp_path, snapshots, monkeypatch):
     # Reviews of an empty diff are refused, so the task has some work.
-    commit_work(working)
-    prove()
+    def build():
+        commit_work(working)
+        prove()
+
+    build_once(snapshots, "ctx-review", tmp_path, monkeypatch, working.root, build)
     capsys.readouterr()
     return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
 
