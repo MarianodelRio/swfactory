@@ -546,6 +546,7 @@ def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str,
 
 CODE_SCANNING_MAX = 20  # alerts kept of a pull request (the count is still the real one)
 CODE_SCANNING_ALERTS = "repos/{owner}/{repo}/code-scanning/alerts"
+CODE_SCANNING_ANALYSES = "repos/{owner}/{repo}/code-scanning/analyses"
 
 
 def _scanning_failure(exc: FactoryError) -> str:
@@ -582,13 +583,40 @@ def _place(alert: dict[str, Any]) -> tuple[Any, ...]:
     return (alert["rule"], alert["path"], alert["line"])
 
 
-def code_scanning_alerts(number: int, base: str, cwd: Path, timeout: float | None = NETWORK_TIMEOUT) -> dict[str, Any]:
-    """The code scanning alerts a pull request adds: those open on `refs/pull/<number>/merge` and not open
-    on `base` (the same alert number, or the same rule at the same place). Never raises:
-    `{"status": "ok", "new": [alerts, at most CODE_SCANNING_MAX], "count": n}` or
+def _scanning_pending(head: str, cwd: Path, timeout: float | None) -> bool:
+    """Whether `head` has a CodeQL/Analyze check run whose status is not `completed`."""
+    found = json.loads(_gh(["api", f"repos/{{owner}}/{{repo}}/commits/{head}/check-runs?per_page=100"], cwd, timeout))
+    runs = found.get("check_runs") if isinstance(found, dict) else None
+    if not isinstance(runs, list):
+        raise ValueError("not a check_runs list")
+    return any(isinstance(r, dict)
+               and (str(r.get("name") or "") == "CodeQL" or str(r.get("name") or "").startswith("Analyze"))
+               and r.get("status") != "completed"
+               for r in runs)
+
+
+def _pr_alerts_ref(number: int, cwd: Path, timeout: float | None) -> str:
+    """`refs/pull/<N>/head` when it has any code scanning analysis, else `refs/pull/<N>/merge`."""
+    head_ref = f"refs/pull/{number}/head"
+    found = json.loads(_gh(["api", f"{CODE_SCANNING_ANALYSES}?ref={head_ref}&per_page=1"], cwd, timeout))
+    if not isinstance(found, list):
+        raise ValueError("not a list")
+    return head_ref if found else f"refs/pull/{number}/merge"
+
+
+def code_scanning_alerts(number: int, base: str, cwd: Path, timeout: float | None = NETWORK_TIMEOUT,
+                         head: str | None = None) -> dict[str, Any]:
+    """The code scanning alerts a pull request adds: those open on `refs/pull/<number>/head` (when
+    that ref has any analysis, else `refs/pull/<number>/merge`) and not open on `base` (the same
+    alert number, or the same rule at the same place). When `head` is given, returns `pending` while
+    `head` has an incomplete `CodeQL` or `Analyze*` check run. Never raises:
+    `{"status": "ok", "new": [alerts, at most CODE_SCANNING_MAX], "count": n}`,
+    `{"status": "pending"}`, or
     `{"status": "unavailable", "why": "no_permission" | "not_enabled" | "error"}`."""
     try:
-        on_pr = _open_alerts(f"refs/pull/{number}/merge", cwd, timeout)
+        if head is not None and _scanning_pending(head, cwd, timeout):
+            return {"status": "pending"}
+        on_pr = _open_alerts(_pr_alerts_ref(number, cwd, timeout), cwd, timeout)
         try:
             on_base = _open_alerts(f"refs/heads/{quote(base, safe='/')}", cwd, timeout)
         except FactoryError as exc:

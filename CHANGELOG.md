@@ -34,6 +34,7 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ### Fixed
 
+- Code scanning now reports `pending` until CodeQL has analysed the pull request's head commit, so `[git] code_scanning = "block"` no longer merges before the scan finishes, `task publish` reports it, and the board shows `Code scanning: pending` (#272)
 - A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).

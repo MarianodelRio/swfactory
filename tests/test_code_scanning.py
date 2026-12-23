@@ -11,7 +11,7 @@ from test_publish import done as finished  # noqa: F401
 from swfactory import git as swgit
 from swfactory import landing
 
-PR_REF, BASE_REF = "refs/pull/1/merge", "refs/heads/main"
+PR_REF, PR_HEAD_REF, BASE_REF = "refs/pull/1/merge", "refs/pull/1/head", "refs/heads/main"
 
 
 def alert(number, rule="py/path-injection", path="src/app.py", line=10, severity="high"):
@@ -44,8 +44,10 @@ def test_gh_is_asked_with_an_argument_list_for_both_refs(repo, fake_gh):
     fake_gh.set_scanning({})
     scan(fake_gh, repo.root)
     calls = fake_gh.scanning_calls()
-    assert len(calls) == 2 and "ref=refs/pull/1/merge" in calls[0] and "ref=refs/heads/main" in calls[1]
-    assert all("state=open" in c for c in calls)
+    assert len(calls) == 3
+    assert ("ref=refs/pull/1/head&per_page=1" in calls[0] and "ref=refs/pull/1/merge" in calls[1]
+            and "ref=refs/heads/main" in calls[2])
+    assert all("state=open" in c for c in calls[1:])
 
 
 def test_alerts_are_capped_but_counted_and_masked(repo, fake_gh):
@@ -98,6 +100,31 @@ def test_code_scanning_enabled_is_none_when_it_cannot_be_known(repo, fake_gh):
     assert swgit.code_scanning_enabled(repo.root) is False
 
 
+def test_pending_when_codeql_check_run_is_in_progress(repo, fake_gh):
+    fake_gh.set_scanning({PR_HEAD_REF: [alert(1)]}, check_runs=[{"name": "Analyze (python)", "status": "in_progress"}])
+    assert swgit.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
+    fake_gh.set_scanning({PR_HEAD_REF: [alert(1)]}, check_runs=[{"name": "CodeQL", "status": "queued"}])
+    assert swgit.code_scanning_alerts(1, "main", repo.root, head="abc123") == {"status": "pending"}
+    fake_gh.set_scanning(
+        {PR_HEAD_REF: [alert(1)]},
+        check_runs=[{"name": "Analyze (python)", "status": "completed"}, {"name": "CodeQL", "status": "completed"}],
+    )
+    found = swgit.code_scanning_alerts(1, "main", repo.root, head="abc123")
+    assert found["status"] == "ok" and found["count"] == 1
+
+
+def test_no_analyze_check_runs_is_not_pending(repo, fake_gh):
+    fake_gh.set_scanning({PR_REF: [alert(1)]}, check_runs=[{"name": "pytest", "status": "in_progress"}])
+    found = swgit.code_scanning_alerts(1, "main", repo.root, head="abc123")
+    assert found["status"] == "ok" and found["count"] == 1
+
+
+def test_reads_pr_alerts_from_head_ref_when_head_has_an_analysis(repo, fake_gh):
+    fake_gh.set_scanning({PR_HEAD_REF: [alert(1)]})
+    found = scan(fake_gh, repo.root)
+    assert found["status"] == "ok" and found["count"] == 1
+
+
 # landing ---------------------------------------------------------------------------------------------------
 
 def test_block_stops_the_merge_and_says_what_and_where(env):  # noqa: F811
@@ -135,6 +162,20 @@ def test_block_fails_open_without_code_scanning_at_all(env):  # noqa: F811
 def test_off_asks_github_nothing(env):  # noqa: F811
     env.gh.set_scanning({PR_REF: [alert(1)]})
     assert env.land(code_scanning="off").merged and env.gh.scanning_calls() == []
+
+
+def test_block_does_not_merge_while_scanning_is_pending(env):  # noqa: F811
+    env.gh.set_scanning({PR_REF: []}, check_runs=[{"name": "Analyze (python)", "status": "in_progress"}])
+    result = env.land(code_scanning="block")
+    assert not result.merged and env.merges() == []
+    assert result.code_scanning == {"status": "pending"}
+    assert "pending" in result.reason
+
+
+def test_warn_still_merges_when_scanning_is_pending(env):  # noqa: F811
+    env.gh.set_scanning({PR_REF: []}, check_runs=[{"name": "CodeQL", "status": "in_progress"}])
+    result = env.land(code_scanning="warn")
+    assert result.merged and result.code_scanning == {"status": "pending"}
 
 
 # publish and status -----------------------------------------------------------------------------------------
@@ -189,6 +230,17 @@ def test_publish_without_code_scanning_is_unchanged(finished, fake_gh, capsys, c
     assert not any("code scanning" in w for w in out["warnings"])
 
 
+def test_publish_reports_pending_code_scanning(finished, fake_gh, capsys, clock):  # noqa: F811
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    fake_gh.set_pr(1, checks=GREEN)
+    set_git(finished["repo"], integrate="merge", code_scanning="block")
+    fake_gh.set_scanning({}, check_runs=[{"name": "Analyze (python)", "status": "in_progress"}])
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0 and out["data"]["merged"] is False
+    assert out["data"]["code_scanning"]["status"] == "pending"
+    assert "pending" in out["data"]["next_step"]
+
+
 def test_status_lists_the_new_alerts_of_a_published_task(finished, fake_gh, capsys):  # noqa: F811
     assert cli(capsys, "task", "publish", TASK)[0] == 0  # opens the PR, default `pr` mode: not merged
     fake_gh.set_pr(1, checks=GREEN)
@@ -218,4 +270,6 @@ def test_the_scanning_view_names_the_policy():
     assert view("block", scan_ok, pr)["blocked"] is True and view("warn", scan_ok, pr)["blocked"] is False
     assert view("warn", scan_ok, pr)["url"] == "https://github.com/o/r/security/code-scanning?query=pr%3A4"
     assert view("block", {"status": "unavailable", "why": "error"}, pr)["status"] == "unavailable"
+    assert view("block", {"status": "pending"}, pr)["status"] == "pending"
+    assert not view("block", {"status": "pending"}, pr)["blocked"]
     assert landing.alert_places({"new": [], "count": 0}) == ""

@@ -116,10 +116,19 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
                               "no longer what would be merged; publish again (add --wait-ci <minutes> to wait "
                               "for the new CI)", ci=ci, updated=updated, commit=tip)
             continue
-        scan = git.code_scanning_alerts(number, base, main, CI_TIMEOUT) if code_scanning != "off" else None
-        if code_scanning == "block" and scan and scan["status"] == "ok" and scan["count"]:
-            return Result(False, scanning_blocker(number, scan), ci=ci, updated=updated, commit=tip,
-                          code_scanning=scan)
+        scan = (_wait_for_scanning(number, base, tip, deadline, main) if code_scanning == "block"
+                else git.code_scanning_alerts(number, base, main, CI_TIMEOUT, head=tip) if code_scanning != "off"
+                else None)
+        if code_scanning == "block" and scan:
+            if scan["status"] == "pending":
+                return Result(False,
+                              f"PR #{number} was not merged: code scanning has not analysed the head commit yet "
+                              f"(pending); run swfactory task publish again (it reuses PR #{number}), or wait with "
+                              "--wait-ci <minutes>",
+                              ci=ci, updated=updated, commit=tip, code_scanning=scan)
+            if scan["status"] == "ok" and scan["count"]:
+                return Result(False, scanning_blocker(number, scan), ci=ci, updated=updated, commit=tip,
+                              code_scanning=scan)
         try:
             git.pr_merge(number, main, tip)
         except FactoryError as exc:
@@ -201,6 +210,16 @@ def _check(number: int, tip: str, worktree: Path | None, checks: Callable[[Path]
     failed = [name for name, check in outcome["checks"].items() if check["status"] != "passed"]
     return (f"PR #{number} was not merged: it has no CI, and on its last commit the project checks do not pass "
             f"({', '.join(failed)}); fix it in the worktree, verify and publish again")
+
+
+def _wait_for_scanning(number: int, base: str, head: str, deadline: float, cwd: Path) -> dict[str, Any]:
+    """The code scanning alerts of PR `number` at `head`, polled while pending until `deadline`."""
+    while True:
+        scan = git.code_scanning_alerts(number, base, cwd, CI_TIMEOUT, head=head)
+        remaining = deadline - time.monotonic()
+        if scan["status"] != "pending" or remaining <= 0:
+            return scan
+        time.sleep(min(CI_POLL_SECONDS, remaining))
 
 
 def _wait_for_ci(number: int, head: str, deadline: float, cwd: Path,
