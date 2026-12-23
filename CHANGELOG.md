@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Fixed
+
+- `swfactory task verify` now runs on a `to_merge` task when `task update` merged code from the base branch and `freshness` says verification must be repeated, updating the recorded evidence while keeping the task in `to_merge` (#243).
+
 ## [4.2.0] - 2026-12-21
 
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
