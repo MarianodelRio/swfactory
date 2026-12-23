@@ -31,9 +31,67 @@ def test_roles_ask_about_compatibility_with_what_exists(name):
         assert needle in text
 
 
+def test_reviewer_role_checks_failure_paths_consumers_constraints_and_severity():
+    text = role("reviewer")
+    for needle in (
+        "asynchronous step fails",
+        "person told",
+        "callers",
+        "readers/writers",
+        "clause by clause",
+        "split constraints",
+        "corrupt or lose data",
+        "open permissions",
+        "operations script",
+        "at least `major`",
+    ):
+        assert needle in text
+
+
 def test_design_critic_role_checks_repository_rules():
     text = role("design_critic")
     assert "`AGENTS.md`" in text and "`docs/conventions.md`" in text
+
+
+def test_designer_role_covers_async_failure_writers_topology_collaborator_and_e2e():
+    text = role("designer")
+    for needle in (
+        "asynchronous or deferred action",
+        "retries run out",
+        "who else writes or replaces",
+        "process that runs each new write",
+        "credential, network and queue",
+        "both real parts; fake only external services",
+        "one user flow",
+        "`review: true`",
+        "end to end",
+    ):
+        assert needle in text
+
+
+def test_design_critic_role_checks_failure_writers_topology_collaborator_and_decisions():
+    text = role("design_critic")
+    for needle in (
+        "asynchronous or deferred action",
+        "retries run out",
+        "who else writes or replaces",
+        "process that runs each new write",
+        "credential, network and queue",
+        "both real parts",
+        "external services",
+        "decision records about process roles and permissions",
+    ):
+        assert needle in text
+
+
+def test_design_template_comments_cover_failure_collaborator_and_writers():
+    text = " ".join(template("design/design.md").split())
+    for needle in (
+        "asynchronous or deferred action",
+        "both real parts; fake only external services",
+        "who runs each write; who else writes this data",
+    ):
+        assert needle in text
 
 
 DOCS = ["AGENTS.md", "CLAUDE.md", "product.md", "architecture.md", "conventions.md", "working-agreements.md",

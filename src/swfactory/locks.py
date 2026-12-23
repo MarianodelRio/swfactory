@@ -13,21 +13,23 @@ goes through `mask_secrets` like every other write, although a task id and an en
 are not expected to hold secrets.
 
 `task verify` uses OS locks instead (`system.try_lock`), which a killed process cannot leave
-behind: `verify-<task>.lock` so a task's verify never overlaps itself, and `verify.lock` so that
-with `[verify] exclusive` only one task verifies at a time. Who holds each is written next to it,
+behind: `verify-<task>.lock` so a task's verify never overlaps itself, and one lock per slot when
+`[verify]` limits how many tasks verify at once (`max_parallel`, or `exclusive` for one): `verify.lock`
+is the first, so an older swfactory is respected, then `verify-2.lock`... Who holds each is written next to it,
 in `<name>.holder`, to name them in messages; a verify also writes there the check it runs, since
-when and how long it usually takes (`verify_step`), which is what `verify_places` shows. Exclusive
-verifies take `verify.lock` in the order they asked: each waiter has an entry in `verify-queue/`
-(`<pid>-<random>.json` with its number) and holds an OS lock on the matching `.lock` for as long as
-it waits, so the entry of a dead process shows as free and is skipped. `.verify-queue.mutex` guards
-the numbering and every look at the queue and at the holders. `landing.lock` is the turn to merge a
+when and how long it usually takes (`verify_step`), which is what `verify_places` shows. Limited
+verifies take a slot in the order they asked, only the oldest waiter taking a free one: each waiter
+has an entry in `verify-queue/` (`<pid>-<random>.json` with its number) and holds an OS lock on the
+matching `.lock` for as long as it waits, so the entry of a dead process shows as free and is
+skipped. `.verify-queue.mutex` guards the numbering, every look at the queue and at the holders, and
+the taking of a slot. `landing.lock` is the turn to merge a
 pull request: one per repository, so what is merged was tested on top of the base as it is.
 
 Raises FactoryError with these codes:
 - invalid_environment (EXIT_USAGE): the name is not a plain file name ([A-Za-z0-9._-], no
   leading dot), so it cannot escape the locks directory.
 - verify_running (EXIT_PRECONDITION): this task's verify is already running.
-- verify_busy (EXIT_PRECONDITION): another task's verify still held `verify.lock` at the limit.
+- verify_busy (EXIT_PRECONDITION): no verify slot was free for this task at the limit.
 """
 
 from __future__ import annotations
@@ -48,14 +50,15 @@ from swfactory import state, system
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 
 DEFAULT_TTL_SECONDS = 900
-VERIFY_WAIT_SECONDS = 3600.0  # how long an exclusive verify waits for another task's
+VERIFY_WAIT_SECONDS = 3600.0  # how long a verify waits for a slot
 VERIFY_NOTICE_SECONDS = 60.0  # how often it says who it is waiting for
 VERIFY_POLL_SECONDS = 1.0
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+SLOT = re.compile(r"verify-(\d+)\.(lock|holder)")  # of the second slot onwards
 
 
 def _sleep(seconds: float) -> None:
-    """Waiting for the shared verify lock (a seam the tests replace without touching other waits)."""
+    """Waiting for a verify slot (a seam the tests replace without touching other waits)."""
     time.sleep(seconds)
 
 def acquire(root: Path, environment: str, task_id: str, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> bool:
@@ -139,28 +142,31 @@ def verify_step(root: Path, task_id: str, step: str | None = None, expected: flo
 
 
 @contextlib.contextmanager
-def shared_verify(root: Path, task_id: str, expected: float | None = None) -> Iterator[None]:
-    """Hold the lock all exclusive verifies share, first come first served: wait up to
-    `VERIFY_WAIT_SECONDS` for the holder and everyone who asked before, saying on stderr who is
-    ahead and the position in the queue. `expected` is how long
-    the verify usually takes, when known, for those who wait behind."""
-    path = root / "locks" / "verify.lock"
+def shared_verify(root: Path, task_id: str, expected: float | None = None, slots: int = 1) -> Iterator[None]:
+    """Hold one of the `slots` locks that limited verifies share, first come first served: wait up
+    to `VERIFY_WAIT_SECONDS` for a free one and for everyone who asked before, saying on stderr who
+    is ahead and the position in the queue. `expected` is how long the verify usually takes, when
+    known, for those who wait behind."""
+    paths = [_slot(root, number) for number in range(1, slots + 1)]
     deadline = time.monotonic() + VERIFY_WAIT_SECONDS
     notice = time.monotonic()
-    with _place(root, task_id, expected) as (number, leave):
+    with _place(root, task_id, expected, slots) as (number, leave):
         while True:
-            with system.exclusive_lock(_queue_mutex(root)):
-                ahead = [t for t in _waiters(root, prune=True) if t["number"] < number]
-            if not ahead:
-                with system.try_lock(path) as held:
-                    if held:
-                        with _holding(path, task_id):
-                            leave()  # only now, so there is never a moment with neither
-                            yield
-                        return
-            holder = _holder(path) or (ahead[0] if ahead else {})
-            since = holder.get("started_at") or holder.get("asked_at") or "unknown"
-            who = f"{holder.get('task', 'another task')} (since {since})"
+            with contextlib.ExitStack() as stack:
+                path = None
+                with system.exclusive_lock(_queue_mutex(root)):  # so no probe makes a free slot look taken
+                    ahead = [t for t in _waiters(root, prune=True) if t["number"] < number]
+                    if not ahead:
+                        path = next((p for p in paths if stack.enter_context(system.try_lock(p))), None)
+                if path is not None:
+                    with _holding(path, task_id):
+                        leave()  # only now, so there is never a moment with neither
+                        yield
+                    return
+            holders = [data for data in map(_holder, paths) if data] or ahead[:1]
+            who = " and ".join(f"{h.get('task', 'another task')} "
+                               f"(since {h.get('started_at') or h.get('asked_at') or 'unknown'})"
+                               for h in holders) or "another task"
             current = time.monotonic()
             if current >= deadline:
                 message = (f"gave up after {VERIFY_WAIT_SECONDS / 60:g} minutes waiting for the verify of {who}: "
@@ -175,13 +181,16 @@ def shared_verify(root: Path, task_id: str, expected: float | None = None) -> It
 
 
 def verify_queue(root: Path) -> dict[str, Any]:
-    """Who holds the shared verify lock and who waits for it, in order:
-    `{"holder": {"task", "since"} | None, "waiting": [{"task", "since"}, ...]}`. Reads a few small
-    files and probes OS locks; no subprocess. Never raises for an unreadable queue."""
-    holder, entries, _ = _verifies(root)
-    return {"holder": {"task": holder["task"], "since": holder.get("started_at")} if holder else None,
+    """Who holds the verify slots and who waits for one, in order: `{"holder": {"task", "since"} |
+    None, "holders": [{"task", "since"}, ...], "waiting": [{"task", "since"}, ...]}` (`holder`: the
+    one in the lowest slot). Reads a few small files and probes OS locks; no subprocess. Never
+    raises for an unreadable queue."""
+    holders, entries, _ = _verifies(root)
+    shown = [{"task": h["task"], "since": h.get("started_at")} for h in holders]
+    held = {h["task"] for h in holders}
+    return {"holder": shown[0] if shown else None, "holders": shown,
             "waiting": [{"task": t.get("task"), "since": t.get("asked_at")} for t in entries
-                        if holder is None or t.get("task") != holder["task"]]}
+                        if t.get("task") not in held]}
 
 
 def verify_places(root: Path) -> dict[str, dict[str, Any]]:
@@ -190,48 +199,51 @@ def verify_places(root: Path) -> dict[str, dict[str, Any]]:
     "behind", "since"}` (`behind`: the task right ahead, absent if unknown). When known, running
     ones also have `step` (the check), `elapsed_seconds` and `expected_seconds` (of that step) and
     `eta_seconds` (until the verify ends); queued ones `expected_seconds` (their whole verify) and
-    `eta_seconds` (the work ahead). Elapsed time and ETA are in whole minutes, so that the board
-    does not change at every read."""
-    holder, entries, running = _verifies(root)
+    `eta_seconds` (the work ahead, divided by the slots). Elapsed time and ETA are in whole minutes,
+    so that the board does not change at every read."""
+    holders, entries, running = _verifies(root)
     places: dict[str, dict[str, Any]] = {}
     for task, data in running.items():
         places[task] = {"state": "running", "since": data.get("started_at"), **_progress(data)}
     ahead, work = None, 0.0
     work_known = True
-    if holder:
+    for holder in holders:
         ahead = holder["task"]
         own = places.get(ahead) or {"state": "running"}
         places[ahead] = {**own, "since": holder.get("started_at")}
         left = own.get("eta_seconds")
-        work_known, work = left is not None, float(left or 0)
-    waiting = [t for t in entries if holder is None or t.get("task") != holder["task"]]
+        work_known, work = work_known and left is not None, work + float(left or 0)
+    held = {h["task"] for h in holders}
+    waiting = [t for t in entries if t.get("task") not in held]
     for position, waiter in enumerate(waiting, start=1):
         task, expected = waiter["task"], _seconds(waiter.get("expected_seconds"))
+        slots = max(1, int(_seconds(waiter.get("slots")) or 1))
         places[task] = {"state": "queued", "position": position, **({"behind": ahead} if ahead else {}),
                         "since": waiter.get("asked_at"),
                         **({"expected_seconds": round(expected)} if expected is not None else {}),
-                        **({"eta_seconds": _minutes_up(work)} if work_known else {})}
+                        **({"eta_seconds": _minutes_up(work / slots)} if work_known else {})}
         ahead = task
         work_known, work = work_known and expected is not None, work + (expected or 0)
     return places
 
 
-def _verifies(root: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """The holder of the shared lock, the queue's entries and, by task, the holder file of every
-    task whose verify runs. A holder file of a free lock is a leftover."""
+def _verifies(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """The holders of the slots, in slot order, the queue's entries and, by task, the holder file of
+    every task whose verify runs. A holder file of a free lock is a leftover."""
     locks = root / "locks"
-    path = locks / "verify.lock"
-    own = list(locks.glob("verify-*.holder"))
-    if not path.exists() and not own and not _queue(root).is_dir():
-        return None, [], {}
-    holder, running = None, {}
+    numbered = sorted((int(m[1]), p) for p in locks.glob("verify-*.lock") if (m := SLOT.fullmatch(p.name)))
+    slots = [p for p in (_slot(root, 1), *(p for _, p in numbered)) if p.exists()]
+    own = [p for p in locks.glob("verify-*.holder") if not SLOT.fullmatch(p.name)]
+    if not slots and not own and not _queue(root).is_dir():
+        return [], [], {}
+    holders, running = [], {}
     try:
         with system.exclusive_lock(_queue_mutex(root)):
-            if path.exists():
+            for path in slots:
                 with system.try_lock(path) as free:
                     found = {} if free else _holder(path)
                 if found.get("task"):
-                    holder = found
+                    holders.append(found)
             for file in own:
                 with system.try_lock(file.with_suffix(".lock")) as free:
                     found = {} if free else _holder(file)
@@ -239,8 +251,8 @@ def _verifies(root: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]], 
                     running[found["task"]] = found
             entries = _waiters(root)
     except OSError:
-        return None, [], {}
-    return holder, entries, running
+        return [], [], {}
+    return holders, entries, running
 
 
 def _progress(data: dict[str, Any]) -> dict[str, Any]:
@@ -270,8 +282,9 @@ def _minutes_up(seconds: float) -> int:
 
 
 @contextlib.contextmanager
-def _place(root: Path, task_id: str, expected: float | None = None) -> Iterator[tuple[int, Callable[[], None]]]:
-    """A place at the end of the shared verify queue: yields its number and a way to leave the
+def _place(root: Path, task_id: str, expected: float | None = None,
+           slots: int = 1) -> Iterator[tuple[int, Callable[[], None]]]:
+    """A place at the end of the verify queue: yields its number and a way to leave the
     queue early. It is left in any case when the block ends."""
     queue = _queue(root)
     stem = f"{os.getpid()}-{uuid.uuid4().hex}"
@@ -287,7 +300,7 @@ def _place(root: Path, task_id: str, expected: float | None = None) -> Iterator[
                 with system.exclusive_lock(_queue_mutex(root)):
                     number = 1 + max((t["number"] for t in _waiters(root, prune=True)), default=0)
                     _write(entry, {"number": number, "task": task_id, "pid": os.getpid(), "asked_at": state.now(),
-                                   "expected_seconds": expected})
+                                   "expected_seconds": expected, "slots": slots})
                 yield number, leave
             finally:
                 leave()
@@ -317,6 +330,10 @@ def _waiters(root: Path, prune: bool = False) -> list[dict[str, Any]]:
                 with contextlib.suppress(OSError):
                     leftover.unlink(missing_ok=True)
     return sorted(live, key=lambda t: t["number"])
+
+
+def _slot(root: Path, number: int) -> Path:
+    return root / "locks" / ("verify.lock" if number == 1 else f"verify-{number}.lock")
 
 
 def _queue(root: Path) -> Path:
