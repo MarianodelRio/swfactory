@@ -14,6 +14,7 @@ ES = {
     "Update the Factory skills to the current templates (swfactory init)":
         "Actualiza las skills de la Factory a las plantillas actuales (swfactory init)",
     "Task {task} of change {change} (design: `{design}`).": "Tarea {task} del cambio {change} (diseño: `{design}`).",
+    "Open findings (not confirmed as fixed)": "Hallazgos abiertos (sin confirmar como corregidos)",
     "Acceptance criteria": "Criterios de aceptación",
     "{ac} ({how}): {status} — evidence `{evidence}`": "{ac} ({how}): {status} — evidencia `{evidence}`",
     "no evidence": "sin evidencia",

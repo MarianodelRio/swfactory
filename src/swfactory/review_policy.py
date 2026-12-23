@@ -31,6 +31,17 @@ def findings(record: State, kind: str | None = None) -> dict[str, dict[str, Any]
     return result
 
 
+def open_findings(record: State) -> list[dict[str, Any]]:
+    """Every finding that no later review assessed as resolved, whatever its severity."""
+    return [{key: finding.get(key) for key in ("id", "severity", "file", "line", "problem")}
+            for finding in findings(record).values() if finding["status"] != "resolved"]
+
+
+def where(finding: dict[str, Any]) -> str:
+    """`file:line` of a finding, as much of it as it has."""
+    return f"{finding.get('file') or ''}:{finding.get('line') or ''}".strip(":")
+
+
 def prepare(report: dict[str, Any], run_id: str, state: State,
             known_findings: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Assign finding ids without guessing that similar prose describes the same defect."""
