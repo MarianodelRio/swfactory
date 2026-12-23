@@ -229,10 +229,19 @@ def _write_report(ctx, fields):
     return path
 
 
+def _size_without_paths(prompt, ctx):
+    """The prompt's size with the test's temporary folder written as a short name: that folder is
+    much longer on macOS and Windows runners than on Linux, and it is not what makes a prompt heavy."""
+    for folder in sorted({str(ctx.main_checkout.parent), str(ctx.main_checkout.parent.resolve())}, key=len,
+                         reverse=True):
+        prompt = prompt.replace(folder, "/tmp/t")
+    return len(prompt.encode())
+
+
 def test_the_prompt_is_light_and_complete(ctx):
     run = reserve(ctx)
     prompt, stored = run["prompt"], run["run"]
-    assert len(prompt.encode()) < 4 * 1024
+    assert _size_without_paths(prompt, ctx) < 4 * 1024
     assert f"git diff --stat {stored['base_commit']}..{stored['commit']}" in prompt
     assert "src/bookings/model.py " in prompt and " task work" in prompt  # stat and log
     assert f"`git diff {stored['base_commit']}..{stored['commit']} -- <path>`" in prompt
@@ -249,7 +258,7 @@ def test_the_prompt_is_light_and_complete(ctx):
 def test_antigravity_prompt_explains_sandbox_and_per_file_diff(ctx):
     run = reserve(ctx, agent="antigravity")
     prompt, stored = run["prompt"], run["run"]
-    assert len(prompt.encode()) < 4 * 1024
+    assert _size_without_paths(prompt, ctx) < 4 * 1024
     assert "BypassSandbox: true" in prompt
     assert f"git diff {stored['base_commit']}..{stored['commit']} -- <path>" in prompt
     assert "one file at a time" in prompt
