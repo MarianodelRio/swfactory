@@ -160,3 +160,23 @@ def test_the_screen_reader_called_orca_is_never_run(repo, monkeypatch, tmp_path)
     monkeypatch.setenv("PATH", os.pathsep.join([reader, real]))  # the real one after it is found
     assert orca.installed() is True and orca.run(["status"]) == {"mine": True}
     assert not talked.exists()
+
+
+def test_accounts_returns_plan_when_present(repo, fake_orca):
+    fake_orca.respond("account list", {"id": "x", "ok": True, "result": {
+        "claude": {"accounts": [{"id": "a1", "home": "/home/a1", "email": "u@example.com"}], "activeAccountId": "a1"},
+        "codex": {"accounts": [], "activeAccountId": None},
+        "rateLimits": {
+            "claude": {"status": "ok", "planType": "pro",
+                       "session": {"usedPercent": 42, "resetsAt": 1800000000000},
+                       "weekly": {"usedPercent": 15, "resetsAt": 1800100000000}},
+            "codex": {"status": "unavailable", "planType": "plus", "session": None, "weekly": None},
+            "antigravity": {"status": "ok", "session": {"usedPercent": 10}, "weekly": None},
+        },
+    }})
+    found = orca.accounts()
+    assert found["claude"]["plan"] == "pro"
+    assert "plan" not in found["codex"]
+    assert "plan" not in found["antigravity"]
+    assert "email" not in str(found["claude"])
+

@@ -1214,6 +1214,26 @@ def test_usage_and_limits_on_the_board(working, home, fake_orca):
     assert (task["can_resume"], task["can_relaunch"]) == (True, False)
 
 
+def test_usage_entries_pass_through_plan_without_account_ids():
+    entries = board._usage_entries(
+        {
+            "claude": {
+                "accounts": [{"id": "acc-1", "home": "/h", "active": True}],
+                "session": {"used_percent": 40, "resets_at": None},
+                "weekly": {"used_percent": 15, "resets_at": None},
+                "plan": "pro",
+            },
+            "codex": {"accounts": [], "session": None, "weekly": None},
+        },
+        agy_usage=None,
+        orca_at="2026-12-23T12:00:00Z",
+    )
+    by_provider = {entry["provider"]: entry for entry in entries}
+    assert by_provider["claude"]["plan"] == "pro"
+    assert "accounts" not in by_provider["claude"]
+    assert "plan" not in by_provider["codex"]
+
+
 def test_usage_is_not_shown_without_account_list(working, home):
     data = collect(working, home)
     assert all(u["usage_status"] == "not_available" for u in data["usage"]) and task_in(data)["state"] == "in_progress"
@@ -1779,19 +1799,62 @@ if (second.tag !== "OL" || second.attrs.start !== "2") throw new Error("the list
 """)
 
 
-def test_page_shows_the_usage_window_closest_to_its_limit(tmp_path):
+def test_page_usage_button_and_panel(tmp_path):
+    html = board.page()
+    assert 'id="usage-btn"' in html
+    assert 'aria-expanded="false"' in html
+    assert 'id="usage-panel"' in html
+    assert 'role="dialog"' in html
     run_page(tmp_path, """
-data = { usage: [{ provider: "claude", session: { used_percent: 12 }, weekly: { used_percent: 100 } },
-                 { provider: "codex", session: { used_percent: 85 }, weekly: { used_percent: 40 } }] };
-const [claude, codex] = usageLines();
-if (claude.className !== "usage-pill red") throw new Error(claude.className);
-if (!claude.textContent.endsWith("week 100%")) throw new Error(claude.textContent);
-if (codex.className !== "usage-pill amber") throw new Error(codex.className);
-if (!codex.textContent.endsWith("85%")) throw new Error(codex.textContent);
+data = {
+  providers: { installed: ["claude", "codex"] },
+  usage: [
+    { provider: "claude", plan: "pro",
+      session: { used_percent: 92, resets_at: "2099-01-01T18:50:00Z" },
+      weekly: { used_percent: 19, resets_at: "2099-01-05T10:00:00Z" },
+      usage_status: "ok" },
+    { provider: "codex",
+      session: { used_percent: 40, resets_at: null },
+      weekly: { used_percent: 10, resets_at: null },
+      usage_status: "ok" }
+  ]
+};
+const btn = new Element("button");
+usageButton(btn);
+if (!btn.textContent.includes("Usage")) throw new Error("missing Usage label: " + btn.textContent);
+if (!btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot")
+    && c.className.includes("amber"))) {
+  throw new Error("expected amber dot at 92%");
+}
+if (btn.title !== "Claude 5 h at 92 %") throw new Error("wrong title: " + btn.title);
+
+const blocks = usagePanel();
+if (blocks.length !== 2) throw new Error("expected 2 blocks: " + blocks.length);
+if (!blocks[0].textContent.includes("Claude") || !blocks[0].textContent.includes("Pro")) {
+  throw new Error("expected Claude + Pro: " + blocks[0].textContent);
+}
+if (!blocks[0].textContent.includes("5 h") || !blocks[0].textContent.includes("92 %")
+    || !blocks[0].textContent.includes("Week") || !blocks[0].textContent.includes("19 %")
+    || !blocks[0].textContent.includes("resets ")) {
+  throw new Error("expected both windows and reset times: " + blocks[0].textContent);
+}
+
+data.usage[0].session.used_percent = 100;
+usageButton(btn);
+if (!btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot")
+    && c.className.includes("red"))) {
+  throw new Error("expected red dot at 100%");
+}
+
+data.usage[0].session.used_percent = 79;
+usageButton(btn);
+if (btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot"))) {
+  throw new Error("expected no dot below 80%");
+}
 """)
 
 
-def test_page_shows_not_available_pill_never_zero(tmp_path):
+def test_page_usage_panel_shows_unavailable_reason_and_hides_uninstalled(tmp_path):
     run_page(tmp_path, """
 data = { providers: { installed: ["claude", "antigravity"] }, usage: [
   { provider: "claude", session: null, weekly: null, source: null, as_of: null, usage_status: "not_available" },
@@ -1799,16 +1862,18 @@ data = { providers: { installed: ["claude", "antigravity"] }, usage: [
   { provider: "antigravity", session: { used_percent: 25, resets_at: null }, weekly: null,
     source: "agy", as_of: "2026-12-19T12:00:00Z", usage_status: "ok" }
 ] };
-const lines = usageLines();
-if (lines.length !== 2) throw new Error("an agent that is not installed shows no pill: " + lines.length);
-const [claude, agy] = lines;
-if (claude.className !== "usage-pill muted") throw new Error(claude.className);
-if (!claude.textContent.includes("Claude") || !claude.textContent.includes("not available")) {
-  throw new Error(claude.textContent);
+const blocks = usagePanel();
+if (blocks.length !== 2) throw new Error("an agent that is not installed must stay hidden: " + blocks.length);
+const [claude, agy] = blocks;
+if (!claude.textContent.includes("Claude") || !claude.textContent.includes("Orca is running")) {
+  throw new Error("expected unavailable reason: " + claude.textContent);
 }
-if (claude.textContent.includes("0%")) throw new Error("must never show 0%: " + claude.textContent);
-if (!claude.attrs.title) throw new Error("missing tooltip reason");
-if (agy.className !== "usage-pill") throw new Error(agy.className);
+if (claude.textContent.includes("0 %") || claude.textContent.includes("0%")) {
+  throw new Error("must never show 0%: " + claude.textContent);
+}
+if (!agy.textContent.includes("Antigravity") || !agy.textContent.includes("25 %")) {
+  throw new Error("expected Antigravity 25 %: " + agy.textContent);
+}
 """)
 
 

@@ -427,8 +427,14 @@ def accounts() -> dict[str, Any]:
             windows = usage.get(provider) or {}
             # After a passing error Orca keeps the last figures: only a provider it cannot read is left out.
             known = windows.get("status") != "unavailable"
-            found[provider] = {"accounts": listed, **{name: _window(windows.get(name)) if known else None
-                                                      for name in ("session", "weekly")}}
+            entry: dict[str, Any] = {
+                "accounts": listed,
+                **{name: _window(windows.get(name)) if known else None for name in ("session", "weekly")},
+            }
+            plan = windows.get("planType") if known else None
+            if isinstance(plan, str) and plan.strip():
+                entry["plan"] = plan.strip()
+            found[provider] = entry
         return found
     except (FactoryError, KeyError, TypeError, AttributeError):
         return {}

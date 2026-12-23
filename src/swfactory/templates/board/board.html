@@ -254,16 +254,32 @@
   .qfold { padding: 6px 14px; }
 
   /* Usage of each provider's active account */
-  .usage { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--n11); white-space: nowrap; }
-  .usage-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
-                border: 1px solid var(--n5); background: var(--surface); }
-  .usage-pill.amber { color: var(--amber); border-color: var(--amber-line); }
-  .usage-pill.red { color: var(--red); border-color: var(--red-line); }
-  .usage-pill.muted { color: var(--n9); border-color: var(--n4); }
-  .usage-bar { width: 28px; height: 4px; border-radius: 2px; background: var(--n4); overflow: hidden; }
-  .usage-bar i { display: block; height: 100%; border-radius: 2px; background: var(--n9); }
-  .usage-pill.amber .usage-bar i { background: var(--amber-dot); }
-  .usage-pill.red .usage-bar i { background: var(--red-dot); }
+  .usage { position: relative; display: flex; align-items: center; }
+  .usage-btn { gap: 6px; font-size: 12px; color: var(--n11); }
+  .usage-btn[aria-expanded="true"] { background: var(--n3); color: var(--n12); }
+  .usage-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .usage-dot.amber { background: var(--amber-dot); }
+  .usage-dot.red { background: var(--red-dot); }
+  .usage-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 8; width: 300px; max-width: calc(100vw - 24px);
+               padding: 12px 14px; border: 1px solid var(--n5); border-radius: 10px; background: var(--surface);
+               box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+  .usage-agent { display: flex; flex-direction: column; gap: 6px; }
+  .usage-agent + .usage-agent { padding-top: 10px; border-top: 1px solid var(--n4); }
+  .usage-agent-h { display: flex; align-items: center; gap: 6px; }
+  .usage-name { font-size: 13px; font-weight: 600; color: var(--n12); }
+  .usage-plan { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px;
+                background: var(--n3); color: var(--n11); }
+  .usage-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 40px 124px; align-items: center; gap: 8px; font-size: 12px; }
+  .usage-win { color: var(--n10); }
+  .usage-bar { height: 5px; border-radius: 3px; background: var(--n4); overflow: hidden; }
+  .usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--n9); }
+  .usage-row.amber .usage-bar i { background: var(--amber-dot); }
+  .usage-row.red .usage-bar i { background: var(--red-dot); }
+  .usage-pct { text-align: right; white-space: nowrap; font-weight: 500; color: var(--n12); }
+  .usage-row.amber .usage-pct { color: var(--amber); }
+  .usage-row.red .usage-pct { color: var(--red); }
+  .usage-reset { font-size: 11px; color: var(--n10); white-space: nowrap; }
+  .usage-reason { font-size: 12px; line-height: 17px; color: var(--n10); }
   .warn-line { font-size: 12px; color: var(--amber); }
   .scan-alert { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12px; }
   .scan-alert .sev { text-transform: uppercase; font-size: 10px; letter-spacing: .04em; color: var(--amber); }
@@ -410,11 +426,11 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
-  @media (max-width: 1440px) { header { gap: 14px; } .live span, .usage-bar { display: none; } }
-  @media (max-width: 1240px) { .usage { display: none; } #repo { max-width: 110px; } }
+  @media (max-width: 1440px) { header { gap: 14px; } .live span { display: none; } }
+  @media (max-width: 1240px) { #repo { max-width: 110px; } }
   @media (max-width: 900px) { #repo, .brand .sep { display: none; } }
   @media (max-width: 820px) {
-    header { gap: 14px; padding: 0 14px; } .search, .live span, .usage { display: none; }
+    header { gap: 14px; padding: 0 14px; } .search, .live span { display: none; }
     main { padding: 20px 14px 48px; }
     .trow { grid-template-columns: 48px minmax(0, 1fr) 120px; } .trow > :nth-child(4), .trow > :nth-child(5) { display: none; }
     .feat-body { margin-left: 14px; padding-left: 12px; }
@@ -424,7 +440,7 @@
   }
   /* Phone (<= 600 px): the same board, moved and simplified: one column, a bottom sheet, 44 px targets, 16 px inputs. */
   body.phone header { gap: 10px; padding: 0 12px; height: 48px; }
-  body.phone .brand .sep, body.phone .branch, body.phone .search, body.phone .usage, body.phone .spacer,
+  body.phone .brand .sep, body.phone .brand b, body.phone .branch, body.phone .search, body.phone .spacer,
   body.phone kbd, body.phone .desk, body.phone .seg, body.phone details.tech, body.phone .trow.static { display: none; }
   body.phone .col[data-col="done"], body.phone .card .card-foot .tag, body.phone .acs { display: none; }
   body.phone #repo { display: none; } body.phone .brand { flex: 1; } body.phone nav { gap: 6px; }
@@ -450,6 +466,7 @@
   body.phone details > .sec > h3 { display: none; }
   body.phone dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 14px 14px 0 0; }
   body.phone .form { grid-template-columns: minmax(0, 1fr); }
+  body.phone .usage-pop { position: fixed; top: 54px; left: 12px; right: 12px; width: auto; max-width: none; }
   body.phone .toasts { left: 12px; right: 12px; bottom: 12px; } body.phone .toast { max-width: none; }
 </style>
 </head>
@@ -464,7 +481,10 @@
     <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development">Development <span class="count" id="count-development" hidden></span></button>
   </nav>
   <div class="spacer"></div>
-  <div class="usage" id="usage" hidden></div>
+  <div class="usage" id="usage" hidden>
+    <button class="btn sm ghost usage-btn" type="button" id="usage-btn" aria-expanded="false" aria-haspopup="dialog"></button>
+    <div class="usage-pop" id="usage-panel" role="dialog" aria-label="Agent usage" hidden></div>
+  </div>
   <label class="search">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     <span class="sr">Search</span><input id="search" placeholder="Search features and tasks" autocomplete="off"><kbd id="search-kbd">/</kbd><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
@@ -932,29 +952,50 @@ function usageWarning(provider) {
   const until = clockOf(full.resets_at);
   return `${agentName(provider)} at ${Math.round(percentOf(full))} %${until ? `, resets ${until}` : ""}: the lead may stop soon`;
 }
-function usageLines() {
-  const installed = (data.providers && data.providers.installed) || [];
-  return (data.usage || []).filter((u) => u.usage_status !== "not_available" || installed.includes(u.provider)).map((u) => {
+const planLabel = (plan) => !plan ? "" : String(plan).replace(/\b\w/g, (c) => c.toUpperCase());
+function visibleUsage() {
+  const installed = (data && data.providers && data.providers.installed) || [];
+  return ((data && data.usage) || []).filter((u) => u.usage_status !== "not_available" || installed.includes(u.provider));
+}
+function usageButton(btn) {
+  let best = null;
+  for (const u of visibleUsage()) {
+    if (u.usage_status === "not_available" || (!u.session && !u.weekly)) continue;
+    for (const [label, win] of [["5 h", u.session], ["Week", u.weekly]]) {
+      if (!win) continue;
+      const pct = Math.round(percentOf(win));
+      if (!best || pct > best.pct) best = { provider: u.provider, label, pct };
+    }
+  }
+  const level = best ? levelOf(best.pct) : "";
+  btn.title = best ? `${agentName(best.provider)} ${best.label} at ${best.pct} %` : "Usage";
+  btn.replaceChildren(level ? h("i", { class: "usage-dot " + level, "aria-hidden": "true" }) : null, "Usage");
+}
+function usagePanel() {
+  return visibleUsage().map((u) => {
+    const plan = planLabel(u.plan);
+    const head = h("div", { class: "usage-agent-h" },
+      h("span", { class: "usage-name" }, agentName(u.provider)),
+      plan ? h("span", { class: "usage-plan" }, plan) : null);
     if (u.usage_status === "not_available" || (!u.session && !u.weekly)) {
       const reason = u.provider === "claude"
         ? "Claude Code has no local quota command; shown only when Orca is running"
         : u.provider === "codex"
         ? "Codex quota is shown only when Orca is running"
         : "Antigravity quota unavailable (agy usage failed or not installed)";
-      return h("span", { class: "usage-pill muted", title: reason },
-        h("span", {}, agentName(u.provider)),
-        h("span", { class: "num" }, "not available"));
+      return h("div", { class: "usage-agent" }, head, h("div", { class: "usage-reason" }, reason));
     }
-    const weekly = Boolean(u.weekly) && (!u.session || percentOf(u.weekly) > percentOf(u.session));  // the window closest to its limit
-    const pct = Math.round(percentOf(weekly ? u.weekly : u.session));
-    const level = levelOf(pct);
-    const until = u.session && clockOf(u.session.resets_at);
-    const week = u.weekly ? `week ${Math.round(percentOf(u.weekly))}%` : "";
-    const tip = [agentName(u.provider) + (u.session ? ` ${Math.round(percentOf(u.session))}%` : ""), until ? `resets ${until}` : "", week].filter(Boolean).join(" · ");
-    return h("span", { class: "usage-pill" + (level ? " " + level : ""), title: tip },
-      h("span", {}, agentName(u.provider)),
-      h("span", { class: "usage-bar" }, h("i", { style: `width:${Math.min(100, Math.max(0, pct))}%` })),
-      h("span", { class: "num" }, `${weekly ? "week " : ""}${pct}%`));
+    const rows = [["5 h", u.session], ["Week", u.weekly]].filter(([, win]) => Boolean(win)).map(([label, win]) => {
+      const pct = Math.round(percentOf(win));
+      const level = levelOf(pct);
+      const until = clockOf(win.resets_at);
+      return h("div", { class: "usage-row" + (level ? " " + level : "") },
+        h("span", { class: "usage-win" }, label),
+        h("span", { class: "usage-bar" }, h("i", { style: `width:${Math.min(100, Math.max(0, pct))}%` })),
+        h("span", { class: "usage-pct num" }, `${pct} %`),
+        h("span", { class: "usage-reset" }, until ? `resets ${until}` : ""));
+    });
+    return h("div", { class: "usage-agent" }, head, ...rows);
   });
 }
 const resumeTask = (task, relaunch) => act((relaunch ? "relaunch:" : "resume:") + task.id, "api/tasks/resume",
@@ -2505,7 +2546,8 @@ function renderNow() {
   frame = 0;
   if (!data) return;
   $("repo").textContent = data.repo;
-  $("usage").hidden = !(data.usage || []).length;
+  $("usage").hidden = !visibleUsage().length;
+  if ($("usage").hidden && usageOpen) setUsageOpen(false);
   $("base").hidden = !data.base; $("base").textContent = data.base || "";
   for (const view of ["planning", "development"]) {
     $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
@@ -2518,16 +2560,30 @@ function renderNow() {
   if (ui.drawer) renderDrawer();
   tick();
 }
-let usageText = null;
+let usageKey = "", usageOpen = false;
+function setUsageOpen(open) {
+  usageOpen = open;
+  $("usage-btn").setAttribute("aria-expanded", String(open));
+  $("usage-panel").hidden = !open;
+  if (open) { usageKey = ""; renderUsage(); }
+}
+function renderUsage() {
+  if (!data) return;
+  const blocks = usagePanel();
+  const key = blocks.map((b) => b.textContent).join("|");
+  if (key !== usageKey) {
+    usageKey = key;
+    usageButton($("usage-btn"));
+    if (usageOpen) $("usage-panel").replaceChildren(...blocks);
+  }
+}
 function tick() {
   if (!data) return;
   for (const node of document.querySelectorAll("[data-at]")) {
     const text = ago(node.dataset.at);
     if (node.textContent !== text) node.textContent = text;
   }
-  const lines = usageLines();  // a window that resets empties without new data
-  const text = lines.map((line) => line.textContent + line.title).join("|");
-  if (text !== usageText) { usageText = text; $("usage").replaceChildren(...lines); }
+  renderUsage();  // a window that resets empties without new data
   const live = $("live");
   if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
   live.className = "live" + (failing ? " stale" : "");
@@ -2703,12 +2759,19 @@ $("search").addEventListener("input", (e) => { ui.query = e.target.value; syncSe
 if ($("search-clear")) $("search-clear").addEventListener("click", (e) => {
   e.preventDefault(); ui.query = ""; $("search").value = ""; syncSearchIcons(); $("search").focus(); render();
 });
+$("usage-btn").addEventListener("click", (e) => { e.stopPropagation(); setUsageOpen(!usageOpen); });
+document.addEventListener("click", (e) => { if (usageOpen && !$("usage").contains(e.target)) setUsageOpen(false); });
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !phone) {
     event.preventDefault(); $("search").focus(); return;
   }
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
-  if (event.key === "Escape") { if ($("dialog").open) return; if (typing) document.activeElement.blur(); else closeDrawer(); return; }
+  if (event.key === "Escape") {
+    if ($("dialog").open) return;
+    if (usageOpen) { setUsageOpen(false); $("usage-btn").focus(); return; }
+    if (typing) document.activeElement.blur(); else closeDrawer();
+    return;
+  }
   if (phone || typing || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === "/") { event.preventDefault(); $("search").focus(); }
   else if (event.key === "1") switchView("planning");
