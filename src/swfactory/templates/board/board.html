@@ -797,6 +797,7 @@ function providerForm(values, withReviewer) {
     withReviewer ? reviews : null, warning];
 }
 const dismissStart = (task) => act("dismiss:" + task.id, "api/tasks/dismiss-start", { task: task.id });
+const dismissMergeWarnings = (task) => act("dismiss-warn:" + task.id, "api/tasks/dismiss-merge-warnings", { task: task.id });
 function startDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
@@ -1560,8 +1561,12 @@ function card(task) {
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, "Merged"), h("span", {}, when(task.merged_at))),
-    task.can_cleanup && canAct() ? h("div", { class: "actions" }, button("Clean up", { cls: "sm", key: "cleanup:" + task.id,
-      onclick: () => cleanupDialog(task) })) : null);
+    (task.merge_warnings || []).length ? h("div", { class: "critique-warn" },
+      h("ul", {}, task.merge_warnings.map((w) => h("li", {}, w)))) : null,
+    (task.can_cleanup || (task.merge_warnings || []).length) && canAct() ? h("div", { class: "actions" },
+      task.can_cleanup ? button("Clean up", { cls: "sm", key: "cleanup:" + task.id, onclick: () => cleanupDialog(task) }) : null,
+      (task.merge_warnings || []).length ? button("Dismiss", { cls: "sm ghost", key: "dismiss-warn:" + task.id,
+        onclick: () => dismissMergeWarnings(task) }) : null) : null);
   const activity = activityOf(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
   const asking = ["in_progress", "in_review"].includes(task.column) && task.needs_you

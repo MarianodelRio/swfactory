@@ -108,6 +108,7 @@ EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
+DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
 REPLY_RUN = "/api/runs/reply"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
@@ -116,7 +117,7 @@ CLEANUP_TASK = "/api/tasks/cleanup"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
            RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, PUBLISH_TASK, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA,
-           DISMISS_START, REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
+           DISMISS_START, DISMISS_MERGE_WARNINGS, REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -238,6 +239,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
                                 if record and record["state"] in tasks.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
+        row["merge_warnings"] = list((record or {}).get("merge_warnings") or [])
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in (record or {}).get("category_approvals") or []]
         rows.append(row)
@@ -1266,6 +1268,12 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == DISMISS_START:
         _dismiss_start(ctx.store.root, design.full_id(_text(body, "task")))
         return {"task": design.full_id(_text(body, "task"))}, []
+    if route == DISMISS_MERGE_WARNINGS:
+        task_id = design.full_id(_text(body, "task"))
+        if ctx.store.read_task(task_id) is not None:
+            ctx.store.update_task(task_id, lambda s: {k: v for k, v in s.items() if k != "merge_warnings"},
+                                  "dismiss_merge_warnings")
+        return {"task": task_id}, []
     if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""

@@ -361,6 +361,12 @@ def focus_terminal(handle: str) -> None:
     run(["terminal", "switch", "--terminal", handle])
 
 
+def close_terminal(handle: str) -> None:
+    """Close a terminal in Orca. Not in REQUIRED: an older Orca without the command makes this
+    raise orca_failed, which the caller may ignore."""
+    run(["terminal", "close", "--terminal", handle])
+
+
 def command_line(argv: list[str], windows: bool | None = None) -> str:
     """`argv` as one command for the shell Orca types it into: POSIX `exec 'prog' 'arg' ...` (the shell
     is replaced by the program), Windows PowerShell `& 'prog' 'arg' ...` (quotes doubled)."""

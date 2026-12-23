@@ -359,7 +359,7 @@ def record_merges(ctx: Context) -> list[str]:
     `to_merge` if it is not merged yet. Returns warnings (never raises for one task)."""
     warnings: list[str] = []
     if ctx.base() is None:
-        return [f"cannot check which tasks are merged: {ctx.base_error()}"]
+        return [f"cannot check which tasks are merged: {ctx.base_error()}"] + retry_cleanups(ctx)
     for path in sorted(ctx.store.root.glob("*.events.jsonl")) if ctx.store.root.is_dir() else []:
         task_id = path.name.removesuffix(".events.jsonl")
         record = ctx.store.read_task(task_id)
@@ -374,6 +374,7 @@ def record_merges(ctx: Context) -> list[str]:
         warnings += _apply_merge(task_id, record["state"], merged, when, closed, ctx)
     from swfactory import quick
     warnings += quick.record_merges(ctx)
+    warnings += retry_cleanups(ctx)
     return warnings
 
 
@@ -560,6 +561,47 @@ def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Con
         for env in declared}
 
 
+def _record_merge_warnings(task_id: str, warnings: list[str], ctx: Context) -> None:
+    """Keep merge warnings on the task record via the state store, without duplicating existing ones."""
+    if not warnings:
+        return
+    record = ctx.store.read_task(task_id)
+    if record is None:
+        return
+    existing = list(record.get("merge_warnings") or [])
+    if not any(w not in existing for w in warnings):
+        return
+
+    def apply(state: State) -> State:
+        merged = list(dict.fromkeys([*(state.get("merge_warnings") or []), *warnings]))
+        return {**state, "merge_warnings": merged}
+
+    ctx.store.update_task(task_id, apply, "merge_warnings")
+
+
+def _try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
+    """Close ended agents' terminals and clean up when `git.cleanup` is `always`. Never closes a
+    terminal while any run of the task is still alive; never raises."""
+    if alive := workspace_in_use(task_id, ctx):
+        return [f"the workspace of {task_id} was kept: {_in_use_refusal(task_id, alive).message}"]
+    task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
+    seen_terminals: set[tuple[str, str]] = set()
+    for run in task_runs:
+        terminal = run.get("terminal") or {}
+        opener_name = str(terminal.get("opener") or "orca")
+        ref = terminal.get("ref")
+        if not ref or opener_name == "manual":
+            continue
+        key = (opener_name, str(ref))
+        if key not in seen_terminals:
+            seen_terminals.add(key)
+            spawn.close(run)
+    try:
+        return cleanup(task_id, ctx)[1]
+    except FactoryError as exc:
+        return [f"the workspace of {task_id} was kept: {exc.message}"]
+
+
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     """Tidy up after a merge: delete the remote branch, and remove the workspace and the local
     branch when `git.cleanup` is `always` (with `ask`, the person is asked)."""
@@ -571,10 +613,9 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
         except FactoryError as exc:
             warnings.append(f"the remote branch {branch} was not deleted: {exc.message}")
     if _config(ctx)["git"]["cleanup"] == "always":
-        try:
-            warnings += cleanup(task_id, ctx)[1]
-        except FactoryError as exc:
-            warnings.append(f"the workspace of {task_id} was kept: {exc.message}")
+        warnings += _try_auto_cleanup(task_id, ctx)
+    if warnings:
+        _record_merge_warnings(task_id, warnings, ctx)
     return warnings
 
 
@@ -681,7 +722,17 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
         except FactoryError as exc:
             warnings.append(f"the local branch {branch} was kept: {exc.message}")
 
-    ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "done"}, "cleanup")
+    def finish_cleanup(state: State) -> State:
+        kept_prefix = f"the workspace of {task_id} was kept:"
+        remaining = [w for w in (state.get("merge_warnings") or []) if not w.startswith(kept_prefix)]
+        updated = {**state, "cleanup": "done"}
+        if remaining:
+            updated["merge_warnings"] = remaining
+        else:
+            updated.pop("merge_warnings", None)
+        return updated
+
+    ctx.store.update_task(task_id, finish_cleanup, "cleanup")
     data = {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}
     if waived:
         data["archive_hook_failed"] = True
@@ -689,9 +740,37 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
 
 
 def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
-    """A merged task whose workspace is still there and the person has not been asked about."""
-    return (record is not None and record["state"] == "done" and cfg["git"]["cleanup"] == "ask"
+    """A merged task whose workspace is still there and cleanup has not finished or been declined."""
+    return (record is not None and record["state"] == "done" and cfg["git"]["cleanup"] in ("ask", "always")
             and not record.get("cleanup") and bool(record.get("workspace")) and workspace_path(record).is_dir())
+
+
+def retry_cleanups(ctx: Context) -> list[str]:
+    """Retry cleanup for merged tasks when `git.cleanup` is `always` and the workspace is still
+    present. Cheap when nothing is pending; never raises."""
+    try:
+        cfg = _config(ctx)
+    except FactoryError as exc:
+        return [f"cannot retry cleanup: {exc.message}"]
+    if cfg["git"]["cleanup"] != "always" or not ctx.store.root.is_dir():
+        return []
+    warnings: list[str] = []
+    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
+        task_id = path.name.removesuffix(".events.jsonl")
+        try:
+            record = ctx.store.read_task(task_id)
+            if not cleanup_pending(record, cfg):
+                continue
+            found = _try_auto_cleanup(task_id, ctx)
+            if found:
+                _record_merge_warnings(task_id, found, ctx)
+                warnings += found
+        except FactoryError as exc:
+            msg = f"the workspace of {task_id} was kept: {exc.message}"
+            with contextlib.suppress(FactoryError):
+                _record_merge_warnings(task_id, [msg], ctx)
+            warnings.append(msg)
+    return warnings
 
 
 def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -2864,6 +2943,8 @@ def _next_step(
         return _after_finish(record, task, ctx, ask)
     if state == "done":
         if cleanup_pending(record, cfg):
+            if cfg["git"]["cleanup"] == "always":
+                return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
         return f"nothing: merged into {_base_name(ctx, ask)}"
     return "nothing"
