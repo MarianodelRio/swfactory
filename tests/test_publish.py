@@ -63,6 +63,23 @@ def test_pr_body_has_every_section(done, fake_gh, capsys):
         assert text in body, text
 
 
+def test_pr_body_starts_with_the_open_findings(done, fake_gh, capsys):
+    publish(capsys)
+    body = fake_gh.prs()[0]["body"]
+    heading = "## Open findings (not confirmed as fixed)"
+    assert body.index(heading) < body.index("## Acceptance criteria")
+    section = body[body.index(heading):body.index("## Acceptance criteria")]
+    assert "- history-review-1.F1 minor src/bookings/model.py:1: name is vague" in section
+
+
+def test_pr_body_has_no_open_findings_section_when_all_are_resolved(done, fake_gh, capsys):
+    resolved = {"history-review-1.F1": {"status": "resolved", "reason": "renamed"}}
+    done["store"].update_task(TASK, lambda s: {**s, "reviews": [
+        *s["reviews"], {**s["reviews"][0], "findings": [], "finding_status": resolved}]}, "x")
+    publish(capsys)
+    assert "## Open findings" not in fake_gh.prs()[0]["body"]
+
+
 def test_republish_pushes_again_to_the_same_pr(done, fake_gh, capsys):
     publish(capsys)
     done["repo"].commit("docs/notes.md", "more\n", "Docs after publish", cwd=done["workspace"])
@@ -155,9 +172,10 @@ def test_pr_body_is_in_spanish_when_artifacts_are_in_spanish(done, fake_gh, caps
     body = fake_gh.prs()[0]["body"]
     for text in ("Tarea ", "## Criterios de aceptación", "AC-01", "verified", "evidencia",
                  "Comprobaciones del proyecto:", "## Revisiones", "- review de", "ronda 1", "name is vague",
-                 "## Memoria", "Added ADR 0003", "## Pendiente", "- nada"):
+                 "## Memoria", "Added ADR 0003", "## Pendiente", "- nada",
+                 "## Hallazgos abiertos (sin confirmar como corregidos)"):
         assert text in body, text
-    assert "## Acceptance criteria" not in body and "## Reviews" not in body
+    assert "## Acceptance criteria" not in body and "## Reviews" not in body and "## Open findings" not in body
 
 
 def test_pr_body_stays_in_english_for_other_languages(done, fake_gh, capsys):

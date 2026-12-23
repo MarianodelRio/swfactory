@@ -3,6 +3,7 @@
 import re
 from importlib import resources
 
+from swfactory import language
 from swfactory.init import _skill_files, _template
 
 RULE = ("Commits, PR titles and bodies, designs (content only; headings stay in English), docs, memory, "
@@ -47,3 +48,16 @@ def test_memory_has_no_literal_decisions_folder():
     memory = files["factory-build/references/memory.md"]
     assert "docs/decisions" not in memory and "adr.dir" in memory
     assert "docs/decisions/" not in files["factory-build/references/adr-template.md"].split("-->", 1)[1]
+
+
+def test_open_findings_heading_is_translated():
+    heading = "Open findings (not confirmed as fixed)"
+    assert language.text("es", heading) == "Hallazgos abiertos (sin confirmar como corregidos)"
+    assert language.text("fr", heading) == heading
+
+
+def test_the_lead_offers_each_open_finding_to_the_person():
+    lead = flat(_skill_files()["factory-build/references/lead.md"])
+    for words in ("open_findings", "question tool", "fix now", "swfactory idea add", "CHG-N.M <finding id>:",
+                  "300", "leave it", "task rework"):
+        assert words in lead, words

@@ -2030,13 +2030,18 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(left_checks, left_acceptance)}): "
                         "do not merge on red")
     warnings += _untracked_warning(untracked)
+    unfixed = review_policy.open_findings(updated)
+    for finding in unfixed:
+        at = review_policy.where(finding)
+        warnings.append(f"open finding {finding['id']} ({finding['severity']}{f', {at}' if at else ''}): "
+                        f"{' '.join(finding['problem'].split())}")
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
                         "run `swfactory task update` and verify again")
     warnings += _card(task, updated, ctx)
     warnings += _push_quietly(updated["workspace"]["branch"], ctx)
     data = {"task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
-            "notes": delivered}
+            "notes": delivered, "open_findings": unfixed}
     return data, warnings
 
 
@@ -2457,8 +2462,14 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
         return language.text(lang, english, **fields)
 
     lines = [say("Task {task} of change {change} (design: `{design}`).",
-                 task=task["id"], change=task["change"], design=task["design"]),
-             "", f"## {say('Acceptance criteria')}", ""]
+                 task=task["id"], change=task["change"], design=task["design"])]
+    if unfixed := review_policy.open_findings(record):
+        lines += ["", f"## {say('Open findings (not confirmed as fixed)')}", ""]
+        for finding in unfixed:
+            at = review_policy.where(finding)
+            lines.append(f"- {finding['id']} {finding['severity']}{f' {at}' if at else ''}: "
+                         f"{' '.join(finding['problem'].split())}")
+    lines += ["", f"## {say('Acceptance criteria')}", ""]
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
         evidence = Path(entry["evidence"]).name if entry.get("evidence") else say("no evidence")
@@ -2477,8 +2488,7 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en") -> str:
         lines.append("- " + say("{type} by {reviewer}, round {round}: {verdict}", type=review["type"],
                                 reviewer=review["reviewer"], round=review["round"], verdict=review["verdict"]))
         for finding in review["findings"]:
-            where = f"{finding.get('file', '')}:{finding.get('line', '')}".strip(":")
-            lines.append(f"  - {finding['severity']} {where}: {finding['problem']}")
+            lines.append(f"  - {finding['severity']} {review_policy.where(finding)}: {finding['problem']}")
     lines += ["", f"## {say('Memory')}", "", str(record.get("memory") or say("none")), "", f"## {say('Pending')}", ""]
     pending = [say("changed outside the task scope: `{path}`", path=p) for p in record.get("scope_warnings") or []]
     lines += [f"- {p}" for p in pending] or [f"- {say('nothing')}"]
