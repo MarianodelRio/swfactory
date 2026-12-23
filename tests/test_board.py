@@ -2401,7 +2401,7 @@ def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(worki
         assert route in board.ACTIONS
     page = board.page()
     for text in ("api/tasks/recover", "api/tasks/unblock", "What will happen:", "Recover task", "Unblock task",
-                 "preview: true"):
+                 "preview: true", "providerForm(values, false)", "agent: values.agent"):
         assert text in page
     assert "Copy command" not in page  # the button that copied `/factory-status recover` is Recover now
 
@@ -2428,6 +2428,32 @@ def test_recover_from_the_board_opens_a_new_attempt_and_launches_a_lead(working,
     assert [a["result"] for a in record["attempts"]] == ["interrupted", None]
     assert record["attempts"][-1]["agent"] == "claude"
     assert len(orca_calls(fake_orca, "terminal create")) == 2
+
+
+def test_recover_from_the_board_with_another_agent_launches_and_records_it(working, fake_orca):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    ctx = board_ctx(working)
+    preview, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True, "agent": "codex"}, ctx)
+    assert "Start a new codex agent" in " ".join(preview["steps"])
+    data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "agent": "codex"}, ctx)
+    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "codex"
+    record = store.read_task(TASK)
+    assert record["attempts"][-1]["agent"] == "codex"
+    created = orca_calls(fake_orca, "terminal create")
+    assert len(created) == 2
+    assert runs.read(store.root, data["launch"]["run"])["provider"] == "codex"
+
+
+def test_recover_from_the_board_refuses_an_unknown_agent(working):
+    store = TaskStore(working.root / ".factory" / "state")
+    set_liveness(store.root, lead_run(working), "finished")
+    ctx = board_ctx(working)
+    for payload in ({"task": TASK, "preview": True, "agent": "bogus"}, {"task": TASK, "agent": "bogus"}):
+        with pytest.raises(board.FactoryError) as refused:
+            board.act(board.RECOVER_TASK, payload, ctx)
+        assert refused.value.code == "usage_error" and "bogus" in refused.value.message
+    assert len(store.read_task(TASK)["attempts"]) == 1
 
 
 def test_recover_a_live_lead_needs_replace(working):

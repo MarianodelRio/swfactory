@@ -1340,12 +1340,13 @@ def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, A
     agent is abandoned), then a new lead launched in the same workspace, as the CLI's next step says.
     `task recover` has no instructions option, so none is taken here."""
     task_id = design.full_id(_text(body, "task"))
+    agent = _agent(body, "agent")
     if _flag(body, "preview"):
-        return tasks.recover_preview(task_id, ctx), []
+        return tasks.recover_preview(task_id, ctx, agent=agent), []
     replace = _flag(body, "replace")
     record = ctx.store.read_task(task_id)
     previous = tasks.last_attempt(record)
-    agent, reviewer = _agent(body, "agent") or previous.get("agent"), previous.get("reviewer")
+    agent, reviewer = agent or previous.get("agent"), previous.get("reviewer")
     if record is not None:  # a bad choice must fail before the task is recovered
         tasks.launch_choices(agent, reviewer, ctx)
     data, warnings = tasks.recover(task_id, True, ctx, replace)

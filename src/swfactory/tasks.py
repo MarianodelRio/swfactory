@@ -2879,7 +2879,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     return data, warnings
 
 
-def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
+def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dict[str, Any]:
     """What `recover --confirm` would do, for the board to show before the person agrees: the
     recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
     confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
@@ -2901,6 +2901,7 @@ def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
         refusal = {"code": "not_claimed", "message": f"{task_id} has no claim to reassign"}
     attempt = record["attempts"][-1]
     previous = {k: attempt.get(k) for k in ("agent", "model", "reviewer")}
+    chosen_agent = agent or previous["agent"]
     files = len(report["git_status"] or [])
     commits = len(report["commits"] or [])
     steps: list[str] = []
@@ -2913,7 +2914,7 @@ def recover_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     steps.append(f"Close attempt {attempt['id']} and open attempt {len(record['attempts']) + 1} on branch "
                  f"{report['branch']}, in the same workspace: {files} uncommitted file{'s' if files != 1 else ''} "
                  f"and {commits} commit{'s' if commits != 1 else ''} stay as they are.")
-    steps.append(f"Start a new {previous['agent'] or 'lead'} agent there; it continues from the last checkpoint.")
+    steps.append(f"Start a new {chosen_agent or 'lead'} agent there; it continues from the last checkpoint.")
     return {**report, "needs_replace": liveness == "alive", "refusal": refusal, "steps": steps}
 
 
