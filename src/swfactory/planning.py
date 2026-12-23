@@ -107,15 +107,26 @@ def _idea_title(title: str | None) -> str | None:
     return clean
 
 
-def add_idea(state_dir: Path, text: str, title: str | None = None) -> tuple[dict[str, Any], list[str]]:
+def add_idea(state_dir: Path, text: str, title: str | None = None,
+             from_task: str | None = None, file: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Save a loose idea: whitespace and newlines collapse to single spaces, 1-300 characters,
-    with an optional short one-line title."""
+    with an optional short one-line title and optional origin (`{task, file}`)."""
     clean = _idea_text(text)
     clean_title = _idea_title(title)
+    origin: dict[str, str] = {}
+    if from_task is not None and from_task.strip():
+        origin["task"] = design.full_id(from_task)
+    if file is not None and file.strip():
+        clean_file = file.strip()
+        if "\n" in clean_file or "\r" in clean_file:
+            raise FactoryError("usage_error", "an origin file must be one line", EXIT_USAGE)
+        origin["file"] = clean_file
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
-        idea = {"id": f"I-{data['next_idea']}", "title": clean_title, "text": clean,
-                "created_at": now(), "state": "open", "designing": None}
+        idea: dict[str, Any] = {"id": f"I-{data['next_idea']}", "title": clean_title, "text": clean,
+                                "created_at": now(), "state": "open", "designing": None}
+        if origin:
+            idea["origin"] = origin
         data["next_idea"] += 1
         data["ideas"].append(idea)
         return idea
@@ -221,13 +232,15 @@ def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
 
 
 def _designer_run(root: Path, change_id: str) -> runs.Run | None:
-    """The last designer run of the idea the change came from, or None (a change designed in a terminal has none)."""
+    """The last designer run of the idea the change came from, or of the change itself, or None."""
     holder = read(root).get("designers")
     holder = holder.get(change_id) if isinstance(holder, dict) else None
     idea = holder.get("idea") if isinstance(holder, dict) else None
-    if not isinstance(idea, str) or not idea:
-        return None
-    mine = [r for r in runs.for_subject(root, "idea", idea) if r["role"] == "designer"]
+    if isinstance(idea, str) and idea:
+        mine = [r for r in runs.for_subject(root, "idea", idea) if r["role"] == "designer"]
+        if mine:
+            return mine[-1]
+    mine = [r for r in runs.for_subject(root, "change", change_id) if r["role"] == "designer"]
     return mine[-1] if mine else None
 
 
@@ -302,6 +315,11 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
         sent = replies.send(root, lambda: ctx, run["id"], text, "changes", "board", expect)
     holder_run = str(sent.get("new_run") or run["id"])
 
+    _mark_revising(root, change, holder_run)
+    return {**sent, "change": change}, []
+
+
+def _mark_revising(root: Path, change: str, holder_run: str) -> None:
     def mark(data: dict[str, Any]) -> None:
         designers = data.get("designers")
         designers = designers if isinstance(designers, dict) else {}
@@ -310,7 +328,34 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
         data["designers"] = designers
 
     _update(root, mark)
-    return {**sent, "change": change}, []
+
+
+def request_redesign(change_id: str, task_id: str, text: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+    """Ask the change's designer to revise (used by `task redesign`): reuse `request_changes` when a
+    designer run is known, otherwise start a fresh designer run on the change in the main checkout."""
+    change = design.full_id(change_id)
+    problem = launcher.check_text(text)
+    if problem:
+        raise FactoryError("usage_error", problem, EXIT_USAGE)
+    root = ctx.store.root
+    if _designer_run(root, change) is not None:  # say who asks, so the designer follows approved-edits
+        asked = f"{change} is approved; {task_id}'s lead asks for this change: {text}"
+        return request_changes(change, asked, True, ctx)
+    where = tasks.opener(ctx)
+    chosen, warnings = tasks.launch_choices(None, None, ctx)
+    lead = chosen["agent"]
+    assert lead is not None
+    mcp = tasks._config(ctx)["agents"]["mcp"]
+    if lead == "claude" and isinstance(mcp, list):
+        warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
+    brief = f"/factory-design revise {change}: requested by {task_id}: {text}"
+    started = spawn.start(root, {"kind": "change", "id": change}, "designer", lead, brief,
+                          str(ctx.main_checkout), f"{change} · design",
+                          chosen["model"], chosen["effort"], where, mcp=mcp)
+    excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
+    runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
+    _mark_revising(root, change, started["id"])
+    return {"mode": "new_run", "new_run": started["id"], **spawn.receipt(started), "change": change}, warnings
 
 
 def _group_name(name: str | None) -> str | None:

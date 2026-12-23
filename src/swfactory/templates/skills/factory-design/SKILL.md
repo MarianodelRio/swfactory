@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@21 -->
+<!-- factory-template: skills/factory-design@22 -->
 
 # /factory-design
 
@@ -54,7 +54,8 @@ the earlier verdict belongs to a design that no longer exists), and present it a
 Approving stays theirs: the board does not let them approve while you are still revising, so end your turn when
 it is ready.
 
-Changes to an **approved** design: first read `references/approved-edits.md`.
+Changes to an **approved** design (including a `/factory-design revise CHG-N: requested by CHG-N.M: ...`
+brief): first read `references/approved-edits.md`, and present what changed mentioning who requested it.
 
 ## Approve or reject
 

@@ -74,6 +74,28 @@ def test_idea_is_masked_on_disk(state):
     assert secret not in (state / "planning.json").read_text()
 
 
+def test_idea_add_with_origin_and_list(project, state, capsys):
+    code, out = cli(capsys, "idea", "add", "--from", "12.1", "--file", "cache.py:88", "Drop stale cache")
+    assert code == 0, out
+    assert out["data"]["origin"] == {"task": "CHG-12.1", "file": "cache.py:88"}
+
+    code, out2 = cli(capsys, "idea", "add", "--from", "CHG-12.2", "Missing test")
+    assert code == 0, out2
+    assert out2["data"]["origin"] == {"task": "CHG-12.2"}
+
+    code, out3 = cli(capsys, "idea", "add", "Plain idea")
+    assert code == 0, out3
+    assert "origin" not in out3["data"]
+
+    # Old ideas without origin still load alongside new ones
+    code, listed = cli(capsys, "idea", "list")
+    assert code == 0, listed
+    by_id = {i["id"]: i for i in listed["data"]["ideas"]}
+    assert by_id["I-1"]["origin"] == {"task": "CHG-12.1", "file": "cache.py:88"}
+    assert by_id["I-2"]["origin"] == {"task": "CHG-12.2"}
+    assert "origin" not in by_id["I-3"]
+
+
 def test_corrupted_file(project, state, capsys):
     state.mkdir(parents=True, exist_ok=True)
     (state / "planning.json").write_text("{nope")
