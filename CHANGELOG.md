@@ -49,6 +49,7 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 ### Fixed
 
 - Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
 ## [4.2.0] - 2026-12-21
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
 - Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
