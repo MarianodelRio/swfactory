@@ -203,6 +203,8 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
+    heads = (git.worktree_heads(ctx.main_checkout)
+             if any(r is not None and r["state"] in tasks.ACTIVE for r in records.values()) else {})
     run_index = runs.by_subject(ctx.store.root)
     places = locks.verify_places(ctx.store.root)
     for task in catalog.values():
@@ -213,7 +215,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         live = activity.liveness(record, ctx.store.root) if working and record else None
         missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
-        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared))
+        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads)
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["code_scanning"] = _code_scanning(ctx, task["id"], record) if finished and record else None
         row["merge_wait"] = _merge_wait(ctx, task["id"], record)
@@ -235,7 +237,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
                               and bool(record.get("workspace")) and tasks.workspace_path(record).is_dir())
         row["can_continue"] = _can_continue(task, record, missing, run_index)
-        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared)) if active else []
+        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
         row["approval_waiting"] = _approval_waiting(record)
         row["attention"] = _attention(row)
         row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
@@ -352,8 +354,17 @@ def _stamp(path: Path) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
+def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | None:
+    if heads is not None:
+        head = heads.get(workspace.resolve())
+        if head is not None:
+            return head
+    return git.head(workspace)
+
+
 def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
-         cfg: dict[str, Any], ctx: tasks.Context, stamps: tuple[Any, ...]) -> dict[str, Any]:
+         cfg: dict[str, Any], ctx: tasks.Context, stamps: tuple[Any, ...],
+         heads: dict[Path, str] | None = None) -> dict[str, Any]:
     """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
     (for an active task) workspace commit stay the same: the review gates cost several git calls.
     What Orca says and what depends on the clock is set every time."""
@@ -369,7 +380,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
         return compute()
     workspace = tasks.workspace_path(record) if record.get("workspace") else None
     exists = workspace is not None and workspace.is_dir()
-    head = git.head(workspace) if workspace and exists and record["state"] in tasks.ACTIVE else None
+    head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in tasks.ACTIVE else None
     key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
     cache_key = (str(ctx.store.root), task["id"])
     cached = _rows.get(cache_key)
@@ -393,7 +404,7 @@ def _approval_waiting(record: dict[str, Any] | None) -> bool:
 
 
 def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: tasks.Context,
-               stamps: tuple[Any, ...]) -> list[dict[str, Any]]:
+               stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
     """The sensitive categories an active task touches (see `tasks.sensitive_state`), reused while its
     record, config, base, workspace commit and uncommitted paths stay the same."""
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
@@ -403,6 +414,7 @@ def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any],
     if not cwd.is_dir() or base is None:
         return []
     try:
+        # read here, not from the poll's map: this cache has no expiry, so its key must be today's commit
         key = (*stamps, git.head(cwd), tuple(git.pending_paths(cwd)))
         cache_key = (str(ctx.store.root), task_id)
         cached = _sensitive_cache.get(cache_key)

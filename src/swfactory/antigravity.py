@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system
+from swfactory import runs, system, transcripts
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
 HOOK_TIMEOUT = 10
@@ -117,10 +117,8 @@ def _quota_limit_message(quota: Any) -> str | None:
 
 
 def _last_planner_response(transcript_path: str) -> str | None:
-    from swfactory import limits
-
     try:
-        entries, _ = limits.read_jsonl(Path(transcript_path), TRANSCRIPT_TAIL_BYTES, tail=True)
+        entries, _ = transcripts.read_jsonl(Path(transcript_path), TRANSCRIPT_TAIL_BYTES, tail=True)
     except OSError:
         return None
     for entry in reversed(entries):

@@ -30,6 +30,12 @@ RETRY_SECONDS = 0.02
 RETRIES = 250  # about 5 s: Windows refuses to replace a file another process has open
 
 
+def powershell(argv: list[str]) -> str:
+    """One PowerShell command: `& 'program' 'arg' ...` (single quotes, doubled inside)."""
+    quotes = {ord(c): c * 2 for c in "'\u2018\u2019\u201a\u201b"}  # PowerShell treats the curly ones as quotes
+    return "& " + " ".join("'" + part.translate(quotes) + "'" for part in argv)
+
+
 @contextlib.contextmanager
 def exclusive_lock(path: Path) -> Iterator[None]:
     """Hold an exclusive lock on `path` (created if needed), blocking until it is free. The file
