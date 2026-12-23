@@ -7,7 +7,7 @@ import pytest
 from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
-from swfactory import __version__, config, init, trust
+from swfactory import __version__, config, init_config, trust
 from swfactory.cli import main
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
@@ -472,9 +472,9 @@ def test_an_untouched_section_follows_the_template(project, capsys):
     # As if an older template had been installed and recorded: the section is not the person's.
     old = "## Software Factory\n\nAn older text.\n"
     agents.write_text(agents.read_text().split("## Software Factory")[0] + old)
-    from swfactory.init import _sha
+    from swfactory.init_files import sha
     cfg.write_text(cfg.read_text().replace(
-        tomllib.loads(cfg.read_text())["templates"]["AGENTS.md#software-factory"], _sha(old.rstrip())))
+        tomllib.loads(cfg.read_text())["templates"]["AGENTS.md#software-factory"], sha(old.rstrip())))
     data = plan(capsys)
     assert "AGENTS.md" in paths(data["modify"])
     apply(capsys, data["plan_id"])
@@ -813,7 +813,7 @@ def test_dotted_old_review_keys_are_moved_and_mode_is_not_invented(project, caps
 
 
 def test_mode_is_not_added_while_old_review_keys_remain():
-    body, added, _ = init._add_missing_keys('[review]\nquality = "always"\n')
+    body, added, _ = init_config.add_missing_keys('[review]\nquality = "always"\n')
     assert "review.mode" not in {item["key"] for item in added} and "mode" not in tomllib.loads(body)["review"]
 
 

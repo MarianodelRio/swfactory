@@ -4,7 +4,7 @@ import re
 from importlib import resources
 
 from swfactory import language
-from swfactory.init import _skill_files, _template
+from swfactory.init_skills import read_template, skill_files
 
 RULE = ("Commits, PR titles and bodies, designs (content only; headings stay in English), docs, memory, "
         "decisions and card comments are written in the configured language (")
@@ -18,7 +18,7 @@ def flat(text):
 
 
 def shipped():
-    files = dict(_skill_files())
+    files = dict(skill_files())
     base = resources.files("swfactory").joinpath("templates")
     for folder in ("docs", "docs/decisions", "design", "roles"):
         for entry in base.joinpath(folder).iterdir():
@@ -36,15 +36,15 @@ def test_no_shipped_template_fixes_the_language_to_english():
 
 
 def test_every_writing_skill_and_the_agents_section_carry_the_same_language_rule():
-    texts = {skill: _skill_files()[f"{skill}/SKILL.md"] for skill in WRITING_SKILLS}
-    texts["AGENTS.md"] = _template("docs/AGENTS.md")
+    texts = {skill: skill_files()[f"{skill}/SKILL.md"] for skill in WRITING_SKILLS}
+    texts["AGENTS.md"] = read_template("docs/AGENTS.md")
     for name, text in texts.items():
         text = flat(text.replace("\n- ", "\n"))
         assert RULE in text and RULE_END in text, name
 
 
 def test_memory_has_no_literal_decisions_folder():
-    files = _skill_files()
+    files = skill_files()
     memory = files["factory-build/references/memory.md"]
     assert "docs/decisions" not in memory and "adr.dir" in memory
     assert "docs/decisions/" not in files["factory-build/references/adr-template.md"].split("-->", 1)[1]
@@ -57,7 +57,7 @@ def test_open_findings_heading_is_translated():
 
 
 def test_the_lead_offers_each_open_finding_to_the_person():
-    lead = flat(_skill_files()["factory-build/references/lead.md"])
+    lead = flat(skill_files()["factory-build/references/lead.md"])
     for words in ("open_findings", "question tool", "fix now", "swfactory idea add", "CHG-N.M <finding id>:",
                   "300", "leave it", "task rework"):
         assert words in lead, words

@@ -7,7 +7,7 @@ import pytest
 from conftest import TASK
 from conftest import git as run_git
 
-from swfactory import cli, config, git, init, orca, workspaces
+from swfactory import cli, config, git, init_config, orca, workspaces
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -97,11 +97,11 @@ def test_orca_argument_too_long_is_orca_failed(monkeypatch, tmp_path):
 def test_default_branch_prefers_origin_main_over_the_current_branch(repo):
     run_git("remote", "set-head", "origin", "-d", cwd=repo.root)
     run_git("checkout", "-q", "-b", "feature/x", cwd=repo.root)
-    assert init._default_branch(repo.root) == "main"
+    assert init_config._default_branch(repo.root) == "main"
     run_git("branch", "-q", "-m", "master", cwd=repo.root)
     run_git("update-ref", "refs/remotes/origin/master", "refs/remotes/origin/main", cwd=repo.root)
     run_git("update-ref", "-d", "refs/remotes/origin/main", cwd=repo.root)
-    assert init._default_branch(repo.root) == "master"
+    assert init_config._default_branch(repo.root) == "master"
 
 
 def test_config_that_cannot_be_read_is_config_invalid(tmp_path):

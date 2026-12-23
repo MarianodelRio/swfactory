@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, init, orca, paths, spawn, system, terminals, trust
+from swfactory import config, git, init_skills, init_warnings, orca, paths, spawn, system, terminals, trust
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -301,8 +301,8 @@ def _template_drift(root: Path) -> dict[str, Any]:
     """Installed `factory-template` marks against the shipped ones, as `init` writes them."""
     outdated: list[str] = []
     counts = {"checked": 0, "current": 0, "outdated": 0, "missing": 0, "unreadable": 0}
-    installed_any = any((root / base).is_dir() for base in init.SKILL_BASES)
-    for file in init.skill_files_status(root) if installed_any else []:
+    installed_any = any((root / base).is_dir() for base in init_skills.SKILL_BASES)
+    for file in init_skills.skill_files_status(root) if installed_any else []:
         counts["checked"] += 1
         if file.missing:
             counts["missing"] += 1
@@ -325,7 +325,7 @@ def _doctor(root: Path, orca_problems: list[str]) -> dict[str, Any]:
     category: their text names files and paths, which is free text a person must not paste."""
     problems = [f"Orca: {message}" for message in orca_problems]
     warnings: dict[str, Any] = {}
-    for category, check in init.DOCTOR_FILE_CHECKS.items():
+    for category, check in init_warnings.DOCTOR_FILE_CHECKS.items():
         warnings[category] = _count_warnings(check, root)
     total = sum(count for count in warnings.values() if isinstance(count, int))
     return {"problems_count": len(problems), "warnings_count": total, "problems": problems, "warnings": warnings}

@@ -59,15 +59,15 @@ REPO_MD_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "SKILL.md",
 
 
 def test_installed_skill_references_exist(tmp_path):
-    from swfactory.init import _skill_files
+    from swfactory.init_skills import skill_files
 
-    for rel, content in _skill_files().items():
+    for rel, content in skill_files().items():
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
 
     missing = []
-    for rel, content in _skill_files().items():
+    for rel, content in skill_files().items():
         skill_root = tmp_path / rel.split("/", 1)[0]
         citing_dir = (tmp_path / rel).parent
         for ref in re.findall(r"`([^`\s]+\.md)`", content):
@@ -87,9 +87,9 @@ FOREIGN_FLAGS = {"--porcelain"}
 
 def shipped_texts():
     """Every markdown a skill ships or gets installed: path -> text with line breaks flattened."""
-    from swfactory.init import _skill_files
+    from swfactory.init_skills import skill_files
 
-    return {path: " ".join(text.split()) for path, text in _skill_files().items()}
+    return {path: " ".join(text.split()) for path, text in skill_files().items()}
 
 
 def subcommands(parser):

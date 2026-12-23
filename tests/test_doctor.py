@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import init, trust
+from swfactory import init_skills, trust
 from swfactory.cli import main
 
 
@@ -278,7 +278,7 @@ BUILD = ".claude/skills/factory-build/SKILL.md"
 
 
 def build_mark():
-    return int(init.MARK.search(init._skill_files()["factory-build/SKILL.md"]).group(2))
+    return int(init_skills.MARK.search(init_skills.skill_files()["factory-build/SKILL.md"]).group(2))
 
 
 def test_skill_drift_older_files_are_warned(project, capsys):
@@ -337,8 +337,8 @@ def test_skill_drift_none_when_only_other_skills_exist(project, capsys):
 
 def test_skill_drift_each_warning_counts_all_and_lists_five(project, capsys):
     root = installed(project, capsys)
-    shipped = [rel for rel, text in init._skill_files().items() if init.MARK.search(text)]
-    marked = [f"{base}/{rel}" for base in init.SKILL_BASES for rel in shipped]
+    shipped = [rel for rel, text in init_skills.skill_files().items() if init_skills.MARK.search(text)]
+    marked = [f"{base}/{rel}" for base in init_skills.SKILL_BASES for rel in shipped]
     older, newer, edited = marked[:7], marked[7:14], marked[14:21]
     for path in older:
         set_mark(root, path, 0)
