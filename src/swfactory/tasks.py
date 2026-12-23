@@ -758,6 +758,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
+            "review_agent": reviews.review_agent(record, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
@@ -790,6 +791,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
                        "pending": pending},
+        "review_agent": reviews.review_agent(record, cfg),
         "review_status": statuses,
         "checks": _brief_checks(task, stored, cfg, ctx, unfinished),
         "pr": {"number": pull_request["number"], "url": pull_request.get("url"),
@@ -1180,10 +1182,11 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"task": task_id, "setup": "done"}, []
 
 
-def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tuple[dict[str, str | None], list[str]]:
+def launch_choices(agent: str | None, reviewer: str | None, ctx: Context,
+                   previous: dict[str, Any] | None = None) -> tuple[dict[str, str | None], list[str]]:
     """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
-    each; a provider not given comes from `[agents]`, and the reviewer's else is the lead's. Raises the
-    usage error `launch` would give; the board checks this before claiming, so a bad choice claims
+    each; a provider not given comes from `previous` or `[agents]`, and the reviewer's else is the lead's.
+    Raises the usage error `launch` would give; the board checks this before claiming, so a bad choice claims
     nothing."""
     cfg = _config(ctx)
     agent = agent or cfg["agents"]["lead"] or None
@@ -1191,11 +1194,19 @@ def launch_choices(agent: str | None, reviewer: str | None, ctx: Context) -> tup
         raise FactoryError("agent_missing",
                            f"name the lead agent (--agent {'|'.join(config.AGENT_NAMES)}) or set agents.lead",
                            EXIT_USAGE)
-    reviewer = reviewer or cfg["agents"]["reviewer"] or agent
+    reviewer, reviewer_source = reviews.resolve_reviewer(reviewer, previous=previous, cfg=cfg, lead=agent)
+    assert reviewer is not None
     in_orca = orca_in_use(ctx)
     model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home(), in_orca)
     reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home(), in_orca)
-    return {"agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
+    configured_reviewer = cfg["agents"]["reviewer"] or None
+    if configured_reviewer and reviewer != configured_reviewer:
+        warnings = warnings + [
+            f"reviewer is {limits.NAMES.get(reviewer, reviewer)} "
+            f"(config says {limits.NAMES.get(configured_reviewer, configured_reviewer)})"
+        ]
+    return {"agent": agent, "reviewer": reviewer, "reviewer_source": reviewer_source,
+            "model": model, "effort": effort,
             "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
 
 
@@ -1209,8 +1220,9 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
-    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer or previous.get("reviewer"), ctx)
+    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
+    reviewer_source = chosen["reviewer_source"]
     model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
     where = opener(ctx, terminal)
@@ -1227,9 +1239,10 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
             raise FactoryError("already_launched", message, EXIT_CONFLICT)
-        before.update({key: attempt.get(key) for key in (*AGENT_CHOICES, "inherited") if key in attempt})
+        before.update({key: attempt.get(key)
+                       for key in (*AGENT_CHOICES, "reviewer_source", "inherited") if key in attempt})
         attempt.pop("inherited", None)
-        attempt.update(agent=agent, reviewer=reviewer, model=model, effort=effort,
+        attempt.update(agent=agent, reviewer=reviewer, reviewer_source=reviewer_source, model=model, effort=effort,
                        reviewer_model=reviewer_model, reviewer_effort=reviewer_effort)
         return state
 
@@ -1257,10 +1270,12 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        _set_attempt(ctx, task_id, before, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed",
+                     drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     except FactoryError:
-        _set_attempt(ctx, task_id, before, "launch_failed")
+        _set_attempt(ctx, task_id, before, "launch_failed",
+                     drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     _set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
     warnings += orca.update_card(workspace_path(record), task_id, task["title"], "in_progress",
@@ -1299,9 +1314,12 @@ def _short_id(task_id: str) -> str:
     return task_id.removeprefix("CHG-") if "." in task_id else task_id
 
 
-def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str) -> None:
+def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str,
+                 drop: tuple[str, ...] = ()) -> None:
     def apply(state: State) -> State:
         state["attempts"][-1].update(fields)
+        for key in drop:
+            state["attempts"][-1].pop(key, None)
         return state
 
     ctx.store.update_task(task_id, apply, event)
@@ -2671,6 +2689,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         model=attempt.get("model"),
         reviewer=attempt.get("reviewer"),
         reviewer_model=attempt.get("reviewer_model"),
+        review_agent=reviews.review_agent(record, cfg),
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
