@@ -36,13 +36,16 @@ What swfactory cannot do, and the assumptions it works under.
   permission.
 - `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
   (a session you opened by hand is not found), and the board does not read its session folders.
-- Only Gemini models are offered for it, although `agy` also lists Claude ones. swfactory passes no
+- Only Gemini models are offered for it, although `agy` also lists Claude ones. `swfactory` does not
+  pass `--effort` to `agy` (which ignores it), so `models.antigravity.<role>_effort` has no effect;
+  when `agy` encodes effort in the model id, set that model id directly. swfactory passes no
   permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
   is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.
 - Its terminal commands run in a sandbox that sees only the task's workspace, so `swfactory`, `git commit`
   and `gh` must run outside it (`BypassSandbox: true`); inside it `swfactory` answers `state_unreachable`.
-  The lead is told so when it starts. A reviewer saves its report in a folder the sandbox can write and
-  swfactory delivers it itself.
+  Both the lead and the reviewer are told so when they start; the reviewer is also told to read diffs
+  one file at a time because `agy` cuts long command output. A reviewer saves its report in a folder
+  the sandbox can write and swfactory delivers it itself.
 - Its approval guard is the `swfactory-approvals` hook in `.agents/hooks.json`; the file may also hold
   your own hooks, which init leaves as they are.
 - Some users report that Google suspended their accounts when using Antigravity through other tools.

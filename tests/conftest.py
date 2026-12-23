@@ -54,7 +54,7 @@ PLATFORM_MODULES = {
     "test_orca", "test_orca_workspace", "test_output", "test_paths", "test_publish", "test_quick", "test_report",
     "test_review", "test_runs", "test_secrets", "test_shared_verification", "test_snapshot", "test_state",
     "test_sync", "test_system", "test_telemetry", "test_terminal_choice", "test_terminals", "test_trial",
-    "test_trust", "test_verify", "test_verify_locks", "test_verify_runs", "test_workspaces",
+    "test_trust", "test_verify", "test_verify_locks", "test_verify_queue", "test_verify_runs", "test_workspaces",
 }
 
 

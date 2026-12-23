@@ -18,17 +18,17 @@ def plain_programs(monkeypatch):
 
 def test_claude_launch():
     assert agents.launch_argv("claude", "go", "opus", "high", "sid-1") == [
-        "claude", "--session-id", "sid-1", "--model", "opus", "--effort", "high", "go"]
-    assert agents.launch_argv("claude", "go", None, None, "sid-1") == ["claude", "--session-id", "sid-1", "go"]
+        "claude", "--session-id", "sid-1", "--model", "opus", "--effort", "high", "--", "go"]
+    assert agents.launch_argv("claude", "go", None, None, "sid-1") == ["claude", "--session-id", "sid-1", "--", "go"]
     assert agents.launch_argv("claude", "go", "opus", None, "s", '{"hooks": {}}') == [
-        "claude", "--session-id", "s", "--model", "opus", "--settings", '{"hooks": {}}', "go"]
+        "claude", "--session-id", "s", "--model", "opus", "--settings", '{"hooks": {}}', "--", "go"]
 
 
 def test_claude_resume():
     assert agents.resume_argv("claude", "sid-1", "continue", "opus", "high", "/w") == [
-        "claude", "--resume", "sid-1", "--model", "opus", "--effort", "high", "continue"]
+        "claude", "--resume", "sid-1", "--model", "opus", "--effort", "high", "--", "continue"]
     assert agents.resume_argv("claude", "sid-1", "continue", None, None, "/w", "{}") == [
-        "claude", "--resume", "sid-1", "--settings", "{}", "continue"]
+        "claude", "--resume", "sid-1", "--settings", "{}", "--", "continue"]
 
 
 def test_codex_launch_ignores_the_session_id():
@@ -157,20 +157,31 @@ def test_the_program_that_runs_hooks_is_this_swfactory(monkeypatch):
 def test_antigravity_launch_and_resume(tmp_path):
     assert agents.launch_argv("antigravity", "go", "gemini-4-neon", "medium", "ignored",
                               ["--add-dir", str(tmp_path)]) == [
-        "agy", "--model", "gemini-4-neon", "--effort", "medium", "--add-dir", str(tmp_path),
+        "agy", "--model", "gemini-4-neon", "--add-dir", str(tmp_path),
         "--prompt-interactive", "go"]
-    assert agents.resume_argv("antigravity", "conv-9", "continue", None, None, "/w",
+    assert agents.resume_argv("antigravity", "conv-9", "continue", "gemini-4-neon", "high", "/w",
                               ["--add-dir", str(tmp_path)]) == [
-        "agy", "--conversation", "conv-9", "--add-dir", str(tmp_path), "--prompt-interactive", "continue"]
+        "agy", "--conversation", "conv-9", "--model", "gemini-4-neon", "--add-dir", str(tmp_path),
+        "--prompt-interactive", "continue"]
 
 
 def test_claude_mcp_none_and_all():
     assert agents.launch_argv("claude", "go", None, None, "s", mcp="all") == [
-        "claude", "--session-id", "s", "go"]
+        "claude", "--session-id", "s", "--", "go"]
     assert agents.launch_argv("claude", "go", None, None, "s", mcp="none") == [
-        "claude", "--session-id", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "go"]
+        "claude", "--session-id", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--", "go"]
     assert agents.resume_argv("claude", "s", "continue", None, None, "/w", mcp="none") == [
-        "claude", "--resume", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "continue"]
+        "claude", "--resume", "s", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--", "continue"]
+
+
+@pytest.mark.parametrize("mcp", ["all", "none", ["context7"]])
+@pytest.mark.parametrize("prompt", ["go", "- a list item"])
+def test_claude_prompt_is_the_only_argument_after_the_options(mcp, prompt):
+    # `--mcp-config` takes several values: without `--` it swallows the prompt as another config file.
+    launch = agents.launch_argv("claude", prompt, None, None, "s", mcp=mcp)
+    resume = agents.resume_argv("claude", "s", prompt, None, None, "/w", mcp=mcp)
+    assert launch[-2:] == ["--", prompt]
+    assert resume[-2:] == ["--", prompt]
 
 
 def test_claude_mcp_list_filters_repo_mcp_json_and_warns_on_missing(tmp_path):
