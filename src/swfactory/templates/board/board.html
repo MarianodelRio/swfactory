@@ -851,11 +851,14 @@ function reworkDialog(task) {
 // Recover and Unblock say what will happen first: the board answers a preview (it changes nothing), and the button comes after it.
 function explainDialog(task, o) {
   const st = { data: null, replace: false };
+  const values = o.values ? o.values(task) : {};
+  const fields = o.fields ? o.fields(values) : null;
+  const payload = (base) => (o.payload ? { ...base, ...o.payload(values) } : base);
   const box = h("div", { class: "explain" }, h("div", { class: "dim" }, "Checking what will happen…"));
   const ok = h("button", { class: "btn primary", type: "submit", disabled: true }, o.confirm);
   const sync = () => { ok.disabled = !st.data || Boolean(st.data.refusal) || Boolean(o.needsReplace && o.needsReplace(st.data) && !st.replace); };
   openDialog((close) => {
-    postAction(o.route, { task: task.id, preview: true }).then((answer) => {
+    postAction(o.route, payload({ task: task.id, preview: true })).then((answer) => {
       st.data = answer.data || {};
       box.replaceChildren(...[o.body(st.data),  // replaceChildren writes null and arrays as text
         st.data.refusal ? h("div", { class: "critique-warn", role: "alert" }, st.data.refusal.message) : null,
@@ -865,14 +868,18 @@ function explainDialog(task, o) {
       sync();
     }, (error) => box.replaceChildren(h("div", { class: "critique-warn", role: "alert" }, error.message || String(error))));
     return h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); if (ok.disabled) return; close();
-        act(o.key + ":" + task.id, o.route, { task: task.id, replace: st.replace }, o.done, o.failed); } },
-      h("h2", {}, `${o.title} ${shortId(task.id)}`), h("div", { class: "dim" }, task.title), box,
+        act(o.key + ":" + task.id, o.route, payload({ task: task.id, replace: st.replace }), o.done, o.failed); } },
+      h("h2", {}, `${o.title} ${shortId(task.id)}`), h("div", { class: "dim" }, task.title), fields, box,
       h("div", { class: "actions" }, cancelButton(close), ok));
   });
 }
 const stepList = (steps) => [h("div", { class: "faint", style: "font-size:12px" }, "What will happen:"),
   h("ol", { class: "steps" }, (steps || []).map((step) => h("li", {}, step)))];
 const recoverDialog = (task) => explainDialog(task, { title: "Recover", confirm: "Recover task", key: "recover", route: "api/tasks/recover",
+  values: (t) => { const installed = (data.providers && data.providers.installed) || [];
+    return { agent: installed.includes(t.agent) ? t.agent : undefined }; },
+  fields: (values) => providerForm(values, false),
+  payload: (values) => ({ agent: values.agent }),
   needsReplace: (d) => d.needs_replace,
   body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), d.git_status && d.git_status.length ? ` · ${d.git_status.length} uncommitted file${d.git_status.length === 1 ? "" : "s"} kept` : " · no uncommitted files"),
     stepList(d.steps), h("div", { class: "faint", style: "font-size:12px" }, "The new agent cannot be given extra instructions here: it continues from the last checkpoint.")],

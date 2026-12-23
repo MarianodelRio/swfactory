@@ -173,7 +173,7 @@ marks the tasks whose agents stopped at a usage limit. A task **Ready to merge**
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 **Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
 changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
-it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, and numbered steps:
+it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, an **Agent** picker (defaulting to the task's current agent, so you can continue with another provider when one fails), and numbered steps:
 close the attempt and open the next one in the same workspace, then start a new lead agent that continues from the last
 checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
 or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
