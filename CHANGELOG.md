@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+### Changed
+
+- With `[verify] exclusive`, verifies now run first come, first served (a later one can no longer overtake one that was waiting), the waiting notice says the position in the queue, and `task show --json`, `status --json` and the board show who runs and who waits (`verify_lock`) (#242)
+
 ## [4.2.0] - 2026-12-21
 
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
