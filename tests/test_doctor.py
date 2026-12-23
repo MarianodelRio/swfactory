@@ -453,3 +453,50 @@ def test_the_init_skill_asks_for_code_scanning_only_when_it_is_used():
     decisions = Path(__file__).parents[1] / "src/swfactory/templates/skills/factory-init/references/decisions.md"
     text = decisions.read_text()
     assert "`git.code_scanning` is `true`" in text and "write nothing" in text and "`[git] code_scanning`" in text
+
+
+def test_doctor_reports_machine_cores_and_memory(project, capsys, monkeypatch):
+    from swfactory import facts
+
+    with monkeypatch.context() as mp:
+        mp.setattr(facts.os, "cpu_count", lambda: 4)
+        mp.setattr(facts, "_read_meminfo", lambda: (8192 * 1024, 4096 * 1024))
+        assert doctor(capsys)["machine"] == {"cores": 4, "total_memory_mb": 8192, "available_memory_mb": 4096}
+
+    monkeypatch.setattr(facts.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(facts.sys, "platform", "darwin")
+    assert doctor(capsys)["machine"] == {"cores": 8, "total_memory_mb": None, "available_memory_mb": None}
+
+
+def test_doctor_reports_ci_parallel_tests(project, capsys):
+    (project.root / "pyproject.toml").write_text('[project]\nname = "x"\n[tool.pytest.ini_options]\n')
+    assert doctor(capsys)["ci_parallel_tests"] is None  # no CI workflows
+
+    workflows = project.root / ".github/workflows"
+    workflows.mkdir(parents=True)
+    ci = workflows / "ci.yml"
+    ci.write_text("on: [pull_request]\njobs:\n  test:\n    steps:\n      - name: run pytest\n        run: pytest\n")
+    assert doctor(capsys)["ci_parallel_tests"] is False  # `- name:` is not `-n`
+
+    ci.write_text("on: [pull_request]\njobs:\n  test:\n    steps:\n      - run: pytest -n 4\n")
+    assert doctor(capsys)["ci_parallel_tests"] is True
+
+    ci.write_text("on: [pull_request]\njobs:\n  test:\n    steps:\n      - run: pytest --shard=1/4\n")
+    assert doctor(capsys)["ci_parallel_tests"] is True
+
+    (project.root / ".factory").mkdir()
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[checks]\ntest = "pytest -n auto"\n')
+    assert doctor(capsys)["ci_parallel_tests"] is False
+
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[checks]\n')
+    (project.root / "pyproject.toml").unlink()
+    assert doctor(capsys)["ci_parallel_tests"] is None  # local test command is "ask"
+
+
+def test_the_init_skill_proposes_max_parallel_and_parallel_tests():
+    decisions = Path(__file__).parents[1] / "src/swfactory/templates/skills/factory-init/references/decisions.md"
+    text = decisions.read_text()
+    assert "max_parallel" in text
+    assert "busy_cores" in text and "peak_memory_mb" in text
+    assert "other load" in text.lower()
+    assert "ci_parallel_tests" in text or "parallel test runner" in text.lower()

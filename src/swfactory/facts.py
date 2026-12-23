@@ -8,7 +8,9 @@ taken from the repository is masked.
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -225,3 +227,66 @@ def github(root: Path) -> tuple[dict[str, Any] | None, str | None]:
     except (ValueError, KeyError, TypeError, AttributeError):
         return found, f"the rules of {branch} could not be read: gh gave an answer swfactory does not understand"
     return found, None
+
+
+PARALLEL_TEST_FLAG = re.compile(r"(?:^|\s)(?:-n(?:\s|\d|=)|--shard(?:\s|=|$))")
+PYTEST_WORD = re.compile(r"\bpytest\b")
+
+
+def _read_meminfo() -> tuple[int, int] | None:
+    """`(MemTotal, MemAvailable)` in kB from `/proc/meminfo` on Linux, or None."""
+    if sys.platform != "linux":
+        return None
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        if key in ("MemTotal", "MemAvailable"):
+            parts = rest.split()
+            if parts:
+                try:
+                    values[key] = int(parts[0])
+                except ValueError:
+                    return None
+    if "MemTotal" in values and "MemAvailable" in values:
+        return values["MemTotal"], values["MemAvailable"]
+    return None
+
+
+def machine() -> dict[str, int | None]:
+    """Host CPU cores and Linux memory in MB (None off Linux or when `/proc/meminfo` is unreadable)."""
+    mem = _read_meminfo()
+    return {
+        "cores": os.cpu_count(),
+        "total_memory_mb": mem[0] // 1024 if mem is not None else None,
+        "available_memory_mb": mem[1] // 1024 if mem is not None else None,
+    }
+
+
+def ci_parallel_tests(root: Path, test_command: str | None) -> bool | None:
+    """Whether a CI workflow runs `pytest` with `-n` or `--shard` while `test_command` does not;
+    None when there are no workflows or `test_command` is unknown."""
+    if not test_command or test_command == "ask":
+        return None
+    files = sorted((root / ".github" / "workflows").glob("*.y*ml"))
+    if not files:
+        return None
+    ci_parallel = False
+    readable = False
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        readable = True
+        if PYTEST_WORD.search(text) and PARALLEL_TEST_FLAG.search(text):
+            ci_parallel = True
+            break
+    if not readable:
+        return None
+    if not ci_parallel:
+        return False
+    return not bool(PARALLEL_TEST_FLAG.search(test_command))

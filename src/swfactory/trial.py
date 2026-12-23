@@ -8,21 +8,24 @@ not needed.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, runner, system, workspaces
+from swfactory import config, facts, git, runner, system, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 NAME_PREFIX = "swfactory-trial-"
 SECONDS_PER_MINUTE = 60.0
 READY_MINUTES = 2  # `[verify] ready` has a fixed limit
 OUTPUT_CHARS = 3000
+SAMPLE_INTERVAL = 0.2
 
 
 def run_trial(checkout: Path, main_checkout: Path,
@@ -134,6 +137,7 @@ def _run_checks(cfg: dict[str, Any], root: Path,
         for number, (name, check) in enumerate(cfg["checks"].items(), start=1):
             if ready and ready["status"] != "passed":
                 entry = {"command": mask_secrets(check["command"]), "status": "not_run", "seconds": 0.0,
+                         "busy_cores": None, "peak_memory_mb": None,
                          "output": "the environment is not ready (`[verify] ready` failed)"}
             else:
                 minutes = timeout_minutes or check.get("timeout_minutes") or cfg["verify"]["timeout_minutes"]
@@ -142,12 +146,73 @@ def _run_checks(cfg: dict[str, Any], root: Path,
     return ready, results
 
 
+def _read_proc() -> tuple[int, int, int, int] | None:
+    """Sample `(busy_jiffies, total_jiffies, mem_total_kb, mem_available_kb)` on Linux, or None."""
+    if sys.platform != "linux":
+        return None
+    try:
+        stat = Path("/proc/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    cpu_line = next((line for line in stat.splitlines() if line.startswith("cpu ")), None)
+    if cpu_line is None:
+        return None
+    try:
+        fields = [int(part) for part in cpu_line.split()[1:]]
+    except ValueError:
+        return None
+    if len(fields) < 4:
+        return None
+    idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
+    total = sum(fields[:8])
+    mem = facts._read_meminfo()
+    if mem is None:
+        return None
+    return total - idle, total, mem[0], mem[1]
+
+
+def _summarize_resources(start: tuple[int, int, int, int] | None,
+                         samples: list[tuple[int, int, int, int]],
+                         end: tuple[int, int, int, int] | None) -> tuple[float | None, float | None]:
+    """Average busy cores (1 decimal) and peak memory delta in MB above the start."""
+    if start is None or end is None:
+        return None, None
+    d_total = end[1] - start[1]
+    d_busy = end[0] - start[0]
+    cores = os.cpu_count() or 1
+    busy_cores = round(max(0.0, (d_busy / d_total) * cores), 1) if d_total > 0 and d_busy >= 0 else None
+    start_used_mb = (start[2] - start[3]) / 1024
+    peak_used_mb = max((s[2] - s[3]) / 1024 for s in (start, *samples, end))
+    peak_memory_mb = round(max(0.0, peak_used_mb - start_used_mb), 1)
+    return busy_cores, peak_memory_mb
+
+
 def _execute(name: str, check: config.Check, root: Path, log: Path, minutes: int) -> dict[str, Any]:
     _announce(f"trial: running {name} (output: {log})")
     started = time.monotonic()
-    done = runner.run(check["command"], root, check["cwd"], log, minutes)
+    start_sample = _read_proc()
+    samples: list[tuple[int, int, int, int]] = []
+    stop = threading.Event()
+    sampler: threading.Thread | None = None
+    if start_sample is not None:
+        def poll() -> None:
+            while not stop.wait(SAMPLE_INTERVAL):
+                if (sample := _read_proc()) is not None:
+                    samples.append(sample)
+
+        sampler = threading.Thread(target=poll, daemon=True)
+        sampler.start()
+    try:
+        done = runner.run(check["command"], root, check["cwd"], log, minutes)
+    finally:
+        stop.set()
+        if sampler is not None:
+            sampler.join()
+    end_sample = _read_proc() if start_sample is not None else None
+    busy_cores, peak_memory_mb = _summarize_resources(start_sample, samples, end_sample)
     return {"command": mask_secrets(check["command"]), "status": "timed_out" if done.timed_out else done.status,
             "seconds": round(time.monotonic() - started, 1),
+            "busy_cores": busy_cores, "peak_memory_mb": peak_memory_mb,
             "output": "" if done.status == "passed" else done.output[-OUTPUT_CHARS:]}
 
 

@@ -75,6 +75,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     configured = config.load_config(root / ".factory" / "config.toml") if (root / ".factory").is_dir() else None
 
     projects = facts.projects(root)
+    checks = _checks(root, configured)
     github, github_problem = facts.github(root)
     setting = str((configured or config.DEFAULTS)["terminal"]["open"])
     orca_facts = _orca(main_checkout, configured, problems, setting)
@@ -88,6 +89,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
             "pending_changes": len(git.run(["status", "--porcelain"], root).splitlines()),
             "worktrees": [str(p) for p in git.worktree_paths(root)],
         },
+        "machine": facts.machine(),
         "orca": orca_facts,
         "terminal": terminal,
         "agents": {agent: trust.installed(agent) for agent in config.AGENT_NAMES},
@@ -95,9 +97,10 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         "stack": _stack(root, projects),
         "projects": projects,
         "commands": facts.commands(root, projects),
-        "checks": _checks(root, configured),
+        "checks": checks,
         "ci": sorted(p.relative_to(root).as_posix() for p in (root / ".github" / "workflows").glob("*.y*ml")),
         "ci_jobs": facts.ci_jobs(root),
+        "ci_parallel_tests": facts.ci_parallel_tests(root, checks.get("test")),
         "compose": facts.compose(root, projects),
         "worktree_hooks": facts.worktree_hooks(root),
         "github": github,
