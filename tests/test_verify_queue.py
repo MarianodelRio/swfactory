@@ -152,6 +152,37 @@ def test_the_board_row_says_who_waits(claimed, tmp_path):  # noqa: F811
     assert "verify_lock" not in row()  # though the rest of the row is reused
 
 
+def test_check_waits_for_the_shared_verify_queue_when_exclusive(claimed, store, tmp_path):  # noqa: F811
+    marker = tmp_path / "ran"
+    (claimed.root / ".factory").mkdir(exist_ok=True)
+    (claimed.root / ".factory/config.toml").write_text(
+        f'schema_version = 1\n[checks]\ntest = "python -c \\"open(r\'{marker.as_posix()}\', \'w\').close()\\""\n'
+        "[verify]\nexclusive = true\n",
+        encoding="utf-8",
+    )
+    order = []
+    holder = Waiter(store.root, TASK, order)
+    until(lambda: order == [TASK])
+    process = subprocess.Popen(
+        [sys.executable, "-m", "swfactory", "check", "--json"],
+        cwd=claimed.root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        until(lambda: waiting(store.root) == ["swfactory check"])
+        assert not marker.exists()
+        holder.finish()
+        stdout, stderr = process.communicate(timeout=30)
+    finally:
+        holder.finish()
+        if process.poll() is None:
+            process.kill()
+    assert process.returncode == 0, stderr
+    assert json.loads(stdout)["data"]["passed"] is True
+    assert marker.exists()
+
 def stamp(seconds_ago):
     return iso(time.time() - seconds_ago)
 

@@ -183,7 +183,7 @@ With `exclusive = true` the verifies of different tasks also run one at a time, 
 share a database server or slow each other down. They take their turn in the order they asked; a
 `verify` that was killed while waiting is skipped. A waiting `verify` says on stderr which task it
 waits for, since when and its position in the queue (then every minute), and gives up after 60
-minutes with `verify_busy`. `swfactory check` does not wait, and neither does a `verify` that reuses
+minutes with `verify_busy`. `swfactory check` waits in the same queue when it has checks to run; a `verify` that reuses
 every result and runs nothing.
 
 While a task's verify runs or waits for this turn (with or without `exclusive`), its row in

@@ -1455,20 +1455,25 @@ def workspace_path(record: State) -> Path:
 
 
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
-           force: bool = False) -> tuple[dict[str, Any], list[str]]:
+           force: bool = False, dirty: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run, in the task's workspace, the project checks and AC commands that are not proven for the
     code as it is; the others are reused. `force` runs all of them. An AC is `verified`
     only on exit code 0; a command that cannot run is `not_run`, never passed. In `ci_mode`
     `defer`, a `ci = true` check is not run: it is `ci` and its ACs `deferred`, unless `only`
     names it.
 
+    Refuses with `workspace_not_clean` before queueing or running anything when behavioral files
+    have tracked uncommitted changes, unless `--only` or `--dirty` is passed.
+
     `only` (execution ids or check names) runs just those and keeps the other results with the
     commit they ran on, so one that no longer covers the code is `stale`."""
-    task, _ = _verifiable(task_id, ctx)
+    task, record = _verifiable(task_id, ctx)
     cfg = _config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
+    if only is None and not dirty:
+        _require_clean_code(task_id, workspace_path(record), cfg)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
         if not cfg["verify"]["exclusive"]:
@@ -1488,6 +1493,21 @@ class _NeedsSharedLock(Exception):
     def __init__(self, expected: float | None) -> None:
         super().__init__()
         self.expected = expected
+
+
+def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
+    """Refuse `verify` when tracked behavioral files have uncommitted changes."""
+    changed, _ = git.uncommitted(cwd)
+    uncommitted_code = [path for path in changed if file_policy.behavioral(path, cfg)]
+    if uncommitted_code:
+        shown = ", ".join(uncommitted_code[:5]) + ("…" if len(uncommitted_code) > 5 else "")
+        raise FactoryError(
+            "workspace_not_clean",
+            f"the workspace of {task_id} has uncommitted changes ({shown}): commit them before verifying",
+            EXIT_PRECONDITION,
+            details=uncommitted_code,
+            next=f"commit first, then: swfactory task verify {task_id} (or pass --dirty or --only <id>)",
+        )
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
@@ -1817,29 +1837,33 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
                            next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
     # Nothing is recorded here, so the end of the output goes in the error itself.
-    _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     results: dict[str, dict[str, Any]] = {}
     defer = cfg["verify"]["ci_checks"] == "defer"
     skipped = [name for name, check in checks.items() if defer and check.get("ci")]
-    folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
-    keep = False
-    try:
-        for number, (name, check) in enumerate(checks.items(), start=1):
-            if name in skipped:
-                continue
-            log = folder / f"check-{number}.txt"
-            _announce(f"check: running {name} (output: {log})")
-            started = time.monotonic()
-            done = runner.run(check["command"], cwd, check["cwd"], log,
-                              _timeout_minutes({"checks": [name]}, cfg))
-            kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
-            results[name] = {"command": check["command"], "status": done.status, "output": kept,
-                             "seconds": round(time.monotonic() - started, 1)}
-            if done.status != "passed":
-                results[name]["log"], keep = str(log), True
-    finally:
-        if not keep:
-            shutil.rmtree(folder, ignore_errors=True)
+    to_run = [(number, name, check) for number, (name, check) in enumerate(checks.items(), start=1)
+              if name not in skipped]
+    lock = (locks.shared_verify(ctx.store.root, "swfactory check")
+            if to_run and cfg["verify"]["exclusive"] else contextlib.nullcontext())
+    with lock:
+        if to_run:
+            _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+        folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
+        keep = False
+        try:
+            for number, name, check in to_run:
+                log = folder / f"check-{number}.txt"
+                _announce(f"check: running {name} (output: {log})")
+                started = time.monotonic()
+                done = runner.run(check["command"], cwd, check["cwd"], log,
+                                  _timeout_minutes({"checks": [name]}, cfg))
+                kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
+                results[name] = {"command": check["command"], "status": done.status, "output": kept,
+                                 "seconds": round(time.monotonic() - started, 1)}
+                if done.status != "passed":
+                    results[name]["log"], keep = str(log), True
+        finally:
+            if not keep:
+                shutil.rmtree(folder, ignore_errors=True)
     warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
     data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
     return data, warnings
