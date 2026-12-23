@@ -1,0 +1,995 @@
+#!/usr/bin/env python3
+"""Maintainer helper for running parallel workers, opening PRs, and landing them in order.
+
+Standard library only (Python 3.11+). Run from the main checkout or any linked worktree:
+
+    uv run scripts/dev.py assign <issue> <slug> [--type feat|fix|docs|test|chore|refactor] [--brief FILE]
+    uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity] [--model M] [--read-only]
+    uv run scripts/dev.py pr <worktree> --title T --body FILE [--assisted-by "Tool (model)"]
+    uv run scripts/dev.py queue <pr>[:<worktree>]...
+    uv run scripts/dev.py wait [<pr>...] [--main]
+    uv run scripts/dev.py status
+    uv run scripts/dev.py changelog [--write]
+    uv run scripts/dev.py link
+
+Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local.example.toml`):
+    [worker]
+      opener       = "terminal" | "orca"      (default: "terminal")
+      worktrees    = "../<repo>-worktrees"    (for opener = "terminal")
+      agent        = "claude" | "codex" | "antigravity"
+      model        = "<model-id>"
+      orca         = "<path-to-orca>"         (default: "orca")
+      agy_settings = "<path-to-json>"         (optional Antigravity settings template)
+    [git]
+      trailers     = ["Co-Authored-By: ..."]  (extra commit trailers for `pr`)
+    [queue]
+      required     = ["build", ...]           (fallback when branch protection cannot be read)
+      poll_seconds = 15
+      max_polls    = 80
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+from typing import Any
+
+BRANCH_TYPES = ("feat", "fix", "docs", "test", "chore", "refactor")
+AGENTS = ("claude", "codex", "antigravity")
+CHANGELOG_SECTIONS = ("Added", "Changed", "Fixed", "Removed")
+FRAGMENT_RE = re.compile(r"^(.+)\.(added|changed|fixed|removed)\.md$", re.IGNORECASE)
+ASSIGNMENT_PROMPT = "Read .dev/assignment.md and carry out the assignment."
+
+
+def _tool_cmd(name: str, env_var: str, configured: str | None = None) -> list[str]:
+    override = os.environ.get(env_var)
+    if override:
+        stripped = override.strip()
+        if stripped.startswith("["):
+            parsed = json.loads(stripped)
+            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                return parsed
+        return [stripped]
+    return [configured] if configured else [name]
+
+
+def _run(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    check: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, cwd=cwd, check=check, capture_output=True, text=True)
+
+
+def _git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return _run([*_tool_cmd("git", "DEV_GIT"), *args], cwd=cwd, check=check)
+
+
+def _gh(*args: str, cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess[str]:
+    return _run([*_tool_cmd("gh", "DEV_GH"), *args], cwd=cwd, check=check)
+
+
+def _orca(
+    *args: str,
+    cfg: dict[str, Any],
+    cwd: Path | None = None,
+    check: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    configured = cfg.get("worker", {}).get("orca")
+    cmd = _tool_cmd("orca", "DEV_ORCA", str(configured) if configured else None)
+    return _run([*cmd, *args], cwd=cwd, check=check)
+
+
+def _uv(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return _run([*_tool_cmd("uv", "DEV_UV"), *args], cwd=cwd, check=check)
+
+
+def _repo_roots(start: Path | None = None) -> tuple[Path, Path, Path]:
+    """Return (current_toplevel, main_root, git_common_dir)."""
+    where = start or Path.cwd()
+    top = Path(_git("rev-parse", "--show-toplevel", cwd=where).stdout.strip()).resolve()
+    common_raw = _git("rev-parse", "--git-common-dir", cwd=where).stdout.strip()
+    common = Path(common_raw)
+    if not common.is_absolute():
+        common = (where / common).resolve()
+    else:
+        common = common.resolve()
+    main_root = common.parent if common.name == ".git" else top
+    return top, main_root, common
+
+
+def _load_config(current_root: Path, main_root: Path) -> dict[str, Any]:
+    for base in (current_root, main_root):
+        path = base / ".dev.local.toml"
+        if path.is_file():
+            with path.open("rb") as fh:
+                return tomllib.load(fh)
+    return {}
+
+
+def _ensure_git_exclude(common_dir: Path, entry: str) -> None:
+    exclude = common_dir / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
+    if entry not in lines:
+        lines.append(entry)
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _worktrees_dir(main_root: Path, cfg: dict[str, Any]) -> Path:
+    configured = cfg.get("worker", {}).get("worktrees")
+    if configured:
+        path = Path(str(configured)).expanduser()
+        return path if path.is_absolute() else (main_root / path).resolve()
+    return (main_root.parent / f"{main_root.name}-worktrees").resolve()
+
+
+def _format_cmd(argv: list[str]) -> str:
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    return shlex.join(argv)
+
+
+def _list_worktrees(main_root: Path) -> list[tuple[Path, str]]:
+    """Return [(path, branch_name)] for every worktree of the repository."""
+    out = _git("worktree", "list", "--porcelain", cwd=main_root).stdout
+    results: list[tuple[Path, str]] = []
+    cur_path: Path | None = None
+    cur_branch = ""
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            if cur_path is not None:
+                results.append((cur_path, cur_branch))
+            cur_path = Path(line.removeprefix("worktree ")).resolve()
+            cur_branch = ""
+        elif line.startswith("branch "):
+            ref = line.removeprefix("branch ").strip()
+            cur_branch = ref.removeprefix("refs/heads/")
+    if cur_path is not None:
+        results.append((cur_path, cur_branch))
+    return results
+
+
+def _repo_name(main_root: Path) -> str:
+    res = _gh("repo", "view", "--json", "nameWithOwner", cwd=main_root)
+    if res.returncode == 0 and res.stdout.strip():
+        data = json.loads(res.stdout)
+        name = data.get("nameWithOwner")
+        if isinstance(name, str) and name:
+            return name
+    return "{owner}/{repo}"
+
+
+# ---------------------------------------------------------------------------
+# assign
+# ---------------------------------------------------------------------------
+
+
+def cmd_assign(args: argparse.Namespace) -> int:
+    current_root, main_root, common_dir = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worker_cfg = cfg.get("worker", {})
+    opener = str(worker_cfg.get("opener", "terminal"))
+
+    branch = f"{args.type}/{args.issue}-{args.slug}"
+    wt_name = f"{args.issue}-{args.slug}"
+
+    _git("fetch", "-q", "origin", cwd=main_root)
+
+    if opener == "orca":
+        res = _orca(
+            "worktree", "create",
+            "--name", wt_name,
+            "--repo", f"path:{main_root}",
+            "--base-branch", "origin/main",
+            "--json",
+            cfg=cfg,
+            cwd=main_root,
+        )
+        if res.returncode != 0:
+            print(res.stderr or res.stdout or "orca worktree create failed", file=sys.stderr)
+            return 1
+        payload = json.loads(res.stdout)
+        wt_path = Path(payload["result"]["worktree"]["path"]).resolve()
+        _git("checkout", "-B", branch, cwd=wt_path)
+    else:
+        wt_base = _worktrees_dir(main_root, cfg)
+        wt_base.mkdir(parents=True, exist_ok=True)
+        wt_path = wt_base / wt_name
+        _git("worktree", "add", "-b", branch, str(wt_path), "origin/main", cwd=main_root)
+
+    _uv("sync", "-q", cwd=wt_path)
+
+    template = main_root / "scripts" / "dev" / "assignment.md"
+    if not template.is_file():
+        template = Path(__file__).resolve().parent / "dev" / "assignment.md"
+    parts: list[str] = []
+    if template.is_file():
+        parts.append(template.read_text(encoding="utf-8").rstrip())
+    if args.brief:
+        brief_path = Path(args.brief)
+        if not brief_path.is_file():
+            print(f"Brief file not found: {brief_path}", file=sys.stderr)
+            return 1
+        parts.append(brief_path.read_text(encoding="utf-8").rstrip())
+
+    assignment_file = wt_path / ".dev" / "assignment.md"
+    assignment_file.parent.mkdir(parents=True, exist_ok=True)
+    assignment_file.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    _ensure_git_exclude(common_dir, ".dev/")
+
+    print(str(wt_path))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# launch
+# ---------------------------------------------------------------------------
+
+
+def _load_agy_settings(wt_path: Path, main_root: Path, worker_cfg: dict[str, Any], read_only: bool) -> str | None:
+    custom = worker_cfg.get("agy_settings")
+    if custom and not read_only:
+        settings_path = Path(str(custom)).expanduser()
+    else:
+        name = "antigravity-read.json" if read_only else "antigravity-write.json"
+        settings_path = main_root / "scripts" / "dev" / name
+        if not settings_path.is_file():
+            settings_path = Path(__file__).resolve().parent / "dev" / name
+    if not settings_path.is_file():
+        return None
+    raw = settings_path.read_text(encoding="utf-8")
+    home_str = str(Path.home())
+    wt_str = str(wt_path.resolve())
+    data = json.loads(raw)
+
+    def _expand(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace("{HOME}", home_str).replace("{WORKTREE}", wt_str)
+        if isinstance(value, list):
+            return [_expand(item) for item in value]
+        if isinstance(value, dict):
+            return {k: _expand(v) for k, v in value.items()}
+        return value
+
+    expanded = _expand(data)
+    expanded["trustedWorkspaces"] = [wt_str]
+    return json.dumps(expanded)
+
+
+def _build_agent_command(
+    agent: str,
+    model: str | None,
+    wt_path: Path,
+    main_root: Path,
+    worker_cfg: dict[str, Any],
+    read_only: bool = False,
+) -> list[str]:
+    if agent == "claude":
+        return ["claude", *(["--model", model] if model else []), ASSIGNMENT_PROMPT]
+    if agent == "codex":
+        return ["codex", *(["--model", model] if model else []), ASSIGNMENT_PROMPT]
+    if agent == "antigravity":
+        cmd = ["agy", "--mode", "auto"]
+        if model:
+            cmd.extend(["--model", model])
+        settings = _load_agy_settings(wt_path, main_root, worker_cfg, read_only)
+        if settings:
+            cmd.extend(["--settings", settings])
+        cmd.extend(["--prompt-interactive", ASSIGNMENT_PROMPT])
+        return cmd
+    raise ValueError(f"Unsupported agent: {agent}")
+
+
+def cmd_launch(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    worker_cfg = cfg.get("worker", {})
+    opener = str(worker_cfg.get("opener", "terminal"))
+
+    wt_path = Path(args.worktree).resolve()
+    assignment = wt_path / ".dev" / "assignment.md"
+    if not assignment.is_file():
+        print(f"Assignment file not found: {assignment}", file=sys.stderr)
+        return 1
+
+    agent = str(args.agent or worker_cfg.get("agent") or "claude")
+    model_raw = args.model if args.model is not None else worker_cfg.get("model")
+    model = str(model_raw) if model_raw else None
+
+    cmd = _build_agent_command(agent, model, wt_path, main_root, worker_cfg, read_only=bool(args.read_only))
+    cmd_str = _format_cmd(cmd)
+
+    if opener == "orca":
+        res = _orca(
+            "terminal", "create",
+            "--worktree", f"path:{wt_path}",
+            "--title", wt_path.name,
+            "--command", cmd_str,
+            "--json",
+            cfg=cfg,
+            cwd=main_root,
+        )
+        if res.returncode != 0:
+            print(res.stderr or res.stdout or "orca terminal create failed", file=sys.stderr)
+            return 1
+        payload = json.loads(res.stdout)
+        handle = payload.get("result", {}).get("terminal", {}).get("handle", "")
+        print(handle)
+        return 0
+
+    print(cmd_str)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# pr
+# ---------------------------------------------------------------------------
+
+
+def cmd_pr(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    wt_path = Path(args.worktree).resolve()
+
+    pr_checks = wt_path / ".github" / "scripts" / "pr_checks.py"
+    if not pr_checks.is_file():
+        pr_checks = main_root / ".github" / "scripts" / "pr_checks.py"
+    if not pr_checks.is_file():
+        print(f"Missing {pr_checks}", file=sys.stderr)
+        return 1
+
+    check_res = _run([sys.executable, str(pr_checks), "title", args.title], cwd=wt_path)
+    if check_res.returncode != 0:
+        msg = (check_res.stdout + check_res.stderr).strip()
+        print(msg or "Invalid pull request title", file=sys.stderr)
+        return 1
+
+    body_path = Path(args.body).resolve()
+    if not body_path.is_file():
+        print(f"Body file not found: {body_path}", file=sys.stderr)
+        return 1
+
+    _git("add", "-A", cwd=wt_path)
+
+    trailers: list[str] = []
+    if args.assisted_by:
+        trailers.append(f"Assisted-by: {args.assisted_by}")
+    for line in cfg.get("git", {}).get("trailers", []):
+        trailers.append(str(line))
+
+    commit_args = ["commit", "-q", "-m", args.title]
+    if trailers:
+        commit_args.extend(["-m", "\n".join(trailers)])
+    commit_res = _git(*commit_args, cwd=wt_path, check=False)
+    if commit_res.returncode != 0:
+        print(commit_res.stderr or commit_res.stdout or "git commit failed", file=sys.stderr)
+        return 1
+
+    push_res = _git("push", "-q", "-u", "origin", "HEAD", cwd=wt_path, check=False)
+    if push_res.returncode != 0:
+        print(push_res.stderr or push_res.stdout or "git push failed", file=sys.stderr)
+        return 1
+
+    pr_res = _gh(
+        "pr", "create",
+        "--base", "main",
+        "--title", args.title,
+        "--body-file", str(body_path),
+        cwd=wt_path,
+    )
+    if pr_res.returncode != 0:
+        print(pr_res.stderr or pr_res.stdout or "gh pr create failed", file=sys.stderr)
+        return 1
+
+    url = pr_res.stdout.strip().splitlines()[-1].strip()
+    pr_number = url.rstrip("/").rsplit("/", 1)[-1]
+    print(pr_number)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# queue
+# ---------------------------------------------------------------------------
+
+
+def _parse_queue_item(item: str, main_root: Path, cfg: dict[str, Any]) -> tuple[str, Path | None]:
+    if ":" in item:
+        pr_str, wt_raw = item.split(":", 1)
+        pr_num = pr_str.lstrip("#")
+        cand = Path(wt_raw)
+        if cand.exists():
+            return pr_num, cand.resolve()
+        alt = _worktrees_dir(main_root, cfg) / wt_raw
+        return pr_num, alt.resolve() if alt.exists() else cand.resolve()
+
+    pr_num = item.lstrip("#")
+    res = _gh("pr", "view", pr_num, "--json", "headRefName", cwd=main_root)
+    if res.returncode == 0 and res.stdout.strip():
+        branch = json.loads(res.stdout).get("headRefName", "")
+        for path, wt_branch in _list_worktrees(main_root):
+            if wt_branch == branch:
+                return pr_num, path
+    return pr_num, None
+
+
+def _required_checks(repo_name: str, main_root: Path, cfg: dict[str, Any]) -> list[str]:
+    # 1. Repository rulesets API
+    res = _gh("api", f"repos/{repo_name}/rules/branches/main", cwd=main_root)
+    if res.returncode == 0 and res.stdout.strip():
+        rules = json.loads(res.stdout)
+        if isinstance(rules, list):
+            names: list[str] = []
+            for rule in rules:
+                if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
+                    for item in rule.get("parameters", {}).get("required_status_checks", []):
+                        ctx = item.get("context") if isinstance(item, dict) else None
+                        if isinstance(ctx, str) and ctx not in names:
+                            names.append(ctx)
+            if names:
+                return names
+
+    # 2. Classic branch protection API
+    res2 = _gh("api", f"repos/{repo_name}/branches/main/protection/required_status_checks", cwd=main_root)
+    if res2.returncode == 0 and res2.stdout.strip():
+        data = json.loads(res2.stdout)
+        if isinstance(data, dict):
+            names = []
+            for entry in data.get("checks", []):
+                ctx = entry.get("context") if isinstance(entry, dict) else None
+                if isinstance(ctx, str) and ctx not in names:
+                    names.append(ctx)
+            for ctx in data.get("contexts", []):
+                if isinstance(ctx, str) and ctx not in names:
+                    names.append(ctx)
+            if names:
+                return names
+
+    # 3. Fallback from .dev.local.toml [queue] required
+    configured = cfg.get("queue", {}).get("required", [])
+    return [str(x) for x in configured] if isinstance(configured, list) else []
+
+
+def _wait_main_linux(
+    repo_name: str,
+    main_root: Path,
+    poll_seconds: float,
+    max_polls: int,
+) -> tuple[bool, str]:
+    sha_res = _gh("api", f"repos/{repo_name}/commits/main", cwd=main_root)
+    if sha_res.returncode != 0 or not sha_res.stdout.strip():
+        return False, "cannot read main commit"
+    sha = str(json.loads(sha_res.stdout).get("sha", ""))
+    if not sha:
+        return False, "empty main sha"
+
+    for attempt in range(max_polls):
+        run_res = _gh(
+            "run", "list", "--branch", "main", "--workflow", "ci.yml",
+            "--commit", sha, "--json", "databaseId",
+            cwd=main_root,
+        )
+        if run_res.returncode == 0 and run_res.stdout.strip():
+            runs = json.loads(run_res.stdout)
+            if runs:
+                run_id = str(runs[0]["databaseId"])
+                view_res = _gh("run", "view", run_id, "--json", "jobs", cwd=main_root)
+                if view_res.returncode == 0 and view_res.stdout.strip():
+                    jobs = json.loads(view_res.stdout).get("jobs", [])
+                    linux_jobs = [
+                        j for j in jobs
+                        if j.get("name") == "build" or "ubuntu" in str(j.get("name", "")).lower()
+                    ]
+                    conclusions = [str(j.get("conclusion") or "") for j in linux_jobs]
+                    bad = [c for c in conclusions if c in ("failure", "cancelled", "timed_out")]
+                    if bad:
+                        return False, f"main {sha[:7]} {' '.join(conclusions)}"
+                    if linux_jobs and all(c == "success" for c in conclusions):
+                        print(f"main {sha[:7]} Linux green")
+                        return True, sha
+        if attempt + 1 < max_polls and poll_seconds > 0:
+            time.sleep(poll_seconds)
+    return False, f"main {sha[:7]} timeout"
+
+
+def _wait_pr_checks(
+    pr_num: str,
+    required: list[str],
+    main_root: Path,
+    poll_seconds: float,
+    max_polls: int,
+) -> tuple[bool, str]:
+    for attempt in range(max_polls):
+        res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
+        if res.stdout.strip():
+            checks = json.loads(res.stdout)
+            by_name = {str(c.get("name", "")): str(c.get("bucket", "")) for c in checks}
+            targets = required if required else list(by_name.keys())
+            failed = [name for name in targets if by_name.get(name) in ("fail", "cancel")]
+            if failed:
+                return False, f"#{pr_num} failed: {', '.join(failed)}"
+            if targets and all(by_name.get(name) in ("pass", "skipping") for name in targets):
+                print(f"#{pr_num} green (required)")
+                return True, ""
+        if attempt + 1 < max_polls and poll_seconds > 0:
+            time.sleep(poll_seconds)
+    return False, f"#{pr_num} checks timeout"
+
+
+def _os_ci_summary(sha: str, main_root: Path) -> tuple[str, str]:
+    run_res = _gh(
+        "run", "list", "--branch", "main", "--workflow", "ci.yml",
+        "--commit", sha, "--json", "databaseId",
+        cwd=main_root,
+    )
+    if run_res.returncode != 0 or not run_res.stdout.strip():
+        return "pending", "pending"
+    runs = json.loads(run_res.stdout)
+    if not runs:
+        return "pending", "pending"
+    view_res = _gh("run", "view", str(runs[0]["databaseId"]), "--json", "jobs", cwd=main_root)
+    if view_res.returncode != 0 or not view_res.stdout.strip():
+        return "pending", "pending"
+    jobs = json.loads(view_res.stdout).get("jobs", [])
+    macos = "pending"
+    windows = "pending"
+    for job in jobs:
+        name = str(job.get("name", "")).lower()
+        conclusion = job.get("conclusion")
+        state = str(conclusion) if conclusion else "pending"
+        if "macos" in name:
+            macos = state
+        elif "windows" in name:
+            windows = state
+    return macos, windows
+
+
+def cmd_queue(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    queue_cfg = cfg.get("queue", {})
+    poll_seconds = float(queue_cfg.get("poll_seconds", 15))
+    max_polls = int(queue_cfg.get("max_polls", 80))
+
+    repo_name = _repo_name(main_root)
+    required = _required_checks(repo_name, main_root, cfg)
+    merged: list[tuple[str, str]] = []
+
+    for item in args.items:
+        pr_num, wt_path = _parse_queue_item(item, main_root, cfg)
+        print(f"== #{pr_num}")
+        if wt_path is None or not wt_path.is_dir():
+            print(f"STOP #{pr_num}: worktree not found")
+            return 1
+
+        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
+            print(f"STOP #{pr_num}: dirty worktree")
+            return 1
+
+        _git("fetch", "-q", "origin", cwd=wt_path)
+        anc = _git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=wt_path, check=False)
+        if anc.returncode != 0:
+            merge_res = _git("merge", "--no-edit", "origin/main", cwd=wt_path, check=False)
+            if merge_res.returncode != 0:
+                conflicts = [
+                    line.strip()
+                    for line in _git("diff", "--name-only", "--diff-filter=U", cwd=wt_path).stdout.splitlines()
+                    if line.strip()
+                ]
+                detail = ", ".join(conflicts) if conflicts else (merge_res.stderr.strip() or "merge conflict")
+                print(f"STOP #{pr_num}: conflict in {detail}")
+                return 1
+            push_res = _git("push", "-q", cwd=wt_path, check=False)
+            if push_res.returncode != 0:
+                print(f"STOP #{pr_num}: git push failed")
+                return 1
+
+        ok, why = _wait_main_linux(repo_name, main_root, poll_seconds, max_polls)
+        if not ok:
+            print(f"STOP: {why}")
+            return 1
+
+        ok, why = _wait_pr_checks(pr_num, required, main_root, poll_seconds, max_polls)
+        if not ok:
+            print(f"STOP: {why}")
+            return 1
+
+        if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
+            print(f"STOP #{pr_num}: dirty worktree")
+            return 1
+
+        head = _git("rev-parse", "HEAD", cwd=wt_path).stdout.strip()
+        merge_pr = _gh("pr", "merge", pr_num, "--squash", "--match-head-commit", head, cwd=main_root)
+        if merge_pr.returncode != 0:
+            err = (merge_pr.stderr or merge_pr.stdout).strip()
+            print(f"STOP #{pr_num}: merge failed: {err}")
+            return 1
+
+        view = _gh("pr", "view", pr_num, "--json", "state,mergeCommit", cwd=main_root)
+        if view.returncode != 0 or not view.stdout.strip():
+            print(f"STOP #{pr_num}: could not verify merge")
+            return 1
+        data = json.loads(view.stdout)
+        if data.get("state") != "MERGED":
+            print(f"STOP #{pr_num}: not merged (state={data.get('state')})")
+            return 1
+        merge_sha = str((data.get("mergeCommit") or {}).get("oid") or head)
+        print(f"MERGED {merge_sha[:7]}")
+        merged.append((pr_num, merge_sha))
+
+    for pr_num, sha in merged:
+        macos, windows = _os_ci_summary(sha, main_root)
+        print(f"CI #{pr_num} {sha[:7]}: macos={macos} windows={windows}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# wait
+# ---------------------------------------------------------------------------
+
+
+def _wait_main_full(repo_name: str, main_root: Path, poll_seconds: float, max_polls: int) -> bool:
+    sha_res = _gh("api", f"repos/{repo_name}/commits/main", cwd=main_root)
+    if sha_res.returncode != 0 or not sha_res.stdout.strip():
+        print("main: cannot read head commit")
+        return False
+    sha = str(json.loads(sha_res.stdout).get("sha", ""))
+    for attempt in range(max_polls):
+        run_res = _gh(
+            "run", "list", "--branch", "main", "--workflow", "ci.yml",
+            "--commit", sha, "--json", "databaseId",
+            cwd=main_root,
+        )
+        if run_res.returncode == 0 and run_res.stdout.strip():
+            runs = json.loads(run_res.stdout)
+            if runs:
+                run_id = str(runs[0]["databaseId"])
+                view_res = _gh("run", "view", run_id, "--json", "conclusion,jobs", cwd=main_root)
+                if view_res.returncode == 0 and view_res.stdout.strip():
+                    data = json.loads(view_res.stdout)
+                    jobs = data.get("jobs", [])
+                    conclusion = data.get("conclusion")
+                    all_done = bool(conclusion) or (bool(jobs) and all(j.get("conclusion") for j in jobs))
+                    if all_done:
+                        final = str(conclusion or ("success" if all(
+                            j.get("conclusion") == "success" for j in jobs
+                        ) else "failure"))
+                        print(f"main {sha[:7]} run {run_id}: {final}")
+                        for job in jobs:
+                            if job.get("conclusion") not in ("success", "skipped"):
+                                print(f"  {job.get('name', '?')}: {job.get('conclusion') or 'pending'}")
+                        return final == "success"
+        if attempt + 1 < max_polls and poll_seconds > 0:
+            time.sleep(poll_seconds)
+    print(f"main {sha[:7]}: timeout")
+    return False
+
+
+def cmd_wait(args: argparse.Namespace) -> int:
+    prs = [p.lstrip("#") for p in args.prs]
+    if not args.main and not prs:
+        print("Specify at least one PR number or --main.", file=sys.stderr)
+        return 2
+
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    queue_cfg = cfg.get("queue", {})
+    poll_seconds = float(queue_cfg.get("poll_seconds", 15))
+    max_polls = int(queue_cfg.get("max_polls", 80))
+
+    all_ok = True
+    if args.main:
+        repo_name = _repo_name(main_root)
+        if not _wait_main_full(repo_name, main_root, poll_seconds, max_polls):
+            all_ok = False
+
+    if prs:
+        latest: dict[str, list[dict[str, Any]]] = {p: [] for p in prs}
+        for attempt in range(max_polls):
+            any_pending = False
+            for pr_num in prs:
+                res = _gh("pr", "checks", pr_num, "--json", "name,bucket", cwd=main_root)
+                checks = json.loads(res.stdout) if res.stdout.strip() else []
+                latest[pr_num] = checks
+                if not checks or any(c.get("bucket") == "pending" for c in checks):
+                    any_pending = True
+            if not any_pending:
+                break
+            if attempt + 1 < max_polls and poll_seconds > 0:
+                time.sleep(poll_seconds)
+
+        for pr_num in prs:
+            checks = latest[pr_num]
+            counts: dict[str, int] = {}
+            for c in checks:
+                b = str(c.get("bucket", "unknown"))
+                counts[b] = counts.get(b, 0) + 1
+            summary = " ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "no checks"
+            view_res = _gh("pr", "view", pr_num, "--json", "mergeable", cwd=main_root)
+            mergeable = ""
+            if view_res.returncode == 0 and view_res.stdout.strip():
+                mergeable = f" {json.loads(view_res.stdout).get('mergeable', '')}"
+            print(f"#{pr_num} {summary}{mergeable}")
+            for c in checks:
+                bucket = str(c.get("bucket", ""))
+                if bucket not in ("pass", "skipping"):
+                    print(f"  {bucket}: {c.get('name', '?')}")
+            if not checks or any(c.get("bucket") in ("fail", "cancel", "pending") for c in checks):
+                all_ok = False
+
+    return 0 if all_ok else 1
+
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+
+def _summarize_rollup(rollup: list[dict[str, Any]]) -> str:
+    if not rollup:
+        return "no checks"
+    counts = {"pass": 0, "fail": 0, "pending": 0}
+    for item in rollup:
+        concl = str(item.get("conclusion") or item.get("state") or "").upper()
+        if concl in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+            counts["pass"] += 1
+        elif concl in ("FAILURE", "CANCELLED", "TIMED_OUT", "ERROR"):
+            counts["fail"] += 1
+        else:
+            counts["pending"] += 1
+    parts = [f"{k}={v}" for k, v in counts.items() if v]
+    return ", ".join(parts)
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    _, main_root, _ = _repo_roots()
+
+    print("Open PRs:")
+    pr_res = _gh(
+        "pr", "list", "--state", "open",
+        "--json", "number,title,headRefName,statusCheckRollup",
+        cwd=main_root,
+    )
+    if pr_res.returncode == 0 and pr_res.stdout.strip():
+        prs = json.loads(pr_res.stdout)
+        if not prs:
+            print("  (none)")
+        for pr in prs:
+            summary = _summarize_rollup(pr.get("statusCheckRollup") or [])
+            print(f"  #{pr['number']} [{pr.get('headRefName', '')}] {pr.get('title', '')} ({summary})")
+    else:
+        print("  (unavailable)")
+
+    print("Worktrees:")
+    worktrees = [wt for wt in _list_worktrees(main_root) if wt[0] != main_root]
+    if not worktrees:
+        print("  (none)")
+    for path, branch in worktrees:
+        note = "no PR"
+        if branch:
+            res = _gh("pr", "list", "--head", branch, "--state", "all", "--json", "number,state", cwd=main_root)
+            if res.returncode == 0 and res.stdout.strip():
+                found = json.loads(res.stdout)
+                if found:
+                    state = str(found[0].get("state", ""))
+                    num = found[0].get("number")
+                    if state == "MERGED":
+                        note = f"PR #{num} merged (safe to remove)"
+                    else:
+                        note = f"PR #{num} {state.lower()}"
+        print(f"  {path.name} ({branch or 'detached'}) - {note}")
+
+    print("main CI:")
+    run_res = _gh(
+        "run", "list", "--branch", "main", "--workflow", "ci.yml",
+        "--limit", "1", "--json", "databaseId,headSha",
+        cwd=main_root,
+    )
+    if run_res.returncode == 0 and run_res.stdout.strip():
+        runs = json.loads(run_res.stdout)
+        if runs:
+            run_id = str(runs[0]["databaseId"])
+            sha = str(runs[0].get("headSha", ""))[:7]
+            view_res = _gh("run", "view", run_id, "--json", "jobs", cwd=main_root)
+            if view_res.returncode == 0 and view_res.stdout.strip():
+                jobs = json.loads(view_res.stdout).get("jobs", [])
+                print(f"  commit {sha}:")
+                for job in jobs:
+                    state = job.get("conclusion") or job.get("status") or "pending"
+                    print(f"    {job.get('name', '?')}: {state}")
+        else:
+            print("  (no runs)")
+    else:
+        print("  (unavailable)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# changelog
+# ---------------------------------------------------------------------------
+
+
+def cmd_changelog(args: argparse.Namespace) -> int:
+    current_root, _, _ = _repo_roots()
+    changes_dir = current_root / "changes"
+    changelog_path = current_root / "CHANGELOG.md"
+
+    fragments: list[tuple[Path, str]] = []
+    if changes_dir.is_dir():
+        for path in sorted(changes_dir.iterdir()):
+            if not path.is_file():
+                continue
+            m = FRAGMENT_RE.match(path.name)
+            if m:
+                fragments.append((path, m.group(2).capitalize()))
+
+    if not fragments:
+        print("No changelog fragments found.")
+        return 0
+
+    if not changelog_path.is_file():
+        print(f"Missing {changelog_path}", file=sys.stderr)
+        return 1
+
+    text = changelog_path.read_text(encoding="utf-8")
+    marker = "## [Unreleased]"
+    idx = text.find(marker)
+    if idx == -1:
+        print("CHANGELOG.md has no '## [Unreleased]' section.", file=sys.stderr)
+        return 1
+
+    after_marker = idx + len(marker)
+    next_release = re.search(r"^## \[", text[after_marker:], flags=re.MULTILINE)
+    if next_release:
+        unreleased_body = text[after_marker : after_marker + next_release.start()]
+        tail = text[after_marker + next_release.start() :]
+    else:
+        unreleased_body = text[after_marker:]
+        tail = ""
+
+    sections: dict[str, list[str]] = {sec: [] for sec in CHANGELOG_SECTIONS}
+    current_sec: str | None = None
+    for line in unreleased_body.splitlines():
+        if line.startswith("### "):
+            heading = line.removeprefix("### ").strip()
+            current_sec = heading if heading in sections else None
+        elif current_sec is not None and line.strip():
+            sections[current_sec].append(line)
+
+    for frag_path, kind in fragments:
+        for line in frag_path.read_text(encoding="utf-8").splitlines():
+            if line.strip() and line not in sections[kind]:
+                sections[kind].append(line)
+
+    rendered_parts = [marker, ""]
+    for sec in CHANGELOG_SECTIONS:
+        if sections[sec]:
+            rendered_parts.append(f"### {sec}")
+            rendered_parts.append("")
+            rendered_parts.extend(sections[sec])
+            rendered_parts.append("")
+    rendered_unreleased = "\n".join(rendered_parts) + "\n"
+
+    print(rendered_unreleased, end="")
+
+    if args.write:
+        new_text = text[:idx] + rendered_unreleased + tail
+        changelog_path.write_text(new_text, encoding="utf-8")
+        for frag_path, _ in fragments:
+            frag_path.unlink()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# link
+# ---------------------------------------------------------------------------
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def cmd_link(_args: argparse.Namespace) -> int:
+    current_root, _, common_dir = _repo_roots()
+    src_root = current_root / ".agents" / "skills"
+    dst_root = current_root / ".claude" / "skills"
+
+    if not src_root.is_dir():
+        print("No .agents/skills directory found.")
+        return 0
+
+    skills = sorted(p for p in src_root.iterdir() if p.is_dir() and p.name.startswith("dev-"))
+    if not skills:
+        print("No dev-* skills found.")
+        return 0
+
+    dst_root.mkdir(parents=True, exist_ok=True)
+    for skill in skills:
+        dst = dst_root / skill.name
+        if dst.exists() or dst.is_symlink():
+            _remove_path(dst)
+        rel_target = os.path.relpath(skill, dst.parent)
+        try:
+            os.symlink(rel_target, dst, target_is_directory=True)
+            mode = "symlink"
+        except OSError:
+            shutil.copytree(skill, dst)
+            mode = "copy"
+        _ensure_git_exclude(common_dir, f".claude/skills/{skill.name}")
+        print(f"{skill.name}: {mode} -> {dst}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="dev.py", description="Maintainer helper for swfactory.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_assign = sub.add_parser("assign", help="Create a worktree and write .dev/assignment.md")
+    p_assign.add_argument("issue", help="Issue number")
+    p_assign.add_argument("slug", help="Short kebab-case slug")
+    p_assign.add_argument("--type", choices=BRANCH_TYPES, default="feat", help="Branch type (default: feat)")
+    p_assign.add_argument("--brief", help="Path to a markdown brief appended to the shared rules")
+    p_assign.set_defaults(func=cmd_assign)
+
+    p_launch = sub.add_parser("launch", help="Start a worker on .dev/assignment.md")
+    p_launch.add_argument("worktree", help="Path to the worker worktree")
+    p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
+    p_launch.add_argument("--model", help="Model name/id")
+    p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity)")
+    p_launch.set_defaults(func=cmd_launch)
+
+    p_pr = sub.add_parser("pr", help="Check title, commit with trailers, push, and open a PR")
+    p_pr.add_argument("worktree", help="Path to the worker worktree")
+    p_pr.add_argument("--title", required=True, help="Pull request title (Conventional Commits)")
+    p_pr.add_argument("--body", required=True, help="Path to the PR body markdown file")
+    p_pr.add_argument("--assisted-by", help='Assisted-by trailer value, e.g. "Tool (model)"')
+    p_pr.set_defaults(func=cmd_pr)
+
+    p_queue = sub.add_parser("queue", help="Land PRs one at a time in order")
+    p_queue.add_argument("items", nargs="+", help="PR numbers or <pr>:<worktree> pairs")
+    p_queue.set_defaults(func=cmd_queue)
+
+    p_wait = sub.add_parser("wait", help="Wait for PR checks and/or main CI, then print results")
+    p_wait.add_argument("prs", nargs="*", help="PR numbers to wait for")
+    p_wait.add_argument("--main", action="store_true", help="Also wait for main's full CI run")
+    p_wait.set_defaults(func=cmd_wait)
+
+    p_status = sub.add_parser("status", help="Show open PRs, worktrees, and main CI")
+    p_status.set_defaults(func=cmd_status)
+
+    p_changelog = sub.add_parser("changelog", help="Join changes/*.md fragments into CHANGELOG.md")
+    p_changelog.add_argument("--write", action="store_true", help="Write CHANGELOG.md and delete fragments")
+    p_changelog.set_defaults(func=cmd_changelog)
+
+    p_link = sub.add_parser("link", help="Link .claude/skills/dev-* to .agents/skills/dev-*")
+    p_link.set_defaults(func=cmd_link)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
