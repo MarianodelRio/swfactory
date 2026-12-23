@@ -666,6 +666,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
                             f"on PR #{pull_request.get('number')}"}
         if pull_request.get("number"):
             return {"kind": "ready_to_merge", "text": f"Ready to merge: review PR #{pull_request['number']}"}
+        if row.get("verify_lock"):  # not finished while a verify runs or waits
+            return None
         return {"kind": "ready_to_merge", "text": f"Finished: {row.get('next_step') or 'publish it'}"}
     return None
 
@@ -719,6 +721,9 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                       "evidence": (stored.get(ac) or {}).get("evidence")}
                      for ac, how in task["acceptance"].items()],
         "checks": (record.get("checks") or {}).get("status"),
+        "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
+                          for run in record.get("verification_runs") or []
+                          if run.get("status") in ("failed", "not_run")],
         "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
                             "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
                             "findings": [{"severity": f.get("severity"), "file": f.get("file"),
