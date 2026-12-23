@@ -56,9 +56,13 @@ def test_needs_review(field, mode, expected):
 
 
 @pytest.fixture
-def proven(working):
-    commit_work(working)
-    prove()
+def proven(working, capsys, tmp_path, snapshots, monkeypatch):
+    def build():
+        commit_work(working)
+        prove()
+
+    build_once(snapshots, "proven-review", tmp_path, monkeypatch, working.root, build)
+    capsys.readouterr()
     return working
 
 
