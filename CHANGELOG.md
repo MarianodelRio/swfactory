@@ -48,9 +48,10 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 
 ### Fixed
 
-- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
+- `swfactory task verify` now runs on a `to_merge` task when `task update` merged code from the base branch and `freshness` says verification must be repeated, updating the recorded evidence while keeping the task in `to_merge` (#243).
 ## [4.2.0] - 2026-12-21
 Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
+- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
 - Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
 - A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
 - Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
