@@ -1,0 +1,25 @@
+# Commits that only move code between modules, with no behaviour change. `git blame` and GitHub's
+# blame view skip them, so a line shows the change that last altered it rather than the move.
+# Local use: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# Add the squash commit of every pure-move pull request here (see docs/conventions.md).
+
+# refactor: cut upward imports (clock, names, transcripts, system.powershell) (#305)
+9041d8e183c2f4b42d9b75d218862a88bae2be30
+# refactor(init): split init.py into nine modules by responsibility (#306)
+ef1aebc5b7a973f35dcd4c590132f8d670c52744
+# refactor(limits): move task resume out of limits into task_resume (#310)
+11423bd94b58f079e56cf8677a08d1f67c96bb26
+# refactor(design): move the pure model of a change into design_model (#311)
+bdd117e747d59b39cb103b9054af18dee5b5a403
+# refactor(board): split the board page into HTML, CSS and JavaScript parts (#313)
+35a9670f17ca5e9423bdfa15f90bcf893fcd49e3
+# refactor(tasks): move the task state machine into task_states and limit text into limit_text (#314)
+b94137d77a5b9714fdd974b8051441ea070f6861
+# refactor(quick): move the quick ledger and record_merges into quick_records (#315)
+7820572d3d867a3738c6e97c33e53a215fb4e55d
+# refactor(tasks): move the task context into task_context and reviewer choice into reviewers (#317)
+875a7cb41b66db08320829c41cdd172aac49488b
+# refactor(tasks): move the task catalog, design sync and notes into task_catalog (#321)
+013e14893363da702d814e3a70bc5cf05688c6ce
+# refactor(reviews): move evidence checks into task_evidence and review status into review_status (#331)
+1b17822ecca57890bc97dad5e92c38237b070214

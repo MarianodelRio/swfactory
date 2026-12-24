@@ -32,6 +32,9 @@
   `cli`, `skills`, `init`, `review`, `docs`, `ci` — with `!` before the colon for a breaking change
   (`fix(board): show the task status once in the drawer`, `feat(cli)!: …`). The title becomes the
   squash commit on `main`; the "Pull request title" check enforces the form.
+- A pull request that only moves code (no behaviour change) gets its squash commit added to
+  `.git-blame-ignore-revs` afterwards, so `git blame` and GitHub skip the move
+  (`git config blame.ignoreRevsFile .git-blame-ignore-revs` for local use).
 - Commit messages on a branch: English, imperative; they end up in the squash commit's body.
   Agent-written commits end with `Assisted-by: <tool> (<model>)`.
 - CI on pull requests also checks that every changed skill or role template bumps its `@N` mark
