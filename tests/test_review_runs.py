@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, reviews, runs, task_catalog, task_context, tasks
+from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, tasks
 from swfactory.cli import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -43,7 +43,7 @@ def test_reservation_launch_and_direct_delivery(ctx, tmp_path):
     assert run["launched"] and run["agent"] == "claude"
     assert run["review_id"] in run["prompt"] and "review-complete" in run["prompt"]
     assert "git diff " in run["prompt"]
-    assert reviews.gates(
+    assert review_status.gates(
         task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "running"}
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
@@ -111,7 +111,7 @@ def test_old_cancelled_delivery_cannot_replace_new_pass(ctx, tmp_path):
     new = reserve(ctx)
     reviews.complete(TASK, new["review_id"], report(tmp_path, new), ctx)
     reviews.complete(TASK, old["review_id"], report(tmp_path, old, "fail"), ctx)
-    assert reviews.gates(
+    assert review_status.gates(
         task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "passed"}
     assert ctx.store.read_task(TASK)["review_runs"][0]["status"] == "cancelled"
@@ -125,7 +125,8 @@ def test_changed_code_is_visible_before_finish(ctx, tmp_path, working, capsys):
     code, shown = cli(capsys, "task", "show", TASK)
     assert code == 0 and shown["data"]["review_status"] == {"review": "stale"}
     task = task_catalog.catalog(ctx)[TASK]
-    assert reviews.gates(task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
+    assert review_status.gates(
+        task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
 
 
 def test_wait_timeout_and_cancel(ctx):
@@ -152,7 +153,7 @@ def test_no_agent_edit_during_review_can_claim_a_current_pass(ctx, tmp_path, wor
     working.commit("src/new.py", "x = 1\n", "concurrent correction", cwd=cwd)
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["historical"]
-    assert reviews.gates(
+    assert review_status.gates(
         task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "stale"}
 

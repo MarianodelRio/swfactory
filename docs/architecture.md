@@ -27,6 +27,9 @@ published to PyPI via GitHub Actions trusted publishing.
   branch), the config, where agents open, the task's workspace and its attempts.
 - `task_catalog.py` — the approved task catalog, keeping task state in step with design changes,
   task lookup and lead notes.
+- `task_evidence.py` — task verification and manual-evidence freshness checks (`covers_behavior`,
+  `check_problems`, `outdated_manual_evidence`).
+- `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
 - `task_states.py` — the task state machine: transitions, blocked reasons and their guards.
@@ -44,8 +47,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `file_policy.py` — shared scope/freshness policy for project memory.
 - `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
   classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
-  verify and review are kept or repeated; `tasks.py` (verify, checks, finish, `task show`/`update`) and `reviews.py`
-  (`gates`, the delta) call it and keep no classifier of their own. Runs no `git` itself.
+  verify and review are kept or repeated; `tasks.py` and `task_evidence.py` (verify, checks, finish, `task show`/`update`), `reviews.py`
+  (the delta) and `review_status.py` (`gates`, through `task_context`) use it and keep no classifier of their own. Runs no `git` itself.
 - `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
   (commit + digest of those files) still covers them; `tasks.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.

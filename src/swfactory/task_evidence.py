@@ -1,0 +1,97 @@
+"""Task verification and manual-evidence freshness checks."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from swfactory import file_policy, freshness, git, task_context, verification
+from swfactory.output import FactoryError
+from swfactory.state import State
+from swfactory.task_context import Context
+
+
+def ci_kept_run(run: dict[str, Any]) -> bool:
+    """Whether `run` is a `ci = true` check that passed locally or was deferred to CI."""
+    return bool(run.get("ci")) and run.get("status") in ("passed", "ci")
+
+
+def stale_checks_reason(record: State, judge: Callable[..., freshness.Decision]) -> str | None:
+    """Why the recorded checks do not cover what came in from the base, or None when they still hold."""
+    runs = [r for r in record.get("verification_runs") or [] if r.get("checks")]
+    if runs:
+        for run in runs:
+            decision = judge(str(run["commit"]), ci=ci_kept_run(run))
+            if decision.verify != "keep":
+                return why_repeat(decision)
+        return None
+    checks = record.get("checks") or {}
+    decision = judge(str(checks["commit"]))
+    return why_repeat(decision) if decision.verify != "keep" else None
+
+
+def covers_behavior(entry: State, code_commit: str, cwd: Path,
+                    judge: Callable[..., freshness.Decision] | None = None, *, ci: bool = False) -> bool:
+    """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
+    task, and (with `judge`) nothing that must be verified again came in from the base since."""
+    commit = str(entry.get("commit") or "")
+    return (bool(commit) and not entry.get("dirty")
+            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd))
+            and (judge is None or judge(commit, ci=ci).verify == "keep"))
+
+
+def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
+                             ctx: Context) -> list[str]:
+    """The task's `manual` ACs whose evidence is missing or stale."""
+    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+    outdated = []
+    for ac, how in task["acceptance"].items():
+        entry = record["acceptance"].get(ac) or {}
+        if how == "manual" and not (entry.get("status") == "verified" and evidence_exists(entry.get("evidence"), ctx)
+                                    and covers_behavior(entry, code_commit, cwd, judge)):
+            outdated.append(ac)
+    return outdated
+
+
+def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: Path, cfg: dict[str, Any],
+                   ctx: Context) -> list[str]:
+    """Why the task's checks do not prove the current code; empty when they do. `finish` and every
+    review require it."""
+    problems: list[str] = []
+    checks = record.get("checks") or {}
+    if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
+        problems.append("memory/freshness policy changed: verify again")
+    if not cfg["checks"]:
+        problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
+                        ".factory/config.toml (for example test = \"pytest\")")
+    elif checks.get("status", "not_run") != "passed":
+        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
+    elif checks.get("dirty"):
+        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
+    elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
+        problems.append("the project checks passed on an older commit: run swfactory task verify again")
+    elif ((judge := task_context.freshness_judge(task, record, cfg, ctx))
+          and (stale_why := stale_checks_reason(record, judge))):
+        problems.append("the project checks passed before code came in from the base "
+                        f"({stale_why}): run swfactory task verify again")
+    else:
+        problems += [f"the evidence of the {name} check is missing: verify again"
+                     for name, path in (checks.get("evidence") or {}).items() if not evidence_exists(path, ctx)]
+    if checks.get("plan_digest"):
+        try:
+            current_plan = verification.digest(verification.plan(task, cfg["checks"]))
+        except FactoryError as exc:
+            problems.append(exc.message)
+        else:
+            if checks["plan_digest"] != current_plan:
+                problems.append("verification commands or acceptance bindings changed: verify again")
+    return problems
+
+
+def why_repeat(decision: freshness.Decision) -> str:
+    return "; ".join(decision.reasons[:3]) or ", ".join(decision.incoming[:3])
+
+
+def evidence_exists(relative: str | None, ctx: Context) -> bool:
+    return bool(relative) and (ctx.store.root / str(relative)).is_file()

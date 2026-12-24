@@ -11,7 +11,7 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401
 
-from swfactory import reviews, task_catalog, task_context, tasks
+from swfactory import review_status, reviews, task_catalog, task_context, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -33,7 +33,8 @@ def review(ctx, tmp_path, verdict="pass", findings=(), whole=False):
 
 
 def gates(ctx):
-    return reviews.gates(task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
+    return review_status.gates(
+        task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_delta_review_names_the_change_and_the_previous_findings(ctx, working, tmp_path, capsys):

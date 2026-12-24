@@ -26,7 +26,7 @@ from swfactory import (
     design_model,
     orca,
     planning,
-    reviews,
+    review_status,
     runs,
     spawn,
     task_context,
@@ -1942,7 +1942,7 @@ def test_a_permission_request_says_the_agent_waits_in_its_terminal(working, home
 def test_a_lead_that_waits_in_the_background_for_its_review_neither_asks_nor_finished(working, home, monkeypatch):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "in_review"}, "test")
-    monkeypatch.setattr(reviews, "gates", lambda *args, **kwargs: {"review": "running"})
+    monkeypatch.setattr(review_status, "gates", lambda *args, **kwargs: {"review": "running"})
     hook(working, "Stop", last_assistant_message="Waiting for the review. Shall I look at it later?")
     task = task_in(collect(working, home))
     assert (task["state"], task["runs"][0]["state"], task["needs_you"]) == ("in_review", "waiting_review", False)

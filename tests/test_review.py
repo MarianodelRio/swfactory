@@ -6,7 +6,7 @@ from review_support import commit_work, deliver_review, prove, report_data
 from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
-from swfactory import task_context, tasks
+from swfactory import review_status, task_context
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -52,7 +52,7 @@ MINOR = {"severity": "minor", "kind": "quality", "file": "src/x.py", "line": 9,
     ([], "always", True), (True, "never", False),
 ])
 def test_needs_review(field, mode, expected):
-    assert tasks.needs_review({"review": field}, {"review": {"mode": mode}}) is expected
+    assert review_status.needs_review({"review": field}, {"review": {"mode": mode}}) is expected
 
 
 @pytest.fixture
