@@ -1773,7 +1773,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 try:
                     found = design_text(Context(main_checkout, TaskStore(state_dir)), change)
                 except FactoryError as exc:
-                    refused = json.dumps({"error": exc.message}).encode("utf-8")
+                    refused = mask_secrets(json.dumps({"error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             if path == "/api/conversation":

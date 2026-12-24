@@ -1077,6 +1077,15 @@ def test_read_a_design_from_the_board(live, project):  # noqa: F811
     assert missing.value.code == 404
 
 
+def test_design_error_response_masks_secrets(live, project):  # noqa: F811
+    secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        get(live[0] + f"api/design?change={secret}")
+    assert missing.value.code == 404
+    body = json.loads(missing.value.read())
+    assert secret not in body["error"] and "sk-ant-api03" not in body["error"]
+
+
 def test_the_design_reader_carries_a_summary_built_from_the_design(live, project):  # noqa: F811
     found = json.loads(get(live[0] + "api/design?change=chg-0012")[1])["summary"]
     assert found["goal"] and [t["id"] for t in found["tasks"]] == ["CHG-0012-01", "CHG-0012-02"]
