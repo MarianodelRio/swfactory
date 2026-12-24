@@ -240,7 +240,11 @@ def claude_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Pat
     bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
-    return list(dict.fromkeys(base / "projects" for base in bases))
+    deduped: dict[str, Path] = {}
+    for base in bases:
+        root = base / "projects"
+        deduped.setdefault(system.resolved_key(root), root)
+    return list(deduped.values())
 
 
 def claude_project_dirs(roots: list[Path], workspace: Path) -> list[Path]:

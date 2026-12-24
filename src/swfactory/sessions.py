@@ -101,19 +101,26 @@ def claude_files(home: Path, workspace: Path, registered: list[dict[str, Any]],
                  gaps: list[str], folders: list[Path] | None = None) -> tuple[list[Path], list[Path]]:
     folders = activity.claude_roots(home) if folders is None else folders
     projects = activity.claude_project_dirs(folders, workspace)
-    roots = {p for project in projects for p in project.glob("*.jsonl")}
-    children = {p for project in projects for p in project.glob("*/subagents/*.jsonl")}
+    roots: dict[str, Path] = {}
+    children: dict[str, Path] = {}
+    for project in projects:
+        for p in project.glob("*.jsonl"):
+            roots.setdefault(system.resolved_key(p), p)
+        for p in project.glob("*/subagents/*.jsonl"):
+            children.setdefault(system.resolved_key(p), p)
     explicit = {s["id"] for s in registered if s["provider"] == "claude"}
     if explicit:
         for path in (p for folder in folders for p in folder.glob("*/*.jsonl")):
             if path.stem in explicit:
-                roots.add(path)
+                roots.setdefault(system.resolved_key(path), path)
         for path in (p for folder in folders for p in folder.glob("*/*/subagents/*.jsonl")):
             if {path.stem, path.stem.removeprefix("agent-")} & explicit:
-                children.add(path)
-        found = {p.stem for p in roots | children} | {p.stem.removeprefix("agent-") for p in children}
+                children.setdefault(system.resolved_key(path), path)
+        found = {p.stem for p in (*roots.values(), *children.values())} | {
+            p.stem.removeprefix("agent-") for p in children.values()}
         for missing in sorted(explicit - found):
             gaps.append(f"registered Claude session {missing} is missing")
-    for path in roots:
-        children.update(path.parent.glob(f"{path.stem}/subagents/*.jsonl"))
-    return sorted(roots), sorted(children)
+    for path in roots.values():
+        for child in path.parent.glob(f"{path.stem}/subagents/*.jsonl"):
+            children.setdefault(system.resolved_key(child), child)
+    return sorted(roots.values()), sorted(children.values())

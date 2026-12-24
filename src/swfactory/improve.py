@@ -29,7 +29,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, git, init_skills, runs, sessions, system, task_context, telemetry
+from swfactory import activity, clock, config, git, init_skills, runs, sessions, system, task_context, telemetry
 from swfactory import tokens as tokens_of
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
@@ -142,14 +142,16 @@ def _tasks_span(store: TaskStore, task_ids: list[str]) -> tuple[datetime | None,
 
 
 def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime | None = None,
-            until: datetime | None = None, main: Path | None = None) -> dict[str, Any]:
+            until: datetime | None = None, main: Path | None = None, *, all_tasks: bool = False) -> dict[str, Any]:
     """One evidence record per task id, plus a coverage summary. A task id is never dropped, even
     with no resolvable state or session. With `since`, also the tasks that started in the window and
     a `repo` block with the sessions of the main checkout `main` in it. Without `since`, that block
     covers the span of the requested tasks' events."""
     index = sessions.codex_index(home)
     folders = activity.claude_roots(home)
-    if since is not None:
+    if all_tasks:
+        task_ids = sorted(p.stem for p in store.root.glob("CHG-*.json") if "task" in (store.read_task(p.stem) or {}))
+    elif since is not None:
         task_ids = list(dict.fromkeys([*task_ids, *_tasks_in_window(store, since, until)]))
     span = (since, until) if since is not None else _tasks_span(store, task_ids)
     task_runs = runs.by_subject(store.root)
@@ -157,9 +159,12 @@ def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime |
              for task_id in task_ids]
     missing = [t["task"] for t in tasks if t["coverage"] == "missing"]
     summary = {"requested": len(task_ids), "resolvable": len(task_ids) - len(missing), "missing": missing}
-    result: dict[str, Any] = {"tasks": tasks, "coverage_summary": summary}
+    window_utc = {"since": since.astimezone(UTC).strftime(clock.STAMP) if since else None,
+                  "until": until.astimezone(UTC).strftime(clock.STAMP) if until else None}
+    result: dict[str, Any] = {"tasks": tasks, "coverage_summary": summary, "window": window_utc}
     if span[0] is not None and main is not None:
-        result["repo"] = _repo_sessions(main, home, index, folders, span[0], span[1])
+        result["repo"] = _repo_sessions(main, home, index, folders, span[0], span[1],
+                                        [run for group in task_runs.values() for run in group])
     safe: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
     return safe
 
@@ -361,107 +366,103 @@ def _repeated_failing(counts: Counter[str], failures: Counter[str]) -> list[dict
 # --- Antigravity sessions --------------------------------------------------------------------------
 
 
+def _antigravity_transcript_path(run: runs.Run, gaps: list[str]) -> Path | None:
+    if not isinstance(raw := run.get("transcript_path"), str) or not raw.strip():
+        gaps.append(f"Antigravity run {run.get('id')} has no transcript recorded; its session is not included")
+        return None
+    return full if (full := Path(raw).with_name("transcript_full.jsonl")).is_file() else Path(raw)
+
+
+def _parse_antigravity_run(run: runs.Run, path: Path, tally: _Tally, tokens: dict[str, float],
+                           models: Counter[str], gaps: list[str]) -> dict[str, Any] | None:
+    try:
+        rows = list(jsonl(path))
+    except OSError:
+        gaps.append(f"Antigravity transcript of run {run.get('id')} cannot be read; its session is not included")
+        return None
+    start = end = prompt = None
+    calls: list[str | None] = []
+    subagents = pending = 0
+    cut = had_tokens = False
+
+    def unanswered() -> int:
+        lost = sum(1 for cmd in calls if cmd)
+        tally.command_counts.update(cmd for cmd in calls if cmd)
+        calls.clear()
+        return lost
+
+    for row in rows:
+        if row is BAD:
+            gaps.append(f"malformed line in Antigravity transcript of run {run.get('id')}")
+        if row is BAD or not isinstance(row, dict):
+            continue
+        if isinstance(row.get("created_at"), str):
+            start, end = start or row["created_at"], row["created_at"]
+        kind = row.get("type")
+        if kind == "USER_INPUT" and prompt is None and isinstance(row.get("content"), str):
+            prompt = _prompt(row["content"])
+        if kind == "GENERIC" and calls:
+            if command := calls.pop(0):
+                tally.command_counts[command] += 1
+                code = row.get("exit_code")
+                if type(code) is int and code != 0:
+                    tally.command_failures[command] += 1
+                elif type(code) is not int:
+                    tally.unknown_results += 1
+                _note_errors(command, row.get("content"), tally.errors, tally.ambiguous)
+            continue
+        pending += unanswered()
+        if kind != "PLANNER_RESPONSE":
+            continue
+        cut = cut or bool(row.get("truncated_fields"))
+        had_tokens = tokens_of.antigravity_usage(row, tokens) or had_tokens
+        if isinstance(row.get("model"), str):
+            models[row["model"]] += 1
+        for call in (c for c in (row["tool_calls"] if isinstance(row.get("tool_calls"), list) else [])
+                     if isinstance(c, dict)):
+            name = str(call.get("name") or "unknown")
+            tally.tool_calls[name] += 1
+            subagents += name == "invoke_subagent"
+            line = call["args"].get("CommandLine") if isinstance(call.get("args"), dict) else None
+            calls.append(mask_secrets(line) if name == "run_command" and isinstance(line, str) else None)
+    pending += unanswered()
+    if path.name != "transcript_full.jsonl" and cut:
+        gaps.append(f"no transcript_full.jsonl beside the transcript of run {run.get('id')}; "
+                    "its tool arguments (commands) are cut")
+    if not had_tokens:
+        gaps.append(f"no token fields found in the Antigravity transcript of run {run.get('id')}")
+    return {"start": start, "end": end, "subagents": subagents, "prompt": prompt, "pending": pending}
+
+
 def _antigravity_evidence(task_runs: list[runs.Run], gaps: list[str]) -> dict[str, Any]:
-    """The Antigravity sessions of a task, from the `transcript_path` of its run records: the
-    `transcript_full.jsonl` beside it when there is one (the short one cuts tool arguments). A run without a
-    readable transcript is a coverage gap. A `PLANNER_RESPONSE` row has the model, its tokens and its tool
-    calls; the `GENERIC` rows after it are their results, in order, with the exit code of a command."""
+    """The Antigravity sessions of a task, from the `transcript_path` of its run records."""
     chosen: dict[Path, runs.Run] = {}
     for run in task_runs:
-        if run.get("provider") != "antigravity":
-            continue
-        raw = run.get("transcript_path")
-        if not isinstance(raw, str) or not raw.strip():
-            gaps.append(f"Antigravity run {run.get('id')} has no transcript recorded; its session is not included")
-            continue
-        path = Path(raw)
-        full = path.with_name("transcript_full.jsonl")
-        chosen.setdefault(full if full.is_file() else path, run)
-
+        if run.get("provider") == "antigravity" and (path := _antigravity_transcript_path(run, gaps)):
+            chosen.setdefault(path, run)
     tally = _Tally(damaged=gaps)
     tokens: dict[str, float] = {}
     models: Counter[str] = Counter()
     subagents = pending = 0
     sources: list[dict[str, Any]] = []
     for path, run in chosen.items():
-        try:
-            rows = list(jsonl(path))
-        except OSError:
-            gaps.append(f"Antigravity transcript of run {run.get('id')} cannot be read; its session is not included")
-            continue
-        start = end = None
-        calls: list[tuple[str, str | None]] = []  # the calls of the last response still waiting for a result
-        cut = had_tokens = False
-
-        def unanswered(waiting: list[tuple[str, str | None]]) -> int:
-            """Commands whose result never came: counted, with no outcome."""
-            lost = 0
-            for _, command in waiting:
-                if command:
-                    tally.command_counts[command] += 1
-                    lost += 1
-            waiting.clear()
-            return lost
-
-        for row in rows:
-            if row is BAD:
-                gaps.append(f"malformed line in Antigravity transcript of run {run.get('id')}")
-                continue
-            if not isinstance(row, dict):
-                continue
-            if isinstance(row.get("created_at"), str):
-                start, end = start or row["created_at"], row["created_at"]
-            kind = row.get("type")
-            if kind == "GENERIC" and calls:
-                name, command = calls.pop(0)
-                if command:
-                    tally.command_counts[command] += 1
-                    code = row.get("exit_code")
-                    if type(code) is int and code != 0:
-                        tally.command_failures[command] += 1
-                    elif type(code) is not int:
-                        tally.unknown_results += 1
-                    _note_errors(command, row.get("content"), tally.errors, tally.ambiguous)
-                continue
-            pending += unanswered(calls)
-            if kind != "PLANNER_RESPONSE":
-                continue
-            cut = cut or bool(row.get("truncated_fields"))
-            had_tokens = tokens_of.antigravity_usage(row, tokens) or had_tokens
-            if isinstance(row.get("model"), str):
-                models[row["model"]] += 1
-            planned = row.get("tool_calls")
-            for call in planned if isinstance(planned, list) else []:
-                if not isinstance(call, dict):
-                    continue
-                name = str(call.get("name") or "unknown")
-                tally.tool_calls[name] += 1
-                subagents += name == "invoke_subagent"
-                args = call.get("args")
-                line = args.get("CommandLine") if isinstance(args, dict) else None
-                calls.append((name, mask_secrets(line) if name == "run_command" and isinstance(line, str) else None))
-        pending += unanswered(calls)
-        if path.name != "transcript_full.jsonl" and cut:
-            gaps.append(f"no transcript_full.jsonl beside the transcript of run {run.get('id')}; "
-                        "its tool arguments (commands) are cut")
-        if not had_tokens:
-            gaps.append(f"no token fields found in the Antigravity transcript of run {run.get('id')}")
-        role = "review" if run.get("role") == "reviewer" else run.get("role")
-        sources.append({"path": str(path), "id": run.get("session_id") or run.get("id"), "parent": None,
-                        "start": start, "end": end, "role": role or "unknown", "attribution": "run_record",
-                        "run": run.get("id")})
+        if parsed := _parse_antigravity_run(run, path, tally, tokens, models, gaps):
+            subagents += parsed["subagents"]
+            pending += parsed["pending"]
+            role = "review" if run.get("role") == "reviewer" else run.get("role")
+            sources.append({"path": str(path), "id": run.get("session_id") or run.get("id"), "parent": None,
+                            "start": parsed["start"], "end": parsed["end"], "role": role or "unknown",
+                            "attribution": "run_record", "run": run.get("id")})
     if pending:
         gaps.append(f"{pending} Antigravity commands have no recorded result")
-    failures = sum(tally.command_failures.values())
-    total = sum(tally.command_counts.values())
+    failures, total = sum(tally.command_failures.values()), sum(tally.command_counts.values())
     return {
         "command_outcomes": {"success": total - pending - failures - tally.unknown_results, "failure": failures,
                              "unknown": tally.unknown_results, "pending": pending},
         "sources": sources,
         "swfactory_errors": {c: dict(codes) for c, codes in tally.errors.items()} if sources else None,
         "swfactory_errors_ambiguous": {c: dict(codes) for c, codes in tally.ambiguous.items()} if sources else None,
-        "sessions": len(sources),
-        "tool_calls": dict(tally.tool_calls),
+        "sessions": len(sources), "tool_calls": dict(tally.tool_calls),
         "repeated_failing_commands": _repeated_failing(tally.command_counts, tally.command_failures),
         "tokens": {**tokens, "models": dict(models),
                    "scope": "summed over the model responses of the runs' transcripts"} if tokens else {},
@@ -519,14 +520,9 @@ def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
             for key, value in file_usage.items():
                 usage_only[key] = usage_only.get(key, 0) + value
 
-    # A continuation's cost state already holds what it continued, but only a valid one does: the last
-    # valid cost state of a conversation counts, whatever follows it.
-    for path in list(root_costs):
-        earlier = continues.get(path)
-        while earlier is not None:
-            root_costs.pop(earlier, None)
-            earlier = continues.get(earlier)
-    for file_cost in root_costs.values():
+    winners = _max_chain_costs({p: c["cost_usd"] for p, c in root_costs.items()}, origin, facts, gaps)
+    for path in winners:
+        file_cost = root_costs[path]
         cost["cost_usd"] += file_cost["cost_usd"]
         for model, values in file_cost["models"].items():
             target = cost["models"].setdefault(model, {})
@@ -822,17 +818,38 @@ def _written_since(path: Path, since: datetime) -> bool:
         return True  # reading it reports the problem
 
 
+def _max_chain_costs(entries: dict[Path, float], origin: dict[Path, Path],
+                     facts: dict[Path, dict[str, Any]], gaps: list[str]) -> set[Path]:
+    """Keep the highest-cost file per conversation chain (tie-break: latest `end`)."""
+    groups: dict[Path, list[Path]] = {}
+    for path in entries:
+        groups.setdefault(origin.get(path, path), []).append(path)
+    winners: set[Path] = set()
+    for group in groups.values():
+        group.sort(key=lambda p: (facts[p]["end"] or "", p.name))
+        best = max(group, key=lambda p: (entries[p], facts[p]["end"] or "", p.name))
+        for path in group[group.index(best) + 1:]:
+            if 0 < entries[path] < entries[best]:
+                gaps.append(f"Claude continued session {path.stem} reported lower cost (${entries[path]:.2f}) "
+                            f"than predecessor {best.stem} (${entries[best]:.2f}); keeping max")
+        winners.add(best)
+    return winners
+
+
 def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders: list[Path],
-                   since: datetime, until: datetime | None) -> dict[str, Any]:
-    """The Claude and Codex sessions of the main checkout that started in the window: what a person
-    did there outside any task (initializing, designing, launching, repairing)."""
+                   since: datetime, until: datetime | None,
+                   all_runs: Sequence[runs.Run] = ()) -> dict[str, Any]:
+    """The Claude, Codex and Antigravity sessions of the main checkout that started in the window."""
     gaps: list[str] = []
-    found = sorted(p for project in activity.claude_project_dirs(folders, main) for p in project.glob("*.jsonl")
-                   if _written_since(p, since))
+    deduped: dict[str, Path] = {}
+    for p in (p for d in activity.claude_project_dirs(folders, main) for p in d.glob("*.jsonl")
+              if _written_since(p, since)):
+        deduped.setdefault(system.resolved_key(p), p)
+    found = sorted(deduped.values())
     facts = {path: _claude_facts(path, main) for path in found}
     continues, origin = _chains(facts)
-    superseded = set(continues.values())
     items: list[dict[str, Any]] = []
+    claude_costs: dict[Path, float] = {}
     shared = _Tally(damaged=gaps)  # a resumed session repeats what it continues: its seen_* and pending carry over
     for path in sorted(facts, key=lambda p: (facts[p]["end"] or "", p.name)):  # a chain in order
         fact = facts[path]
@@ -843,10 +860,12 @@ def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders:
         tally = _Tally(gaps, seen_tools=shared.seen_tools, seen_usage=shared.seen_usage, pending=shared.pending)
         cost: dict[str, Any] = {"cost_usd": 0.0, "models": {}}
         has_cost, usage = _parse_claude_transcript(path, tally, cost, origin.get(path, path).stem)
+        if has_cost:
+            claude_costs[path] = cost["cost_usd"]
         items.append(_repo_item("claude", path.stem, fact, dict(tally.tool_calls), sum(tally.command_failures.values()),
                                 cost["cost_usd"] if has_cost else None, None if has_cost else usage or None,
                                 {c: dict(v) for c, v in tally.errors.items()},
-                                continues[path].stem if path in continues else None, path in superseded))
+                                continues[path].stem if path in continues else None))
     for row in index:
         if row["parent"] or not system.same_path(row["cwd"], main) or not _written_since(row["path"], since):
             continue
@@ -855,23 +874,42 @@ def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders:
             continue
         data = telemetry.codex([row], home, gaps)
         items.append(_repo_item("codex", row["id"], fact, data["tool_calls"], data["command_outcomes"]["failure"],
-                                None, data["tokens"] or None, None, None, False))
+                                None, data["tokens"] or None, None, None))
+    seen_agy: set[str] = set()
+    for run in all_runs:
+        if (run.get("provider") != "antigravity" or run.get("subject", {}).get("kind") == "task"
+                or not system.same_path(run.get("cwd"), main)):
+            continue
+        run_gaps: list[str] = []
+        agy_path = _antigravity_transcript_path(run, run_gaps)
+        if agy_path is not None and (key := system.resolved_key(agy_path)) in seen_agy:
+            continue
+        seen_agy.update([key] if agy_path is not None else [])
+        tally = _Tally(damaged=run_gaps)
+        run_tokens: dict[str, float] = {}
+        parsed = _parse_antigravity_run(run, agy_path, tally, run_tokens, Counter(), run_gaps) if agy_path else None
+        if _inside(_when((parsed["start"] if parsed else None) or run.get("created_at")), since, until):
+            gaps.extend(run_gaps)
+            if parsed:
+                fact = {"start": parsed["start"] or run.get("created_at"), "end": parsed["end"],
+                        "prompt": parsed["prompt"], "skills": [], "files": []}
+                items.append(_repo_item("antigravity", str(run.get("session_id") or run.get("id")), fact,
+                                        dict(tally.tool_calls), sum(tally.command_failures.values()), None,
+                                        run_tokens or None, {c: dict(v) for c, v in tally.errors.items()}, None))
     items.sort(key=lambda item: item["start"] or "")
-    costs = [i["cost_usd"] for i in items if i["cost_usd"] is not None and not i["superseded"]]
-    for item in items:
-        del item["superseded"]
+    costs = [claude_costs[p] for p in _max_chain_costs(claude_costs, origin, facts, gaps)]
     return {"path": str(main), "sessions": items, "cost_usd": sum(costs) if costs else None,
             "coverage_gaps": list(dict.fromkeys(gaps))}
 
 
 def _repo_item(provider: str, session_id: str, fact: dict[str, Any], tools: dict[str, Any], failures: int,
                cost: float | None, tokens: dict[str, float] | None, errors: dict[str, Any] | None,
-               continues: str | None, superseded: bool) -> dict[str, Any]:
+               continues: str | None) -> dict[str, Any]:
     return {"provider": provider, "id": session_id, "start": fact["start"], "end": fact["end"],
             "seconds": _seconds(fact["start"], fact["end"]), "first_prompt": fact["prompt"],
             "skills": fact["skills"], "factory_files_edited": fact["files"], "tool_calls": tools,
             "failures": failures, "cost_usd": cost, "tokens": tokens, "swfactory_errors": errors,
-            **({"continues": continues} if continues else {}), "superseded": superseded}
+            **({"continues": continues} if continues else {})}
 
 
 # --- audit ------------------------------------------------------------------------------------------

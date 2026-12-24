@@ -5197,7 +5197,7 @@
               "type": null,
               "choices": null,
               "required": false,
-              "help": "every task and main-checkout session from a date or a commit's date on",
+              "help": "every task and main-checkout session from a date or a commit's date on (UTC unless an offset is given)",
               "metavar": "DATE|COMMIT"
             },
             {
@@ -5212,8 +5212,23 @@
               "type": null,
               "choices": null,
               "required": false,
-              "help": "with --since, up to this date or commit",
+              "help": "with --since, up to this date or commit (UTC unless an offset is given)",
               "metavar": "DATE|COMMIT"
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--all"
+              ],
+              "dest": "all",
+              "nargs": 0,
+              "const": true,
+              "default": false,
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "every recorded task and its full event span for the main checkout",
+              "metavar": null
             }
           ],
           "mutually_exclusive_groups": [],

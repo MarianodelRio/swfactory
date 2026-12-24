@@ -1028,7 +1028,9 @@
         "2026-01-02",
         "<MAIN>"
       ],
-      "kwargs": {}
+      "kwargs": {
+        "all_tasks": false
+      }
     }
   ],
   "improve audit": [

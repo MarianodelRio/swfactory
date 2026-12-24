@@ -55,7 +55,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
-  swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
+  swfactory itself, from task state + Claude Code/Codex/Antigravity session transcripts.
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
   change's `design.md`; `/api/tokens` serves a task's tokens behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed

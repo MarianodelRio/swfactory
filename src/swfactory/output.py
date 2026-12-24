@@ -316,7 +316,7 @@ COMPACT: dict[str, Compact] = {
     "task wait": Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
     "memory check": Compact(payload=("findings",)),
-    "improve extract": Compact(_improve_extract, ("tasks", "repo", "coverage_summary")),
+    "improve extract": Compact(_improve_extract, ("tasks", "repo", "coverage_summary", "window")),
     "improve audit": Compact(payload=("findings", "installed", "rules")),
     "models": Compact(payload=(ALL,)),
     "report": Compact(payload=(ALL,)),

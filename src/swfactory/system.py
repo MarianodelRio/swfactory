@@ -391,6 +391,14 @@ def path_key(path: Any) -> str:
     return os.path.normcase(os.path.normpath(str(path)))
 
 
+def resolved_key(path: Path) -> str:
+    """`path_key` after resolving symlinks, falling back to `path_key(path)` on OSError/RuntimeError."""
+    try:
+        return path_key(path.resolve())
+    except (OSError, RuntimeError):
+        return path_key(path)
+
+
 def detached() -> dict[str, Any]:
     """`subprocess.Popen` options for a background process that outlives the command starting it."""
     if sys.platform == "win32":
