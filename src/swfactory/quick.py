@@ -16,6 +16,7 @@ from typing import Any
 from swfactory import config, git, planning, quick_records, runner, tasks
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.state import now
+from swfactory.task_context import Context
 
 WHAT_MAX = 200
 WHY_MAX = 300
@@ -40,11 +41,11 @@ def _clean_text(text: str, limit: int, label: str) -> str:
     return clean
 
 
-def _cfg(ctx: tasks.Context) -> dict[str, Any]:
+def _cfg(ctx: Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
-def _start(entry: dict[str, Any], cwd: Path, ctx: tasks.Context) -> str:
+def _start(entry: dict[str, Any], cwd: Path, ctx: Context) -> str:
     """The commit to compare with: where the change started, or the base commit merged into it since."""
     started, base = str(entry["from"]), ctx.base()
     if base is None:
@@ -85,7 +86,7 @@ def _run_proof_cmd(command: str, cwd: Path, timeout_minutes: int) -> runner.Run:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def start(what: str, cwd: Path, ctx: tasks.Context, idea_id: str | None = None) -> tuple[dict[str, Any], list[str]]:
+def start(what: str, cwd: Path, ctx: Context, idea_id: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Start a new quick change record on the current branch."""
     clean = _clean_text(what, WHAT_MAX, "a quick change description")
     branch, started_from = git.current_branch(cwd), git.head(cwd)
@@ -119,7 +120,7 @@ def start(what: str, cwd: Path, ctx: tasks.Context, idea_id: str | None = None) 
     return quick_records.update(ctx.store.root, apply), []
 
 
-def proof_fails(quick_id: str, command: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def proof_fails(quick_id: str, command: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Run `command` in `cwd`; it must fail (not pass, not_run, or time out), then record `before`."""
     # Verify the entry exists before running the command.
     current = _find(quick_records.read(ctx.store.root), quick_id)
@@ -143,7 +144,7 @@ def proof_fails(quick_id: str, command: str, cwd: Path, ctx: tasks.Context) -> t
     return quick_records.update(ctx.store.root, apply), []
 
 
-def proof_passes(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def proof_passes(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Re-run the recorded proof command; it must pass, then record `after`."""
     data = quick_records.read(ctx.store.root)
     current = _find(data, quick_id)
@@ -180,7 +181,7 @@ def proof_passes(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str
     return quick_records.update(ctx.store.root, apply), warnings
 
 
-def _suggest_review(start: str, cwd: Path, ctx: tasks.Context) -> list[str]:
+def _suggest_review(start: str, cwd: Path, ctx: Context) -> list[str]:
     files = _changed_files(start, cwd)
     reasons = [f"touches sensitive category '{name}'"
                for name in tasks._touched_categories(files, start, cwd, _cfg(ctx), worktree=True)]
@@ -192,7 +193,7 @@ def _suggest_review(start: str, cwd: Path, ctx: tasks.Context) -> list[str]:
     return reasons
 
 
-def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def check(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Run project checks, record the result with the current commit, and report `suggest_review`."""
     current = _find(quick_records.read(ctx.store.root), quick_id)
     content = _content(_start(current, cwd, ctx), cwd)
@@ -216,7 +217,7 @@ def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any],
     return quick_records.update(ctx.store.root, apply), warnings
 
 
-def _in_base(commit: str | None, ctx: tasks.Context) -> bool:
+def _in_base(commit: str | None, ctx: Context) -> bool:
     if not commit:
         return False
     base = ctx.base()
@@ -238,7 +239,7 @@ def _pr_url(branch: str, number: int, cwd: Path) -> str | None:
 
 
 def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
-           cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+           cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Record the commit, why, review, PR and final state (`published` or `merged`)."""
     clean_why = _clean_text(why, WHY_MAX, "--why")
     commit = git.head(cwd)
@@ -280,7 +281,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
     return entry, warnings
 
 
-def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def drop(quick_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Mark a quick change as `dropped`."""
 
     def apply(doc: dict[str, Any]) -> dict[str, Any]:

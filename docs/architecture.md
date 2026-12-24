@@ -23,6 +23,9 @@ published to PyPI via GitHub Actions trusted publishing.
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
   in the order the verifies asked) and the landing turn.
+- `task_context.py` — what every task operation needs: the context (main checkout, store, base
+  branch), the config, where agents open, the task's workspace and its attempts.
+- `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
 - `task_states.py` — the task state machine: transitions, blocked reasons and their guards.
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task

@@ -17,13 +17,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, limit_text, system, task_states, transcripts
-from swfactory.names import NAMES as NAMES  # re-exported: tasks.py reads limits.NAMES
+from swfactory import activity, limit_text, system, task_context, task_states, transcripts
+from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
 
 if TYPE_CHECKING:
-    from swfactory.tasks import Context
+    from swfactory.task_context import Context
 
 TAIL_BYTES = 64 * 1024  # detection reads no more than this of each transcript
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
@@ -202,9 +202,7 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     """The agent sessions of the task's workspace in the current attempt: when each last did
     something, the limit message it stopped at (if that was the last thing) and, for a reviewer,
     the review it was launched for."""
-    from swfactory import tasks
-
-    workspace = tasks.workspace_path(record)
+    workspace = task_context.workspace_path(record)
     started = limit_text.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()

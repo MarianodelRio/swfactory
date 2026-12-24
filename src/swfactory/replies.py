@@ -15,22 +15,20 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from swfactory import launcher, runs, spawn
+from swfactory import launcher, runs, spawn, task_context
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 
 if TYPE_CHECKING:
-    from swfactory.tasks import Context
+    from swfactory.task_context import Context
 
 
 def resume_in_new_run(ctx: Context, run: runs.Run, prompt: str) -> runs.Run:
     """A new run that goes on with the session of `run` (not alive) and `prompt`, in the opener of the old
     one. The new run's record."""
-    from swfactory import tasks
-
     if not run.get("session_id"):
         why = "never started" if run["status"] == "created" else "ended without telling its session"
         raise FactoryError("session_unknown", f"{run['id']} {why}, so it cannot be resumed", EXIT_PRECONDITION)
-    where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
+    where = task_context.opener(ctx, (run.get("terminal") or {}).get("opener"))
     return spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
                        run["title"], run.get("model"), run.get("effort"), where,
                        review_id=run.get("review_id"), attempt=run.get("attempt"),

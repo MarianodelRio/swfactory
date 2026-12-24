@@ -8,13 +8,13 @@ from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import git as gitmod
-from swfactory import tasks
+from swfactory import task_context, tasks
 
 
 def _evidence_covers(ctx, cwd):
-    record, cfg = ctx.store.read_task(TASK), tasks._config(ctx)
+    record, cfg = ctx.store.read_task(TASK), task_context.task_config(ctx)
     code = gitmod.last_code_commit("main", cwd, cfg)
-    judge = tasks._judge(tasks.catalog(ctx)[TASK], record, cfg, ctx)
+    judge = task_context.freshness_judge(tasks.catalog(ctx)[TASK], record, cfg, ctx)
     return all(tasks.covers_behavior(entry, code, cwd, judge) for entry in record["acceptance"].values())
 
 
@@ -27,7 +27,7 @@ def test_a_base_that_only_brings_docs_and_factory_files_keeps_proof(ctx, tmp_pat
     working.commit(".factory/changes/CHG-0099/design.md", "other design\n", "another design")
     working.commit("docs/lesson.md", "learned\n", "a lesson")
     _merge_main(cwd)
-    assert gitmod.last_code_commit("main", cwd, tasks._config(ctx)) != gitmod.merge_base("main", cwd)
+    assert gitmod.last_code_commit("main", cwd, task_context.task_config(ctx)) != gitmod.merge_base("main", cwd)
     assert status(ctx) == {"review": "passed"}
     assert _evidence_covers(ctx, cwd)
 
@@ -77,7 +77,7 @@ def test_a_memory_document_edited_by_the_branch_after_the_review_is_stale(ctx, t
 
 
 def test_a_memory_conflict_resolved_by_hand_is_stale(ctx, tmp_path, working):
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("docs/lesson.md", "base two\n", "base writes it")
     working.commit("docs/lesson.md", "branch two\n", "branch writes it", cwd=cwd)
     deliver(ctx, tmp_path, reserve(ctx))

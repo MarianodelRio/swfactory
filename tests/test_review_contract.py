@@ -10,7 +10,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import board, improve, proof, reviews, task_states, tasks
+from swfactory import board, improve, proof, reviews, task_context, task_states, tasks
 from swfactory.output import FactoryError
 
 
@@ -23,7 +23,7 @@ def deliver(ctx, tmp_path, run, verdict="pass", findings=(), **fields):
 
 
 def status(ctx):
-    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx)
+    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_a_pass_without_coverage_cannot_complete(ctx, tmp_path):
@@ -168,7 +168,7 @@ def test_old_findings_are_not_assessed_by_the_one_review(ctx):
 def test_manual_evidence_must_cover_current_behavior(ctx, tmp_path, working):
     old = reserve(ctx)
     reviews.cancel(TASK, old["review_id"], "correct behavior before review", ctx)
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/change.py", "print('changed')", "change after manual observation", cwd=cwd)
     tasks.verify(TASK, ctx)  # refreshes automatic evidence, not the manual observation
     with pytest.raises(FactoryError, match="stale or missing for AC-02"):
@@ -196,7 +196,7 @@ def test_a_violated_requirement_or_serious_finding_forces_a_fail(ctx, tmp_path):
 
 def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     record = ctx.store.read_task(TASK)
-    commit = tasks.git.run(["rev-parse", "HEAD"], tasks.workspace_path(record))
+    commit = tasks.git.run(["rev-parse", "HEAD"], task_context.workspace_path(record))
     old = {"type": "conformance", "id": "old", "status": "completed", "commit": commit, "agent": "codex",
            "design_text": "x", "report_version": 2}
     report = {"type": "conformance", "run_id": "old", "commit": commit, "verdict": "pass", "findings": [],

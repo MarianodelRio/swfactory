@@ -12,7 +12,7 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limit_text, limits, orca, reviews, runs, task_resume, task_states, tasks
+from swfactory import improve, limit_text, limits, orca, reviews, runs, task_context, task_resume, task_states, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -56,7 +56,7 @@ def context(repo):
 
 
 def workspace(repo):
-    return tasks.workspace_path(store_of(repo).read_task(TASK))
+    return task_context.workspace_path(store_of(repo).read_task(TASK))
 
 
 def accounts(fake_orca, active="acc-1", used=100, resets=None, others=(), homes=None, provider="claude"):
@@ -803,7 +803,7 @@ def test_task_resume_is_undone_by_any_failure_and_an_earlier_failed_run_is_not_t
     for error in (orca.OrcaError("timed out"), KeyboardInterrupt(), OSError("disk full")):
         def fail(*args, error=error, **kwargs):
             raise error
-        monkeypatch.setattr(tasks, "opener", fail)  # before any run is created
+        monkeypatch.setattr(task_context, "opener", fail)  # before any run is created
         with pytest.raises(type(error)):
             task_resume.resume(TASK, context(working))
         assert store.read_task(TASK) == before and before["attempts"][-1]["run"] == old

@@ -76,6 +76,7 @@ from swfactory import (
     quick_records,
     replies,
     review_policy,
+    reviewers,
     reviews,
     runner,
     runs,
@@ -83,8 +84,8 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_context,
     task_states,
-    terminals,
     verification,
     workspaces,
 )
@@ -100,6 +101,7 @@ from swfactory.output import (
     mask_secrets,
 )
 from swfactory.state import State, TaskStore, iso, now, parse
+from swfactory.task_context import Context
 
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
@@ -152,53 +154,6 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
                 if warning:
                     warnings.append(warning)
     return warnings
-
-
-class Context:
-    """What computing task states needs: the main checkout (owner of the approved changes and the
-    shared state) and the base branch, worked out once and only when a dependency needs it."""
-
-    def __init__(self, main_checkout: Path, store: TaskStore) -> None:
-        self.main_checkout = main_checkout
-        self.changes_dir = main_checkout / ".factory" / "changes"
-        self.store = store
-        self._base: str | None = None
-        self._base_error: str | None = None
-        self._accounts: dict[str, Any] | None = None
-
-    def accounts(self) -> dict[str, Any]:
-        """Orca's accounts and their usage, read once; {} when Orca cannot say."""
-        if self._accounts is None:
-            self._accounts = orca.accounts()
-        return self._accounts
-
-    def use_accounts(self, accounts: dict[str, Any]) -> None:
-        self._accounts = accounts
-
-    def use_base(self, base: str) -> None:
-        self._base = base
-
-    def base(self) -> str | None:
-        if self._base is None and self._base_error is None:
-            try:
-                cfg = config.load_config(self.main_checkout / ".factory" / "config.toml")
-                self._base = workspaces.base_branch(self.main_checkout, cfg["git"].get("base"))
-            except FactoryError as exc:
-                self._base_error = exc.message
-        return self._base
-
-    def base_or_raise(self) -> str:
-        """The base branch, or the error that says why it is not known."""
-        if (base := self.base()) is None:
-            raise FactoryError("base_branch_unknown", self.base_error(), EXIT_PRECONDITION)
-        return base
-
-    def known_base(self) -> str | None:
-        """The base branch if it was already read; never asks Orca."""
-        return self._base
-
-    def base_error(self) -> str:
-        return self._base_error or ""
 
 
 def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
@@ -387,7 +342,7 @@ def record_deploys(ctx: Context) -> list[str]:
     result under `deploy`. swfactory never deploys anything: the repo's own read-only command
     reports. Only environments without a settled fact for the task are checked here (`task
     check-deploy` always checks again). Returns warnings (never raises, never blocks)."""
-    environments = [env for env in _config(ctx)["environments"] if env.get("deploy_check")]
+    environments = [env for env in task_context.task_config(ctx)["environments"] if env.get("deploy_check")]
     if not environments or not ctx.store.root.is_dir():
         return []
     warnings: list[str] = []
@@ -481,7 +436,7 @@ def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]
     if record["state"] != "done":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
-    declared = _config(ctx)["environments"]
+    declared = task_context.task_config(ctx)["environments"]
     environments = [env for env in declared if env.get("deploy_check")]
     checked: list[str] = []
     warnings: list[str] = []
@@ -560,7 +515,7 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
             git.delete_remote_branch(branch, ctx.main_checkout)
         except FactoryError as exc:
             warnings.append(f"the remote branch {branch} was not deleted: {exc.message}")
-    if _config(ctx)["git"]["cleanup"] == "always":
+    if task_context.task_config(ctx)["git"]["cleanup"] == "always":
         warnings += _try_auto_cleanup(task_id, ctx)
     if warnings:
         _record_merge_warnings(task_id, warnings, ctx)
@@ -570,10 +525,10 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
 def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: bool) -> str | None:
     """Run the archive hook in the workspace. A failure refuses the removal unless `ignore_hook_failure`;
     then it is returned as the text of what failed, else None."""
-    command = workspaces.hook(ctx.main_checkout, _config(ctx), "archive")
+    command = workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive")
     if not command:
         return None
-    path = workspace_path(record)
+    path = task_context.workspace_path(record)
     env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
     done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
     if done.exit_code == 0:
@@ -609,7 +564,7 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
         task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
-    path = workspace_path(record)
+    path = task_context.workspace_path(record)
     branch = (record.get("workspace") or {}).get("branch")
     present = path.is_dir()
     leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
@@ -622,7 +577,7 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     elif leftovers:
         refusal = {"code": "workspace_not_clean", "message": f"the workspace of {task_id} has uncommitted files: "
                    "commit or discard them first", "details": leftovers[:20]}
-    hook = bool(present and workspaces.hook(ctx.main_checkout, _config(ctx), "archive"))
+    hook = bool(present and workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive"))
     steps = [f"Run the archive hook, then remove the workspace {path}." if hook else
              f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone)."]
     if branch:
@@ -646,7 +601,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
         ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "kept"}, "cleanup_kept")
         return {"task": task_id, "kept": True}, []
     workspace = record.get("workspace") or {}
-    path = workspace_path(record)
+    path = task_context.workspace_path(record)
     if alive := workspace_in_use(task_id, ctx):
         raise _in_use_refusal(task_id, alive)
     if path.is_dir():
@@ -690,14 +645,15 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
 def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
     """A merged task whose workspace is still there and cleanup has not finished or been declined."""
     return (record is not None and record["state"] == "done" and cfg["git"]["cleanup"] in ("ask", "always")
-            and not record.get("cleanup") and bool(record.get("workspace")) and workspace_path(record).is_dir())
+            and not record.get("cleanup") and bool(record.get("workspace"))
+            and task_context.workspace_path(record).is_dir())
 
 
 def retry_cleanups(ctx: Context) -> list[str]:
     """Retry cleanup for merged tasks when `git.cleanup` is `always` and the workspace is still
     present. Cheap when nothing is pending; never raises."""
     try:
-        cfg = _config(ctx)
+        cfg = task_context.task_config(ctx)
     except FactoryError as exc:
         return [f"cannot retry cleanup: {exc.message}"]
     if cfg["git"]["cleanup"] != "always" or not ctx.store.root.is_dir():
@@ -775,7 +731,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     shown.update(_verify_lock(task_id, ctx))
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     attempts = (record or {}).get("attempts") or []
     if attempts and attempts[-1].get("relaunched_after"):
         shown["previous_limit"] = attempts[-2].get("limit")
@@ -783,12 +739,12 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         mode, why = ci_mode(task, record, cfg, ctx)
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
-    judge = _judge(task, record, cfg, ctx) if record else None
+    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
     owed_checks, owed_acceptance = deferred_to_ci(record, judge) if record else ([], [])
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
-            "review_agent": reviews.review_agent(record, cfg),
+            "review_agent": reviewers.review_agent(record, cfg),
             "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
             "review_integration": reviews.covers_whole_change(task, record, ctx),
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
@@ -811,7 +767,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     task = _task(task_id, ctx)
     record = ctx.store.read_task(task_id)
     stored: State = record or {}
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     row = view(task, ctx, ask=False)
     state = row["state"]
     unfinished = state in ACTIVE
@@ -821,7 +777,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     pull_request = stored.get("pull_request")
     data: dict[str, Any] = {
         "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
-        "workspace_path": str(workspace_path(stored)) if workspace else None,
+        "workspace_path": str(task_context.workspace_path(stored)) if workspace else None,
         "setup": setup_status(task_id, stored, ctx) if workspace else None,
         "next_step": _next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
@@ -883,13 +839,13 @@ def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx:
     if not checks:
         return None
     if unfinished and record.get("workspace") and checks.get("commit"):
-        cwd = workspace_path(record)
+        cwd = task_context.workspace_path(record)
         base = ctx.base() if cwd.is_dir() else None
         try:
             last = git.last_code_commit(base, cwd, cfg) if base else None
             if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
-            judge = _judge(task, record, cfg, ctx)
+            judge = task_context.freshness_judge(task, record, cfg, ctx)
             if judge and _stale_checks_reason(record, judge):
                 return "stale"  # code came in from the base after they ran
         except FactoryError:
@@ -921,7 +877,7 @@ def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx
     if task.get("ci_checks") == "local":
         return "local", "the task sets ci_checks: local"
     if cfg["approvals"]["categories"] and record and record.get("workspace"):
-        cwd = workspace_path(record)
+        cwd = task_context.workspace_path(record)
         if cwd.is_dir():
             base = ctx.base()
             if base is None:
@@ -1015,7 +971,7 @@ def scanning_line(scan: dict[str, Any], number: int) -> str:
 def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
     """The new code scanning alerts of a published task's PR, read live (never raises); None when
     `[git] code_scanning` is `off`, or without a PR or a base."""
-    mode = str(_config(ctx)["git"]["code_scanning"])
+    mode = str(task_context.task_config(ctx)["git"]["code_scanning"])
     pull_request, base = record.get("pull_request"), ctx.base()
     if mode == "off" or not pull_request or base is None:
         return None
@@ -1031,7 +987,7 @@ def _behind(record: State | None, ctx: Context) -> int | None:
     base = ctx.base()
     if base is None or not record or not record.get("workspace"):
         return None
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     if not cwd.is_dir():
         return None
     try:
@@ -1040,25 +996,15 @@ def _behind(record: State | None, ctx: Context) -> int | None:
         return None  # showing a task never fails for this
 
 
-def _judge(task: dict[str, Any], record: State, cfg: dict[str, Any],
-           ctx: Context) -> Callable[..., freshness.Decision] | None:
-    """`freshness.decide` for this task's branch as it is now; None without a workspace or base to ask."""
-    base = ctx.base()
-    if base is None or not record.get("workspace"):
-        return None
-    cwd = workspace_path(record)
-    return freshness.judge(base, cwd, cfg, task.get("scope") or []) if cwd.is_dir() else None
-
-
 def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context,
                    fallback: str | None = None) -> dict[str, Any] | None:
     """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
     AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
     Showing a task never fails for this."""
-    judge = _judge(task, record, cfg, ctx) if record else None
+    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
     if judge is None or record is None:
         return None
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     try:
         commits = [str(r["commit"]) for r in reviews._runs(record)]
         commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
@@ -1076,7 +1022,7 @@ def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
     in progress for the person or the lead; approvals and task state are not touched."""
     _, record = _started(task_id, ctx)
-    cwd = workspace_path(record) if record.get("workspace") else None
+    cwd = task_context.workspace_path(record) if record.get("workspace") else None
     if cwd is None or not cwd.is_dir():
         raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
     with locks.task_verify(ctx.store.root, task_id):  # not while a verify runs in this worktree
@@ -1101,7 +1047,8 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if not conflicts:
-        data["freshness"] = task_freshness(_task(task_id, ctx), record, _config(ctx), ctx, fallback=before)
+        data["freshness"] = task_freshness(_task(task_id, ctx), record, task_context.task_config(ctx), ctx,
+                                           fallback=before)
         if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
             warnings.append(data["freshness"]["summary"])
     if conflicts:
@@ -1113,22 +1060,6 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
 
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
 AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
-
-
-def new_attempt(number: int) -> dict[str, Any]:
-    return {
-        "id": number,
-        "agent": None,
-        "reviewer": None,
-        "model": None,
-        "effort": None,
-        "reviewer_model": None,
-        "reviewer_effort": None,
-        "run": None,
-        "started_at": now(),
-        "ended_at": None,
-        "result": None,
-    }
 
 
 def _off_todo(task_id: str, ctx: Context) -> list[str]:
@@ -1158,12 +1089,12 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     ctx.store.create_claim(task_id, 1)
     try:
         name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # the workspace and its branch
-        workspace = workspaces.create(name, start_ref, ctx.main_checkout, _config(ctx))
+        workspace = workspaces.create(name, start_ref, ctx.main_checkout, task_context.task_config(ctx))
         try:
             def start(state: State) -> State:
                 state = task_states.transition(state, "claim", current="ready")
                 state["workspace"] = {"path": workspace["path"], "branch": workspace["branch"]}
-                state["attempts"] = [new_attempt(1)]
+                state["attempts"] = [task_context.new_attempt(1)]
                 return state
 
             ctx.store.update_task(task_id, start, "claim")
@@ -1194,7 +1125,7 @@ def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
 
 def _show_in_orca(ctx: Context) -> list[str]:
     """Have Orca list the repo's Git-made worktrees, when Orca is running; a failure is only a warning."""
-    if not orca.ready(min_version(ctx)):
+    if not orca.ready(task_context.min_version(ctx)):
         return []
     try:
         orca.show_external_worktrees(ctx.main_checkout)
@@ -1207,32 +1138,16 @@ def _show_in_orca(ctx: Context) -> list[str]:
 SETUP_TIMEOUT = 30 * 60  # seconds, for `task setup`
 
 
-def setup_for(task_id: str, record: State, ctx: Context) -> dict[str, Any] | None:
-    """The setup hook the next agent run of this workspace must run before it starts, or None when there is
-    no hook or it already succeeded (by a run, or by `task setup`)."""
-    command = workspaces.hook(ctx.main_checkout, _config(ctx), "setup")
-    workspace = record.get("workspace")
-    if not command or not workspace or (workspace.get("setup") or {}).get("exit_code") == 0:
-        return None
-    subject = {"kind": "task", "id": task_id}
-    here = workspace_path(record)
-    if any((r.get("setup") or {}).get("exit_code") == 0 and workspaces.same_folder(Path(r["cwd"]), here)
-           for r in runs.list_runs(ctx.store.root, subject)):
-        return None
-    env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]))
-    return {"command": command, "env": env, "exit_code": None, "at": None}
-
-
 def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
     """`done`, `pending` or `failed` for the setup hook of the task's workspace; None without a hook."""
-    if not record.get("workspace") or not workspaces.hook(ctx.main_checkout, _config(ctx), "setup"):
+    if not record.get("workspace") or not workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "setup"):
         return None
-    if setup_for(task_id, record, ctx) is None:
+    if task_context.setup_for(task_id, record, ctx) is None:
         return "done"
     latest = (record["workspace"].get("setup") or {}).get("exit_code")
     for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
         if (run.get("setup") or {}).get("exit_code") is not None and workspaces.same_folder(
-                Path(run["cwd"]), workspace_path(record)):
+                Path(run["cwd"]), task_context.workspace_path(record)):
             latest = run["setup"]["exit_code"]
             break
     return "failed" if latest is not None else "pending"
@@ -1242,11 +1157,11 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Run the workspace's setup hook now, in the workspace, and record how it ended (the retry after a
     setup that failed before the lead agent started)."""
     _, record = _started(task_id, ctx)
-    command = workspaces.hook(ctx.main_checkout, _config(ctx), "setup")
+    command = workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "setup")
     if not command:
         raise FactoryError("no_setup_hook", "no setup hook is configured: set `setup` under [workspace] in "
                            ".factory/config.toml, or `scripts.setup` in orca.yaml", EXIT_PRECONDITION)
-    path = workspace_path(record)
+    path = task_context.workspace_path(record)
     if not workspaces.exists(path):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
     env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
@@ -1266,34 +1181,6 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"task": task_id, "setup": "done"}, []
 
 
-def launch_choices(agent: str | None, reviewer: str | None, ctx: Context,
-                   previous: dict[str, Any] | None = None) -> tuple[dict[str, str | None], list[str]]:
-    """The lead's and reviewer's provider, with the model id and effort `[models.<provider>]` gives
-    each; a provider not given comes from `previous` or `[agents]`, and the reviewer's else is the lead's.
-    Raises the usage error `launch` would give; the board checks this before claiming, so a bad choice claims
-    nothing."""
-    cfg = _config(ctx)
-    agent = agent or cfg["agents"]["lead"] or None
-    if not agent:
-        raise FactoryError("agent_missing",
-                           f"name the lead agent (--agent {'|'.join(config.AGENT_NAMES)}) or set agents.lead",
-                           EXIT_USAGE)
-    reviewer, reviewer_source = reviews.resolve_reviewer(reviewer, previous=previous, cfg=cfg, lead=agent)
-    assert reviewer is not None
-    in_orca = orca_in_use(ctx)
-    model, effort, warnings = models.for_role(cfg, agent, "lead", Path.home(), in_orca)
-    reviewer_model, reviewer_effort, more = models.for_role(cfg, reviewer, "reviewer", Path.home(), in_orca)
-    configured_reviewer = cfg["agents"]["reviewer"] or None
-    if configured_reviewer and reviewer != configured_reviewer:
-        warnings = warnings + [
-            f"reviewer is {limits.NAMES.get(reviewer, reviewer)} "
-            f"(config says {limits.NAMES.get(configured_reviewer, configured_reviewer)})"
-        ]
-    return {"agent": agent, "reviewer": reviewer, "reviewer_source": reviewer_source,
-            "model": model, "effort": effort,
-            "reviewer_model": reviewer_model, "reviewer_effort": reviewer_effort}, warnings + more
-
-
 def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
            note: str | None = None, terminal: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
@@ -1304,12 +1191,12 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         task_states.reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
-    chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
+    chosen, warnings = reviewers.launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
     reviewer_source = chosen["reviewer_source"]
     model, effort = chosen["model"], chosen["effort"]
     reviewer_model, reviewer_effort = chosen["reviewer_model"], chosen["reviewer_effort"]
-    where = opener(ctx, terminal)
+    where = task_context.opener(ctx, terminal)
 
     before: dict[str, Any] = {}
 
@@ -1339,30 +1226,30 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
-    mcp = _config(ctx)["agents"]["mcp"]
+    mcp = task_context.task_config(ctx)["agents"]["mcp"]
     if agent == "claude" and isinstance(mcp, list):
-        warnings += agents.mcp_config(mcp, workspace_path(record))[1]
+        warnings += agents.mcp_config(mcp, task_context.workspace_path(record))[1]
     try:
-        launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(workspace_path(record)),
-                               f"{_short_id(task_id)} · lead", model, effort, where,
-                               attempt=number, setup=setup_for(task_id, record, ctx), mcp=mcp)
+        launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
+                               f"{task_context.short_id(task_id)} · lead", model, effort, where,
+                               attempt=number, setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
     except orca.OrcaError as exc:
         if exc.orca_code is None:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
             if unconfirmed:  # its launcher may still start: keep the run, so liveness can tell
-                _set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
+                task_context.set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
             message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        _set_attempt(ctx, task_id, before, "launch_failed",
+        task_context.set_attempt(ctx, task_id, before, "launch_failed",
                      drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     except FactoryError:
-        _set_attempt(ctx, task_id, before, "launch_failed",
+        task_context.set_attempt(ctx, task_id, before, "launch_failed",
                      drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
-    _set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
-    warnings += orca.update_card(workspace_path(record), task_id, task["title"], "in_progress",
+    task_context.set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
+    warnings += orca.update_card(task_context.workspace_path(record), task_id, task["title"], "in_progress",
                                  f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model,
@@ -1393,44 +1280,10 @@ def _push_quietly(branch: str, ctx: Context) -> list[str]:
     return []
 
 
-def _short_id(task_id: str) -> str:
-    """How a task is named in a terminal tab: `12.1`; ids before 2.0 in full."""
-    return task_id.removeprefix("CHG-") if "." in task_id else task_id
-
-
-def _set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str,
-                 drop: tuple[str, ...] = ()) -> None:
-    def apply(state: State) -> State:
-        state["attempts"][-1].update(fields)
-        for key in drop:
-            state["attempts"][-1].pop(key, None)
-        return state
-
-    ctx.store.update_task(task_id, apply, event)
-
-
-def min_version(ctx: Context) -> str:
-    """The Orca version the config requires."""
-    return str(_config(ctx)["orca"]["min_version"])
-
-
-def opener(ctx: Context, prefer: str | None = None) -> terminals.Opener:
-    """Where agents open (`[terminal] open`); `prefer` is the opener of an earlier run, kept while usable."""
-    return spawn.resolve(str(_config(ctx)["terminal"]["open"]), min_version(ctx), prefer)
-
-
 def open_run(run_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Open a terminal again for a run nobody has started (a manual run returns the command to run)."""
-    run = spawn.reopen(ctx.store.root, run_id, opener(ctx))
+    run = spawn.reopen(ctx.store.root, run_id, task_context.opener(ctx))
     return {"run": run["id"], **spawn.receipt(run), "message": spawn.message(run)}, []
-
-
-def orca_in_use(ctx: Context) -> bool:
-    """Whether agents open in Orca (so its model catalog is the one to read, and its accounts apply)."""
-    try:
-        return opener(ctx).name == "orca"
-    except FactoryError:
-        return False
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
@@ -1479,9 +1332,9 @@ def card_detail(record: State, pending: bool = False) -> str | None:
 
 
 def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
-    workspace = workspace_path(record)
+    workspace = task_context.workspace_path(record)
     pending = record["state"] == "in_review" and any(
-        status != "passed" for status in reviews.gates(task, record, _config(ctx), ctx).values())
+        status != "passed" for status in reviews.gates(task, record, task_context.task_config(ctx), ctx).values())
     return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
 
 
@@ -1587,10 +1440,6 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     return {"task": task_id, "state": record["state"]}, _card(task, record, ctx)
 
 
-def workspace_path(record: State) -> Path:
-    return workspaces.path_of(record["workspace"])
-
-
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
            force: bool = False, dirty: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Run, in the task's workspace, the project checks and AC commands that are not proven for the
@@ -1605,12 +1454,12 @@ def verify(task_id: str, ctx: Context, only: list[str] | None = None,
     `only` (execution ids or check names) runs just those and keeps the other results with the
     commit they ran on, so one that no longer covers the code is `stale`."""
     task, record = _verifiable(task_id, ctx)
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)  # an unknown id is refused before waiting for any lock
     if only is None and not dirty:
-        _require_clean_code(task_id, workspace_path(record), cfg)
+        _require_clean_code(task_id, task_context.workspace_path(record), cfg)
     with locks.task_verify(ctx.store.root, task_id):
         locks.verify_step(ctx.store.root, task_id)  # from here on the task is shown as verifying
         slots = config.verify_slots(cfg)
@@ -1628,7 +1477,7 @@ def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> t
     """Run each check's `quick` command (plus non-CI checks named with `only`) without recording
     evidence or updating task state. Allows uncommitted changes and takes a verify slot."""
     task, _ = _verifiable(task_id, ctx)
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     entries = verification.plan(task, cfg["checks"])
     if only is not None:
         _selected(only, entries)
@@ -1649,8 +1498,8 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                       shared: bool, light: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
     started = time.monotonic()
     task, record = _verifiable(task_id, ctx)
-    cfg = _config(ctx)
-    cwd = workspace_path(record)
+    cfg = task_context.task_config(ctx)
+    cwd = task_context.workspace_path(record)
     entries = verification.plan(task, cfg["checks"])
     selected = None if only is None else _selected(only, entries)
     to_run: list[tuple[int, dict[str, Any], str]] = []
@@ -1758,7 +1607,7 @@ def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = _started(task_id, ctx)
     if record["state"] == "to_merge":
-        fresh = task_freshness(task, record, _config(ctx), ctx)
+        fresh = task_freshness(task, record, task_context.task_config(ctx), ctx)
         if fresh is not None and fresh["verify"] == "repeat":
             return task, record
     task_states.require(record, task_states.WORKING, "verify")
@@ -1772,8 +1621,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     slot checks (`_NeedsSharedLock`)."""
     started = time.monotonic()
     task, record = _verifiable(task_id, ctx)
-    cfg = _config(ctx)
-    cwd = workspace_path(record)
+    cfg = task_context.task_config(ctx)
+    cwd = task_context.workspace_path(record)
     entries = verification.plan(task, cfg["checks"])
     plan_digest = verification.digest(entries)
 
@@ -1793,7 +1642,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         deferrable = set()
     base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
-    judge = _judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(task, record, cfg, ctx)
 
     seen: dict[tuple[Any, Any, bool], bool] = {}
 
@@ -2201,7 +2050,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded: the
     output can be followed in a temporary file, kept only for a check that did not pass, whose
     output (its end) is also returned."""
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     checks = cfg["checks"]
     if not checks:
         raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
@@ -2284,7 +2133,7 @@ def covers_behavior(entry: State, code_commit: str, cwd: Path,
 def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
                              ctx: Context) -> list[str]:
     """The task's `manual` ACs whose evidence is missing or stale."""
-    judge = _judge(task, record, _config(ctx), ctx)
+    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
     outdated = []
     for ac, how in task["acceptance"].items():
         entry = record["acceptance"].get(ac) or {}
@@ -2306,7 +2155,7 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
         message = f"{evidence.name} looks like a secret (key or .env file) and cannot be evidence"
         raise FactoryError("secret_file_refused", message, EXIT_PRECONDITION)
     target = _evidence_dir(task_id, ctx) / f"{ac}{suffix}"
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     if suffix.lower() in TEXT_EVIDENCE:
         target.write_text(mask_secrets(evidence.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
@@ -2330,7 +2179,7 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
 def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Bind a `manual` AC's existing evidence to the current `HEAD`, recording why it still holds."""
     record = _manual_ac(task_id, ac, ctx)
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     changed, _ = git.uncommitted(cwd)
     dirty = bool(changed)
@@ -2368,10 +2217,6 @@ def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None 
     if mode == "always" or bool(task.get("review")):
         return True
     return ctx is not None and reviews.is_integration(task, ctx)
-
-
-def _config(ctx: Context) -> dict[str, Any]:
-    return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
 def _review_report(path: Path) -> dict[str, Any]:
@@ -2424,11 +2269,11 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
                 "message": "paused by the person before finishing: stop here"}
         return data, _card(task, record, ctx)
     base = ctx.base_or_raise()
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     problems: list[str] = []
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     code_commit = git.last_code_commit(base, cwd, cfg)
-    judge = _judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(task, record, cfg, ctx)
     mode, why = ci_mode(task, record, cfg, ctx)
     left_checks, _ = deferred_to_ci(record)
     if mode == "local" and left_checks:
@@ -2547,7 +2392,8 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
         problems.append("the project checks ran with uncommitted changes: commit them and verify again")
     elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
         problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    elif (judge := _judge(task, record, cfg, ctx)) and (stale_why := _stale_checks_reason(record, judge)):
+    elif ((judge := task_context.freshness_judge(task, record, cfg, ctx))
+          and (stale_why := _stale_checks_reason(record, judge))):
         problems.append("the project checks passed before code came in from the base "
                         f"({stale_why}): run swfactory task verify again")
     else:
@@ -2568,7 +2414,7 @@ def _review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
                      ctx: Context) -> freshness.Decision | None:
     """What came in from the base after the last review, when that makes the review stale."""
     runs = reviews._runs(record)
-    judge = _judge(task, record, cfg, ctx) if runs else None
+    judge = task_context.freshness_judge(task, record, cfg, ctx) if runs else None
     decision = judge(str(runs[-1]["commit"])) if judge else None
     return decision if decision and decision.review != "keep" else None
 
@@ -2658,11 +2504,11 @@ def _changed_since(entry: dict[str, Any], matched: list[str], head: str, cwd: Pa
 
 def _sensitive_of(record: State | None, ctx: Context, worktree: bool = True) -> list[dict[str, Any]]:
     """`sensitive_state` of a task with a workspace; nothing without one or when the base is unknown."""
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
         return []
     base = ctx.base()
-    return sensitive_state(record, base, workspace_path(record), cfg, worktree) if base else []
+    return sensitive_state(record, base, task_context.workspace_path(record), cfg, worktree) if base else []
 
 
 WAIT_APPROVAL_POLL = 1.0
@@ -2716,7 +2562,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     at the workspace's HEAD, and ends when one of them changes. Approving again replaces the entry.
     A category not in the config, or that the task does not touch, is refused."""
     _, record = _started(task_id, ctx)
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     categories = cfg["approvals"]["categories"]
     if category not in categories:
         known = ", ".join(sorted(categories)) or "none"
@@ -2728,7 +2574,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
         raise FactoryError("category_not_touched", f"{task_id} does not touch the sensitive category '{category}' "
                            f"(it touches: {touched}): an approval would cover nothing", EXIT_PRECONDITION,
                            next="approve a category the change touches, or wait until the agent changes its files")
-    cwd, matched = workspace_path(record), found[category]["files"]
+    cwd, matched = task_context.workspace_path(record), found[category]["files"]
     head = git.head(cwd) or "HEAD"
     entry = {"category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
              "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd))}
@@ -2847,8 +2693,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     pull_request = None
     try:
         git.gh_version(ctx.main_checkout)
-        lang = _config(ctx)["language"]["artifacts"]
-        judge = _judge(task, record, _config(ctx), ctx)
+        lang = task_context.task_config(ctx)["language"]["artifacts"]
+        judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
             base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang, judge)),
             ctx.main_checkout
@@ -2858,13 +2704,13 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = _integrate_mode(task, _config(ctx))  # `pr` (the person merges) or `merge`
+    mode = _integrate_mode(task, task_context.task_config(ctx))  # `pr` (the person merges) or `merge`
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
     conflicts: list[str] = []
     scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
-    scan_mode = str(_config(ctx)["git"]["code_scanning"])
+    scan_mode = str(task_context.task_config(ctx)["git"]["code_scanning"])
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
@@ -2875,7 +2721,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     record = ctx.store.update_task(task_id, apply, "publish")
     warnings += _card(task, record, ctx)
     if pull_request:
-        warnings += orca.link_pull_request(workspace_path(record), pull_request["number"])
+        warnings += orca.link_pull_request(task_context.workspace_path(record), pull_request["number"])
         finished_at = (record.get("commits") or [None])[-1]
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
@@ -2886,7 +2732,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                        "--feedback \"<what changed>\", or merge the PR yourself")
             warnings.append(blocker)
         elif mode == "merge":
-            left_checks, left_acceptance = deferred_to_ci(record, _judge(task, record, _config(ctx), ctx))
+            left_checks, left_acceptance = deferred_to_ci(
+                record, task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx))
             deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
             landed = landing.land(
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
@@ -3035,7 +2882,7 @@ def _broken_link(record: State | None) -> bool | None:
     """True if the task's workspace folder no longer exists."""
     if record is None or record["state"] not in ACTIVE or not record.get("workspace"):
         return False
-    return not workspaces.exists(workspace_path(record))
+    return not workspaces.exists(task_context.workspace_path(record))
 
 
 def _minutes_since(timestamp: str | None) -> int | None:
@@ -3071,7 +2918,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     if observe:
         synced += record_merges(ctx) + record_deploys(ctx)
     all_tasks = catalog(ctx)
-    cfg = _config(ctx)
+    cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
     attention: list[str] = []
     run_index = runs.by_subject(ctx.store.root)
@@ -3142,7 +2989,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         model=attempt.get("model"),
         reviewer=attempt.get("reviewer"),
         reviewer_model=attempt.get("reviewer_model"),
-        review_agent=reviews.review_agent(record, cfg),
+        review_agent=reviewers.review_agent(record, cfg),
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
@@ -3275,7 +3122,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
                            EXIT_PRECONDITION)
     task_states.require(record, ("to_merge",), "request changes on")
-    if not workspaces.exists(workspace_path(record)):
+    if not workspaces.exists(task_context.workspace_path(record)):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
     number = len(record["attempts"]) + 1
@@ -3286,7 +3133,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="rework")
         inherited = {key: last.get(key) for key in AGENT_CHOICES}
-        state["attempts"].append({**new_attempt(number), **inherited, "inherited": True})
+        state["attempts"].append({**task_context.new_attempt(number), **inherited, "inherited": True})
         rounds = state.get("rework") or []
         commits = state.get("commits") or []
         rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
@@ -3351,7 +3198,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
             state["review_diagnosis"] = None
         state["attempts"][-1].update(ended_at=now(), result="replaced" if state["state"] == "blocked" or replace
                                      else "interrupted")
-        state["attempts"].append(new_attempt(len(state["attempts"]) + 1))
+        state["attempts"].append(task_context.new_attempt(len(state["attempts"]) + 1))
         return task_states.transition(state, "recover")
 
     updated = ctx.store.update_task(task_id, apply, "recover")
@@ -3434,7 +3281,7 @@ def _recovery_report(
         "previous_agent": {k: record["attempts"][-1].get(k) for k in ("agent", "model", "reviewer")},
         "liveness": liveness,
         "broken_link": broken,
-        "workspace": str(workspace_path(record)),
+        "workspace": str(task_context.workspace_path(record)),
         "branch": record["workspace"]["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
@@ -3443,7 +3290,7 @@ def _recovery_report(
         "git_status": None,
         "commits": None,
     }
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     if not broken and cwd.is_dir():
         report["git_status"] = git.run(["status", "--porcelain"], cwd).splitlines()
         base = ctx.base()

@@ -19,7 +19,7 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 from test_verify import store as store  # noqa: F401
 
-from swfactory import runner, tasks
+from swfactory import runner, task_context
 from swfactory.cli import main
 
 # A check that starts a child which keeps appending to the file given, then hangs.
@@ -229,7 +229,7 @@ def test_verify_by_default_runs_again_what_ran_on_an_older_commit(claimed, store
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
     cli(capsys, "task", "verify", TASK)
-    workspace = tasks.workspace_path(store.read_task(TASK))
+    workspace = task_context.workspace_path(store.read_task(TASK))
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
     cli(capsys, "task", "verify", TASK)
     assert lint.read_text() == "2" and test.read_text() == "2"
@@ -239,7 +239,7 @@ def test_verify_by_default_runs_again_what_ran_on_an_older_commit(claimed, store
 def test_verify_by_default_replaces_results_taken_with_uncommitted_changes(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
-    workspace = tasks.workspace_path(store.read_task(TASK))
+    workspace = task_context.workspace_path(store.read_task(TASK))
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
     (workspace / "src/a.py").write_text("A = 2\n")
     cli(capsys, "task", "verify", TASK, "--dirty")
@@ -256,7 +256,7 @@ def test_verify_only_leaves_older_results_stale(claimed, store, capsys, tmp_path
     flag.touch()
     cli(capsys, "task", "verify", TASK)
     old = store.read_task(TASK)["checks"]["commit"]
-    workspace = tasks.workspace_path(store.read_task(TASK))
+    workspace = task_context.workspace_path(store.read_task(TASK))
     claimed.commit("src/a.py", "A = 1\n", "Add a", cwd=workspace)
     code, out = cli(capsys, "task", "verify", TASK, "--only", "test")
     assert code == 0, out
@@ -336,7 +336,7 @@ def passing(claimed, store, capsys, tmp_path):
     lint, test, flag = two_checks(claimed, tmp_path)
     flag.touch()
     cli(capsys, "task", "verify", TASK)
-    return lint, test, flag, tasks.workspace_path(store.read_task(TASK))
+    return lint, test, flag, task_context.workspace_path(store.read_task(TASK))
 
 
 def test_verify_reuses_everything_after_a_docs_only_commit(claimed, store, capsys, tmp_path):
