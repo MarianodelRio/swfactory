@@ -29,8 +29,6 @@ REPO = SCRIPTS_DEV.parents[1]
 sys.path.insert(0, str(SCRIPTS_DEV))
 sys.path.insert(0, str(REPO / "src"))
 from board_stage import (  # noqa: E402
-    A_DESIGN,
-    A_LEAD,
     ORIGIN,
     PR_URL,
     PROPOSED,
@@ -195,16 +193,13 @@ def record_tour() -> None:
         tour.sync()
         tour.hold(900)
 
-        # 3. the designer asks: amber row, question, reply box
-        tour.say(3, "The designer asks: answer it from the row")
+        # 3. the designer asks: amber row, question, Open terminal
+        tour.say(3, "The designer asks: open its terminal to answer")
         S["designer"] = agent("R-design", "designer", "claude", "asking", Q_DESIGN, can_reply=True)
         tour.sync()
         tour.hold(1400)
-        tour.click(loc("textarea[data-key^='replytext:']"), wait=200)
-        type_into(A_DESIGN, steps=2)
-        page.keyboard.press("Control+Enter")
-        page.wait_for_timeout(500)
-        tour.hold(1300)
+        tour.click(loc("button[data-key='term:I-1']"), wait=500)
+        tour.hold(1000)
 
         # 4. the design arrives: summary first, scroll, approve
         tour.say(4, "The design arrives: read the summary, then Approve")
@@ -259,7 +254,7 @@ def record_tour() -> None:
         tour.hold(900)
 
         # 7. the lead asks on its card
-        tour.say(7, "The lead asks you on its card: answer there")
+        tour.say(7, "The lead asks: open its terminal to answer")
         set_runs(t, agent("R-lead", "lead", "claude", "asking", Q_LEAD, can_reply=True, task="CHG-1.1"))
         t.update(
             needs_you=True,
@@ -268,11 +263,8 @@ def record_tour() -> None:
         )
         tour.sync()
         tour.hold(1400)
-        tour.click(loc("textarea[data-key^='replytext:']"), wait=200)
-        type_into(A_LEAD, steps=2)
-        page.keyboard.press("Control+Enter")
-        page.wait_for_timeout(500)
-        tour.hold(1300)
+        tour.click(loc(".card button[data-key='term:CHG-1.1']"), wait=500)
+        tour.hold(1000)
 
         # 8. another agent reviews
         tour.say(8, "Another agent reviews it")

@@ -1,4 +1,4 @@
-// --- The design's summary and the requests built from it. Requests are only this page's text until "Ask for
+// --- The design's summary and the requests built from it. Requests are only this page's text until "Request
 // changes" sends them, numbered and in plain words, to the designer; nothing changes the design but the designer.
 const reqState = (id) => ui.requests[id] || (ui.requests[id] = { items: [], draft: null });
 function clearRequests(change) { const st = reqState(change.id); st.items = []; st.draft = null; }
@@ -6,19 +6,20 @@ function requestLine(item) {
   return item.kind === "drop" ? `Drop ${item.ref}` : item.kind === "change" ? `${item.ref}: ${item.text}`
     : item.kind === "add_task" ? `Add a task: ${item.text}` : `Add a criterion: ${item.text}`;
 }
-// The text "Ask for changes" sends: the requests as a numbered list, then the free text of the box.
+// The text "Request changes" sends: the requests as a numbered list, then the free text of the box.
 function composeRequest(change, free) {
   const items = reqState(change.id).items.filter((i) => i.kind === "drop" || String(i.text || "").trim());
   if (!items.length) return free;
   const head = "Please change the design in these ways:\n" + items.map((i, n) => `${n + 1}. ${requestLine({ ...i, text: String(i.text || "").trim() })}`).join("\n");
   return String(free).trim() ? head + "\n\n" + free : head;
 }
-// Whether "Ask for changes" is offered here, and so the request buttons.
+// Whether "Request changes" is offered here, and so the request buttons.
+const changesState = (id) => ui.changes[id] || (ui.changes[id] = {});
 function canRequest(change) {
   const agent = change.agent;
   if (EMBEDDED || !canAct() || !agent || !agent.role || !["lead", "designer"].includes(agent.role)) return false;
-  if (change.phase !== "awaiting_approval" || change.revising || !agent.can_reply) return false;
-  const st = replyState(agent.run);
+  if (change.phase !== "awaiting_approval" || change.revising || (agent.active && !agent.can_reply)) return false;
+  const st = changesState(change.id);
   if (st.sending || (st.sent && st.sent.at === agent.event_at)) return false;
   return agent.state !== "waiting" && (["asking", "idle"].includes(agent.state) || !agent.active);
 }
@@ -67,7 +68,7 @@ function requestsList(change) {
   const items = reqState(change.id).items;
   if (!items.length) return null;
   return h("div", { class: "req", "data-key": "requests:" + change.id },
-    h("h3", {}, `Your requests (${items.length}) — sent with Ask for changes`),
+    h("h3", {}, `Your requests (${items.length}) — sent with Request changes`),
     h("ol", {}, items.map((item, n) => h("li", {},
       item.kind === "drop" ? h("span", {}, requestLine(item))
         : [h("span", { class: "mono" }, item.kind === "change" ? item.ref + ":" : item.kind === "add_task" ? "Add a task:" : "Add a criterion:"),
@@ -133,20 +134,97 @@ function foldedDesign(id, text) {
   return parts.map((part, i) => !heads[i] || i === shown ? h("div", {}, markdown(part))
     : lazy(`sec:${id}:${i}`, heads[i], () => markdown(part.replace(/^##.*\n/, ""))));
 }
-// Discussing the design with its designer (why this, and not that), without asking for a revision. "Ask for changes"
-// goes next to Send (`extra`).
-function designerTalk(change) {
+async function submitChangeRequest(change, free) {
   const agent = change.agent;
-  if (EMBEDDED || !agent || !agent.role) return null;
-  const askable = canAct() && change.phase === "awaiting_approval" && !change.revising;
-  const ask = askable ? button("Ask for changes", { cls: "sm", key: "changes:" + change.id,
-    onclick: () => sendReply(agent, change) }) : null;
-  const box = replyBox(agent, { any: true, rows: 3, extra: ask, placeholder: "Message the designer — ask why, discuss the design…" });
-  const revising = change.revising ? h("div", { class: "reply-note", role: "status" }, h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), "Designer is revising…") : null;
-  return h("div", { class: "sec" }, h("h3", {}, "Designer"), revising, revising ? null : box || h("div", { class: "faint", style: "font-size:12px" },
-      agent.state === "working" || agent.state === "starting" ? `${agentName(agent.provider) || "The designer"} is working — you can message it when it finishes its turn.`
-      : "The designer cannot be messaged now."),
-    agentConversation(agent));
+  const text = composeRequest(change, free);
+  if (!text.trim()) return { ok: false, error: "Write what should change or add a request first." };
+  if (text.length > CHANGES_LIMIT) return { ok: false, error: `The text has ${text.length} characters; the limit is ${CHANGES_LIMIT}` };
+  const st = changesState(change.id);
+  if (st.sending) return { ok: false };
+  st.sending = true;
+  const expect = { event_at: agent.event_at };
+  try {
+    try {
+      await postAction("api/changes/request-changes", { change: change.id, text, expect }, CHANGES_TIMEOUT_MS);
+    } catch (error) {
+      if (error.code === "session_unknown") {
+        await postAction("api/changes/request-changes", { change: change.id, text, expect, fresh: true }, CHANGES_TIMEOUT_MS);
+      } else {
+        throw error;
+      }
+    }
+    st.sent = { at: agent.event_at };
+    clearRequests(change);
+    poll(true);
+    return { ok: true };
+  } catch (error) {
+    if (error.timedOut) {
+      st.sent = { at: agent.event_at };
+      clearRequests(change);
+      poll(true);
+      return { ok: true };
+    }
+    const msg = error.code === "reply_stale" || error.code === "agent_busy"
+      ? "The designer moved on — try again when it has finished"
+      : error.code === "needs_terminal"
+        ? "The designer is waiting in its terminal: answer it there"
+        : (error.message || String(error));
+    return { ok: false, error: msg };
+  } finally {
+    st.sending = false;
+    render();
+    if (ui.drawer) renderDrawer();
+  }
+}
+function requestChangesDialog(change) {
+  const items = reqState(change.id).items.filter((i) => i.kind === "drop" || String(i.text || "").trim());
+  const values = { text: "" };
+  const errBox = h("div", { class: "err", role: "alert", hidden: true });
+  openDialog((close) => {
+    const sendBtn = h("button", { class: "btn primary", type: "submit" }, "Send");
+    return h("form", { class: "dlg", method: "dialog", onsubmit: async (e) => {
+        e.preventDefault();
+        if (sendBtn.disabled) return;
+        errBox.hidden = true;
+        sendBtn.disabled = true;
+        const res = await submitChangeRequest(change, values.text);
+        sendBtn.disabled = false;
+        if (res.ok) close();
+        else if (res.error) { errBox.textContent = res.error; errBox.hidden = false; }
+      } },
+      h("h2", {}, `Request changes on ${change.id}`),
+      h("div", { class: "dim" }, change.title),
+      items.length ? h("ol", {}, items.map((item) => h("li", {}, requestLine({ ...item, text: String(item.text || "").trim() })))) : null,
+      errBox,
+      h("textarea", { class: "field", rows: 3, maxlength: CHANGES_LIMIT, required: !items.length || null,
+        placeholder: "What should change?", "aria-label": "What should change?",
+        oninput: (e) => { values.text = e.target.value; } }),
+      h("div", { class: "actions" }, cancelButton(close), sendBtn));
+  });
+}
+function designActions(change) {
+  if (change.revising) {
+    return h("div", { class: "sec" }, h("div", { class: "busy-note", role: "status" },
+      h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), "The designer is revising the design…"));
+  }
+  if (canRequest(change)) {
+    return h("div", { class: "sec" },
+      h("div", { class: "actions", style: "justify-content:flex-start" },
+        button("Request changes", { key: "changes:" + change.id, onclick: () => requestChangesDialog(change) })));
+  }
+  if (!EMBEDDED && canAct() && change.phase === "awaiting_approval") {
+    if (change.agent && change.agent.active) {
+      return h("div", { class: "sec" },
+        h("div", { class: "dim", style: "font-size:13px" }, "To change it, tell the designer in its terminal."),
+        h("div", { class: "actions", style: "justify-content:flex-start" },
+          button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + change.id,
+            onclick: () => focusTerminal({ run: change.agent.run }, "term:" + change.id) })));
+    }
+    return h("div", { class: "sec" },
+      h("div", { class: "dim", style: "font-size:13px" }, "To change it, ask your agent: ",
+        h("code", { class: "mono" }, `/factory-design revise ${change.id}`)));
+  }
+  return null;
 }
 function changeDrawer(change) {
   if (!change) return null;
@@ -183,7 +261,7 @@ function changeDrawer(change) {
     approval && approval[0],
     summary ? designSummary(change, summary, canRequest(change)) : null,
     summary && canRequest(change) ? requestsList(change) : null,
-    designerTalk(change),
+    designActions(change),
     summary ? h("details", { class: "full", open: ui.open.has("full:" + change.id) ? true : null, ontoggle: (e) => {
       if (e.target.open) ui.open.add("full:" + change.id); else ui.open.delete("full:" + change.id); } },
       h("summary", {}, "Read the full design"), h("div", { class: "md" }, body))

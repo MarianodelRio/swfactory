@@ -12,7 +12,7 @@ What swfactory cannot do, and the assumptions it works under.
   (Claude Code's `AskUserQuestion` and Codex's `request_user_input`, through the permission hook; not checked against
   real agents: where the hook does not fire for them, the question is found by its words) and, for every provider, from the last message of a turn: its last paragraph
   (or the one before a list of options) has a question mark. That is a heuristic that errs towards warning: a rhetorical
-  question can raise it and a question without a question mark can be missed (*Finished*). Antigravity exposes no question
+  question can raise it and a question without a question mark can be missed. Antigravity exposes no question
   event, only the words, and *waiting for you* only while a tool asks for confirmation. A reviewer that ends with a question
   is not *asks you*: the review handles it. The same states mark the agent that designs an idea in Planning.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names

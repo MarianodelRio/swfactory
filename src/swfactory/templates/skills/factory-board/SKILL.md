@@ -2,7 +2,7 @@
 name: factory-board
 description: Open, close or check the Software Factory board — a live board of the repository in two tabs, Planning (ideas, features and their designs) and Development (the tasks being built, who builds them and how they go). Use for "/factory-board", "open the board" / "abre el tablero", "close the board" / "cierra el tablero", "is the board open?" / "¿está el tablero abierto?", "give me the board URL" / "dame la URL del tablero", or "save a snapshot of the board" / "haz una foto del tablero".
 ---
-<!-- factory-template: skills/factory-board@9 -->
+<!-- factory-template: skills/factory-board@10 -->
 
 # /factory-board
 
@@ -32,8 +32,9 @@ What the person sees, in two tabs:
 - **Development**: *Needs you* (agents waiting for an answer, blocked tasks, a closed lead terminal, a changed design, work ready
   to merge), then the columns *To do*, *In progress*, *In review* (ready to merge first, then
   reviewing) and *Done* (merged this week). Each card shows the feature, the agent building it and
-  its last step, the criteria verified and the PR. Click a card for its details, history and agents: their
-  conversation, and buttons to open their terminal, stop them or resume them.
+  its last step, the criteria verified and the PR. Click a card for its details, history and agents:
+  buttons to open their terminal, stop or resume them; a card lights up when an agent needs you — you
+  answer it in its terminal.
 It refreshes itself every few seconds while visible, and once a minute records the tasks whose work
 was merged.
 

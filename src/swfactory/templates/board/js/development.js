@@ -98,7 +98,7 @@ function attentionText(task) {
     const asks = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "asking");
     if (asks && asks.detail) return "Asks you: " + asks.detail;
     const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting");
-    if (waiting) return "Waits in its terminal for you" + (waiting.detail ? ": " + waiting.detail : "");
+    if (waiting) return "Waiting for you in its terminal" + (waiting.detail ? ": " + waiting.detail : "");
     if (unstarted(task)) return `The ${unstarted(task).role || "agent"} waits for you to start it in a terminal`;
   }
   return task.attention.text;
@@ -118,12 +118,13 @@ function attentionAction(task) {
   if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, `Open PR #${task.pull_request.number}`, ICON.arrow()) : null,
     button("Request changes", { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  if (kind === "needs_you") {
+  if (kind === "needs_you" || kind === "agent_stopped") {
     if (task.can_continue) return button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
     const waits = unstarted(task);
     if (waits) return button("Show command", { cls: "sm", key: "open:" + waits.run, onclick: () => openRun(task, waits.run) });
-    const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && ["waiting", "asking", "limited", "error"].includes(r.state));
-    return asking ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null;
+    const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error", "idle"].includes(r.state));
+    return asking ? [button("Open terminal", { cls: "sm primary desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }),
+      h("span", { class: "mob-only" }, "Answer it in its terminal on your computer")] : null;
   }
   if (["blocked", "paused", "review_stuck"].includes(kind)) {  // one way out: talk to the agent, or start a new one
     if (task.lead_run && task.liveness === "alive")
@@ -140,7 +141,7 @@ function attentionAction(task) {
   const recover = ["lead_closed", "interrupted", "workspace_missing"].includes(kind)
     ? button("Recover", { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) }) : null;
   if (["lead_closed", "interrupted"].includes(kind) && task.can_continue)
-    return [button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), recover];
+    return [button("Resume", { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), recover];
   if (recover) return recover;
   if (kind === "pr_closed") return prTag(task);
   return null;
@@ -216,7 +217,7 @@ function sensitiveTags(task) {
 }
 function card(task) {
   const change = changeOf(task.change) || {};
-  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_account", "design_changed", "design_change_requested", "blocked", "category_approval", "approval_expired", "unpublished"].includes(task.attention.kind));
+  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "blocked", "paused", "category_approval", "approval_expired", "unpublished"].includes(task.attention.kind));
   const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
     : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") ? " teal" : "";
   const openKey = pressed(() => openTask(task.id));
@@ -232,24 +233,18 @@ function card(task) {
         onclick: () => dismissMergeWarnings(task) }) : null) : null);
   const activity = activityOf(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
-  const asking = ["in_progress", "in_review"].includes(task.column) && task.needs_you
-    ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error"].includes(r.state)) : null;
   const kind = task.attention ? task.attention.kind : "";
+  const asking = ["in_progress", "in_review"].includes(task.column) && (task.needs_you || kind === "agent_stopped")
+    ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error", "idle"].includes(r.state)) : null;
   const alert = task.attention && !["ready_to_merge", "ci_pending"].includes(kind) && task.column !== "todo" ? attentionText(task) : null;
   const lead = (task.runs || []).find((r) => r.kind !== "subagent" && r.role === "lead");
-  const leadReply = lead && lead.active && !["todo", "planning"].includes(task.column) && ["in_progress", "in_review"].includes(task.state)
-    && (lead.state === "asking" || replyState(lead.run).sent || replyState(lead.run).sending)  // a finished turn: in the panel
-    ? replyBox(lead, { rows: 2 }) : null;
-  const leadTag = task.needs_you ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? "The agent asked you something" : "An agent is waiting for you" },
+  const leadTag = task.needs_you || kind === "agent_stopped" ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? "The agent asked you something" : "An agent is waiting for you" },
       asking && asking.state === "asking" ? "Asks you" : "Needs you")
     : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: "Its agent waits in the background for the review" }, "Waiting for the review")
-    : lead && lead.state === "idle" && lead.active && task.state === "in_progress" && !task.verify_lock ? h("span", { class: "tag", style: "margin-left:auto", title: "Its agent ended its turn without asking anything" }, "Finished")
     : null;
   const actions = task.column === "todo" ? [] : [
-    asking && kind !== "blocked" && canAct() ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id,
-      onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }) : null,
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
-    ["agent_account", "design_changed", "design_change_requested", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
+    ["needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
     checkNowButton(task),
     task.unpublished && canAct() ? button("Publish", { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button("Request changes", { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
@@ -266,12 +261,11 @@ function card(task) {
           button("", { cls: "sm ghost icon desk", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
-          h("span", { class: "clamp-2", style: stopped ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
+          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
         mergeWaitLine(task), scanLine(task), reviewAgentLine(task),
-        leadReply,
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, "CI failed") : null,
           task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, "CI running") : null,
@@ -280,8 +274,7 @@ function card(task) {
             : h("span", { class: "tag warn" }, plural(scanning(task).count, "scanning alert"))) : null,
           task.rework && task.rework.length ? h("span", { class: "tag" }, `Round ${task.rework.length + 1}`) : null,
           task.checks === "failed" ? h("span", { class: "tag bad" }, "Checks failed") : null,
-          sensitiveTags(task),
-          task.unread_notes ? h("span", { class: "tag warn" }, `${task.unread_notes} unread note${task.unread_notes > 1 ? "s" : ""}`) : null),
+          sensitiveTags(task)),
         actions.length ? h("div", { class: "card-acts" }, actions) : null]);
   if (draggable) {
     node.addEventListener("dragstart", (e) => { ui.dragging = task.id; node.classList.add("dragging"); document.body.classList.add("is-dragging"); e.dataTransfer.setData("text/plain", task.id); });

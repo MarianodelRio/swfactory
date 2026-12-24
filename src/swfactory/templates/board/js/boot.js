@@ -176,12 +176,6 @@ function use(next) {
     if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
   }
 }
-// Each poll refreshes the conversations on screen, also when the board itself has not changed.
-function refreshConversations() {
-  const task = !document.hidden && ui.drawer && (ui.drawer.kind === "task" ? taskOf(ui.drawer.id) : changeOf(ui.drawer.id));
-  for (const r of (task && (task.runs || (task.agent ? [task.agent] : []))) || [])
-    if (r.kind !== "subagent" && r.active && ui.open.has("conv:" + r.run)) fetchConversation(r.run);
-}
 function banner(parsed) {
   const problems = [parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
     parsed.refresh_error ? `The board could not be refreshed and shows what it read before (${parsed.refresh_error}).` : ""].filter(Boolean);
@@ -197,7 +191,7 @@ async function fetchBoard() {
       headers: etag ? { "If-None-Match": etag } : {} });
     if (reply.status === 304) {  // nothing changed: nothing to parse or render
       if (failing) banner(data);
-      failing = false; fetchedAt = Date.now(); tick(); refreshConversations(); return;
+      failing = false; fetchedAt = Date.now(); tick(); return;
     }
     const parsed = JSON.parse(await reply.text());
     if (!reply.ok) throw new Error(parsed.error || reply.statusText);
@@ -206,7 +200,6 @@ async function fetchBoard() {
     const key = semantic(parsed);
     use(parsed);
     if (key !== lastKey) { lastKey = key; render(); } else tick();
-    refreshConversations();
   } catch (error) {
     failing = true; etag = ""; tick();
     $("banner").hidden = false;

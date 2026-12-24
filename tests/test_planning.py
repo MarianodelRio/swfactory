@@ -200,6 +200,19 @@ def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, ca
     assert len(orca_calls(fake_orca, "terminal create")) == 1
 
 
+def test_design_idea_restarts_when_designer_ended(project, state, fake_orca, capsys):
+    cli(capsys, "idea", "add", "Import bookings")
+    code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
+    assert code == 0, out
+    first_run = out["data"]["run"]
+    runs.update(state, first_run, lambda r: r.update(status="finished", end_reason="stopped"))
+    code, out2 = cli(capsys, "idea", "design", "1", "--agent", "codex")
+    assert code == 0, out2
+    assert out2["data"]["run"] != first_run
+    assert planning_file(state)["ideas"][0]["designing"]["run"] == out2["data"]["run"]
+    assert planning_file(state)["ideas"][0]["designing"]["agent"] == "codex"
+
+
 def test_design_idea_stays_open_when_orca_fails(project, state, fake_orca, capsys):
     cli(capsys, "idea", "add", "An idea")
     fake_orca.fail("terminal create", code="launch_failed", message="no terminal")

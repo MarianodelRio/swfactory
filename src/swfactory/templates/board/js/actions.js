@@ -102,7 +102,7 @@ function critiqueWarning(lines) {
 function critiqueDialog(change, lines) {
   const otherVersion = change.critique && change.critique.status === "other_version";
   const note = (otherVersion ? "The design changed after its last critique. " : "")
-    + "This is a warning, not a block. You can still approve now, or ask the designer for changes first.";
+    + "This is a warning, not a block. You can still approve now, or request changes first.";
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
       approveRequest(change, true); } },
     h("h2", {}, `Approve ${change.id} anyway?`),
@@ -178,7 +178,7 @@ function designDialog(idea) {
     idea.title ? h("div", { style: "font-weight:500" }, idea.title) : null,
     h("div", { class: "dim" }, idea.text),
     providerForm(values, false),
-    h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. Designing is a conversation: it asks you questions in its terminal."),
+    h("div", { class: "faint", style: "font-size:12px" }, "Opens an agent with /factory-design in the main checkout. It asks you its questions in its terminal."),
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, "Start design"))));
 }

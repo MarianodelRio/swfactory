@@ -14,9 +14,8 @@ switching, provider usage in the board header, and its model catalog.
 
 Both. The live board (`/factory-board`) opens in Orca or any browser on your machine, on
 `127.0.0.1` only. From it you turn ideas into designs, approve them, start tasks with the agents
-you choose, answer what an agent asks, discuss or reject a design, see what needs you, request
-changes, and unblock, recover or clean up a task. Only an agent's permission request is answered in
-its terminal, which the board opens for you. See [the board](guide/board.md).
+you choose, see what an agent asks and open its terminal, reject a design, see what needs you, request
+changes, and unblock, recover or clean up a task. See [the board](guide/board.md).
 
 ## Can it run unattended?
 

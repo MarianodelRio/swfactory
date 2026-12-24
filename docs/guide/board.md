@@ -34,35 +34,31 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
   critical review is still running, left open blockers or saw another version of the design, the
   viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
-- **Answering and discussing the design.** When a designer asks you something, the idea or feature row has a
-  box ("Reply to the designer…") and **Ctrl+Enter** sends it (Enter adds a line); the agent resumes the same
-  conversation with your text, and the row says "Sent · Claude is reading" with a short excerpt until it asks or
-  finishes again. The design viewer has a **Designer** section with the same box, also when the designer asked
-  nothing, to talk about the design ("why SQLite and not Postgres?") without asking for a revision, and
-  a folded **Conversation** with what you and the designer said. If the designer's terminal was closed but its
-  session is known, your message resumes it in a new agent run. A box is only offered while the designer asks
-  or has ended its turn: while it works you see "is working — wait until it finishes its turn". If the question
-  was answered already, the board says "This question is no longer open — the agent already moved on" and sends nothing.
-  The same limits as `swfactory agent reply` apply (4000 characters; see [status](status.md)).
-- **Asking the designer for changes.** While a design waits for approval, the **Designer** box has **Ask for
-  changes** next to **Send**: your text goes to the designer as a request to revise the design before you
-  approve (never as an approval), and the viewer shows "Designer is revising…" with **Approve** disabled. The
-  designer edits the same `design.md`, validates it, runs the critical review again and tells you; when its turn
-  ends (or it asks you something, or its terminal closes) the box and **Approve** come back. `swfactory design
+- **When a designer needs you.** When a designer asks you something, waits for a permission or ended its
+  turn without finishing, the idea or feature row lights up in amber, says in one line what it wants and
+  offers **Open terminal** to answer it there (the board has no conversation with agents). If an idea's
+  designer ended, the row shows *Designer ended* and offers **Start a new agent** alongside **Dismiss**.
+- **Requesting changes on a design.** While a design waits for approval, the design viewer has a **Request
+  changes** button (opening a dialog with your pending requests and a box for what should change): your text
+  goes to the designer as a request to revise the design before you approve (never as an approval), and the
+  viewer shows "The designer is revising the design…" with **Approve** disabled. The designer edits the same
+  `design.md`, validates it, runs the critical review again and tells you; when its turn ends (or it asks
+  you something, or its terminal closes) **Request changes** and **Approve** come back. `swfactory design
   approve` refuses too (`design_revising`) while it revises. If the designer left no session to resume, the
-  request is refused (`session_unknown`) and the API can start a fresh designer with `fresh: true`; a design
-  that was not started from a board idea has no designer to ask (`no_designer`): tell its agent in its own terminal.
+  board retries with `fresh: true` to start a new designer; if the designer cannot be messaged from here,
+  the viewer tells you to tell it in its terminal (or run `/factory-design revise CHG-N` if it is gone).
 - **The design's summary, and requests item by item.** The design viewer opens with a summary built from
   the design itself (no agent): the **Goal** (the first lines of "Goal and scope"), **What will be done**
   (each task: id, title, first line of its brief, complexity, review yes/no, what it depends on), **How it
   will be checked** (the acceptance criteria) and the status (awaiting approval, critical review running,
   open blockers, revising). **Read the full design** is folded below it, and open by default only when the
-  summary cannot be built; a design that lacks a section shows the rest. When **Ask for changes** is offered,
+  summary cannot be built; a design that lacks a section shows the rest. When **Request changes** is offered,
   each task has **Drop** and **Change…**, each criterion **Change…**, and there are **Add a task…** and **Add a
   criterion…**: your requests pile up in a small list ("Drop CHG-0012-03", "CHG-0012-02: retry once"), where
-  you can edit or remove each one. Nothing is sent until you press **Ask for changes**, which sends them
-  numbered, in plain words, followed by any text in the box, and then clears the list. The designer applies
-  them; nothing changes the design directly. The API's `GET /api/design` carries the summary as `summary`.
+  you can edit or remove each one. Nothing is sent until you press **Request changes** and send the dialog,
+  which sends them numbered, in plain words, followed by any text in the box, and then clears the list. The
+  designer applies them; nothing changes the design directly. The API's `GET /api/design` carries the summary
+  as `summary`.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
   opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
@@ -91,10 +87,10 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 - **Alerts are on the card**, in its column, not in a list on top. A card is **amber** (soft fill, clear border) when it needs you:
   an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
   waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, an account error (with
-  **Continue with another agent** to open Recover on another installed agent), or a changed design. It is **red**
-  for a problem (blocked, interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
-  with **Resume** when its session can continue, **Unblock** for a blocked or paused task and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
-  *Asks you*, *Finished* (its turn ended without asking anything), *Waiting for the review* (it waits in the background
+  **Continue with another agent** to open Recover on another installed agent), a changed design, or a blocked or paused task. It is **red**
+  for a problem (interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
+  with **Resume** when its session can continue and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
+  *Asks you* or *Needs you* (asking, waiting for a permission, or its turn ended without finishing), *Waiting for the review* (it waits in the background
   for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub` (and shows `Code scanning: pending` until CodeQL has analysed the head commit).
   Only warnings that belong to no card go above the columns.
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
@@ -112,31 +108,25 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 - **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
   waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
-- **Answering an agent.** A card whose lead **asks you** something, or ended its turn (*Finished*), has a box on
-  the card and in the task panel's **Agents** section: write your reply and press **Send** or **Ctrl+Enter**. The
-  lead resumes its session in the same terminal with your text, marked as your own answer and not an approval; the
-  card shows "Sent · Claude is reading" with a short excerpt. The text goes to the agent's program as an argument,
-  like every prompt, and the run keeps only a masked excerpt (`replies`), never the text. **Permissions
-  cannot be answered here**: an agent that waits for one shows "Waiting for a permission in its terminal. Answer it
-  there — the board cannot approve permissions." with **Open terminal**; the same for a usage limit or an error
-  (an account error also offers **Continue with another agent**).
-  In the task panel's **Agents** section the lead has **one box, "Message the lead"**: if it asks or ended its
-  turn the text goes as a reply (above); if it is **working** the same box says "It is working: it will read this at
-  its next checkpoint" and **Save note** leaves a note (`POST /api/tasks/note`, the same as
-  `swfactory task note`, never a pause), then "Note saved · it will read it at its next checkpoint"; the lead
-  reads notes when it records a checkpoint, nothing interrupts it, and the notes it has not read yet are listed
-  under the box. A lead that is not running has no box (use Resume or Unblock).
+- **When an agent needs you.** You answer agents in their terminal: the board has no chat, reply boxes or
+  notes. When an agent asks a question (*Asks you: …*), waits for a permission (*Waiting for you in its
+  terminal*), stops at a turn without finishing (*Stopped without finishing: see its terminal*, or *The
+  designer is waiting for you*) or is blocked/paused with a live agent, its card lights up in **amber** with
+  that one line and **Open terminal**. When the agent is gone, it offers **Resume** / **Recover** or **Start
+  a new agent** (and for a usage limit or account error, **Resume** / **Relaunch** or **Continue with another
+  agent**). On a phone, where **Open terminal** is hidden, the card says "Answer it in its terminal on your
+  computer". To reply or leave a note from a terminal, `swfactory agent reply` and `swfactory task note` work
+  as before (see [status](status.md)).
 - **Local checks on the card.** While a task's verify runs or waits its turn, and after it failed, the card's
   line says so before anything about the review, CI or the last checkpoint: *Local checks: waiting, 2nd after
   7.1, starts in ~12 min*, *Local checks: running test, 8 of ~20 min* or *Local checks failed: test*
   (until a newer run passes). The usual time is that of the task's earlier run of the same check, else of other
-  tasks'; without history no estimate is shown. A card never says *Finished* while its verify runs or waits.
+  tasks'; without history no estimate is shown.
   A card that needs you (a question, a block) still says that first.
 - **Each card** shows the feature, the agent building it (and reviewing it, with why when it was not taken from `[agents] reviewer`) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
-  **Open again** for an unstarted run, **Resume** when it can continue, and its folded
-  **Conversation**), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
+  **Open again** for an unstarted run, and **Resume** when it can continue), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
   cached, written and output tokens, read from the agents' sessions only when you open it; a session that
   cannot be read shows as unknown, never as zero), the task's brief (or, without one, its change's goal) with
   the paths it touches and the tasks it depends on, every criterion and how it is verified, review findings, the **History**
@@ -154,7 +144,8 @@ design opens as a sheet from the bottom with its main action pinned, and the but
 large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
 running, what is next, and their actions, plus approving designs and ideas in Planning). Search,
 groups, alerts, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
-copying a command, technical details and keyboard shortcuts are on the desktop only.
+copying a command, technical details and keyboard shortcuts are on the desktop only (and an agent that
+needs you shows "Answer it in its terminal on your computer").
 
 ## Running, closing and snapshots
 
