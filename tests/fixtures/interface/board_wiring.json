@@ -191,7 +191,7 @@
       "kwargs": {}
     },
     {
-      "fn": "tasks.last_attempt",
+      "fn": "task_cards.last_attempt",
       "args": [
         {
           "id": "CHG-0012-01",
@@ -338,7 +338,7 @@
       "kwargs": {}
     },
     {
-      "fn": "tasks.last_attempt",
+      "fn": "task_cards.last_attempt",
       "args": [
         {
           "id": "CHG-0012-01",
@@ -515,7 +515,7 @@
       "kwargs": {}
     },
     {
-      "fn": "tasks.last_attempt",
+      "fn": "task_cards.last_attempt",
       "args": [
         {
           "id": "CHG-0012-01",

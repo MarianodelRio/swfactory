@@ -44,7 +44,6 @@ import datetime
 import fnmatch
 import json
 import os
-import re
 import shutil
 import statistics
 import subprocess
@@ -84,6 +83,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_cards,
     task_catalog,
     task_context,
     task_evidence,
@@ -258,7 +258,7 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
     warnings = []
     if workspace and task:
         warnings += orca.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"],
-                                     card_detail(record))
+                                     task_cards.card_detail(record))
     if merged and state == "to_merge":
         warnings += _after_merge(task_id, record, ctx)
     return warnings
@@ -721,7 +721,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
         data["behind"] = _behind(record, ctx)
         data["freshness"] = task_freshness(task, record, cfg, ctx)
-    if unfinished and (rework_round := _open_rework(stored)):
+    if unfinished and (rework_round := task_cards.open_rework(stored)):
         data["rework"] = rework_round
     if task_states.limited(record):
         data["limit"] = stored.get("limit")
@@ -735,25 +735,9 @@ def _verify_lock(task_id: str, ctx: Context) -> dict[str, Any]:
     return {"verify_lock": place} if place else {}
 
 
-def last_attempt(record: State | None) -> dict[str, Any]:
-    """The task's current attempt; {} before the first one."""
-    attempts = (record or {}).get("attempts") or [{}]
-    return dict(attempts[-1])
-
-
-def _open_rework(record: State) -> dict[str, Any] | None:
-    """The rework round the current attempt was opened for, if any."""
-    rounds = record.get("rework") or []
-    return rounds[-1] if rounds and rounds[-1]["attempt"] == last_attempt(record).get("id") else None
-
-
 def _unverified(task: dict[str, Any], record: State) -> list[str]:
     acceptance = record.get("acceptance") or {}
     return [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
-
-
-def _verified_count(record: State | None) -> int:
-    return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
 
 
 def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
@@ -1205,35 +1189,6 @@ def _approved_start(change_id: str, base: str, ctx: Context) -> str:
     raise FactoryError("approval_not_on_base", message, EXIT_PRECONDITION)
 
 
-def card_detail(record: State, pending: bool = False) -> str | None:
-    """The card comment for the task's state."""
-    state = record["state"]
-    if state == "in_progress":
-        checkpoint = record.get("last_checkpoint") or {}
-        asked = _open_rework(record)
-        if asked and (checkpoint.get("at") or "") <= (last_attempt(record).get("started_at") or ""):
-            return "changes requested: " + str(asked["feedback"])[:80]
-        return checkpoint.get("next") or "lead agent working"
-    if state == "in_review":
-        return "review pending" if pending else "review passed: finish"
-    if state == "blocked":
-        if record["blocked_reason"] == task_states.REASON:
-            return limit_text.describe(record.get("limit"))
-        return str(record["blocked_reason"])
-    if state in ("to_merge", "done"):
-        pr = (record.get("pull_request") or {}).get("number")
-        total = len(record.get("acceptance") or {})
-        return orca.done_comment(_verified_count(record), total, pr, merged=state == "done")
-    return None
-
-
-def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
-    workspace = task_context.workspace_path(record)
-    pending = record["state"] == "in_review" and any(
-        status != "passed" for status in review_status.gates(task, record, task_context.task_config(ctx), ctx).values())
-    return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
-
-
 def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Record progress and hand over the person's unread notes, marking them read. A pause note
     moves the task to `blocked` (`paused`)."""
@@ -1250,7 +1205,7 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     data = {"task": task_id, "state": record["state"], "notes": delivered, "paused": paused}
     if paused:
         data["message"] = "paused by the person: stop here; they continue with swfactory task unblock"
-    return data, _card(task, record, ctx)
+    return data, task_cards.card(task, record, ctx)
 
 
 def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -> tuple[dict[str, Any], list[str]]:
@@ -1265,7 +1220,8 @@ def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -
         return updated
 
     record = ctx.store.update_task(task_id, apply, "block")
-    return {"task": task_id, "state": "blocked", "reason": reason, "suggestion": suggest}, _card(task, record, ctx)
+    return {"task": task_id, "state": "blocked", "reason": reason,
+            "suggestion": suggest}, task_cards.card(task, record, ctx)
 
 
 def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1296,7 +1252,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
         return updated
 
     updated = ctx.store.update_task(task_id, apply, "redesign")
-    warnings += _card(task, updated, ctx)
+    warnings += task_cards.card(task, updated, ctx)
     return {
         "task": task_id,
         "state": "blocked",
@@ -1320,7 +1276,7 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         return state
 
     record = ctx.store.update_task(task_id, apply, "unblock")
-    return {"task": task_id, "state": record["state"]}, _card(task, record, ctx)
+    return {"task": task_id, "state": record["state"]}, task_cards.card(task, record, ctx)
 
 
 def verify(task_id: str, ctx: Context, only: list[str] | None = None,
@@ -2063,44 +2019,6 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     return data, [UNCOMMITTED_VERIFY] if dirty else []
 
 
-SEVERITIES = ("blocker", "major", "minor")
-FINDING_KINDS = ("quality", "conformance", "rule")
-VERDICTS = ("pass", "fail")
-
-
-def _review_report(path: Path) -> dict[str, Any]:
-    problems: list[str] = []
-    try:
-        report = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise FactoryError("review_invalid", f"{path} is not a readable JSON file: {exc}", EXIT_PRECONDITION) from exc
-    if not isinstance(report, dict):
-        problems.append("the review must be a JSON object")
-        report = {}
-    if not isinstance(report.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{7,40}", report["commit"]):
-        problems.append("commit must be the reviewed commit (git rev-parse HEAD)")
-    if report.get("verdict") not in VERDICTS:
-        problems.append(f"verdict must be one of {', '.join(VERDICTS)}")
-    findings = report.get("findings")
-    if not isinstance(findings, list):
-        problems.append("findings must be a list")
-        findings = []
-    for number, finding in enumerate(findings, start=1):
-        if not isinstance(finding, dict):
-            problems.append(f"finding {number} must be an object")
-            continue
-        if finding.get("severity") not in SEVERITIES:
-            problems.append(f"finding {number}: severity must be one of {', '.join(SEVERITIES)}")
-        if finding.get("kind") not in FINDING_KINDS:
-            problems.append(f"finding {number}: kind must be one of {', '.join(FINDING_KINDS)}")
-        if not isinstance(finding.get("problem"), str) or not finding["problem"].strip():
-            problems.append(f"finding {number}: problem is required")
-    if problems:
-        raise FactoryError("review_invalid", f"{path} is not a valid review", EXIT_PRECONDITION, problems)
-    return {key: report[key] for key in ("commit", "verdict", "findings", "coverage", "finding_status", "diagnosis")
-            if key in report}
-
-
 def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
     """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
     its work is merged into the base branch."""
@@ -2116,7 +2034,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if record["state"] == "blocked":
         data = {"task": task_id, "state": "blocked", "notes": delivered, "paused": True,
                 "message": "paused by the person before finishing: stop here"}
-        return data, _card(task, record, ctx)
+        return data, task_cards.card(task, record, ctx)
     base = ctx.base_or_raise()
     cwd = task_context.workspace_path(record)
     problems: list[str] = []
@@ -2204,7 +2122,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
         warnings.append("no review covered the whole change")
     pr_on_done = str(cfg["git"]["pr_on_done"])
     integrate = _integrate_mode(task, cfg)
-    warnings += _card(task, updated, ctx)
+    warnings += task_cards.card(task, updated, ctx)
     published: dict[str, Any] | None = None
     next_step: str | None = None
     if pr_on_done == "always" and integrate == "pr":
@@ -2535,7 +2453,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         return state
 
     record = ctx.store.update_task(task_id, apply, "publish")
-    warnings += _card(task, record, ctx)
+    warnings += task_cards.card(task, record, ctx)
     if pull_request:
         warnings += orca.link_pull_request(task_context.workspace_path(record), pull_request["number"])
         finished_at = (record.get("commits") or [None])[-1]
@@ -2645,7 +2563,7 @@ def _liveness_and_interrupt(task: dict[str, Any], ctx: Context,
             return task_states.transition(state, "interrupt")
 
         record = ctx.store.update_task(task["id"], interrupt, "interrupted")
-        _card(task, record, ctx)
+        task_cards.card(task, record, ctx)
     return liveness, record
 
 
@@ -2753,7 +2671,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = view(task, ctx)
     statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
-    attempt = last_attempt(record)
+    attempt = task_cards.last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
     row.update(
         agent=attempt.get("agent"),
@@ -2764,7 +2682,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         liveness=liveness,
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
-        acceptance={"verified": _verified_count(record), "total": len(task["acceptance"])},
+        acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
         review_status=statuses or {},
         review_runs=(record or {}).get("review_runs", []),
@@ -2825,11 +2743,11 @@ def _next_step(
     if state == "pending":
         return str(row["reason"])
     if state == "in_progress":
-        run_id = last_attempt(record).get("run") if record else None
+        run_id = task_cards.last_attempt(record).get("run") if record else None
         lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
         if lead and runs.liveness(lead) == "finished":
             return f"its lead agent ended: swfactory task resume {task['id']}, or recover it"
-        return (card_detail(record) or "") if record else ""
+        return (task_cards.card_detail(record) or "") if record else ""
     if state == "in_review":
         if statuses is None:
             statuses = review_status.gates(task, record, cfg, ctx) if record else {}
@@ -2918,7 +2836,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     except Exception:
         ctx.store.release_claim(task_id)
         raise
-    warnings += _card(task, updated, ctx)
+    warnings += task_cards.card(task, updated, ctx)
     data = {"task": task_id, "state": "in_progress", "attempt": number, "round": len(updated["rework"]),
             "previous": {k: previous.get(k) for k in ("agent", "model", "effort", "reviewer", "reviewer_model",
                                                      "reviewer_effort")},
@@ -2975,7 +2893,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     updated = ctx.store.update_task(task_id, apply, "recover")
     attempt = updated["attempts"][-1]["id"]
     ctx.store.reassign_claim(task_id, attempt)
-    warnings = _card(task, updated, ctx)
+    warnings = task_cards.card(task, updated, ctx)
     data = {"task": task_id, "state": updated["state"], "attempt": attempt,
             "next_step": f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "
                          "it continues from the last checkpoint"}

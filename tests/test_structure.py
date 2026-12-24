@@ -43,11 +43,6 @@ NON_ARGV_CONSTANTS = {("init_config", "RECONCILED_TABLES"), ("init_config", "UNW
 ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
     ('cli', 'entry'),
     ('entry', 'cli'),
-    ('limits', 'tasks'),
-    ('reviews', 'limits'),
-    ('reviews', 'tasks'),
-    ('tasks', 'limits'),
-    ('tasks', 'reviews'),
 }
 
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
@@ -55,12 +50,8 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('board', 'design._task_block'),
     ('board', 'tasks._minutes_since'),
-    ('limits', 'tasks._card'),
     ('planning', 'design._refuse_rejected'),
     ('quick', 'tasks._touched_categories'),
-    ('reviews', 'tasks._card'),
-    ('reviews', 'tasks._review_report'),
-    ('task_resume', 'tasks._card'),
     ('trial', 'facts._read_meminfo'),
 }
 
@@ -74,7 +65,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
-    'src/swfactory/tasks.py': 3100,
+    'src/swfactory/tasks.py': 3000,
     'tests/test_board.py': 3050,
 }
 

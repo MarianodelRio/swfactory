@@ -1,0 +1,54 @@
+"""Task card summaries and Orca card updates."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from swfactory import limit_text, orca, review_status, task_context, task_states
+from swfactory.state import State
+from swfactory.task_context import Context
+
+
+def last_attempt(record: State | None) -> dict[str, Any]:
+    """The task's current attempt; {} before the first one."""
+    attempts = (record or {}).get("attempts") or [{}]
+    return dict(attempts[-1])
+
+
+def open_rework(record: State) -> dict[str, Any] | None:
+    """The rework round the current attempt was opened for, if any."""
+    rounds = record.get("rework") or []
+    return rounds[-1] if rounds and rounds[-1]["attempt"] == last_attempt(record).get("id") else None
+
+
+def verified_count(record: State | None) -> int:
+    return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
+
+
+def card_detail(record: State, pending: bool = False) -> str | None:
+    """The card comment for the task's state."""
+    state = record["state"]
+    if state == "in_progress":
+        checkpoint = record.get("last_checkpoint") or {}
+        asked = open_rework(record)
+        if asked and (checkpoint.get("at") or "") <= (last_attempt(record).get("started_at") or ""):
+            return "changes requested: " + str(asked["feedback"])[:80]
+        return checkpoint.get("next") or "lead agent working"
+    if state == "in_review":
+        return "review pending" if pending else "review passed: finish"
+    if state == "blocked":
+        if record["blocked_reason"] == task_states.REASON:
+            return limit_text.describe(record.get("limit"))
+        return str(record["blocked_reason"])
+    if state in ("to_merge", "done"):
+        pr = (record.get("pull_request") or {}).get("number")
+        total = len(record.get("acceptance") or {})
+        return orca.done_comment(verified_count(record), total, pr, merged=state == "done")
+    return None
+
+
+def card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
+    workspace = task_context.workspace_path(record)
+    pending = record["state"] == "in_review" and any(
+        status != "passed" for status in review_status.gates(task, record, task_context.task_config(ctx), ctx).values())
+    return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))

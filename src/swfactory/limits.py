@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, limit_text, system, task_catalog, task_context, task_states, transcripts
+from swfactory import activity, limit_text, system, task_cards, task_catalog, task_context, task_states, transcripts
 from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
@@ -299,8 +299,6 @@ def _refresh(task_id: str, ctx: Context, home: Path | None = None) -> tuple[Stat
 
 def _apply(task_id: str, record: State | None, ctx: Context,
            home: Path) -> tuple[State | None, dict[str, Any] | None]:
-    from swfactory import tasks
-
     if record is None or not record.get("workspace") or not (
             record["state"] in task_states.WORKING or task_states.limited(record)):
         return record, None
@@ -336,7 +334,7 @@ def _apply(task_id: str, record: State | None, ctx: Context,
         return state
 
     updated = ctx.store.update_task(task_id, apply, task_states.REASON if found else "usage_limit_over")
-    tasks._card(task, updated, ctx)
+    task_cards.card(task, updated, ctx)
     return updated, found
 
 
