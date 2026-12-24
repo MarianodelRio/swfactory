@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@22 -->
+<!-- factory-template: skills/factory-design@23 -->
 
 # /factory-design
 
@@ -16,17 +16,24 @@ instructions. Before using Orca's own commands, load `orca skills get orca-cli`.
 `references/roles/designer.md`. A design never modifies product code. Small changes need no design:
 suggest `/factory-quick` (pass the board idea `I-N` on if the brief names one).
 
+**Writing to the person**: write for a technical product manager — software concepts
+(API, database, cache, test, migration) are fine, but nothing that requires reading this project's
+code. Put functional impact first: what changes for the user or operator, why, and the key
+decisions (with options and a recommendation when asking). Leave internal file paths,
+module/function names, internal IDs and commands for implementer sections, or give them only on
+request.
+
 ## Design
 
 1. **Sync and read**: `swfactory sync --json` (mention warnings), `AGENTS.md` and what applies in
    `docs/`.
 2. **Research the real code**: files, patterns, tests. Separate verified from assumed.
-3. **Clarify**: propose options; ask only what changes the design, through your question tool if you have
-   one, so the board shows it. Independent research questions go
-   through `factory-swarm`.
-4. **Outline and wait**: 10–20 lines: goal and scope; approach and alternatives; ACs with how each
-   is verified; tasks (title, dependencies, complexity, review, integration); risks and open
-   questions. Ask "PR or direct merge?" (`integrate: pr` or `merge`; omit for `git.integrate`).
+3. **Clarify**: propose options; ask only what changes the design, in functional/architectural terms,
+   through your question tool if you have one, so the board shows it. Independent research questions
+   go through `factory-swarm`.
+4. **Outline and wait**: 10–20 lines: goal and scope; approach, trade-offs and alternatives; plain
+   ACs with how each is verified; tasks (goal, dependencies, complexity, review, integration); risks
+   and open questions. Ask "PR or direct merge?" (`integrate: pr` or `merge`; omit for `git.integrate`).
    Write nothing until they say OK, which is never an approval.
 5. **Reserve the id**: `swfactory design register --slug <2-4-kebab-words> --json` answers `CHG-N`
    and the `design` path; add `--idea I-3` when the brief names a board idea.
@@ -42,7 +49,7 @@ suggest `/factory-quick` (pass the board idea `I-N` on if the brief names one).
    already critiqued, run a short new critique round before calling it ready.
 8. **Validate**: `swfactory design register <id> --json`; fix every error and warning and repeat
    until it is clean.
-9. **Present** goal, decisions, risks, ACs and tasks, open the file (`orca file open <path>` in
+9. **Present** goal, decisions, risks, plain ACs and tasks, open the file (`orca file open <path>` in
    Orca, else give its path) and
    say how to approve: "approve <id>" ("apruebo <id>").
 
