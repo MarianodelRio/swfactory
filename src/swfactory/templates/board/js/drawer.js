@@ -6,31 +6,6 @@ function fetchDesign(id) {
     ui.design[id] = answer.markdown !== undefined ? answer : { error: answer.error || "not found" }; renderDrawer();
   }).catch((e) => { ui.design[id] = { error: e.message }; renderDrawer(); });
 }
-const convInFlight = new Set();
-async function fetchConversation(runId) {
-  if (EMBEDDED || !TOKEN || convInFlight.has(runId)) return;
-  convInFlight.add(runId);
-  if (!ui.conv[runId]) { ui.conv[runId] = { loading: true }; renderDrawer(); }
-  try {
-    const reply = await fetch("api/conversation?run=" + encodeURIComponent(runId), {
-      cache: "no-store",
-      headers: { "X-Swfactory-Token": TOKEN },
-    });
-    const text = await reply.text();
-    let answer = null;
-    try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    if (!reply.ok) {
-      ui.conv[runId] = { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
-    } else {
-      ui.conv[runId] = { entries: (answer && answer.entries) || [], truncated: Boolean(answer && answer.truncated) };
-    }
-  } catch (e) {
-    ui.conv[runId] = { error: e.message || String(e) };
-  } finally {
-    convInFlight.delete(runId);
-    renderDrawer();
-  }
-}
 const tokensInFlight = new Set();
 async function fetchTokens(taskId) {
   if (EMBEDDED || !TOKEN || tokensInFlight.has(taskId)) return;
@@ -84,17 +59,12 @@ function openTask(id) {
   if (!EMBEDDED && task) {
     fetchTimeline(id);
     if (ui.open.has("tok:" + id)) fetchTokens(id);
-    for (const r of task.runs || []) {
-      if (r.kind !== "subagent" && ui.open.has("conv:" + r.run) && (!ui.conv[r.run] || r.active)) fetchConversation(r.run);
-    }
   }
 }
 function openChange(id, fromTask) {
   rememberTrigger();
   ui.drawer = { kind: "change", id, fromTask: fromTask || null }; setHash(); renderDrawer();
   if (!ui.design[id]) fetchDesign(id);
-  const designer = (changeOf(id) || {}).agent;
-  if (designer && ui.open.has("conv:" + designer.run)) fetchConversation(designer.run);
 }
 function closeDrawer() {
   ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open"); setHash();
@@ -111,29 +81,17 @@ function renderDrawer() {
   const change = item && ui.drawer.kind === "task" ? changeOf(item.change) : null;
   const runIds = item && ui.drawer.kind === "task" ? (item.runs || []).filter((r) => r.kind !== "subagent").map((r) => r.run)
     : item && item.agent ? [item.agent.run] : [];
-  const convState = runIds.map((id) => [ui.open.has("conv:" + id), ui.conv[id], ui.commands[id]]);
-  const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], ui.requests[ui.drawer.id], convState, ui.pending, ui.armed,
-    runIds.map((id) => ui.reply[id]), data.approval_categories]);
+  const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], ui.requests[ui.drawer.id],
+    ui.changes[ui.drawer.id], runIds.map((id) => ui.commands[id]), ui.pending, ui.armed, data.approval_categories]);
   if (key === drawerKey) return;
   const typing = document.activeElement;
   if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;
   const scroll = drawer.scrollTop;
-  const convScroll = new Map();
-  for (const el of drawer.querySelectorAll(".conv[data-conv]")) {
-    convScroll.set(el.dataset.conv, {
-      atBottom: el.scrollHeight - el.scrollTop - el.clientHeight <= 16,
-      scrollTop: el.scrollTop,
-    });
-  }
   const content = ui.drawer.kind === "task" ? taskDrawer(item) : changeDrawer(item);
   if (!content) return closeDrawer();
   keepingFocus(drawer, () => drawer.replaceChildren(content));
   drawerKey = key;
   drawer.scrollTop = scroll;
-  for (const el of drawer.querySelectorAll(".conv[data-conv]")) {
-    const saved = convScroll.get(el.dataset.conv);
-    el.scrollTop = !saved || saved.atBottom ? el.scrollHeight : saved.scrollTop;
-  }
   document.body.classList.add("drawer-open");
 }
 // A criterion checked by a project check or a named verification: "check:test" -> "Check: test".
@@ -210,163 +168,6 @@ function agentTone(state) {
   if (["error", "launch_failed", "setup_failed", "stopped"].includes(state)) return "red";
   return "grey";
 }
-function conversationBody(r) {
-  const conv = ui.conv[r.run];
-  if (!conv || conv.loading) return h("div", { class: "faint", style: "font-size:12px;padding:6px 0" }, "Loading…");
-  if (conv.error) return h("div", { class: "err", style: "padding:6px 0" }, String(conv.error));
-  if (!conv.entries.length) return h("div", { class: "faint", style: "font-size:12px;padding:6px 0" }, "No messages yet.");
-  const items = [];
-  let tools = [], before = "";
-  const flushTools = () => {
-    if (!tools.length) return;
-    const key = [r.run, before, tools[0].text].join("\n");  // not its position: old messages drop off the top
-    items.push(h("details", { class: "conv-tools", open: ui.tools.has(key) ? true : null,
-        ontoggle: (e) => { if (e.currentTarget.open) ui.tools.add(key); else ui.tools.delete(key); } },
-      h("summary", {}, `${tools.length} tool call${tools.length === 1 ? "" : "s"}`),
-      tools.map((t) => h("div", { class: "conv-line conv-tool" }, t.text))));
-    tools = [];
-  };
-  for (const entry of conv.entries) {
-    if (entry.who === "tool") { tools.push(entry); continue; }
-    flushTools();
-    before = entry.text;
-    const isPerson = entry.who === "person";
-    items.push(h("div", { class: "conv-line " + (isPerson ? "conv-person" : "conv-agent") },
-      h("div", { class: "conv-who" },
-        h("span", {}, isPerson ? "You" : agentName(r.provider) || "Agent"),
-        h("button", { class: "conv-copy", type: "button", title: "Copy message", onclick: stop(() => copy(entry.text)) }, "Copy")),
-      h("div", {}, entry.text)));
-  }
-  flushTools();
-  return h("div", { class: "conv", "data-conv": r.run },
-    conv.truncated ? h("div", { class: "faint", style: "font-size:11px" }, "Showing the latest messages") : null,
-    items);
-}
-// --- Talking to an agent from the board. The person's text goes to a lead or a designer that asks or has ended
-// its turn (the launcher resumes its session with it); the text stays in this page until it is sent, and the
-// board's data only ever holds a masked excerpt. A permission cannot be answered here: only its terminal can.
-const replyState = (runId) => ui.reply[runId] || (ui.reply[runId] = { text: "" });
-const replyExcerpt = (text) => { const flat = String(text).replace(/\s+/g, " ").trim(); return flat.length > 140 ? flat.slice(0, 139) + "…" : flat; };
-function replyRefresh() { render(); if (ui.drawer) renderDrawer(); }
-// `change`: the text asks that design's designer for changes (not an answer); the board then shows it revising.
-async function sendReply(agent, change) {
-  const st = replyState(agent.run);
-  const text = change ? composeRequest(change, st.text || "") : st.text || "";
-  if (!text.trim() || st.sending) return;
-  if (text.length > REPLY_LIMIT) { st.error = { at: agent.event_at, message: `The text has ${text.length} characters; the limit is ${REPLY_LIMIT}` }; return replyRefresh(); }
-  st.sending = true; st.error = null;
-  const typing = document.activeElement;
-  if (typing && typing.tagName === "TEXTAREA" && typing.blur) typing.blur();
-  replyRefresh();
-  try {
-    const expect = { event_at: agent.event_at };
-    await (change ? postAction("api/changes/request-changes", { change: change.id, text, expect }, REPLY_TIMEOUT_MS)
-      : postAction("api/runs/reply", { run: agent.run, text, kind: "answer", expect }, REPLY_TIMEOUT_MS));
-    st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = "";
-    if (change) clearRequests(change);
-  } catch (error) {
-    if (error.timedOut) { st.sent = { at: agent.event_at, excerpt: replyExcerpt(text) }; st.text = ""; if (change) clearRequests(change); }  // the agent is being resumed
-    else st.error = { at: agent.event_at, code: error.code, message: error.message || String(error) };
-  } finally {
-    st.sending = false;
-  }
-  replyRefresh();
-  poll(true);
-}
-function replyProblem(agent, error) {
-  const name = agentName(agent.provider) || "The agent";
-  if (error.code === "reply_stale") return "This question is no longer open — the agent already moved on";
-  if (error.code === "agent_busy") return `${name} is working — wait until it finishes its turn`;
-  if (error.code === "needs_terminal") return "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions.";
-  return error.message;
-}
-// opts: placeholder, rows, extra (more buttons next to Send), any (offer it for an agent that ended, if it can be resumed).
-function replyBox(agent, opts = {}) {
-  if (!canAct() || !agent || !["lead", "designer"].includes(agent.role)) return null;
-  const st = replyState(agent.run);
-  const name = agentName(agent.provider) || "The agent";
-  const asks = ["asking", "idle"].includes(agent.state);
-  const open = asks || (opts.any && !agent.active);
-  const wrap = (...children) => h("div", { class: "reply", "data-key": "reply:" + agent.run, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() }, ...children);
-  const sent = st.sent && !st.sending && (st.sent.at === agent.event_at || !open) ? st.sent : null;
-  if (!sent && st.sent && !st.sending) st.sent = null;  // it asked or finished again: a new turn
-  if (st.sending) return wrap(h("div", { class: "faint reply-note" }, "Sending…"));
-  if (sent) return wrap(h("div", { class: "reply-note" }, h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), "Sent · " + name + " is reading"),
-    h("div", { class: "reply-excerpt" }, sent.excerpt));
-  if (agent.state === "waiting") return wrap(h("div", { class: "reply-note amber" }, "Waiting for a permission in its terminal. Answer it there — the board cannot approve permissions."));
-  const problem = st.error && st.error.at === agent.event_at ? replyProblem(agent, st.error) : null;
-  if (!(agent.can_reply && open)) return null;
-  const send = button("Send", { cls: "sm primary", key: "reply:" + agent.run, disabled: !(st.text || "").trim(), onclick: () => sendReply(agent) });
-  return wrap(problem ? h("div", { class: "err", role: "alert" }, problem) : null,
-    h("textarea", { class: "field", rows: opts.rows || 2, maxlength: REPLY_LIMIT, "data-key": "replytext:" + agent.run,
-      "aria-label": opts.placeholder || `Reply to ${name}`, placeholder: opts.placeholder || `Reply to ${name}…`, value: st.text || "",
-      oninput: (e) => { st.text = e.target.value; send.disabled = !st.text.trim(); },
-      onkeydown: (e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendReply(agent); } } }),
-    h("div", { class: "reply-foot" }, h("span", { class: "faint" }, "Ctrl+Enter sends · Enter adds a line"), h("span", { class: "spacer" }), opts.extra || null, send));
-}
-// --- One box to message the lead from the task's panel: a reply when it asks or ended its turn (it continues at
-// once), a note when it is working (it reads it at its next checkpoint, nothing interrupts it), the terminal when
-// it waits for a permission, and no box when it is not running. The note's text stays in this page until saved.
-const noteState = (taskId) => ui.note[taskId] || (ui.note[taskId] = { text: "" });
-async function sendNote(task) {
-  const st = noteState(task.id);
-  const text = st.text || "";
-  if (!text.trim() || st.sending) return;
-  if (text.length > REPLY_LIMIT) { st.error = `The text has ${text.length} characters; the limit is ${REPLY_LIMIT}`; return replyRefresh(); }
-  st.sending = true; st.error = null;
-  replyRefresh();
-  try {
-    await postAction("api/tasks/note", { task: task.id, text });
-    st.saved = { excerpt: replyExcerpt(text) }; st.text = "";
-  } catch (error) {
-    st.error = error.message || String(error);
-  } finally {
-    st.sending = false;
-  }
-  replyRefresh();
-  poll(true);
-}
-function pendingNotes(task) {
-  const pending = (task.notes || []).filter((n) => !n.read);
-  return pending.length ? h("div", { class: "reply-excerpt", "data-key": "pending-notes:" + task.id },
-    pending.map((n) => h("div", {}, "Waiting for it to read: " + replyExcerpt(n.text)))) : null;
-}
-function messageLeadBox(agent, task) {
-  if (!canAct() || !agent || agent.role !== "lead") return null;
-  const working = ["working", "starting"].includes(agent.state);
-  const reply = replyBox(agent, { placeholder: "Message the lead…", rows: 2 });  // asks, ended, a permission, sending or just sent
-  if (!working) return reply;
-  const st = noteState(task.id);
-  const save = button("Save note", { cls: "sm primary", key: "note:" + task.id, disabled: !(st.text || "").trim(), onclick: () => sendNote(task) });
-  const note = st.sending ? h("div", { class: "faint reply-note" }, "Saving…") : [
-    st.saved ? h("div", { class: "reply-note" }, h("i", { class: "dot", style: "background:var(--blue-dot)" }), "Note saved · it will read it at its next checkpoint",
-      h("div", { class: "reply-excerpt" }, st.saved.excerpt)) : null,
-    st.error ? h("div", { class: "err", role: "alert" }, st.error) : null,
-    h("div", { class: "faint reply-note" }, "It is working: it will read this at its next checkpoint"),
-    h("textarea", { class: "field", rows: 2, maxlength: REPLY_LIMIT, "data-key": "notetext:" + task.id,
-      "aria-label": "Message the lead", placeholder: "Message the lead…", value: st.text || "",
-      oninput: (e) => { st.text = e.target.value; st.saved = null; save.disabled = !st.text.trim(); },
-      onkeydown: (e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendNote(task); } } }),
-    h("div", { class: "reply-foot" }, h("span", { class: "faint" }, "Ctrl+Enter saves · Enter adds a line"), h("span", { class: "spacer" }), save)];
-  return h("div", { class: "reply reply-stack", "data-key": "note:" + task.id, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() },
-    reply, note, pendingNotes(task));
-}
-function agentConversation(r) {
-  const convKey = "conv:" + r.run;
-  const isOpen = ui.open.has(convKey);
-  return h("details", { class: "agent-conv", "data-key": convKey, open: isOpen ? true : null, ontoggle: (e) => {
-    const box = e.currentTarget;
-    if (box.open === ui.open.has(convKey)) return;
-    if (box.open) {
-      ui.open.add(convKey); saveUiState();
-      if (!ui.conv[r.run] || r.active) fetchConversation(r.run);
-      else renderDrawer();
-    } else {
-      ui.open.delete(convKey); saveUiState();
-      renderDrawer();
-    }
-  } }, h("summary", {}, "Conversation"), isOpen ? conversationBody(r) : null);
-}
 // Tokens are read from the sessions only when the person opens the section, never by the board's refresh.
 function tokenCount(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
@@ -399,7 +200,7 @@ function tokensSection(task) {
   if (EMBEDDED || !(task.runs || []).length) return null;
   const key = "tok:" + task.id;
   const isOpen = ui.open.has(key);
-  return h("details", { class: "agent-conv", "data-key": key, open: isOpen ? true : null, ontoggle: (e) => {
+  return h("details", { class: "agent-fold", "data-key": key, open: isOpen ? true : null, ontoggle: (e) => {
     const box = e.currentTarget;
     if (box.open === ui.open.has(key)) return;
     if (box.open) { ui.open.add(key); saveUiState(); fetchTokens(task.id); } else { ui.open.delete(key); saveUiState(); renderDrawer(); }
@@ -428,7 +229,6 @@ function agentsSection(task) {
         actions.push(button("Resume", { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }));
       }
     }
-    const convBox = EMBEDDED ? null : agentConversation(r);
     return h("div", { class: "agent-card" },
       h("div", { class: "agent-top" },
         avatar(r.provider, { role: r.role }),
@@ -441,10 +241,9 @@ function agentsSection(task) {
               h("i", { class: "dot", style: `background:${toneColor(tone)}` }), stateLabel),
             r.since ? ["· started ", when(r.since)] : null)),
         actions.length ? h("div", { class: "agent-acts" }, actions) : null),
-      r.detail ? h("div", { class: "dim", style: "font-size:12px;word-break:break-word" }, r.detail) : null,
-      cmd ? h("div", { class: "agent-cmd" }, h("code", { class: "mono" }, cmd), button("Copy", { cls: "sm", onclick: () => copy(cmd) })) : null,
-      r.active && r.role === "lead" && r.state !== "waiting_review" ? messageLeadBox(r, task) : null,
-      convBox);
+      r.detail && ["waiting", "asking", "limited", "error", "setup_failed"].includes(r.state)
+        ? h("div", { class: "dim ell", style: "font-size:12px", title: r.detail }, r.detail) : null,
+      cmd ? h("div", { class: "agent-cmd" }, h("code", { class: "mono" }, cmd), button("Copy", { cls: "sm", onclick: () => copy(cmd) })) : null);
   })));
 }
 function nextBox(task) {

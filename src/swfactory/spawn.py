@@ -76,14 +76,14 @@ def command_for(run: runs.Run) -> str:
 
 def message(run: runs.Run, conversation: bool = False) -> str:
     """Where the person finds the agent, named by the opener the run really used. With `conversation`,
-    where they continue talking to it (a design)."""
+    where they answer its questions (a design)."""
     opener = (run.get("terminal") or {}).get("opener")
     if opener == "manual":
-        return f"run this in any terminal{' to continue' if conversation else ''}: {command_for(run)}"
+        return f"run this in any terminal{' to answer its questions' if conversation else ''}: {command_for(run)}"
     if opener in (None, "orca"):
-        return "continue the conversation in its Orca terminal" if conversation else "open it from the Orca sidebar"
+        return "answer its questions in its Orca terminal" if conversation else "open it from the Orca sidebar"
     label = terminals.LABELS.get(str(opener), str(opener))
-    return f"continue the conversation in the {label} it opened in" if conversation else f"it opened in {label}"
+    return f"answer its questions in the {label} it opened in" if conversation else f"it opened in {label}"
 
 
 def receipt(run: runs.Run) -> dict[str, Any]:

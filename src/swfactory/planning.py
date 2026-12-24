@@ -8,7 +8,7 @@ Raises FactoryError with these codes:
 - planning_corrupted (EXIT_ERROR): `planning.json` is unreadable or not a JSON object.
 - usage_error (EXIT_USAGE): an idea or group name that is empty or too long.
 - idea_not_found (EXIT_PRECONDITION): no idea has that id.
-- idea_designing (EXIT_PRECONDITION): the idea already has a design conversation.
+- idea_designing (EXIT_PRECONDITION): the idea is already being designed.
 - change_not_found (EXIT_PRECONDITION): no change folder has that id.
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
@@ -185,8 +185,13 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
 
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
-        if idea["state"] != "open":
-            raise FactoryError("idea_designing", f"{idea['id']} already has a design conversation",
+        if idea["state"] == "designing":
+            run_id = (idea.get("designing") or {}).get("run")
+            if runs.liveness_of(ctx.store.root, run_id if isinstance(run_id, str) else None) != "finished":
+                raise FactoryError("idea_designing", f"{idea['id']} is already being designed",
+                                   EXIT_PRECONDITION)
+        elif idea["state"] != "open":
+            raise FactoryError("idea_designing", f"{idea['id']} is already being designed",
                                EXIT_PRECONDITION)
         chosen, warnings = reviewers.launch_choices(agent, None, ctx)
         lead = chosen["agent"]

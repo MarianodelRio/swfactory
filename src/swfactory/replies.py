@@ -1,5 +1,4 @@
-"""The person's text to the agent of a run (a lead or a designer that asks or is idle), from the CLI today and
-the board later.
+"""The person's text to the agent of a run (a lead or a designer that asks or is idle), from the CLI.
 
 A run whose launcher is alive gets it through the launcher (`launcher.reply`: the agent stops and resumes the
 same session in the same terminal). A run that is not alive but left a session is resumed in a new run, in the

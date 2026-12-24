@@ -1,0 +1,1 @@
+The board no longer has a conversation with agents: no reply boxes, notes or transcripts. A card now lights up when an agent needs you, says what it wants and has one button to open its terminal (or to start a new agent if it is gone). Approving designs and requesting changes stay on the board; `swfactory agent reply` and `swfactory task note` work as before.

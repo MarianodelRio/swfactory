@@ -70,10 +70,16 @@ function rejectedBlock() {
       h("span", { class: "faint", style: "font-size:12px" }, when(r.rejected_at))))) : null);
 }
 // What a designer needs from the person, in words: its question when it asks one.
-const designerWords = (item) => item.attention.kind === "needs_you" && item.agent && item.agent.state === "asking" && item.agent.detail
-  ? "Asks you: " + item.agent.detail : item.attention.text;
-const designerTerminal = (item, key) => canAct() && item.attention && item.attention.kind === "needs_you" && item.agent && item.agent.active
-  ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }) : null;
+const designerWords = (item) => {
+  if (item.attention.kind === "needs_you" && item.agent) {
+    if (item.agent.state === "asking" && item.agent.detail) return "Asks you: " + item.agent.detail;
+    if (item.agent.state === "waiting") return "Waiting for you in its terminal" + (item.agent.detail ? ": " + item.agent.detail : "");
+  }
+  return item.attention.text;
+};
+const designerTerminal = (item, key, primary) => canAct() && item.attention && ["needs_you", "agent_stopped"].includes(item.attention.kind) && item.agent && item.agent.active && item.agent.status !== "created"
+  ? [button("Open terminal", { cls: primary ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }),
+     h("span", { class: "mob-only" }, "Answer it in its terminal on your computer")] : null;
 function ideaOriginTag(origin) {
   if (!origin || (!origin.task && !origin.file)) return null;
   return h("span", { class: "tag", style: "margin-top:4px" },
@@ -88,25 +94,28 @@ function ideasBlock(ideas) {
   const folded = ui.folded.has("ideas");
   const rows = ideas.map((idea) => {
     const designing = idea.state === "designing";
-    const ended = designing && idea.agent && !idea.agent.active;  // its designer's terminal is closed: it does not run
-    const talk = designing && idea.agent && idea.agent.active ? replyBox(idea.agent, { placeholder: "Reply to the designer…" }) : null;
-    return h("div", { class: "row" + (idea.attention ? " amber" : "") + (talk ? " wrap" : "") },
+    const ended = designing && (!idea.agent || !idea.agent.active);  // its designer's terminal is closed: it does not run
+    return h("div", { class: "row" + (idea.attention ? " amber" : "") },
       ring(idea.attention ? "waiting" : designing ? "design" : "rejected"),
       h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
         ideaOriginTag(idea.origin),
-        idea.attention ? h("div", { class: "alert-line clamp-2" }, designerWords(idea)) : null),
+        idea.attention ? h("div", { class: "alert-line ell", title: designerWords(idea) }, designerWords(idea)) : null),
       ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), "Designer ended")
       : idea.attention ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), "Needs you")
       : designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
-        idea.agent && idea.agent.state === "idle" ? "Finished · " : "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
+        "Designing · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
-        ? [!ended && idea.designing && (idea.designing.run || idea.designing.terminal) ? button("Open terminal", { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
-            onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
-           armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
+        ? (ended
+          ? [button("Start a new agent", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
+             armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
+          : [idea.designing && (idea.designing.run || idea.designing.terminal) && idea.agent.status !== "created"
+               ? button("Open terminal", { cls: idea.attention ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
+                   onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
+             idea.attention ? h("span", { class: "mob-only" }, "Answer it in its terminal on your computer") : null,
+             armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)])
         : [button("Edit", { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
            button("Design", { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
-           armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]) : null,
-      talk);
+           armedButton("drop:" + idea.id, "Dismiss", "Dismiss idea?", () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]) : null);
   });
   const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
       const text = ($("idea-input").value || "").trim(); if (!text) return;
@@ -186,17 +195,15 @@ function featureRow(change) {
     ring(change.attention ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
     h("span", { class: "titlebox" }, h("span", { class: "ell title" }, change.title,
       blockers ? [" ", h("span", { class: "tag warn", title: "The critical review left open blockers" }, `${blockers} blocker${blockers === 1 ? "" : "s"}`)] : null),
-      change.attention ? h("span", { class: "ell alert-line" }, designerWords(change)) : null),
-    h("span", { class: `st ${change.attention ? "amber" : phase.tone} who` }, change.attention && change.attention.kind === "needs_you" ? "Designer needs you"
+      change.attention ? h("span", { class: "ell alert-line", title: designerWords(change) }, designerWords(change)) : null),
+    h("span", { class: `st ${change.attention ? "amber" : phase.tone} who` }, change.attention && ["needs_you", "agent_stopped"].includes(change.attention.kind) ? "Designer needs you"
       : change.reapproval && change.phase === "awaiting_approval" ? "Changed, awaiting approval" : phase.label,
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
-    h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id), actions),
+    h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id, !actions), actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
-  const talk = ["in_design", "awaiting_approval"].includes(change.phase) && change.agent && change.agent.active
-    ? replyBox(change.agent, { placeholder: "Reply to the designer…" }) : null;
   return h("div", { class: "feat" + (change.attention ? " amber" : "") + (change.phase === "done" ? " done" : "") },
-    header, talk ? h("div", { class: "feat-reply" }, talk) : null, open ? featureBody(change, tasks) : null);
+    header, open ? featureBody(change, tasks) : null);
 }
 function featureBody(change, tasks) {
   const rows = tasks.map((task) => {

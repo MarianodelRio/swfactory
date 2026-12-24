@@ -41,7 +41,7 @@ from board_stage import (  # noqa: E402
 from swfactory import board  # noqa: E402
 
 
-def _staged_data() -> tuple[dict, dict[str, dict]]:
+def _staged_data() -> dict:
     state = {
         "ideas": [
             {
@@ -174,25 +174,14 @@ def _staged_data() -> tuple[dict, dict[str, dict]]:
         ],
         "designer": None,
     }
-    conversations = {
-        "R-lead": {
-            "entries": [
-                {"who": "person", "text": "Offer a freed place to the next person in line."},
-                {"who": "agent", "text": "Reading the existing booking model and waitlist table."},
-                {"who": "tool", "text": "Bash: uv run pytest -k waitlist"},
-                {"who": "agent", "text": "Offer service implemented; adding expiry tests next."},
-            ],
-            "truncated": False,
-        }
-    }
-    return state, conversations
+    return state
 
 
 def capture_shots(out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     page_html = board.page(token="stub-token")
-    state, conversations = _staged_data()
-    handler = make_handler(page_html, state=state, conversations=conversations)
+    state = _staged_data()
+    handler = make_handler(page_html, state=state)
     errors: list[str] = []
 
     with sync_playwright() as p:
@@ -222,8 +211,6 @@ def capture_shots(out_dir: Path) -> int:
 
         page.evaluate("openTask('CHG-1.2')")
         page.wait_for_selector(".agent-card")
-        page.click(".agent-conv summary")
-        page.wait_for_selector(".conv-line")
         page.wait_for_timeout(300)
         page.screenshot(path=str(out_dir / "4-task.png"))
 

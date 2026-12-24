@@ -6,8 +6,8 @@ const QUIET_MS = 15000;   // otherwise
 const SOON_MS = 2500;     // after opening, coming back or acting: the server may still be recomputing
 const POLL_TIMEOUT_MS = 60000;
 const ACTION_TIMEOUT_MS = 180000;  // starting a task creates its workspace
-const REPLY_TIMEOUT_MS = 15000;  // a reply waits for the agent to be resumed; later than this it is shown as sent
-const REPLY_LIMIT = 4000;  // characters of one reply (the launcher's)
+const CHANGES_TIMEOUT_MS = 15000;  // requesting changes waits for the designer to be resumed; later than this it is shown as sent
+const CHANGES_LIMIT = 4000;  // characters of one change request (the launcher's)
 const DONE_DAYS = 7;
 
 // Who builds a task: one entry per agent. A new agent is one more entry; an unknown one gets its initial.
@@ -25,7 +25,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, requests: {}, note: {}, tokens: {}, timelines: {}, commands: {} };
+             quickMerged: false, group: "", query: "", pending: {}, armed: {}, design: {}, changes: {}, requests: {}, tokens: {}, timelines: {}, commands: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {

@@ -34,8 +34,6 @@ published to PyPI via GitHub Actions trusted publishing.
   and says what can be done about it.
 - `task_resume.py` — `task resume`: the same session or a fresh lead for usage limits, and continuing an
   interrupted task's lead session.
-- `conversation.py` — reads the recent masked conversation of one run from its recorded `.jsonl`
-  transcript (last 256 KB, 40 entries, tool calls as one short line, no tool outputs or thinking).
 - `tokens.py` — a task's tokens by role and kind from its runs' sessions (Claude, Codex, Antigravity), unknown
   when a session cannot be read; cached per file by size and mtime, computed only on `GET /api/tokens`.
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
@@ -56,13 +54,12 @@ published to PyPI via GitHub Actions trusted publishing.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex session transcripts (not Antigravity's yet).
 - `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
-  change's `design.md`; `/api/conversation` serves a run's masked transcript tail and `/api/tokens` a task's tokens, both
-  behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
+  change's `design.md`; `/api/tokens` serves a task's tokens behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
   tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
   facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
   a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
-  sensitive category, add/drop/design an idea, reply to a designer or lead, ask a designer for changes,
-  reject a design, leave a note, unblock, recover or clean up a task, focus/stop/reopen a run's terminal) that call exactly the
+  sensitive category, add/drop/design an idea, ask a designer for changes,
+  reject a design, unblock, recover or clean up a task, focus/stop/reopen a run's terminal) that call exactly the
   `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
   embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
   Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
@@ -125,7 +122,7 @@ published to PyPI via GitHub Actions trusted publishing.
   session, terminal and run id), guarded: only a lead or designer that asks or is idle, only if the sender's
   `expect` event time is still the last, and one request at a time, so of two replies one is delivered. The
   only module that runs agent programs.
-- `replies.py` — the person's text to a run's agent: `launcher.reply` when its launcher is alive, else a new
+- `replies.py` — the person's text to a run's agent from the CLI (`swfactory agent reply`): `launcher.reply` when its launcher is alive, else a new
   run that resumes its session in the old opener (`resume_in_new_run`, shared with `task_resume`). The text is
   never stored: `runs.note_reply` keeps a masked excerpt in the run's `replies`.
 - `spawn.py` — starts an agent: creates the run record, leaves the real prompt in a private side file

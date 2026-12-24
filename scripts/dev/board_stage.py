@@ -123,7 +123,7 @@ def agent(run, role, provider, state, detail=None, can_reply=False, active=True,
 def shown_agent(a):  # board._shown_agent
     if not a:
         return None
-    keys = ("run", "role", "provider", "state", "detail", "active", "last_activity", "can_reply", "event_at")
+    keys = ("run", "role", "provider", "state", "status", "detail", "active", "last_activity", "can_reply", "event_at")
     return {k: a[k] for k in keys}
 
 
@@ -157,8 +157,6 @@ def mk(tid, state, reason=None, **extra):
         "complexity": "normal",
         "attempts": 0,
         "started_at": None,
-        "notes": [],
-        "unread_notes": 0,
         "ci": None,
         "code_scanning": None,
         "merge_wait": None,
@@ -319,14 +317,6 @@ def post(route, body, state: dict[str, Any] = S):
         )
         state["designer"] = agent("R-design", "designer", "claude", "working")
         ok["data"] = {"message": "design started in claude"}
-    elif route == "/api/runs/reply":
-        if body["run"] == "R-design":
-            state["designer"] = agent("R-design", "designer", "claude", "working")
-        else:
-            t = one("CHG-1.1", state)
-            set_runs(t, agent("R-lead", "lead", "claude", "working", task="CHG-1.1"))
-            t.update(attention=None, liveness="alive")
-        ok["data"] = {"run": body["run"], "mode": "resumed"}
     elif route == "/api/changes/approve":
         state["change"] = change("approved", ["CHG-1.1", "CHG-1.2", "CHG-1.3"])
         state["tasks"] = [
@@ -371,12 +361,10 @@ def make_handler(
     page_html: str,
     *,
     state: dict[str, Any] = S,
-    conversations: dict[str, dict[str, Any]] | None = None,
     tokens: dict[str, dict[str, Any]] | None = None,
     timelines: dict[str, dict[str, Any]] | None = None,
 ):
     """Build a Playwright route handler serving the real board page with staged /api/* data."""
-    conv_map = conversations or {}
     tok_map = tokens or {}
     tl_map = timelines or {}
 
@@ -392,10 +380,6 @@ def make_handler(
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(board_json(state)))
         if path == "/api/design":
             body = {"id": "CHG-1", "title": "Waitlist for full rooms", "markdown": DESIGN, "summary": SUMMARY}
-            return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
-        if path == "/api/conversation":
-            run_id = (params.get("run") or [""])[0]
-            body = conv_map.get(run_id, {"entries": [], "truncated": False})
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         if path == "/api/tokens":
             task_id = (params.get("task") or [""])[0]

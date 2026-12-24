@@ -36,7 +36,7 @@ reqRemove(ch, items[1]);
 const list = text(requestsList(ch));
 if (!list.includes("Drop CHG-0012-01") || list.includes("monthly too") || !list.includes("Add a task:")) throw new Error("list: " + list);
 if (find(requestsList(ch), "INPUT").length !== 2) throw new Error("inputs");
-if (!text(requestsList(ch)).includes("Your requests (3) — sent with Ask for changes") || text(designSummary(ch, summary, true)).includes("Your requests")) throw new Error("list title");
+if (!text(requestsList(ch)).includes("Your requests (3) — sent with Request changes") || text(designSummary(ch, summary, true)).includes("Your requests")) throw new Error("list title");
 const composed = composeRequest(ch, "also: why SQLite?");
 const want = "Please change the design in these ways:\n1. CHG-0012-02: retry once\n2. Add a task: migration rollback\n3. Drop CHG-0012-01\n\nalso: why SQLite?";
 if (composed !== want) throw new Error("composed: " + JSON.stringify(composed));
@@ -46,13 +46,12 @@ if (composeRequest(change({ id: "CHG-9" }), "free") !== "free") throw new Error(
   global.fetch = (route, init) => { calls.push([route, JSON.parse(init.body)]); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, data: {} }) }); };
   global.poll = () => {};
   if (calls.length) throw new Error("sent before pressing");
-  ui.reply.r1 = { text: "also: why SQLite?" };
-  await sendReply(ch.agent, ch);
-  if (calls.length !== 1 || calls[0][1].text !== want || calls[0][0] !== "api/changes/request-changes") throw new Error(JSON.stringify(calls));
+  const r1 = await submitChangeRequest(ch, "also: why SQLite?");
+  if (!r1.ok || calls.length !== 1 || calls[0][1].text !== want || calls[0][0] !== "api/changes/request-changes") throw new Error(JSON.stringify(calls));
   if (reqState(ch.id).items.length) throw new Error("requests not cleared after sending");
   // only the requests, no free text
   reqDrop(ch, "CHG-0012-02");
-  ui.reply.r1 = { text: "" };
-  await sendReply(ch.agent, ch);
-  if (calls[1][1].text !== "Please change the design in these ways:\n1. Drop CHG-0012-02") throw new Error(JSON.stringify(calls[1]));
+  const ch2 = change({ agent: agent({ role: "designer", state: "idle", event_at: "T2" }) });
+  const r2 = await submitChangeRequest(ch2, "");
+  if (!r2.ok || calls[1][1].text !== "Please change the design in these ways:\n1. Drop CHG-0012-02") throw new Error(JSON.stringify(calls[1]));
 })().catch((e) => { console.error(e); process.exit(1); });

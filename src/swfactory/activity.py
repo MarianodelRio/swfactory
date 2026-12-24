@@ -158,9 +158,9 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
 
 
 def _can_reply(run: run_records.Run) -> bool:
-    """Whether the person's text can go to this run's agent now (`replies.send`): a lead or designer that asks or
-    has ended its turn, or that ended with a known session. Only then is `event_at` given (the `expect` of the
-    reply), so a busy agent's every event does not change what the page downloads."""
+    """Whether a change request can go to this run's designer now (`planning.request_changes`): a designer that
+    asks or has ended its turn, or that ended with a known session. Only then is `event_at` given (the `expect`
+    of the request), so a busy agent's every event does not change what the page downloads."""
     if not run.get("session_id"):
         return False
     return launcher.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
@@ -182,10 +182,18 @@ def wait_for_review(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return found
 
 
-def designer(index: dict[tuple[str, str], list[run_records.Run]], idea_id: str | None) -> dict[str, Any] | None:
-    """The agent that designs an idea (its last designer run), or None when none was recorded."""
-    mine = [r for r in index.get(("idea", str(idea_id)), []) if r["role"] == "designer"]
-    return _agent(mine[-1]) if mine else None
+def designer(index: dict[tuple[str, str], list[run_records.Run]], idea_id: str | None,
+             change_id: str | None = None) -> dict[str, Any] | None:
+    """The agent that designs an idea (its last designer run), or of the change itself, or None."""
+    if idea_id:
+        mine = [r for r in index.get(("idea", str(idea_id)), []) if r["role"] == "designer"]
+        if mine:
+            return _agent(mine[-1])
+    if change_id:
+        mine = [r for r in index.get(("change", str(change_id)), []) if r["role"] == "designer"]
+        if mine:
+            return _agent(mine[-1])
+    return None
 
 
 def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:

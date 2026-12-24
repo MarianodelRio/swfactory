@@ -24,7 +24,7 @@ You approve the design; the agents build it task by task, test it and review it;
 Nothing is approved without you, and nothing is merged without you unless you turn on automatic
 merging, for one task or for the repository.
 
-![A feature from idea to merge on the swfactory board: write an idea, design it, answer the designer, approve, start, answer the lead, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
+![A feature from idea to merge on the swfactory board: write an idea, design it, approve, start, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
 
 ## Getting started
 
@@ -45,7 +45,7 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
 4. **Write an idea** in Planning and press **Design**; pick the agent. It turns the idea into a
    design with acceptance criteria, split into tasks, and asks you what it needs: answer from
    the idea's row, no terminal needed.
-5. **Read the design's summary and press Approve.** Not right? **Ask for changes**, item by
+5. **Read the design's summary and press Approve.** Not right? **Request changes**, item by
    item, or **Reject** it.
 6. **Send a task to To do and press Start** in Development. Choose who implements and who
    reviews. Each task gets its own branch and workspace, and each agent opens in a terminal: in

@@ -37,7 +37,6 @@ from swfactory import (
     antigravity,
     board_page,
     config,
-    conversation,
     design,
     design_model,
     git,
@@ -48,7 +47,6 @@ from swfactory import (
     orca,
     planning,
     quick_records,
-    replies,
     reviewers,
     runs,
     spawn,
@@ -117,15 +115,13 @@ DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 DISMISS_START = "/api/tasks/dismiss-start"
 DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
-REPLY_RUN = "/api/runs/reply"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
-NOTE_TASK = "/api/tasks/note"
 CLEANUP_TASK = "/api/tasks/cleanup"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
            RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, PUBLISH_TASK, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA,
-           DISMISS_START, DISMISS_MERGE_WARNINGS, REPLY_RUN, UNBLOCK_TASK, RECOVER_TASK, NOTE_TASK, CLEANUP_TASK)
+           DISMISS_START, DISMISS_MERGE_WARNINGS, UNBLOCK_TASK, RECOVER_TASK, CLEANUP_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -266,7 +262,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         found = designers.get(change["id"])
         if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
             change["designer"] = found["agent"]
-        agent = activity.designer(run_index, found.get("idea")) if isinstance(found, dict) else None
+        agent = activity.designer(run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
         change["agent"] = _shown_agent(agent)
         change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["attention"] = _change_attention(change, agent)
@@ -672,9 +668,9 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         return att
     if state == "interrupted":
         return {"kind": "interrupted",
-                "text": "Its lead agent stopped before finishing: recover it with /factory-status"}
+                "text": "Its lead agent stopped before finishing"}
     if row["liveness"] == "finished":
-        return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed: recover it with /factory-status"}
+        return {"kind": "lead_closed", "text": "Its lead agent's terminal is closed"}
     if row["design_changed"]:
         return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
     if found := _approval_attention(row):
@@ -684,6 +680,15 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
                for r in row.get("runs") or ()):
             return {"kind": "agent_account", "text": row["needs_text"]}
         return {"kind": "needs_you", "text": row["needs_text"]}
+    if state in ("in_progress", "in_review") and not row.get("verify_lock") and not row.get("starting"):
+        runs_list = row.get("runs") or ()
+        lead = next((r for r in runs_list if r.get("kind") == "agent" and r.get("role") == "lead"), None)
+        busy = any((r.get("kind") == "agent" and r.get("role") == "reviewer"
+                    and r.get("active") and r.get("state") in ("working", "starting"))
+                   or (r.get("kind") == "subagent" and r.get("state") == "running")
+                   for r in runs_list)
+        if lead and lead.get("active") and lead.get("state") == "idle" and not busy:
+            return {"kind": "agent_stopped", "text": "Stopped without finishing: see its terminal"}
     if state == "to_merge":
         if pull_request.get("closed"):
             return {"kind": "pr_closed", "text": f"PR #{pull_request.get('number')} was closed without merging"}
@@ -714,9 +719,16 @@ def _designer_asks(agent: dict[str, Any] | None) -> dict[str, str] | None:
     return {"kind": "needs_you", "text": activity.needs_words(needs, "The designer")} if needs else None
 
 
+def _designer_stopped(agent: dict[str, Any] | None) -> dict[str, str] | None:
+    """A live designer that ended its turn without asking anything."""
+    if agent and agent.get("active") and agent.get("state") == "idle":
+        return {"kind": "agent_stopped", "text": "The designer is waiting for you"}
+    return None
+
+
 def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -> dict[str, str] | None:
     """What the person has to do for this change: answer its designer, or approve its design."""
-    if change["phase"] in ("in_design", "awaiting_approval") and (asks := _designer_asks(designer)):
+    if change["phase"] not in ("done", "rejected") and (asks := _designer_asks(designer)):
         return asks
     if change["phase"] == "awaiting_approval":
         if change.get("revising"):  # its designer is at work on the person's request: nothing to do yet
@@ -731,6 +743,10 @@ def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -
             return {"kind": "design_ready",
                     "text": f"The design is ready, but its review found {count} blocker{'' if count == 1 else 's'}"}
         return {"kind": "design_ready", "text": "The design is ready: read it and approve it"}
+    if (change["phase"] == "in_design"
+            and (change.get("critique") or {}).get("status") != "running"
+            and not change.get("revising")):
+        return _designer_stopped(designer)
     return None
 
 
@@ -738,11 +754,11 @@ def _idea_agent(idea: dict[str, Any], run_index: dict[tuple[str, str], list[dict
     """The agent designing an idea: its state (`agent`) and what it needs from the person (`attention`).
     A designer that ended is not shown as running: its `agent.active` is false."""
     agent = activity.designer(run_index, idea.get("id")) if idea.get("state") == "designing" else None
-    return {"agent": _shown_agent(agent), "attention": _designer_asks(agent)}
+    return {"agent": _shown_agent(agent), "attention": _designer_asks(agent) or _designer_stopped(agent)}
 
 
 def _shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:
-    keys = ("run", "role", "provider", "state", "detail", "active", "last_activity", "can_reply", "event_at")
+    keys = ("run", "role", "provider", "state", "status", "detail", "active", "last_activity", "can_reply", "event_at")
     return {k: agent[k] for k in keys} if agent else None
 
 
@@ -750,7 +766,6 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
     record = record or {}
     stored = record.get("acceptance") or {}
     attempt = tasks.last_attempt(record)
-    notes = record.get("notes") or []
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
                       "status": (stored.get(ac) or {}).get("status", "pending"),
@@ -773,10 +788,6 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
         "reviewer_model": attempt.get("reviewer_model"),
         "attempts": len(record.get("attempts") or []),
         "started_at": attempt.get("started_at"),
-        "notes": [{"at": n["at"], "text": mask_secrets(str(n["text"])),
-                   "pause": n.get("pause", False), "read": n["read"]}
-                  for n in notes[-5:]],
-        "unread_notes": sum(1 for n in notes if not n["read"]),
         "blocked_suggestion": record.get("blocked_suggestion"),
         "blocked_detail": mask_secrets(str(record["blocked_detail"])) if record.get("blocked_detail") else None,
     }
@@ -958,17 +969,6 @@ def design_summary(text: str) -> dict[str, Any] | None:
     if not (goal or found or criteria):
         return None
     return {"goal": goal, "tasks": found, "criteria": criteria}
-
-
-def run_conversation(state_dir: Path, run_id: str) -> dict[str, Any]:
-    """The masked tail of a run's conversation transcript, for `GET /api/conversation`."""
-    run_id = run_id.strip()
-    if not run_id:
-        raise FactoryError("invalid_run_id", "'run' is required", EXIT_USAGE)
-    run = runs.read(state_dir, run_id)
-    if run is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
-    return conversation.tail(run)
 
 
 def task_tokens(state_dir: Path, task_id: str) -> dict[str, Any]:
@@ -1348,10 +1348,6 @@ def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any],
         return _focus_terminal(body, ctx)
     if route == STOP_RUN:
         return _stop_run(body, ctx)
-    if route == REPLY_RUN:
-        return _reply_run(body, ctx)
-    if route == NOTE_TASK:
-        return _note_task(body, ctx)
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
@@ -1437,7 +1433,7 @@ def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
 
 def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Bring a run's terminal (or that of a task's lead, or of an idea's designer) to the front, where the person
-    answers the agent in its own conversation. The terminal is the one the run was opened in; a record
+    answers the agent in its terminal. The terminal is the one the run was opened in; a record
     from before runs has its handle."""
     if body.get("run") is not None:
         subject = _text(body, "run")
@@ -1472,37 +1468,6 @@ def _stop_run(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[
         raise FactoryError("terminal_still_open",
                            f"{run_id} could not be stopped: close its terminal", EXIT_PRECONDITION)
     return {"run": run_id, "stopped": True}, []
-
-
-def _reply_run(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person's text to the agent of a run (a lead or designer that asks or is idle). The text goes on to the
-    launcher as it came and is never in the answer or in an error; a refusal says why and nothing was sent."""
-    run_id = _text(body, "run")
-    text = body.get("text")
-    if not isinstance(text, str):
-        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
-    if body.get("kind", "answer") != "answer":
-        raise FactoryError("usage_error", "the board only sends answers for now", EXIT_USAGE)
-    expect = body.get("expect")
-    event_at = expect.get("event_at") if isinstance(expect, dict) else None
-    if event_at is not None and not isinstance(event_at, str):
-        raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
-    sent = replies.send(ctx.store.root, lambda: ctx, run_id, text, "answer", "board", event_at)
-    return {k: sent[k] for k in ("run", "mode", "new_run", "command") if k in sent}, []
-
-
-def _note_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person's note for a task's working lead, which reads it at its next checkpoint (the same code as
-    `swfactory task note`, never a pause). Neither the text nor a masked copy comes back, nor is in an error."""
-    task_id = design.full_id(_text(body, "task"))
-    text = body.get("text")
-    if not isinstance(text, str):
-        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
-    problem = launcher.check_text(text)
-    if problem:
-        raise FactoryError("usage_error", problem, EXIT_USAGE)
-    task_catalog.note(task_id, text.strip(), False, ctx)
-    return {"task": task_id, "saved": True}, []
 
 
 def _request_changes(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1777,16 +1742,6 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                     refused = mask_secrets(json.dumps({"error": exc.message})).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
                 return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
-            if path == "/api/conversation":
-                if not self._valid_token(action_token):
-                    return self._send(403, "text/plain", b"forbidden")
-                run_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("run") or [""])[0]
-                try:
-                    found = run_conversation(state_dir, run_id)
-                except FactoryError as exc:
-                    refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
-                    return self._send(_http_status(exc), "application/json", refused)
-                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
             if path == "/api/tokens":
                 if not self._valid_token(action_token):
                     return self._send(403, "text/plain", b"forbidden")
@@ -1854,9 +1809,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
                     starting = begin_start(state_dir, body, Context(main_checkout, TaskStore(state_dir)))
                     snapshot_cache.invalidate()
-                # One action at a time: each reads state, then changes it. A reply waits for the launcher
-                # (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
-                with contextlib.nullcontext() if self.path in (REPLY_RUN, REQUEST_CHANGES) else acting:
+                # One action at a time: each reads state, then changes it. Requesting changes waits for the
+                # launcher (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
+                with contextlib.nullcontext() if self.path == REQUEST_CHANGES else acting:
                     data, warnings = act(self.path, body, Context(main_checkout, TaskStore(state_dir)))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:

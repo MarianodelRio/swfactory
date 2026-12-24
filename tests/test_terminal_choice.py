@@ -382,7 +382,8 @@ def test_design_an_idea_without_orca(project: Any, no_orca: None, capsys: Any) -
     assert cli(capsys, "idea", "add", "An idea")[0] == 0
     code, out = cli(capsys, "idea", "design", "1", "--agent", "claude")
     assert code == 0, out
-    assert out["data"]["opener"] == "manual" and "run this in any terminal to continue: " in out["data"]["message"]
+    assert (out["data"]["opener"] == "manual"
+            and "run this in any terminal to answer its questions: " in out["data"]["message"])
     assert planning.read(project.root / ".factory/state")["ideas"][0]["state"] == "designing"
 
 
@@ -548,7 +549,7 @@ def test_stored_opener_orca_focus_close_message_receipt(tmp_path: Path, fake_orc
     run = _make_run(tmp_path, "orca", "term_1")
     assert spawn.receipt(run) == {"terminal": "term_1", "opener": "orca"}
     assert spawn.message(run) == "open it from the Orca sidebar"
-    assert spawn.message(run, conversation=True) == "continue the conversation in its Orca terminal"
+    assert spawn.message(run, conversation=True) == "answer its questions in its Orca terminal"
     assert spawn.focus(run) == (True, "brought to the front in Orca")
     assert spawn.close(run) is True
     assert fake_orca.calls() == [
@@ -572,7 +573,7 @@ def test_stored_opener_manual_focus_close_message_receipt(tmp_path: Path) -> Non
     assert receipt["opener"] == "manual" and receipt["terminal"] is None
     assert f"agent run --run {run['id']} --repo " in receipt["command"].replace(Q, "")
     assert spawn.message(run).startswith("run this in any terminal: ")
-    assert spawn.message(run, conversation=True).startswith("run this in any terminal to continue: ")
+    assert spawn.message(run, conversation=True).startswith("run this in any terminal to answer its questions: ")
     focused, msg = spawn.focus(run)
     assert focused is False
     assert msg.startswith("it was not opened by swfactory: go to the terminal you ran it in (or run: ")
@@ -585,7 +586,7 @@ def test_stored_opener_os_terminal_focus_close_message_receipt(tmp_path: Path, m
     run = _make_run(tmp_path, "xterm", "win-42")
     assert spawn.receipt(run) == {"terminal": "win-42", "opener": "xterm"}
     assert spawn.message(run) == "it opened in xterm"
-    assert spawn.message(run, conversation=True) == "continue the conversation in the xterm it opened in"
+    assert spawn.message(run, conversation=True) == "answer its questions in the xterm it opened in"
     assert spawn.focus(run) == (True, "brought to the front in xterm")
     opener.can_focus = False
     assert spawn.focus(run) == (False, "xterm cannot bring that window to the front: switch to it yourself")
@@ -596,7 +597,7 @@ def test_stored_opener_missing_terminal_and_legacy_handle(tmp_path: Path, fake_o
     run = _make_run(tmp_path, None, None, missing_terminal=True)
     assert spawn.receipt(run) == {"terminal": None, "opener": None}
     assert spawn.message(run) == "open it from the Orca sidebar"
-    assert spawn.message(run, conversation=True) == "continue the conversation in its Orca terminal"
+    assert spawn.message(run, conversation=True) == "answer its questions in its Orca terminal"
     assert spawn.focus(run) == (False, "Orca cannot bring that window to the front: switch to it yourself")
     assert spawn.close(run) is False
     # Legacy handle fallback (before runs stored terminal)
@@ -612,6 +613,6 @@ def test_stored_opener_unknown_name(tmp_path: Path, no_orca: None) -> None:
     run = _make_run(tmp_path, "warp", "w-9")
     assert spawn.receipt(run) == {"terminal": "w-9", "opener": "warp"}
     assert spawn.message(run) == "it opened in warp"
-    assert spawn.message(run, conversation=True) == "continue the conversation in the warp it opened in"
+    assert spawn.message(run, conversation=True) == "answer its questions in the warp it opened in"
     assert spawn.focus(run) == (False, "warp cannot bring that window to the front: switch to it yourself")
     assert spawn.close(run) is False
