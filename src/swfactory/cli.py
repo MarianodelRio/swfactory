@@ -225,7 +225,7 @@ def agent_command(args: argparse.Namespace) -> Result:
     action = args.command.removeprefix("agent ")
     if action == "run":
         root = paths.state_dir(args.repo) if args.repo else agent_root()
-        return {"exit_code": launcher.run_agent(root, args.run)}, []
+        return {"exit_code": launcher.run_agent(root, args.run, reviews.supervise)}, []
     if action == "status":
         return launcher.status(agent_root(), args.run_id), []
     if action == "open":

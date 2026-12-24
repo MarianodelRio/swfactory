@@ -419,7 +419,7 @@ def test_resuming_a_session_uses_the_runs_own_opener(project: Any, fake_orca: An
 def test_the_command_of_a_manual_run_works_from_any_folder(project: Any, tmp_path_factory: pytest.TempPathFactory,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[Any] = []
-    monkeypatch.setattr("swfactory.launcher.run_agent", lambda root, run_id: seen.append((root, run_id)) or 0)
+    monkeypatch.setattr("swfactory.launcher.run_agent", lambda root, run_id, _: seen.append((root, run_id)) or 0)
     monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))  # not a repository
     assert main(["agent", "run", "--run", "r-1", "--repo", str(project.root)]) == 0
     [(root, run_id)] = seen
