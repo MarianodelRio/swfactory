@@ -132,3 +132,49 @@ def test_design_template_parses():
     parsed = parse_design(text, "CHG-42", set())
     assert parsed["acceptance_criteria"] == ["AC-01", "AC-02"]
     assert parsed["tasks"][0]["id"] == "CHG-42.1"
+
+
+WRITING_RULE = (
+    "**Writing to the person**: write for a technical product manager — software concepts "
+    "(API, database, cache, test, migration) are fine, but nothing that requires reading this "
+    "project's code. Put functional impact first: what changes for the user or operator, why, "
+    "and the key decisions (with options and a recommendation when asking). Leave internal "
+    "file paths, module/function names, internal IDs and commands for implementer sections, "
+    "or give them only on request."
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "roles/designer.md",
+        "roles/lead.md",
+        "skills/factory-design/SKILL.md",
+        "skills/factory-build/SKILL.md",
+        "skills/factory-status/SKILL.md",
+    ],
+)
+def test_writing_to_the_person_rule_in_skills_and_roles(path):
+    text = " ".join(template(path).split())
+    assert WRITING_RULE in text, path
+
+
+def test_writing_to_the_person_details_in_references():
+    approval = " ".join(template("skills/factory-design/references/approval.md").split())
+    assert "first characters of the digest" not in approval
+    assert "plain words" in approval
+
+    lead = " ".join(template("skills/factory-build/references/lead.md").split())
+    for needle in (
+        "functional progress",
+        "functional/architectural terms",
+        "what changes there",
+        "user or operator risk first",
+    ):
+        assert needle in lead
+
+    status = " ".join(template("skills/factory-status/SKILL.md").split())
+    recover = " ".join(template("skills/factory-status/references/recover.md").split())
+    for text in (status, recover):
+        assert "plain words" in text
+        assert "JSON" in text and "branch jargon" in text

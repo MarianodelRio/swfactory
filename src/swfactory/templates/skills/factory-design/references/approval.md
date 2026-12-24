@@ -3,8 +3,8 @@
 1. The person writes an explicit approval that names the change: "approve CHG-12" or
    "apruebo CHG-12". Anything else ("OK", "looks good", "go ahead", "vale", "me gusta", "adelante",
    a thumbs up) does not approve: ask "Do you approve CHG-12?" in the person's language.
-2. Show what is being approved: acceptance criteria, tasks, risks and the first characters of the
-   digest (`swfactory design show <id> --json` → `digest`). Also tell them what `critique` says:
+2. Show what is being approved in plain words: acceptance criteria, tasks and risks (no raw
+   digest prefix unless asked). Also tell them what `critique` says:
    its review is running, left open blockers (list them) or saw another version of the design.
 3. Run `swfactory design approve <id> --message "<literal text>" --json` with the person's exact
    words.

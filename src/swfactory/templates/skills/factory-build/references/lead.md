@@ -34,7 +34,8 @@ When you need the person's answer, ask it with your question tool if you have on
   real doubt you cannot settle with the code; give it the question, files and what you tried. You
   decide. If you cannot choose its model, use a subagent anyway and say so.
 - After each significant step, commit and
-  `swfactory task checkpoint <task> --done "..." --next "..." --json`. Read `notes`; whenever an
+  `swfactory task checkpoint <task> --done "..." --next "..." --json` (describe functional progress
+  for the person, not file or function names). Read `notes`; whenever an
   answer has `paused` true, stop and say so.
 - When something stops you:
   - **An out-of-scope problem that does not affect this task:** do not fix it; save it with
@@ -42,7 +43,7 @@ When you need the person's answer, ask it with your question tool if you have on
     and keep working.
   - **Otherwise, stop:**
     - `swfactory task block <task> --reason "<problem in one line>" --suggest <continue|set_aside|change_design> --json`;
-    - tell the person in 3-5 lines: what you found, the three choices, your recommendation and why;
+    - tell the person in 3-5 lines in functional/architectural terms: what you found, the three choices, your recommendation and why;
     - wait.
   - **Then do what the person chose:**
     - **continue:** `swfactory task unblock <task> --json` and go on. If they accepted extra scope,
@@ -106,14 +107,14 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
 ## Finish and publish
 
 0. If `sensitive` (`task show`) has a category not `approved` (`needed`, or `outdated` because a file it
-   covers changed), tell the person now, naming it and its files: only they approve it (board or
+   covers changed), tell the person now, naming the area and what changes there (not just paths): only they approve it (board or
    `approve-category`); never approve it yourself. Wait with `swfactory task wait <task> --approval
    --timeout 1800 --json` (as for the review; run it again while `pending`); after changing an approved
    file, ask again.
 1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
    `--memory none`). Tell the person any "changed outside the task scope" warning, and list any
    ideas you saved while working.
-   If `open_findings` is not empty, ask the person with your question tool, per finding:
+   If `open_findings` is not empty, state the user or operator risk first and ask the person with your question tool, per finding:
    - **fix now**: `swfactory task rework <task> --feedback "<the findings to fix>" --json`, continue
      in this session as the new attempt (verify, review, finish). When you already know the findings
      from `task wait`, offer this before running `finish` instead: fix, verify and review.

@@ -7,7 +7,8 @@ another agent or provider to take over ("relaunch CHG-12.1 with claude opus" / "
 1. `swfactory task recover <task> --json` (no changes): task, workspace, branch, `git_status`,
    commits, last checkpoint, `acceptance` (with evidence), `missing_acceptance`, `reviews`, `liveness`,
    `broken_link` and a `proposal`.
-2. Compare the acceptance criteria with the evidence and summarize what is missing.
+2. Compare the acceptance criteria with the evidence and summarize what is missing in plain words
+   (omit JSON or branch jargon unless asked).
 3. Decide with the person:
    - `liveness: alive` → propose continuing in its terminal (**Open terminal** on the board). If the
      person says it is abandoned (out of quota, stuck, they want another agent), confirm with
