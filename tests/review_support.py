@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conftest import git
 
-from swfactory import reviews, tasks
+from swfactory import reviews, task_context, tasks
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -19,7 +19,7 @@ def commit_work(project, task_id="CHG-0012-01"):
     """Give the task a real diff (reviews of an empty one are refused), with the passing test its
     command criterion runs."""
     record = TaskStore(project.root / ".factory/state").read_task(task_id)
-    cwd = tasks.workspace_path(record)
+    cwd = task_context.workspace_path(record)
     test = cwd / "tests/bookings/test_recurrence.py"
     test.parent.mkdir(parents=True, exist_ok=True)
     test.write_text("def test_weekly():\n    assert len(range(4)) == 4\n")
@@ -91,9 +91,10 @@ def quality(project, tmp_path, capsys, task_id="CHG-0012-01"):
 def reviewed(ctx, tmp_path, task_id="CHG-0012-01"):
     """The task has a passing review; returns its workspace."""
     deliver_review(tmp_path, task_id=task_id, ctx=ctx)
-    assert reviews.gates(tasks.catalog(ctx)[task_id], ctx.store.read_task(task_id), tasks._config(ctx), ctx) == {
-        "review": "passed"}
-    return tasks.workspace_path(ctx.store.read_task(task_id))
+    record = ctx.store.read_task(task_id)
+    status = reviews.gates(tasks.catalog(ctx)[task_id], record, task_context.task_config(ctx), ctx)
+    assert status == {"review": "passed"}
+    return task_context.workspace_path(ctx.store.read_task(task_id))
 
 
 def manual_evidence(task_id, tmp_path):

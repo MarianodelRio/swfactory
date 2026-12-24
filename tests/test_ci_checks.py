@@ -10,7 +10,7 @@ from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, landing, proof, reviews, tasks
+from swfactory import board, landing, proof, reviews, task_context, tasks
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -45,7 +45,7 @@ def project(repo, fake_orca, monkeypatch, capsys, counter, tmp_path):
     assert main(["task", "claim", TASK]) == 0
     assert main(["task", "launch", TASK, "--agent", "claude"]) == 0
     store = TaskStore(repo.root / ".factory" / "state")
-    workspace = tasks.workspace_path(store.read_task(TASK))
+    workspace = task_context.workspace_path(store.read_task(TASK))
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0

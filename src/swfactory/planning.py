@@ -27,9 +27,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import agents, design, design_model, launcher, replies, runs, spawn, system, tasks
+from swfactory import (
+    agents,
+    design,
+    design_model,
+    launcher,
+    replies,
+    reviewers,
+    runs,
+    spawn,
+    system,
+    task_context,
+    tasks,
+)
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
+from swfactory.task_context import Context
 
 _T = TypeVar("_T")
 SCHEMA_VERSION = 1
@@ -164,21 +177,21 @@ def drop_idea(state_dir: Path, idea_id: str) -> tuple[dict[str, Any], list[str]]
     return _update(state_dir, change), []
 
 
-def design_idea(idea_id: str, agent: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Start `/factory-design <idea>` with an agent in the main checkout. The provider
     and its lead model are chosen like a lead launch does. If the terminal cannot be opened the idea stays open."""
 
-    where = tasks.opener(ctx)  # before the idea lock: probing Orca can take seconds
+    where = task_context.opener(ctx)  # before the idea lock: probing Orca can take seconds
 
     def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
         if idea["state"] != "open":
             raise FactoryError("idea_designing", f"{idea['id']} already has a design conversation",
                                EXIT_PRECONDITION)
-        chosen, warnings = tasks.launch_choices(agent, None, ctx)
+        chosen, warnings = reviewers.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
-        mcp = tasks._config(ctx)["agents"]["mcp"]
+        mcp = task_context.task_config(ctx)["agents"]["mcp"]
         if lead == "claude" and isinstance(mcp, list):
             warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
@@ -282,7 +295,7 @@ def refuse_if_revising(root: Path, change_id: str) -> None:
                            "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
 
 
-def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
+def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
                     expect: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """The person asks the designer of a design waiting for approval to change it: the framed `changes` reply goes to
     its run (as `agent reply --kind changes`) and the change is marked as being revised until that agent ends its
@@ -304,7 +317,7 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
                                                    f"to revise {change}")
     if fresh and not run.get("session_id"):
         brief = f"/factory-design revise {change}: the person asks for changes before approving: {text}"
-        where = tasks.opener(ctx, (run.get("terminal") or {}).get("opener"))
+        where = task_context.opener(ctx, (run.get("terminal") or {}).get("opener"))
         started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
                               run.get("model"), run.get("effort"), where, mcp=run.get("mcp", "all"))
         excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
@@ -330,7 +343,7 @@ def _mark_revising(root: Path, change: str, holder_run: str) -> None:
     _update(root, mark)
 
 
-def request_redesign(change_id: str, task_id: str, text: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Ask the change's designer to revise (used by `task redesign`): reuse `request_changes` when a
     designer run is known, otherwise start a fresh designer run on the change in the main checkout."""
     change = design.full_id(change_id)
@@ -341,11 +354,11 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: tasks.Context
     if _designer_run(root, change) is not None:  # say who asks, so the designer follows approved-edits
         asked = f"{change} is approved; {task_id}'s lead asks for this change: {text}"
         return request_changes(change, asked, True, ctx)
-    where = tasks.opener(ctx)
-    chosen, warnings = tasks.launch_choices(None, None, ctx)
+    where = task_context.opener(ctx)
+    chosen, warnings = reviewers.launch_choices(None, None, ctx)
     lead = chosen["agent"]
     assert lead is not None
-    mcp = tasks._config(ctx)["agents"]["mcp"]
+    mcp = task_context.task_config(ctx)["agents"]["mcp"]
     if lead == "claude" and isinstance(mcp, list):
         warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
     brief = f"/factory-design revise {change}: requested by {task_id}: {text}"
@@ -367,7 +380,7 @@ def _group_name(name: str | None) -> str | None:
     return clean
 
 
-def set_group(change_id: str, name: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def set_group(change_id: str, name: str | None, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Name the group a change belongs to on the board; no name clears it."""
     change = design.full_id(change_id)
     if not design_model.CHANGE_ID.match(change) or design_model.change_folder(ctx.changes_dir, change) is None:
@@ -384,7 +397,7 @@ def set_group(change_id: str, name: str | None, ctx: tasks.Context) -> tuple[dic
     return {"change": change, "group": group}, []
 
 
-def set_todo(task_id: str, remove: bool, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def set_todo(task_id: str, remove: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Add a task to the to-do list (approved and not started) or take it off."""
     task_id = design.full_id(task_id)
     if not remove:

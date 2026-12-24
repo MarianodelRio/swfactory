@@ -20,17 +20,19 @@ from swfactory import (
     limits,
     orca,
     replies,
+    reviewers,
     reviews,
     runs,
     spawn,
     system,
+    task_context,
     task_states,
     tasks,
     workspaces,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import State, now
-from swfactory.tasks import Context
+from swfactory.task_context import Context
 
 RESUME_LEAD = ("The usage limit has reset. Continue {task} where you left off; check "
                "`swfactory task show {task} --json --full` first.")
@@ -69,7 +71,7 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
     """Continue the lead's own session for an interrupted task (or one whose lead run finished),
     in the same attempt and workspace. A task under review stays so: its reviews go on, as with the lead alive."""
     task_id = task["id"]
-    if not record.get("workspace") or not workspaces.exists(tasks.workspace_path(record)):
+    if not record.get("workspace") or not workspaces.exists(task_context.workspace_path(record)):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
     lead_id = record["attempts"][-1].get("run")
     lead = runs.read(ctx.store.root, lead_id) if lead_id else None
@@ -108,14 +110,14 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
         opened = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id)
         if isinstance(exc, orca.OrcaError) and exc.orca_code is None and opened and opened["id"] != earlier["id"]:
             # Orca did not answer: that agent may still start, so it is the lead and nobody opens a second one
-            tasks._set_attempt(ctx, task_id, {"run": opened["id"]}, "launch_unconfirmed")
+            task_context.set_attempt(ctx, task_id, {"run": opened["id"]}, "launch_unconfirmed")
             raise FactoryError("launch_unconfirmed", f"Orca did not confirm the launch ({exc.message}); an agent may "
                                "have started. Check the workspace's terminal; if no agent is there, use swfactory "
                                f"task recover {task_id}", EXIT_UNAVAILABLE) from exc
         ctx.store.update_task(task_id, undo, "resume_failed")
         raise
     if now_run != lead["id"]:
-        tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
+        task_context.set_attempt(ctx, task_id, {"run": now_run}, "resumed")
     warnings = _manual_command(ctx, now_run) + tasks._card(task, updated, ctx)
     return {"task": task_id, "state": updated["state"], "sent": [now_run]}, warnings
 
@@ -158,7 +160,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
         raise _still_limited(record, "wait for the reset, or switch the account and use --relaunch")
     found = limits.evaluate(record, ctx, limits.scan(record, ctx, Path.home()))
     stopped = {s["review_id"] for s in (found or {}).get("sessions", [])}
-    reviewers = [r for r in record.get("review_runs", [])
+    review_runs = [r for r in record.get("review_runs", [])
                  if r["id"] in stopped and r["status"] in task_states.UNFINISHED_RUNS]
     lead = record["attempts"][-1].get("run")
     if lead and not _can_continue(ctx, lead):
@@ -176,7 +178,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
     updated = ctx.store.update_task(task_id, apply, "resume")
     sent: list[str] = []
     warnings: list[str] = []
-    for run in reviewers:
+    for run in review_runs:
         problem = f"the reviewer of review {run['id']} was not resumed"
         advice = f"cancel it (swfactory task review-cancel {task_id} --review {run['id']}) and request it again"
         if not run.get("agent_run"):
@@ -199,7 +201,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
         try:
             now_run = _continue(ctx, lead, RESUME_LEAD.format(task=task_id))
             if now_run != lead:
-                tasks._set_attempt(ctx, task_id, {"run": now_run}, "resumed")
+                task_context.set_attempt(ctx, task_id, {"run": now_run}, "resumed")
             sent.append(now_run)
             warnings += _manual_command(ctx, now_run)
         except FactoryError:
@@ -217,8 +219,8 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
         raise _still_limited(record, "relaunch needs another active account below 100 %, or the reset")
     previous = record["attempts"][-1]
     agent, reviewer = previous.get("agent"), previous.get("reviewer")  # their models: the config's
-    tasks.launch_choices(agent, reviewer, ctx)  # fail early
-    if not workspaces.exists(tasks.workspace_path(record)):
+    reviewers.launch_choices(agent, reviewer, ctx)  # fail early
+    if not workspaces.exists(task_context.workspace_path(record)):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
     if ctx.store.read_claim(task_id) is None:
@@ -249,7 +251,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="replaced", limit=state.get("limit"))
         inherited = {key: last.get(key) for key in tasks.AGENT_CHOICES}
-        state["attempts"].append({**tasks.new_attempt(number), **inherited, "inherited": True,
+        state["attempts"].append({**task_context.new_attempt(number), **inherited, "inherited": True,
                                   "relaunched_after": task_states.REASON})
         return task_states.transition(state, "recover")
 

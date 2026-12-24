@@ -49,10 +49,12 @@ from swfactory import (
     planning,
     quick_records,
     replies,
+    reviewers,
     runs,
     spawn,
     sync,
     system,
+    task_context,
     task_resume,
     task_states,
     tasks,
@@ -73,6 +75,7 @@ from swfactory.output import (
 )
 from swfactory.state import TaskStore, iso, now
 from swfactory.state import parse as parse_stamp
+from swfactory.task_context import Context
 
 QUICK_OPEN_DAYS = 7
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
@@ -178,7 +181,7 @@ def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
     return entries
 
 
-def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
+def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
             fetch_antigravity: bool = True, orca_at: str | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
@@ -239,7 +242,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
         row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
-                              and bool(record.get("workspace")) and tasks.workspace_path(record).is_dir())
+                              and bool(record.get("workspace")) and task_context.workspace_path(record).is_dir())
         row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
         row["approval_waiting"] = _approval_waiting(record)
@@ -367,7 +370,7 @@ def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | Non
 
 
 def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
-         cfg: dict[str, Any], ctx: tasks.Context, stamps: tuple[Any, ...],
+         cfg: dict[str, Any], ctx: Context, stamps: tuple[Any, ...],
          heads: dict[Path, str] | None = None) -> dict[str, Any]:
     """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
     (for an active task) workspace commit stay the same: the review gates cost several git calls.
@@ -382,7 +385,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
 
     if record is None:  # no git calls, and it depends on other tasks
         return compute()
-    workspace = tasks.workspace_path(record) if record.get("workspace") else None
+    workspace = task_context.workspace_path(record) if record.get("workspace") else None
     exists = workspace is not None and workspace.is_dir()
     head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in tasks.ACTIVE else None
     key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
@@ -407,13 +410,13 @@ def _approval_waiting(record: dict[str, Any] | None) -> bool:
         return False
 
 
-def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: tasks.Context,
+def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: Context,
                stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
     """The sensitive categories an active task touches (see `tasks.sensitive_state`), reused while its
     record, config, base, workspace commit and uncommitted paths stay the same."""
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
         return []
-    cwd = tasks.workspace_path(record)
+    cwd = task_context.workspace_path(record)
     base = ctx.base()
     if not cwd.is_dir() or base is None:
         return []
@@ -431,7 +434,7 @@ def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any],
     return found
 
 
-def _prune(ctx: tasks.Context, task_ids: Any) -> None:
+def _prune(ctx: Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
     stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks, *_sensitive_cache]
@@ -444,7 +447,7 @@ def _prune(ctx: tasks.Context, task_ids: Any) -> None:
         _sensitive_cache.pop(key, None)
 
 
-def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+def _ci(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
     """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed."""
     if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
@@ -458,7 +461,7 @@ def _ci(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, A
     return ci
 
 
-def _code_scanning(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+def _code_scanning(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
     """The new code scanning alerts of a published task's PR, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed (and never when `[git] code_scanning` is `off`)."""
     if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
@@ -472,7 +475,7 @@ def _code_scanning(ctx: tasks.Context, task_id: str, record: dict[str, Any]) -> 
     return scan
 
 
-def _fetch_ci(ctx: tasks.Context, records: dict[str, Any]) -> None:
+def _fetch_ci(ctx: Context, records: dict[str, Any]) -> None:
     """Ask the CI answers that are due a few at a time, so `_ci` then finds them."""
     due = [(task_id, record) for task_id, record in records.items() if record and record["state"] == "to_merge"]
     if len(due) > 1:
@@ -487,7 +490,7 @@ def _waits_for_merge(record: dict[str, Any] | None) -> bool:
                 and not pull_request.get("closed"))
 
 
-def _check_merge(ctx: tasks.Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
+def _check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
     """Ask GitHub about the task's pull request now and remember what happened, `gh` failing included."""
     key = (str(ctx.store.root), task_id)
     try:
@@ -499,7 +502,7 @@ def _check_merge(ctx: tasks.Context, task_id: str) -> tuple[dict[str, Any], list
     return found
 
 
-def _watch_merges(ctx: tasks.Context) -> list[str]:
+def _watch_merges(ctx: Context) -> list[str]:
     """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
     answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
     root, now_ = str(ctx.store.root), time.monotonic()
@@ -522,7 +525,7 @@ def _watch_merges(ctx: tasks.Context) -> list[str]:
         return [w for found in pool.map(ask, due) for w in found]
 
 
-def _merge_wait(ctx: tasks.Context, task_id: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
+def _merge_wait(ctx: Context, task_id: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
     """What the card says of a task waiting for its merge: when GitHub was last asked and, if it could
     not be, why."""
     if not _waits_for_merge(record):
@@ -531,7 +534,7 @@ def _merge_wait(ctx: tasks.Context, task_id: str, record: dict[str, Any] | None)
     return {"checked_at": cached[1] if cached else None, "error": cached[2] if cached else None}
 
 
-def _state_mtime(ctx: tasks.Context, task_id: str) -> float:
+def _state_mtime(ctx: Context, task_id: str) -> float:
     try:
         return (ctx.store.root / f"{task_id}.json").stat().st_mtime
     except OSError:
@@ -565,7 +568,7 @@ _starts: dict[tuple[str, str], dict[str, Any]] = {}
 _starts_lock = threading.Lock()
 
 
-def begin_start(state_dir: Path, body: dict[str, Any], ctx: tasks.Context) -> str:
+def begin_start(state_dir: Path, body: dict[str, Any], ctx: Context) -> str:
     """Record that a Start of this task is running, or refuse a second one. Returns the task id."""
     task_id = design.full_id(_text(body, "task"))
     agent = _agent(body, "agent")
@@ -778,7 +781,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
     }
 
 
-def _intro(task: dict[str, Any], ctx: tasks.Context) -> dict[str, Any]:
+def _intro(task: dict[str, Any], ctx: Context) -> dict[str, Any]:
     """How the task panel opens: the task's brief, or the change's goal when it has none, and what it
     touches (its `scope`)."""
     text: str | None = str(task["brief"]).strip() if task.get("brief") else None
@@ -792,7 +795,7 @@ def _intro(task: dict[str, Any], ctx: tasks.Context) -> dict[str, Any]:
             "needs": [str(d) for d in task.get("depends_on") or []]}
 
 
-def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, str],
+def _changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
              cfg: dict[str, Any], designers: dict[str, Any]) -> list[dict[str, Any]]:
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
@@ -906,7 +909,7 @@ def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: 
     return live == "finished" if record["state"] in task_states.WORKING else live != "alive"
 
 
-def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:
+def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
     """A change's `design.md`, masked, for the page's design reader."""
     change_id = design.full_id(change_id)
     folder = design_model.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
@@ -1235,7 +1238,7 @@ def _script_json(value: Any) -> str:
     return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
+def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
     data = collect(ctx, home)
     designs = {}  # a snapshot has no server to read a design from: it carries them, masked
     for change in data["changes"]:
@@ -1260,7 +1263,7 @@ def snapshot(ctx: tasks.Context, home: Path, out: Path) -> dict[str, Any]:
 # approval wording) lives in `design`/`tasks`/`planning`, never here.
 
 
-def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
         change = design.full_id(_text(body, "change"))
@@ -1286,7 +1289,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
         task_id = design.full_id(_text(body, "task"))
         agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
-        tasks.launch_choices(agent, reviewer, ctx)  # a bad choice claims nothing
+        reviewers.launch_choices(agent, reviewer, ctx)  # a bad choice claims nothing
         _, warnings = tasks.claim(task_id, ctx)
         try:
             data, more = tasks.launch(task_id, agent, reviewer, ctx)
@@ -1311,7 +1314,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         previous = tasks.last_attempt(record)
         agent, explicit_reviewer = _agent(body, "agent") or previous.get("agent"), _agent(body, "reviewer")
         # a bad choice must fail before the task moves back to In progress
-        tasks.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
+        reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
         data, warnings = tasks.rework(task_id, feedback, ctx)
         try:
             launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
@@ -1378,7 +1381,7 @@ def _flag(body: dict[str, Any], field: str) -> bool:
     return value
 
 
-def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _recover_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`task recover` (a preview of it, or `--confirm` with `replace` when the person says the previous
     agent is abandoned), then a new lead launched in the same workspace, as the CLI's next step says.
     `task recover` has no instructions option, so none is taken here."""
@@ -1391,7 +1394,7 @@ def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, A
     previous = tasks.last_attempt(record)
     agent, explicit_reviewer = agent or previous.get("agent"), _agent(body, "reviewer")
     if record is not None:  # a bad choice must fail before the task is recovered
-        tasks.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
+        reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
     data, warnings = tasks.recover(task_id, True, ctx, replace)
     try:
         launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
@@ -1402,7 +1405,7 @@ def _recover_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, A
     return {**data, "launch": launched}, warnings + more
 
 
-def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _reject_design(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
     then stop its designer if it is still running."""
     change = design.full_id(_text(body, "change"))
@@ -1431,7 +1434,7 @@ def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
         exc.message = message
 
 
-def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Bring a run's terminal (or that of a task's lead, or of an idea's designer) to the front, where the person
     answers the agent in its own conversation. The terminal is the one the run was opened in; a record
     from before runs has its handle."""
@@ -1459,7 +1462,7 @@ def _focus_terminal(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     return shown, []
 
 
-def _stop_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _stop_run(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Stop one supervised run's agent; refuse if it is still alive afterwards."""
     run_id = _text(body, "run")
     if runs.read(ctx.store.root, run_id) is None:
@@ -1470,7 +1473,7 @@ def _stop_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any],
     return {"run": run_id, "stopped": True}, []
 
 
-def _reply_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _reply_run(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """The person's text to the agent of a run (a lead or designer that asks or is idle). The text goes on to the
     launcher as it came and is never in the answer or in an error; a refusal says why and nothing was sent."""
     run_id = _text(body, "run")
@@ -1487,7 +1490,7 @@ def _reply_run(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any]
     return {k: sent[k] for k in ("run", "mode", "new_run", "command") if k in sent}, []
 
 
-def _note_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _note_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """The person's note for a task's working lead, which reads it at its next checkpoint (the same code as
     `swfactory task note`, never a pause). Neither the text nor a masked copy comes back, nor is in an error."""
     task_id = design.full_id(_text(body, "task"))
@@ -1501,7 +1504,7 @@ def _note_task(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any]
     return {"task": task_id, "saved": True}, []
 
 
-def _request_changes(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
+def _request_changes(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Ask the designer of a design waiting for approval to change it. The text goes on as it came and is never in
     the answer or in an error."""
     text = body.get("text")
@@ -1713,7 +1716,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
-        ctx = tasks.Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
+        ctx = Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
         if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
             # Recording a merge is a fact, not a decision: the one change the board makes on its
             # own (the person's clicks go through `act`).
@@ -1768,7 +1771,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if path == "/api/design":
                 change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
                 try:
-                    found = design_text(tasks.Context(main_checkout, TaskStore(state_dir)), change)
+                    found = design_text(Context(main_checkout, TaskStore(state_dir)), change)
                 except FactoryError as exc:
                     refused = json.dumps({"error": exc.message}).encode("utf-8")
                     return self._send(_http_status(exc), "application/json", refused)
@@ -1848,12 +1851,12 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             try:
                 body = self._json_body()
                 if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
-                    starting = begin_start(state_dir, body, tasks.Context(main_checkout, TaskStore(state_dir)))
+                    starting = begin_start(state_dir, body, Context(main_checkout, TaskStore(state_dir)))
                     snapshot_cache.invalidate()
                 # One action at a time: each reads state, then changes it. A reply waits for the launcher
                 # (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
                 with contextlib.nullcontext() if self.path in (REPLY_RUN, REQUEST_CHANGES) else acting:
-                    data, warnings = act(self.path, body, tasks.Context(main_checkout, TaskStore(state_dir)))
+                    data, warnings = act(self.path, body, Context(main_checkout, TaskStore(state_dir)))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:
                 status, envelope, failure = _http_status(exc), error_envelope(exc), exc

@@ -37,6 +37,7 @@ from swfactory.output import (
     wait_line,
 )
 from swfactory.state import TaskStore
+from swfactory.task_context import Context
 
 Result = tuple[dict[str, Any], list[str]]
 Handler = Callable[[argparse.Namespace], Result]
@@ -173,8 +174,8 @@ def state_dir() -> Path:
     return paths.state_dir()
 
 
-def task_context() -> tasks.Context:
-    return tasks.Context(paths.main_checkout(), TaskStore(state_dir()))
+def task_context() -> Context:
+    return Context(paths.main_checkout(), TaskStore(state_dir()))
 
 
 def task_show(args: argparse.Namespace) -> Result:

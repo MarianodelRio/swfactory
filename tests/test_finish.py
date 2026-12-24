@@ -7,6 +7,7 @@ from review_support import deliver_review, report_data
 from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
 
+from swfactory import task_context
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -83,12 +84,12 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
     report.write_text(json.dumps(report_data(run["run"])))
     reviews.complete(TASK, run["review_id"], report, ctx)
     task = tasks.catalog(ctx)[TASK]
-    assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "passed"}
+    assert reviews.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "passed"}
 
     if policy_changed:
         config_path = repo.root / ".factory/config.toml"
         config_path.write_text(config_path.read_text() + f'\n[memory]\n{key} = ["harness/docs/*.md"]\n')
-        assert reviews.gates(task, store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "stale"}
+        assert reviews.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
         with pytest.raises(FactoryError) as error:
             tasks.finish(TASK, "none", ctx)
         assert error.value.code == "gates_not_met"

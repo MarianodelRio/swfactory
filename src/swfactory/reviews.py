@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from importlib import resources
 from itertools import takewhile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from swfactory import (
     agents,
@@ -32,8 +32,10 @@ from swfactory import (
     paths,
     proof,
     review_policy,
+    reviewers,
     runs,
     spawn,
+    task_context,
     task_states,
     verification,
 )
@@ -41,9 +43,7 @@ from swfactory.names import NAMES
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, TaskStore, now, parse
-
-if TYPE_CHECKING:
-    from swfactory.tasks import Context
+from swfactory.task_context import Context
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
 PROMPT_LIMIT = 24 * 1024
@@ -55,82 +55,6 @@ LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
 STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
 DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits before it delivers or closes
 DELIVERY_GRACE = 5.0
-
-
-def resolve_reviewer(
-    explicit: str | None = None,
-    *,
-    attempt: dict[str, Any] | None = None,
-    previous: dict[str, Any] | None = None,
-    cfg: dict[str, Any] | None = None,
-    lead: str | None = None,
-) -> tuple[str | None, str | None]:
-    """Resolve the reviewer provider and where it came from (`config`, `chosen`, `previous`, `lead`, or None)."""
-    configured = ((cfg or {}).get("agents") or {}).get("reviewer") or None
-    if explicit:
-        return explicit, ("config" if configured and explicit == configured else "chosen")
-    if attempt and attempt.get("reviewer"):
-        return str(attempt["reviewer"]), attempt.get("reviewer_source")
-    if previous and previous.get("reviewer"):
-        return str(previous["reviewer"]), "previous"
-    if configured:
-        return str(configured), "config"
-    if lead:
-        return str(lead), "lead"
-    return None, None
-
-
-def _why(agent: str | None, source: str | None, configured: str | None, *, at_review: bool = False) -> str | None:
-    if not agent or not source:
-        return None
-    cfg_name = NAMES.get(configured, configured) if configured else None
-    if source == "config":
-        return "configured in [agents] reviewer"
-    if source == "chosen":
-        where = "chosen at review" if at_review else "chosen at launch"
-        return f"{where}; config says {cfg_name}" if cfg_name and configured != agent else where
-    if source == "previous":
-        return (f"kept from previous attempt; config says {cfg_name}"
-                if cfg_name and configured != agent else "kept from previous attempt")
-    if source == "lead":
-        return "same as lead; no [agents] reviewer configured"
-    return None
-
-
-def review_agent(record: State | None, cfg: dict[str, Any]) -> dict[str, Any]:
-    """The reviewer agent that a task uses (or would use), where it came from, and a one-line why."""
-    configured = ((cfg or {}).get("agents") or {}).get("reviewer") or None
-    if record is None:
-        if configured:
-            return {"agent": configured, "source": "config", "config": configured,
-                    "why": "configured in [agents] reviewer"}
-        return {"agent": None, "source": None, "config": None, "why": None}
-
-    attempts = record.get("attempts") or []
-    attempt = attempts[-1] if attempts else {}
-    attempt_id = attempt.get("id")
-    runs_for_attempt = [r for r in record.get("review_runs") or [] if r.get("attempt") == attempt_id]
-    latest_run = runs_for_attempt[-1] if runs_for_attempt else None
-
-    if latest_run and latest_run.get("agent"):
-        agent: str | None = str(latest_run["agent"])
-        source: str | None = latest_run.get("agent_source")
-        at_review = bool(attempt.get("reviewer") and agent != attempt.get("reviewer"))
-    elif attempt.get("reviewer"):
-        agent = str(attempt["reviewer"])
-        source = attempt.get("reviewer_source")
-        at_review = False
-    else:
-        agent, source = resolve_reviewer(None, cfg=cfg, lead=attempt.get("agent"))
-        at_review = False
-        if agent and len(attempts) > 1 and attempt.get("reviewer") is None:
-            why = ("no reviewer on this attempt after recover; falls back to [agents] reviewer"
-                   if source == "config" else
-                   "no reviewer on this attempt after recover; falls back to lead")
-            return {"agent": agent, "source": source, "config": configured, "why": why}
-
-    return {"agent": agent, "source": source, "config": configured,
-            "why": _why(agent, source, configured, at_review=at_review)}
 
 
 def delivery_grace() -> float:
@@ -154,8 +78,6 @@ def digest(task: dict[str, Any], ctx: Context) -> str:
 def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
                     cfg: dict[str, Any], ctx: Context) -> bool:
     """Whether what the run was reserved against (task, checks, policy, project memory) still holds."""
-    from swfactory.tasks import workspace_path
-
     try:
         current_plan = verification.digest(verification.plan(task, cfg["checks"]))
     except FactoryError:
@@ -163,7 +85,7 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
     if (run["verification_digest"] != current_plan or run["policy_digest"] != file_policy.digest(cfg)
             or run["task_definition"] != design_model.definition(task)):
         return False
-    cwd = workspace_path(record)
+    cwd = task_context.workspace_path(record)
     base = ctx.base()
     # Memory that only came in from the base is not the task's change; one the branch edited, or a merge
     # resolved by hand, is.
@@ -224,7 +146,7 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     runs = _runs(record)
     if not runs and not tasks.needs_review(task, cfg, ctx):
         return {}
-    cwd = tasks.workspace_path(record) if record.get("workspace") else None
+    cwd = task_context.workspace_path(record) if record.get("workspace") else None
     base = ctx.base() if cwd else None
     if cwd is None or base is None or not cwd.is_dir():
         return {REVIEW: "unknown"}
@@ -233,7 +155,7 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     run = runs[-1]
     report = _report(record, run["id"])
     last_behavior = last_behavior or git.last_code_commit(base, cwd, cfg)
-    judge = tasks._judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(task, record, cfg, ctx)
     if (run["design_digest"] != digest(task, ctx)
             or (last_behavior != run["commit"] and not git.is_ancestor(last_behavior, run["commit"], cwd))
             or (judge is not None and judge(run["commit"]).review != "keep")
@@ -406,7 +328,6 @@ def _integration_brief(task: dict[str, Any], run: dict[str, Any], cwd: Path, ctx
 
 def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path,
             ctx: Context) -> str:
-    from swfactory import tasks
 
     role = resources.files("swfactory").joinpath("templates/roles/reviewer.md").read_text(encoding="utf-8")
     role = role.partition("\n")[2]  # without the template mark
@@ -423,7 +344,7 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
     ]
     if run.get("integration"):
         parts.append(_integration_brief(task, run, cwd, ctx))
-    instructions = tasks._config(ctx)["review"].get("instructions", [])
+    instructions = task_context.task_config(ctx)["review"].get("instructions", [])
     if instructions:
         parts.append("This repository's review instructions (read them in the checkout and apply them; a "
                      "violation is a finding of kind rule): " + ", ".join(instructions))
@@ -481,7 +402,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            f"unknown review agent '{agent}'; use one of: {', '.join(config.AGENT_NAMES)}", EXIT_USAGE)
     if record["state"] not in ("in_progress", "in_review"):
         task_states.reject(record, "review", f"it is {record['state']}")
-    cfg = tasks._config(ctx)
+    cfg = task_context.task_config(ctx)
     delivered: list[dict[str, Any]] = []
     if record["state"] == "in_progress" and any(n.get("pause") and not n["read"] for n in record["notes"]):
 
@@ -492,20 +413,20 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if not task["approved"]:
         raise proof.invalid("approve the current design before requesting a review")
     attempt = record["attempts"][-1]
-    agent, agent_source = resolve_reviewer(agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
+    agent, agent_source = reviewers.resolve_reviewer(agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
     if not agent:
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     # Always the reviewer's model, never the lead's.
-    model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), tasks.orca_in_use(ctx))
+    model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), task_context.orca_in_use(ctx))
     if not any(r["status"] in task_states.UNFINISHED_RUNS for r in _runs(record)):  # reusing one launches nothing
         limits.check_reviewer(str(agent), ctx)
-    cwd = tasks.workspace_path(record)
+    cwd = task_context.workspace_path(record)
     if not git.is_clean(cwd):
         raise FactoryError("workspace_not_clean", "commit tracked changes before starting a review", EXIT_PRECONDITION,
                            next=f"commit them, then swfactory task review {task_id}")
     base = ctx.base_or_raise()
     last_behavior = git.last_code_commit(base, cwd, cfg)
-    judge = tasks._judge(task, record, cfg, ctx)
+    judge = task_context.freshness_judge(task, record, cfg, ctx)
     text = (ctx.main_checkout / task["design"]).read_text(encoding="utf-8")
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])
@@ -609,7 +530,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         return {**data, "reused": True}, warnings
     report_file(ctx.store.root, run["id"]).parent.mkdir(parents=True, exist_ok=True)
     try:
-        where = tasks.opener(ctx)
+        where = task_context.opener(ctx)
     except FactoryError as exc:
         update_run(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)
@@ -620,9 +541,9 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         warnings += agents.mcp_config(mcp, cwd)[1]
     try:
         started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
-                              f"{tasks._short_id(task_id)} · review", model, effort,
+                              f"{task_context.short_id(task_id)} · review", model, effort,
                               where, review_id=run["id"], attempt=attempt["id"],
-                              setup=tasks.setup_for(task_id, record, ctx), mcp=mcp)
+                              setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
     except FactoryError as exc:
         # Only an Orca that did not answer leaves it unknown; a terminal that failed did not open.
         status = "launch_unknown" if isinstance(exc, orca.OrcaError) and exc.orca_code is None else "launch_failed"
@@ -664,7 +585,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
     report = tasks._review_report(path)
     report = json.loads(mask_secrets(json.dumps(report)))
     run = _find(record, run_id)
-    cwd = tasks.workspace_path(record)
+    cwd = task_context.workspace_path(record)
     if run["type"] != REVIEW:
         raise FactoryError("review_invalid", f"review {run_id} was reserved by an earlier version: its result no "
                            "longer counts; cancel it and request a new one", EXIT_PRECONDITION,
@@ -697,7 +618,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
         phase = state.get("blocked_from") if task_states.limited(state) else state["state"]
         historical = (not current or newer or active["status"] == "cancelled" or phase != "in_review"
                       or run.get("period", 0) != state.get("review_period", 0)
-                      or not context_matches(run, task, state, tasks._config(ctx), ctx))
+                      or not context_matches(run, task, state, task_context.task_config(ctx), ctx))
         submitted = json.loads(json.dumps(report))
         # Historical reports are assessed against the context they actually saw.
         prepared = review_policy.prepare(json.loads(json.dumps(report)), run_id, state,
@@ -708,7 +629,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
                      period=run.get("period", 0), submitted_report=submitted)
         if active["status"] != "cancelled":
             active.update(status="completed", completed_at=now())
-        return review_policy.append(state, saved, tasks._config(ctx))
+        return review_policy.append(state, saved, task_context.task_config(ctx))
 
     updated = ctx.store.update_task(task_id, apply, "review")
     return {"task": task_id, "state": updated["state"], "review": saved}, tasks._card(task, updated, ctx)
@@ -799,7 +720,6 @@ def deliver(root: Path, agent: runs.Run) -> str:
     `review-complete` does (masking, checks, idempotence). "delivered"; "none" (no file); "over" (the review
     is not open any more: completed or cancelled); "invalid" (the file is refused, and why is recorded in the
     review run; the same file is not read again). Never raises."""
-    from swfactory import tasks
 
     task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
     if agent.get("role") != "reviewer" or not task_id or not run_id:
@@ -816,7 +736,7 @@ def deliver(root: Path, agent: runs.Run) -> str:
     if (run.get("delivery") or {}).get("file") == stamp:
         return "invalid"
     try:
-        complete(task_id, run_id, path, tasks.Context(paths.main_checkout(Path(agent["cwd"])), store))
+        complete(task_id, run_id, path, Context(paths.main_checkout(Path(agent["cwd"])), store))
     except (FactoryError, OSError, ValueError, KeyError) as exc:
         reason = exc.message if isinstance(exc, FactoryError) else f"{type(exc).__name__}: {exc}"
         with contextlib.suppress(FactoryError, OSError):
