@@ -1,0 +1,143 @@
+# ruff: noqa: F811  (the imported `project` fixture is used by name as a test argument)
+"""Schema drift tests for `.factory/state/` TypedDicts in `swfactory.records`."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
+from records_check import check
+
+from swfactory import board, critiques, planning, quick_records
+from swfactory.records import (
+    CritiqueRecord,
+    PlanningDocument,
+    QuickDocument,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "records"
+
+
+def _py_cmd(code: str) -> str:
+    argv = [sys.executable, "-B", "-c", code]
+    return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
+
+
+def test_checker_rejects_extra_key_wrong_type_and_missing_required() -> None:
+    valid_critique = {
+        "schema_version": 1,
+        "change": "CHG-1",
+        "rounds": [
+            {
+                "id": "C1",
+                "design_digest": "sha256:abc",
+                "started_at": "2026-01-01T00:00:00Z",
+                "agent": None,
+                "result": {
+                    "at": "2026-01-01T00:02:00Z",
+                    "verdict": "pass",
+                    "blockers": [],
+                    "notes": None,
+                },
+            }
+        ],
+    }
+    check(valid_critique, CritiqueRecord, require_all=True)
+
+    with pytest.raises(AssertionError, match="unexpected keys"):
+        check({**valid_critique, "extra": 1}, CritiqueRecord)
+
+    bad_round = {**valid_critique["rounds"][0], "bogus": True}
+    with pytest.raises(AssertionError, match="unexpected keys"):
+        check({**valid_critique, "rounds": [bad_round]}, CritiqueRecord)
+
+    with pytest.raises(AssertionError, match="expected int"):
+        check({**valid_critique, "schema_version": True}, CritiqueRecord)
+
+    with pytest.raises(AssertionError, match="expected one of"):
+        bad_res = {**valid_critique["rounds"][0]["result"], "verdict": "maybe"}
+        check({**valid_critique, "rounds": [{**valid_critique["rounds"][0], "result": bad_res}]}, CritiqueRecord)
+
+    partial = {"schema_version": 1}
+    check(partial, CritiqueRecord, require_all=False)
+    with pytest.raises(AssertionError, match="missing required keys"):
+        check(partial, CritiqueRecord, require_all=True)
+
+
+def test_full_critique_flow_matches_schema(project, capsys) -> None:
+    folder = project.root / FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "design.md").write_text(DESIGN, encoding="utf-8")
+    assert cli(capsys, "design", "critique", "start", CHANGE, "--agent", "claude")[0] == 0
+    assert cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "blockers",
+               "--blocker", "missing rollback", "--notes", "fix first")[0] == 0
+
+    record = critiques.read(project.root / ".factory" / "state", CHANGE)
+    assert record is not None
+    check(record, CritiqueRecord, require_all=True)
+
+
+def test_full_quick_flow_matches_schema(project, capsys) -> None:
+    cfg = project.root / ".factory" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(f'schema_version = 1\n[checks]\ntest = {json.dumps(_py_cmd("print(1)"))}\n', encoding="utf-8")
+
+    assert cli(capsys, "idea", "add", "Quick idea", "--title", "Quick")[0] == 0
+    project.commit("bug.py", "VAL = 0\n", "buggy", cwd=project.root)
+    git("switch", "-q", "-c", "quick/full-flow", cwd=project.root)
+
+    code, out = cli(capsys, "quick", "start", "Fix bug", "--idea", "I-1")
+    assert code == 0, out
+    qid = out["data"]["id"]
+
+    assert cli(capsys, "quick", "proof", qid, "--fails", _py_cmd("import bug; assert bug.VAL == 1"))[0] == 0
+    (project.root / "bug.py").write_text("VAL = 1\n", encoding="utf-8")
+    assert cli(capsys, "quick", "proof", qid, "--passes")[0] == 0
+    assert cli(capsys, "quick", "check", qid)[0] == 0
+    project.commit("bug.py", "VAL = 1\n", "fix bug", cwd=project.root)
+    assert cli(capsys, "quick", "finish", qid, "--why", "Fixes VAL.", "--review", "passed", "--pr", "12")[0] == 0
+
+    doc = quick_records.read(project.root / ".factory" / "state")
+    check(doc, QuickDocument, require_all=True)
+
+
+def test_full_planning_flow_matches_schema(project, fake_orca, capsys) -> None:
+    assert cli(capsys, "idea", "add", "Idea one", "--title", "One", "--from", "12.1", "--file", "a.py:1")[0] == 0
+    assert cli(capsys, "idea", "add", "Idea two")[0] == 0
+    assert cli(capsys, "idea", "design", "1", "--agent", "claude")[0] == 0
+    assert cli(capsys, "design", "register", "--slug", "from-idea", "--idea", "I-1")[0] == 0
+    assert cli(capsys, "design", "group", CHANGE, "Core")[0] == 0
+    assert cli(capsys, "task", "todo", TASK)[0] == 0
+
+    doc = planning.read(project.root / ".factory" / "state")
+    check(doc, PlanningDocument, require_all=True)
+
+
+def test_legacy_planning_fixture_loads_and_renders(tmp_path: Path) -> None:
+    raw = json.loads((FIXTURES / "planning_legacy.json").read_text(encoding="utf-8"))
+    check(raw, PlanningDocument, require_all=True)
+
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "planning.json").write_text(json.dumps(raw), encoding="utf-8")
+    loaded = planning.read(state)
+    check(loaded, PlanningDocument, require_all=True)
+    assert planning.design_brief(loaded["ideas"][0]).startswith("/factory-design Legacy open idea")
+
+
+def test_legacy_quick_fixture_loads_and_renders(tmp_path: Path) -> None:
+    raw = json.loads((FIXTURES / "quick_legacy.json").read_text(encoding="utf-8"))
+    check(raw, QuickDocument, require_all=True)
+
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "quick.json").write_text(json.dumps(raw), encoding="utf-8")
+    loaded = quick_records.read(state)
+    check(loaded, QuickDocument, require_all=True)
+    items = board._quick_items(state)
+    assert [i["id"] for i in items] == ["Q-1"]

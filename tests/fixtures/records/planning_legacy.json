@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "next_idea": 3,
+  "ideas": [
+    {
+      "id": "I-1",
+      "text": "Legacy open idea without title or origin",
+      "created_at": "2026-01-10T10:00:00Z",
+      "state": "open",
+      "designing": null
+    },
+    {
+      "id": "I-2",
+      "text": "Legacy designing idea with terminal handle",
+      "created_at": "2026-01-11T10:00:00Z",
+      "state": "designing",
+      "designing": {
+        "agent": "claude",
+        "model": null,
+        "run": "run-legacy-1",
+        "started_at": "2026-01-11T10:05:00Z",
+        "terminal": "term_legacy_1"
+      }
+    }
+  ],
+  "groups": {
+    "CHG-0001": "Legacy group"
+  },
+  "todo": ["CHG-0001-01"],
+  "designers": {
+    "CHG-0001": {
+      "agent": "codex",
+      "run": "run-legacy-2",
+      "started_at": "2026-01-09T09:00:00Z",
+      "terminal": "term_legacy_2"
+    }
+  }
+}

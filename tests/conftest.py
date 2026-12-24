@@ -23,11 +23,16 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from records_check import check as check_record
 from test_design_parse import VALID
 
+from swfactory import critiques as swcritiques
 from swfactory import git as swgit
 from swfactory import models, terminals, trust
 from swfactory import orca as sworca
+from swfactory import planning as swplanning
+from swfactory import quick_records as swquick_records
+from swfactory import records as swrecords
 from swfactory import spawn as swspawn
 from swfactory.cli import main
 from swfactory.state import TaskStore, now
@@ -147,6 +152,32 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
     for variable, command in OVERRIDES.items():
         monkeypatch.setenv(variable, command)
     monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", str(tmp_path / "nonexistent-agy"))
+
+
+@pytest.fixture(autouse=True)
+def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify every record written by existing tests matches its `swfactory.records` TypedDict."""
+    if request.node.get_closest_marker("allow_unknown_record_keys"):
+        return
+    real_critique_write = swcritiques._write
+    real_quick_write = swquick_records._write
+    real_planning_write = swplanning._write
+
+    def checked_critique_write(root: Path, record: swrecords.CritiqueRecord) -> None:
+        check_record(record, swrecords.CritiqueRecord, require_all=False)
+        real_critique_write(root, record)
+
+    def checked_quick_write(state_dir: Path, data: swrecords.QuickDocument) -> None:
+        check_record(data, swrecords.QuickDocument, require_all=False)
+        real_quick_write(state_dir, data)
+
+    def checked_planning_write(state_dir: Path, data: swrecords.PlanningDocument) -> None:
+        check_record(data, swrecords.PlanningDocument, require_all=False)
+        real_planning_write(state_dir, data)
+
+    monkeypatch.setattr(swcritiques, "_write", checked_critique_write)
+    monkeypatch.setattr(swquick_records, "_write", checked_quick_write)
+    monkeypatch.setattr(swplanning, "_write", checked_planning_write)
 
 
 def load_fake(name: str) -> ModuleType:
