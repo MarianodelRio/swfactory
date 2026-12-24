@@ -261,7 +261,7 @@ function card(task) {
           button("", { cls: "sm ghost icon desk", aria: "Move back to Planning", title: "Move back to Planning", icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: "lead" }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: "reviewer" }) : null),
-          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
+          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped || activity.tone === "amber" ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: "Agent running", style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),

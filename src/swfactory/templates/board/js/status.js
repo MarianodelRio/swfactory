@@ -9,7 +9,7 @@ function phaseOf(task) {
   if (task.state === "interrupted" || (att && att.kind === "lead_closed")) return { text: "Agent stopped", tone: "red" };
   if (task.state === "in_progress") return reworkPending(task)
     ? { text: `Changes requested · round ${task.rework.length}`, tone: "blue" } : { text: "In progress", tone: "blue" };
-  if (task.state === "in_review") return { text: reviewWords(task) || "In review", tone: "blue" };
+  if (task.state === "in_review") return { text: reviewWords(task) || "In review", tone: reviewTone(task) };
   if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
     ? { text: "Pull request closed", tone: "red" }
     : att && att.kind === "ci_failed" ? { text: "CI failed", tone: "red" }
@@ -28,12 +28,26 @@ function waitWords(task) {
   if ((task.reason || "").includes("awaiting approval")) return "Design not approved";
   return task.reason || "Pending";
 }
+function leadWorking(task) {
+  if (task.verify_lock) return true;
+  const leads = (task.runs || []).filter((r) => r.kind !== "subagent" && r.role === "lead");
+  if (leads.length) return leads.some((r) => r.active && ["working", "starting"].includes(r.state));
+  return !(task.runs || []).length && task.liveness === "alive";
+}
+function reviewTone(task) {
+  const status = (task.review_status || {}).review;
+  return status === "reviewer_ended" || (status === "failed" && !leadWorking(task)) ? "amber" : "blue";
+}
 function reviewWords(task) {
   const status = (task.review_status || {}).review;
   if (status === "reviewer_ended") return "The reviewer ended without a result";
   if (status === "running" || status === "pending")
     return `Review · round ${(task.review_details || []).filter((r) => r.type === "review").length + 1}`;
-  return status === "failed" ? "Fixing review findings" : null;
+  if (status !== "failed") return null;
+  if (leadWorking(task)) return "Fixing review findings";
+  const waiting = (task.runs || []).some(
+    (r) => r.kind !== "subagent" && r.role === "lead" && r.active && ["asking", "waiting"].includes(r.state));
+  return waiting ? "Review findings — waiting for you" : "Review findings — no agent working";
 }
 // The current attempt exists because the person requested changes and the agent has not checkpointed since.
 function reworkPending(task) {
@@ -56,7 +70,7 @@ function activityOf(task) {
     const reviewed = (task.review_status || {}).review;
     return { text: [checks, reviewed ? "review passed" : null].filter(Boolean).join(" · ") || "Finished", at: task.updated_at };
   }
-  if (task.state === "in_review") return { text: reviewWords(task) || "Waiting for review", at: task.updated_at };
+  if (task.state === "in_review") return { text: reviewWords(task) || "Waiting for review", at: task.updated_at, tone: reviewTone(task) };
   if (reworkPending(task)) return { text: task.rework[task.rework.length - 1].feedback, at: task.rework[task.rework.length - 1].at };
   if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
   return { text: task.agent ? `${agentName(task.agent)} is starting` : "Starting", at: task.started_at };

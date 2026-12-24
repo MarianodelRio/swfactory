@@ -210,8 +210,11 @@ function agentsSection(task) {
   const agents = (task.runs || []).filter((r) => r.kind !== "subagent");
   if (!agents.length) return null;
   return h("div", { class: "sec" }, h("h3", {}, "Agents"), h("div", { class: "agent-list" }, agents.map((r) => {
-    const stateLabel = task.verify_lock && r.role === "lead" && r.state === "idle" ? "running local checks" : AGENT_STATES[r.state] || r.state;
-    const tone = agentTone(r.state);
+    const verifying = Boolean(task.verify_lock && r.role === "lead" && r.state === "idle");
+    const stateLabel = verifying
+      ? (task.verify_lock.state === "queued" ? "waiting for local checks" : "running local checks")
+      : AGENT_STATES[r.state] || r.state;
+    const tone = verifying ? "blue" : agentTone(r.state);
     const cmd = r.status === "created" ? ui.commands[r.run] : null;
     const actions = [];
     if (canAct()) {
@@ -279,7 +282,7 @@ function nextBox(task) {
     actions = [attentionAction(task)];
   } else if (task.state === "done") {
     text = ["Merged ", when(task.merged_at), "."];
-  } else if (task.next_step) {
+  } else if (task.verify_lock || (task.checks_failed || []).length || task.next_step) {
     text = activityOf(task).text;
   }
   if (!text) return null;
