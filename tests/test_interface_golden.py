@@ -4,9 +4,6 @@ Regenerate the checked-in golden files under `tests/fixtures/interface/` only wh
 changing the CLI interface:
 
     uv run python tests/test_interface_golden.py --write
-
-TODO: add board items 6-7 (routes, bad/good bodies, wiring, lock/start-marker, GET headers, JS route check)
-after board conversation actions are removed.
 """
 
 from __future__ import annotations
