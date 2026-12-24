@@ -5,13 +5,14 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import make_run, set_liveness
 
-from swfactory import design, planning, replies, runs, spawn, task_states, tasks
+from swfactory import design, planning, replies, runs, spawn, task_states
 from swfactory.output import FactoryError
+from swfactory.state import TaskStore
 
 
 @pytest.fixture
 def store(project):
-    return tasks.TaskStore(project.root / ".factory" / "state")
+    return TaskStore(project.root / ".factory" / "state")
 
 
 @pytest.fixture

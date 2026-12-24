@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, reviews, runs, task_context, tasks
+from swfactory import design_model, reviews, runs, task_catalog, task_context, tasks
 from swfactory.cli import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -43,7 +43,8 @@ def test_reservation_launch_and_direct_delivery(ctx, tmp_path):
     assert run["launched"] and run["agent"] == "claude"
     assert run["review_id"] in run["prompt"] and "review-complete" in run["prompt"]
     assert "git diff " in run["prompt"]
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
+    assert reviews.gates(
+        task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "running"}
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["verdict"] == "pass" and not saved["review"]["historical"]
@@ -110,7 +111,8 @@ def test_old_cancelled_delivery_cannot_replace_new_pass(ctx, tmp_path):
     new = reserve(ctx)
     reviews.complete(TASK, new["review_id"], report(tmp_path, new), ctx)
     reviews.complete(TASK, old["review_id"], report(tmp_path, old, "fail"), ctx)
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
+    assert reviews.gates(
+        task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "passed"}
     assert ctx.store.read_task(TASK)["review_runs"][0]["status"] == "cancelled"
 
@@ -122,7 +124,7 @@ def test_changed_code_is_visible_before_finish(ctx, tmp_path, working, capsys):
     working.commit("src/new.py", "x = 1\n", "change after review", cwd=cwd)
     code, shown = cli(capsys, "task", "show", TASK)
     assert code == 0 and shown["data"]["review_status"] == {"review": "stale"}
-    task = tasks.catalog(ctx)[TASK]
+    task = task_catalog.catalog(ctx)[TASK]
     assert reviews.gates(task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
 
 
@@ -150,7 +152,8 @@ def test_no_agent_edit_during_review_can_claim_a_current_pass(ctx, tmp_path, wor
     working.commit("src/new.py", "x = 1\n", "concurrent correction", cwd=cwd)
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["historical"]
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
+    assert reviews.gates(
+        task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "stale"}
 
 
@@ -256,7 +259,7 @@ def test_manual_evidence_stale_refuses_the_review_until_manual_refresh(ctx, work
 
 def amend_design(ctx, extra):
     """Add prose to the approved design and approve it again."""
-    path = ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]
+    path = ctx.main_checkout / task_catalog.catalog(ctx)[TASK]["design"]
     text = f"{path.read_text(encoding='utf-8')}\n## Background\n\n{extra}\n"
     path.write_text(text, encoding="utf-8")
     approval = path.parent / "approval.json"
@@ -266,7 +269,7 @@ def amend_design(ctx, extra):
 
 
 def test_design_snapshot_replaces_the_design_in_the_run(ctx, capsys):
-    text = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).read_text(encoding="utf-8")
+    text = (ctx.main_checkout / task_catalog.catalog(ctx)[TASK]["design"]).read_text(encoding="utf-8")
     code, out = cli(capsys, "task", "review", TASK, "--full")
     assert code == 0, out
     run = out["data"]["run"]
@@ -435,7 +438,7 @@ def test_parallel_last_task_with_other_to_merge_is_not_integration(ctx, capsys):
 def test_single_task_change_is_not_an_integration_review(ctx, capsys):
     import yaml
 
-    task = tasks.catalog(ctx)[TASK]
+    task = task_catalog.catalog(ctx)[TASK]
     compiled = (ctx.main_checkout / task["design"]).parent / "tasks.yaml"
     data = yaml.safe_load(compiled.read_text(encoding="utf-8"))
     data["tasks"] = [t for t in data["tasks"] if t["id"] == TASK]

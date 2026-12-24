@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, limit_text, system, task_context, task_states, transcripts
+from swfactory import activity, limit_text, system, task_catalog, task_context, task_states, transcripts
 from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
@@ -314,7 +314,7 @@ def _apply(task_id: str, record: State | None, ctx: Context,
             return record, found
     elif not (blocked and seen and any(s["at"] > seen for s in sessions)):
         return record, found
-    task = tasks.catalog(ctx, sync=False).get(task_id)
+    task = task_catalog.catalog(ctx, sync=False).get(task_id)
     if task is None or (not found and not task["approved"]):
         return record, found
     attempt = record["attempts"][-1]["id"]

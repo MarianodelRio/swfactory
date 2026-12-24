@@ -1,0 +1,113 @@
+"""Task catalog, design sync, task lookup and lead notes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from swfactory import design_model, replies, runs, task_states
+from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.state import State, TaskStore, now
+from swfactory.task_context import Context
+
+
+def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
+                          change_id: str | None, ctx: Context | None) -> str | None:
+    change = change_id or task_id.rsplit(".", 1)[0]
+    text = (f"The design of {change} was changed and approved again. "
+            f"Read it again (swfactory design show {change}), then continue this task.")
+    attempts = record.get("attempts") or []
+    run_id = attempts[-1].get("run") if attempts else None
+    try:
+        if run_id and runs.liveness_of(store.root, str(run_id)) == "alive":
+            receipt = replies.send(
+                store.root,
+                lambda: ctx or Context(store.root.parent.parent, store),
+                str(run_id),
+                text,
+                "note",
+                "factory",
+            )
+            store.update_task(task_id, lambda s: {**s, "lead_told": {**receipt, "at": now()}}, "lead_told")
+        else:
+            note_ctx = ctx or Context(store.root.parent.parent, store)
+            note(task_id, text, False, note_ctx)
+    except (FactoryError, OSError):
+        return f"lead_not_told: {task_id}"
+    return None
+
+
+def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
+                     change_id: str | None = None, ctx: Context | None = None) -> list[str]:
+    """Keep the approved tasks of a change in step with its design: while the design does not match its
+    approval, tasks in progress are blocked (`design_changed`); once it matches again (re-approval
+    or a reverted edit), those tasks return to their previous state and their leads are told.
+    `done` tasks are not touched."""
+    warnings: list[str] = []
+    for task_id in task_ids:
+        stored = store.read_task(task_id)
+        if stored is None:
+            continue
+        if not approved and stored["state"] in task_states.BLOCKED_BY_DESIGN_CHANGE:
+            block_fn = task_states.if_state(task_states.BLOCKED_BY_DESIGN_CHANGE, "block", task_states.DESIGN_CHANGED)
+            store.update_task(task_id, block_fn, "design_changed")
+        elif (approved and stored["state"] == "blocked"
+              and stored.get("blocked_reason") in task_states.DESIGN_BLOCK_REASONS):
+            updated = store.update_task(task_id, task_states.if_state(("blocked",), "reapprove", None), "reapproved")
+            if updated["state"] != "blocked":
+                warning = _tell_reapproved_lead(task_id, updated, store, change_id, ctx)
+                if warning:
+                    warnings.append(warning)
+    return warnings
+
+
+def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
+    """Every task of every approved, not rejected change: id -> task definition plus `change`
+    and whether the change's approval is still valid. Syncs each change with its design first,
+    unless `sync` is False (read-only views)."""
+    tasks: dict[str, dict[str, Any]] = {}
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+        tasks_file = folder / "tasks.yaml"
+        if not tasks_file.exists() or (folder / "rejection.json").exists():
+            continue
+        approval = design_model.approval_of(folder)
+        current = design_model.digest((folder / "design.md").read_text(encoding="utf-8"))
+        approved = approval is not None and approval.get("design_digest") == current
+        data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
+        if sync and approval is not None:
+            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store,
+                             change_id=change_id, ctx=ctx)
+        for task in data.get("tasks", []):
+            tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
+                                      "design": f".factory/changes/{folder.name}/design.md",
+                                      "design_path": str(folder / "design.md")}
+    return tasks
+
+
+def find_task(task_id: str, ctx: Context) -> dict[str, Any]:
+    all_tasks = catalog(ctx)
+    if task_id not in all_tasks:
+        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION,
+                           next="swfactory task list")
+    return all_tasks[task_id]
+
+
+def started_task(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
+    task = find_task(task_id, ctx)
+    record = ctx.store.read_task(task_id)
+    if record is None:
+        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION,
+                           next=f"swfactory task claim {task_id}")
+    return task, record
+
+
+def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+    """Leave a note (or a pause) for the lead agent; it reads it at its next checkpoint or before
+    its first review."""
+    started_task(task_id, ctx)
+
+    def apply(state: State) -> State:
+        state["notes"].append({"at": now(), "text": text, "pause": pause, "read": False})
+        return state
+
+    ctx.store.update_task(task_id, apply, "pause_note" if pause else "note")
+    return {"task": task_id, "note": text, "pause": pause}, []

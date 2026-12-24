@@ -54,6 +54,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_catalog,
     task_context,
     task_resume,
     task_states,
@@ -200,7 +201,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         antigravity_usage = _fetch_antigravity_usage()
     transcripts = activity.claude_roots(home, accounts)
     rows = []
-    catalog = tasks.catalog(ctx, sync=False)
+    catalog = task_catalog.catalog(ctx, sync=False)
     stamps, records = {}, {}
     for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
         stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
@@ -507,7 +508,7 @@ def _watch_merges(ctx: Context) -> list[str]:
     answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
     root, now_ = str(ctx.store.root), time.monotonic()
     due: list[str] = []
-    for task_id in tasks.catalog(ctx, sync=False):
+    for task_id in task_catalog.catalog(ctx, sync=False):
         cached = _merge_checks.get((root, task_id))
         stale = cached is None or now_ - cached[0] >= MERGE_WAIT_SECONDS
         if stale and _waits_for_merge(ctx.store.read_task(task_id)):
@@ -1500,7 +1501,7 @@ def _note_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list
     problem = launcher.check_text(text)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
-    tasks.note(task_id, text.strip(), False, ctx)
+    task_catalog.note(task_id, text.strip(), False, ctx)
     return {"task": task_id, "saved": True}, []
 
 

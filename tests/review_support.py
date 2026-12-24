@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conftest import git
 
-from swfactory import reviews, task_context, tasks
+from swfactory import reviews, task_catalog, task_context, tasks
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -48,7 +48,7 @@ def prove(task_id="CHG-0012-01", manual=True):
 
 def record_manual(task_id):
     ctx = context()
-    for ac, how in tasks.catalog(ctx)[task_id]["acceptance"].items():
+    for ac, how in task_catalog.catalog(ctx)[task_id]["acceptance"].items():
         if how != "manual":
             continue
         with tempfile.TemporaryDirectory() as folder:
@@ -92,7 +92,7 @@ def reviewed(ctx, tmp_path, task_id="CHG-0012-01"):
     """The task has a passing review; returns its workspace."""
     deliver_review(tmp_path, task_id=task_id, ctx=ctx)
     record = ctx.store.read_task(task_id)
-    status = reviews.gates(tasks.catalog(ctx)[task_id], record, task_context.task_config(ctx), ctx)
+    status = reviews.gates(task_catalog.catalog(ctx)[task_id], record, task_context.task_config(ctx), ctx)
     assert status == {"review": "passed"}
     return task_context.workspace_path(ctx.store.read_task(task_id))
 

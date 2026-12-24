@@ -37,8 +37,8 @@ from swfactory import (
     runs,
     spawn,
     system,
+    task_catalog,
     task_context,
-    tasks,
 )
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
@@ -401,7 +401,7 @@ def set_todo(task_id: str, remove: bool, ctx: Context) -> tuple[dict[str, Any], 
     """Add a task to the to-do list (approved and not started) or take it off."""
     task_id = design.full_id(task_id)
     if not remove:
-        task = tasks.catalog(ctx, sync=False).get(task_id)
+        task = task_catalog.catalog(ctx, sync=False).get(task_id)
         if task is None:
             raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION)
         if not task["approved"]:

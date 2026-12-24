@@ -25,6 +25,7 @@ from swfactory import (
     runs,
     spawn,
     system,
+    task_catalog,
     task_context,
     task_states,
     tasks,
@@ -49,9 +50,9 @@ def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str
     """The person resumes a task blocked by a usage limit (in the same sessions, or with a fresh
     lead on the account that is active in Orca now) or continues an interrupted task's lead
     session in the same attempt and workspace. One at a time per task."""
-    tasks._started(task_id, ctx)
+    task_catalog.started_task(task_id, ctx)
     with system.exclusive_lock(ctx.store.root / f".{task_id}.resume.mutex"):
-        task, record = tasks._started(task_id, ctx)
+        task, record = task_catalog.started_task(task_id, ctx)
         if not task["approved"]:
             raise FactoryError("approval_not_valid",
                                f"{task['change']} is awaiting approval: approve the design again before resuming",

@@ -42,17 +42,11 @@ NON_ARGV_CONSTANTS = {("init_config", "RECONCILED_TABLES"), ("init_config", "UNW
 # Shrink-only: never add new edges; remove entries as cycles are broken.
 ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
     ('cli', 'entry'),
-    ('design', 'tasks'),
     ('entry', 'cli'),
     ('limits', 'tasks'),
-    ('planning', 'design'),
-    ('planning', 'tasks'),
-    ('reviews', 'design'),
     ('reviews', 'limits'),
     ('reviews', 'tasks'),
-    ('tasks', 'design'),
     ('tasks', 'limits'),
-    ('tasks', 'planning'),
     ('tasks', 'reviews'),
 }
 
@@ -66,9 +60,7 @@ ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('quick', 'tasks._touched_categories'),
     ('reviews', 'tasks._card'),
     ('reviews', 'tasks._review_report'),
-    ('reviews', 'tasks._started'),
     ('task_resume', 'tasks._card'),
-    ('task_resume', 'tasks._started'),
     ('tasks', 'reviews._runs'),
     ('trial', 'facts._read_meminfo'),
 }
@@ -84,7 +76,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
     'src/swfactory/reviews.py': 850,
-    'src/swfactory/tasks.py': 3350,
+    'src/swfactory/tasks.py': 3250,
     'tests/test_board.py': 3100,
 }
 

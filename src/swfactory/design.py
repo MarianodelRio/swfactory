@@ -29,7 +29,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, critiques, design_model, git, language, sync, system, tasks, verification, workspaces
+from swfactory import (
+    config,
+    critiques,
+    design_model,
+    git,
+    language,
+    sync,
+    system,
+    task_catalog,
+    verification,
+    workspaces,
+)
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 from swfactory.task_context import Context
@@ -618,8 +629,8 @@ def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> 
     folder = design_model.change_folder(main_changes_dir, change_id)
     if folder is None or design_model.approval_of(folder) is None or not (folder / "design.md").exists():
         return
-    tasks.sync_with_design(design_model.approved_task_ids(folder), design_model.is_current(folder), store,
-                           change_id=change_id, ctx=Context(main_changes_dir.parent.parent, store))
+    task_catalog.sync_with_design(design_model.approved_task_ids(folder), design_model.is_current(folder), store,
+                                  change_id=change_id, ctx=Context(main_changes_dir.parent.parent, store))
 
 
 def known_tasks(changes_dir: Path, exclude: str) -> set[str]:
@@ -708,8 +719,8 @@ def approve(
         "tasks.yaml": yaml.safe_dump(tasks_yaml, sort_keys=False, allow_unicode=True),
     }
     commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
-    warnings += tasks.sync_with_design(design_model.approved_task_ids(folder), True, store,
-                                       change_id=change_id, ctx=Context(main_checkout, store))
+    warnings += task_catalog.sync_with_design(design_model.approved_task_ids(folder), True, store,
+                                              change_id=change_id, ctx=Context(main_checkout, store))
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     warnings += brief_warnings(parsed["tasks"])
