@@ -13,7 +13,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
   concern; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
   file templates (`design/`, `docs/`) installed into other repos by `/factory-init`, and the board
-  page (`board/board.html`) that `board.py` serves.
+  page (`board/page.html`, `styles.css` and `js/*.js`, joined by `board_page.py`) that `board.py` serves.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
 - `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
   (index in `docs/index.md`).

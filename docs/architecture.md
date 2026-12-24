@@ -64,7 +64,9 @@ published to PyPI via GitHub Actions trusted publishing.
   an unchanged board is a 304 (`ETag` of the body without `generated_at`), a task's row is reused
   until its state, definition, design, config, base or workspace commit change (60 s at most), and
   parsed YAML and the agents' folder listings are cached. The page re-renders only when what it
-  shows changes; relative times are updated in place.
+  shows changes; relative times are updated in place. Its HTML/CSS/JS live under `templates/board/`
+  (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, and `js/*.js` ordered by
+  `board_page.PARTS` in `board_page.py`): add a new UI piece to the matching `js/*.js` module (or register a new one in `PARTS`).
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.
