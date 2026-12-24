@@ -20,7 +20,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, critiques, design, orca, planning, reviews, runs, spawn, tasks
+from swfactory import board, critiques, design_model, orca, planning, reviews, runs, spawn, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -1139,7 +1139,7 @@ def test_a_change_from_an_idea_is_titled_with_the_idea_until_its_design_has_a_ti
     change = cli(capsys, "design", "register", "--slug", "multi-room-bookings", "--idea", "I-1")[1]["data"]["change"]
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
     assert found["title"] == "Let guests book several rooms at once"
-    folder = design.change_folder(working.root / ".factory" / "changes", change)
+    folder = design_model.change_folder(working.root / ".factory" / "changes", change)
     (folder / "design.md").write_text(f"# {change} — Multi room bookings\n\n## Goal and scope\n\nBook more rooms.\n")
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
     assert found["title"] == "Multi room bookings"
@@ -2169,7 +2169,7 @@ def test_board_approve_with_a_critique_asks_then_confirms(live, project):  # noq
     url, token, state = live
     design_file = project.root / ".factory/changes/CHG-0012/design.md"
     design_file.write_text(design_file.read_text() + "\nOne more line.\n")
-    digest = design.digest(design_file.read_text())
+    digest = design_model.digest(design_file.read_text())
     critiques.start(state, "CHG-0012", digest)
     critiques.result(state, "CHG-0012", None, "blockers", ["no rollback path"])
     change = next(c for c in json.loads(get(url + "api/board")[1])["changes"] if c["id"] == "CHG-0012")
@@ -2191,7 +2191,7 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     (folder / "design.md").write_text(valid)
     change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
     assert change["critique"]["status"] == "none" and change["critique_warnings"] == []
-    critiques.start(working.root / ".factory" / "state", "CHG-0013", design.digest(valid))
+    critiques.start(working.root / ".factory" / "state", "CHG-0013", design_model.digest(valid))
     change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
     assert change["critique"]["status"] == "running"
     assert change["attention"]["text"] == "The design is ready, but its review is still running"

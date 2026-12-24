@@ -8,7 +8,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from swfactory import config, design, locks, paths, planning, quick, reviews, sessions, task_resume, tasks
+from swfactory import (
+    config,
+    design,
+    design_model,
+    locks,
+    paths,
+    planning,
+    quick,
+    reviews,
+    sessions,
+    task_resume,
+    tasks,
+)
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -43,7 +55,7 @@ class Parser(argparse.ArgumentParser):
 
 def change_id(value: str) -> str:
     value = design.full_id(value)
-    if not design.CHANGE_ID.match(value):
+    if not design_model.CHANGE_ID.match(value):
         raise argparse.ArgumentTypeError(f"'{value}' is not a change id (CHG-N)")
     return value
 

@@ -39,6 +39,7 @@ from swfactory import (
     config,
     conversation,
     design,
+    design_model,
     git,
     launcher,
     limits,
@@ -782,7 +783,7 @@ def _intro(task: dict[str, Any], ctx: tasks.Context) -> dict[str, Any]:
     source = "brief" if text else None
     if not text:
         path = ctx.main_checkout / task["design"]
-        text = _summary(design.normalize(path.read_text(encoding="utf-8"))) if path.is_file() else None
+        text = _summary(design_model.normalize(path.read_text(encoding="utf-8"))) if path.is_file() else None
         source = "goal" if text else None
     return {"intro": mask_secrets(text) if text else None, "intro_source": source,
             "scope": [mask_secrets(str(g)) for g in task.get("scope") or []],
@@ -794,19 +795,19 @@ def _changes(ctx: tasks.Context, rows: list[dict[str, Any]], groups: dict[str, s
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
     awaiting = set(tasks.awaiting_approval(ctx))
-    approved = {change_id: design.approved_task_ids(folder)
-                for change_id, folder in design.change_folders(ctx.changes_dir)}
+    approved = {change_id: design_model.approved_task_ids(folder)
+                for change_id, folder in design_model.change_folders(ctx.changes_dir)}
     found = []
-    for change_id, folder in design.change_folders(ctx.changes_dir):
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
         path = folder / "design.md"
-        text = design.normalize(path.read_text(encoding="utf-8")) if path.exists() else None
+        text = design_model.normalize(path.read_text(encoding="utf-8")) if path.exists() else None
         own = [r for r in rows if r["change"] == change_id]
         known = {r["id"] for r in own}
         title = design.TITLE.search(text) if text else None
-        approval = design.approval_of(folder)
+        approval = design_model.approval_of(folder)
         criteria, proposed, problems = 0, [], 0
         if text is not None and change_id not in awaiting:  # approved: count its criteria, no validation
-            criteria = sum(1 for line in (design.section(text, "Acceptance criteria") or "").splitlines()
+            criteria = sum(1 for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
                            if design.AC_LINE.match(line))
         elif text is not None:
             others = {task_id for other, ids in approved.items() if other != change_id for task_id in ids}
@@ -869,14 +870,14 @@ def _idea_title(designer: Any, folder_name: str) -> str:
 
 def _folder_title(name: str) -> str:
     """`CHG-15-email-reminder` -> `Email reminder`: the title of a change whose design is not written yet."""
-    match = design.CHANGE_FOLDER.match(name)
+    match = design_model.CHANGE_FOLDER.match(name)
     slug = match.group(3) if match else None
     return slug.replace("-", " ").capitalize() if slug else name
 
 
 def _summary(text: str) -> str | None:
     """The first paragraph of the design's goal, as plain text."""
-    body = design.section(text, "Goal and scope") or design.section(text, "Context") or ""
+    body = design_model.section(text, "Goal and scope") or design_model.section(text, "Context") or ""
     body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     for paragraph in re.split(r"\n\s*\n", body):
         plain = " ".join(line.strip().lstrip("-* ").strip() for line in paragraph.splitlines() if line.strip())
@@ -906,12 +907,12 @@ def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: 
 def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:
     """A change's `design.md`, masked, for the page's design reader."""
     change_id = design.full_id(change_id)
-    folder = design.change_folder(ctx.changes_dir, change_id) if design.CHANGE_ID.match(change_id) else None
+    folder = design_model.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
     path = folder / "design.md" if folder else None
     if path is None or not path.exists():
         raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
     text = path.read_text(encoding="utf-8")
-    title = design.TITLE.search(design.normalize(text))
+    title = design.TITLE.search(design_model.normalize(text))
     return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text),
             "summary": design_summary(text)}
 
@@ -925,8 +926,8 @@ def design_summary(text: str) -> dict[str, Any] | None:
     """What a person reads first in a design, built from the design alone and without validating it: the
     first lines of its goal, its tasks as short lines and its acceptance criteria. A part that is missing or
     does not parse is left empty; None when nothing could be built. Masked."""
-    text = design.normalize(text)
-    body = re.sub(r"<!--.*?-->", "", design.section(text, "Goal and scope") or "", flags=re.DOTALL)
+    text = design_model.normalize(text)
+    body = re.sub(r"<!--.*?-->", "", design_model.section(text, "Goal and scope") or "", flags=re.DOTALL)
     lines = [_line(line.strip().lstrip("-* ").strip(), 200) for line in body.splitlines() if line.strip()]
     goal = "\n".join(line for line in lines[:3] if line) or None
     found: list[dict[str, Any]] = []
@@ -946,7 +947,7 @@ def design_summary(text: str) -> dict[str, Any] | None:
                       "review": None if review is None else bool(review),
                       "depends_on": [_line(d, 40) for d in needs] if isinstance(needs, list) else []})
     criteria = [{"id": m.group(1), "text": _line(m.group(2), 240)}
-                for line in (design.section(text, "Acceptance criteria") or "").splitlines()
+                for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
                 if (m := design.AC_LINE.match(line))]
     if not (goal or found or criteria):
         return None
@@ -1261,7 +1262,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
         change = design.full_id(_text(body, "change"))
-        if not design.CHANGE_ID.match(change):
+        if not design_model.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
         confirm = body.get("confirm", False)
         if not isinstance(confirm, bool):
@@ -1403,7 +1404,7 @@ def _reject_design(body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str, 
     """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
     then stop its designer if it is still running."""
     change = design.full_id(_text(body, "change"))
-    if not design.CHANGE_ID.match(change):
+    if not design_model.CHANGE_ID.match(change):
         raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
     reason = _text(body, "reason")
     data, warnings = design.reject(change, ctx.changes_dir, reason, ctx.main_checkout, ctx.store.root, "board")

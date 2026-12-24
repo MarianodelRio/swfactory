@@ -11,7 +11,7 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import activity, board, config, design, file_policy, sync, tasks, verification
+from swfactory import activity, board, config, design_model, file_policy, sync, tasks, verification
 from swfactory import git as swgit
 from swfactory.cli import main
 from swfactory.state import TaskStore, empty_state
@@ -36,11 +36,11 @@ def completed_review(repo, store, task_id, commit):
     ctx = tasks.Context(repo.root, store)
     task = tasks.catalog(ctx)[task_id]
     cfg = config.load_config(repo.root / ".factory" / "config.toml")
-    digest = design.digest((repo.root / task["design"]).read_text(encoding="utf-8"))
+    digest = design_model.digest((repo.root / task["design"]).read_text(encoding="utf-8"))
     run = {"id": f"run-{task_id}", "type": "review", "status": "completed", "agent": "claude", "commit": commit,
            "design_digest": digest, "policy_digest": file_policy.digest(cfg),
            "verification_digest": verification.digest(verification.plan(task, cfg["checks"])),
-           "task_definition": {key: task[key] for key in design.REQUIRED + design.OPTIONAL if key in task},
+           "task_definition": {key: task[key] for key in design_model.REQUIRED + design_model.OPTIONAL if key in task},
            "evidence": [f"git:{commit}"]}
     report = {"type": "review", "run_id": run["id"], "round": 1, "verdict": "pass", "commit": commit,
               "findings": []}
@@ -90,7 +90,7 @@ def counted(monkeypatch):
     monkeypatch.setattr(swgit, "run", git_run)
     monkeypatch.setattr(yaml, "load", yaml_load)
     board._rows.clear()
-    design.load_yaml.cache_clear()
+    design_model.load_yaml.cache_clear()
     return counts
 
 

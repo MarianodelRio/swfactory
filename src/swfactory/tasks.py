@@ -60,6 +60,7 @@ from swfactory import (
     agents,
     config,
     design,
+    design_model,
     file_policy,
     freshness,
     git,
@@ -302,14 +303,14 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
     and whether the change's approval is still valid. Syncs each change with its design first,
     unless `sync` is False (read-only views)."""
     tasks: dict[str, dict[str, Any]] = {}
-    for change_id, folder in design.change_folders(ctx.changes_dir):
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
         tasks_file = folder / "tasks.yaml"
         if not tasks_file.exists() or (folder / "rejection.json").exists():
             continue
-        approval = design.approval_of(folder)
-        current = design.digest((folder / "design.md").read_text(encoding="utf-8"))
+        approval = design_model.approval_of(folder)
+        current = design_model.digest((folder / "design.md").read_text(encoding="utf-8"))
         approved = approval is not None and approval.get("design_digest") == current
-        data = design.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
+        data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
         if sync and approval is not None:
             sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store,
                              change_id=change_id, ctx=ctx)
@@ -1533,8 +1534,8 @@ def orca_in_use(ctx: Context) -> bool:
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
     """The ref a task workspace starts from: `origin/<base>` when the approval is already there,
     else the local base branch (an approval that could not be pushed yet)."""
-    folder = design.change_folder(ctx.changes_dir, change_id)
-    approval = (design.approval_of(folder) if folder else None) or {}
+    folder = design_model.change_folder(ctx.changes_dir, change_id)
+    approval = (design_model.approval_of(folder) if folder else None) or {}
     for ref in (f"origin/{base}", base):
         on_ref = git.show_file(ref, f".factory/changes/{folder.name if folder else change_id}/approval.json",
                                ctx.main_checkout)
@@ -1651,7 +1652,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     if record["state"] == "blocked" and record.get("blocked_reason") == limits.REASON:
         _reject(record, "redesign", "it is blocked by a usage limit")
     change = str(task["change"])
-    folder = design.change_folder(ctx.changes_dir, change)
+    folder = design_model.change_folder(ctx.changes_dir, change)
     if folder is None:
         raise FactoryError("change_not_found", f"there is no change {change}", EXIT_PRECONDITION)
 
@@ -3274,10 +3275,10 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
 
 def awaiting_approval(ctx: Context) -> list[str]:
     waiting = []
-    for change_id, folder in design.change_folders(ctx.changes_dir):
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
         if not (folder / "design.md").exists() or (folder / "rejection.json").exists():
             continue
-        if not design.is_current(folder):
+        if not design_model.is_current(folder):
             waiting.append(change_id)
     return waiting
 

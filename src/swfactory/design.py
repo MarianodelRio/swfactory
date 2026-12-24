@@ -1,4 +1,5 @@
-"""Changes: digest, ids and the task block of `design.md`.
+"""Changes: the task block of `design.md`, approval, critiques and design checks (the pure model of a
+change, its ids, sections and digest, is in `design_model`).
 
 Raises FactoryError with these codes:
 - design_invalid (EXIT_PRECONDITION): the task block or the acceptance criteria are not valid;
@@ -18,85 +19,30 @@ Plus the codes of factory.git (commit_failed, ...) and factory.workspaces (base_
 from __future__ import annotations
 
 import copy
-import functools
-import hashlib
 import json
 import re
 import shlex
 import shutil
 import unicodedata
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, critiques, git, language, sync, system, tasks, verification, workspaces
+from swfactory import config, critiques, design_model, git, language, sync, system, tasks, verification, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
 
-# A change is `CHG-12` (`CHG-0012` before 2.0, still accepted). Its folder is the id, or the id and a
-# slug (`CHG-12-weekly-recurrence`). Its tasks are `CHG-12.1`, `CHG-12.2` (`CHG-0012-01` before).
-CHANGE_ID = re.compile(r"^CHG-(\d+)$")
-CHANGE_FOLDER = re.compile(r"^(CHG-(\d+))(?:-([a-z][a-z0-9-]*))?$")
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
 TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
 AC_ID = re.compile(r"^AC-\d{2,}$")
 
-
-def requirement_line(prefix: str) -> re.Pattern[str]:
-    """`- AC-01: text` (or `C-01`): group 1 is the id, group 2 the text, possibly empty. The one pattern
-    the design check and the review requirements share, so what is approved is what a review finds."""
-    return re.compile(rf"^[ \t]*-[ \t]*({prefix}-\d{{2,}}):[ \t]*(.*?)[ \t]*$")
-
-
-AC_LINE = requirement_line("AC")
+AC_LINE = design_model.requirement_line("AC")
 FENCE = re.compile(r"^```yaml\s*\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 
-REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
-OPTIONAL = ("scope", "integrate", "verification", "ci_checks", "brief")
 COMPLEXITIES = ("trivial", "normal", "complex")
 # `review` is true or false; designs written before 3.5 list these types instead.
 OLD_REVIEW_TYPES = ("quality", "conformance")
-
-
-@functools.cache
-def _loader() -> type:
-    """The safe YAML loader, built on first use: importing `yaml` costs about 50 ms. The C loader parses
-    several times faster; PyYAML built without libyaml has only the Python one."""
-    import yaml
-
-    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
-        """PyYAML keeps the last of two equal keys; a design that repeats an AC would lose a command."""
-
-        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
-            seen: set[Any] = set()
-            for key_node, _ in node.value:
-                key = self.construct_object(key_node, deep=True)
-                if isinstance(key, Hashable) and key in seen:
-                    raise yaml.constructor.ConstructorError(
-                        None, None, f"found duplicate key {key!r}", key_node.start_mark)
-                seen.add(key)
-            return super().construct_mapping(node, deep)
-
-    return UniqueKeyLoader
-
-
-@functools.lru_cache(maxsize=256)
-def load_yaml(text: str) -> Any:
-    """The parsed YAML of `text`, once per content: the board reads the same files every few seconds.
-    The result is shared between callers: read it, never change it."""
-    import yaml
-
-    return yaml.load(text, Loader=_loader())  # noqa: S506 - a safe loader
-
-
-def normalize(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def digest(design_md: str) -> str:
-    """SHA-256 of `design.md` with line breaks normalized to LF."""
-    return "sha256:" + hashlib.sha256(normalize(design_md).encode("utf-8")).hexdigest()
 
 
 CRITIQUE_STALE_MINUTES = 45  # a critique started and never answered after this long is abandoned
@@ -107,7 +53,7 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
     (no record), `running`, `reviewed` (`blockers` = the open ones, maybe none), `other_version`
     (the latest review saw another version; it carries its blockers) or `abandoned` (started, never
     answered, older than CRITIQUE_STALE_MINUTES)."""
-    current = digest(text)
+    current = design_model.digest(text)
     shown: dict[str, Any] = {"status": "none", "round": None, "verdict": None, "blockers": [],
                              "reviewed_digest": None, "current_digest": current}
     rounds = (critiques.read(state_root, change_id) or {}).get("rounds") or []
@@ -175,7 +121,7 @@ def start_critique(change_id: str, changes_dir: Path, state_root: Path, agent: s
     folder = _folder(change_id, changes_dir)
     if not (folder / "design.md").exists():
         raise FactoryError("design_invalid", f"{change_id} has no design.md to review", EXIT_PRECONDITION)
-    current = digest((folder / "design.md").read_text(encoding="utf-8"))
+    current = design_model.digest((folder / "design.md").read_text(encoding="utf-8"))
     started = critiques.start(state_root, change_id, current, agent)
     return {"change": change_id, "round": started["id"], "design_digest": current}
 
@@ -187,22 +133,6 @@ def record_critique(change_id: str, changes_dir: Path, state_root: Path, round_i
     done = critiques.result(state_root, change_id, round_id, verdict, blockers, notes)
     return {"change": change_id, "round": done.get("id"), "critique": critique_status(
         change_id, state_root, _design_text(folder))}
-
-
-def change_folders(changes_dir: Path) -> list[tuple[str, Path]]:
-    """(change id, folder) of every change, in number order."""
-    found = []
-    if changes_dir.is_dir():
-        for entry in changes_dir.iterdir():
-            match = CHANGE_FOLDER.match(entry.name)
-            if match and entry.is_dir():
-                found.append((int(match.group(2)), match.group(1), entry))
-    return [(change_id, folder) for _, change_id, folder in sorted(found, key=lambda f: (f[0], f[1]))]
-
-
-def change_folder(changes_dir: Path, change_id: str) -> Path | None:
-    """The folder of `change_id` (with or without its slug), or None."""
-    return next((folder for found, folder in change_folders(changes_dir) if found == change_id), None)
 
 
 CHANGE_FILES = ("design.md", "tasks.yaml", "approval.json", "rejection.json")
@@ -226,8 +156,8 @@ def resolve_changes_dir(
     main_changes = main / ".factory" / "changes"
     if workspaces.same_folder(local_changes, main_changes):
         return local_changes
-    local_folder = change_folder(local_changes, change_id)
-    main_folder = change_folder(main_changes, change_id)
+    local_folder = design_model.change_folder(local_changes, change_id)
+    main_folder = design_model.change_folder(main_changes, change_id)
     if local_folder is None:
         return main_changes if (fallback_to_main and main_folder is not None) else local_changes
     if main_folder is not None and _folder_snapshot(local_folder) != _folder_snapshot(main_folder):
@@ -266,17 +196,11 @@ def slugify(text: str, words: int = 4, length: int = 32) -> str:
 def next_change_id(changes_dir: Path) -> str:
     """The next free `CHG-N` after the highest change number (also counting reserved numbers, the
     empty `.CHG-N.reserved` folders, which Git does not track)."""
-    numbers = [int(change_id.removeprefix("CHG-")) for change_id, _ in change_folders(changes_dir)]
+    numbers = [int(change_id.removeprefix("CHG-")) for change_id, _ in design_model.change_folders(changes_dir)]
     if changes_dir.is_dir():
         numbers += [int(m.group(1)) for entry in changes_dir.iterdir()
                     if (m := re.fullmatch(r"\.CHG-(\d+)\.reserved", entry.name))]
     return f"CHG-{max(numbers, default=0) + 1}"
-
-
-def section(text: str, title: str) -> str | None:
-    """Body of the `## <title>` section, or None if there is none."""
-    match = re.search(rf"^## {re.escape(title)}[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    return match.group(1) if match else None
 
 
 def parse_design(design_md: str, change_id: str, known_tasks: set[str],
@@ -285,10 +209,10 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
 
     `known_tasks` are task ids of other changes that `depends_on` may refer to.
     """
-    text = normalize(design_md)
+    text = design_model.normalize(design_md)
     errors: list[str] = []
 
-    criteria_body = section(text, "Acceptance criteria")
+    criteria_body = design_model.section(text, "Acceptance criteria")
     criteria: list[str] = []
     if criteria_body is None:
         errors.append("missing section '## Acceptance criteria'")
@@ -301,7 +225,7 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
                     errors.append(f"{m.group(1)} has no text")
         if len(set(criteria)) != len(criteria):
             errors.append("acceptance criterion ids must be unique")
-    constraints = section(text, "Constraints") or ""
+    constraints = design_model.section(text, "Constraints") or ""
     constraint_ids = re.findall(r"^\s*-\s*(C-\d{2,}):\s*\S", constraints, re.MULTILINE)
     if len(set(constraint_ids)) != len(constraint_ids):
         errors.append("constraint ids must be unique")
@@ -320,7 +244,7 @@ def parse_design(design_md: str, change_id: str, known_tasks: set[str],
 def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
     import yaml
 
-    body = section(text, "Tasks")
+    body = design_model.section(text, "Tasks")
     if body is None:
         errors.append("missing section '## Tasks'")
         return None
@@ -329,7 +253,7 @@ def _task_block(text: str, errors: list[str]) -> list[dict[str, Any]] | None:
         errors.append("the '## Tasks' section has no ```yaml block")
         return None
     try:
-        tasks = copy.deepcopy(load_yaml(fence.group(1)))
+        tasks = copy.deepcopy(design_model.load_yaml(fence.group(1)))
     except yaml.YAMLError as exc:
         errors.append(f"the task block is not valid YAML: {exc}")
         return None
@@ -370,11 +294,11 @@ def _validate_tasks(
 
     for position, task in enumerate(tasks, start=1):
         name = str(task.get("id", f"task #{position}"))
-        for field in REQUIRED:
+        for field in design_model.REQUIRED:
             if field not in task:
                 errors.append(f"{name}: missing field '{field}'")
         for field in task:
-            if field not in REQUIRED + OPTIONAL:
+            if field not in design_model.REQUIRED + design_model.OPTIONAL:
                 errors.append(f"{name}: unknown field '{field}'")
 
         if "id" in task and not id_pattern.match(str(task["id"])):
@@ -471,11 +395,6 @@ def command_problem(command: str) -> str | None:
     return None
 
 
-def definition(task: dict[str, Any]) -> dict[str, Any]:
-    """The part of a task that the approved design defines (what `tasks.yaml` keeps)."""
-    return {key: task[key] for key in REQUIRED + OPTIONAL if key in task}
-
-
 def brief_warnings(tasks: list[dict[str, Any]]) -> list[str]:
     """A warning for each task without a brief: designs written before briefs existed stay valid."""
     return [f"{t.get('id')}: no brief; write 2-6 lines: the goal, what to read first, the pattern to copy and "
@@ -486,13 +405,13 @@ def task_sections(text: str, task: dict[str, Any]) -> dict[str, str]:
     """The parts of the design that concern a task, by heading: 'Goal and scope', the task's acceptance
     criteria, the whole 'Constraints', and the paragraphs of 'Approach' and 'Implementation notes' that
     name the task's id or one of the directories its `scope` globs start in. The rest stays in the file."""
-    text = normalize(text)
+    text = design_model.normalize(text)
     found: dict[str, str] = {}
     for title in ("Goal and scope", "Constraints"):
-        if body := _plain(section(text, title)):
+        if body := _plain(design_model.section(text, title)):
             found[title] = body
     wanted = {str(ac) for ac in task.get("acceptance") or {}}
-    lines = [line.strip() for line in (section(text, "Acceptance criteria") or "").splitlines()
+    lines = [line.strip() for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
              if (m := AC_LINE.match(line)) and m.group(1) in wanted]
     if lines:
         found["Acceptance criteria"] = "\n".join(lines)
@@ -503,7 +422,7 @@ def task_sections(text: str, task: dict[str, Any]) -> dict[str, str]:
             needles.append(prefix)
     ident = re.compile(rf"{re.escape(str(task.get('id')))}(?!\w)")
     for title in ("Approach", "Implementation notes"):
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", _plain(section(text, title)))
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", _plain(design_model.section(text, title)))
                       if p.strip() and (ident.search(p) or any(n in p for n in needles))]
         if paragraphs:
             found[title] = "\n\n".join(paragraphs)
@@ -644,7 +563,7 @@ def register(change_id: str, changes_dir: Path) -> tuple[dict[str, Any], list[st
     parsed = parse_design(text, change_id, known_tasks(changes_dir, exclude=change_id), checks)
     warnings = (scope_overlaps(parsed["tasks"]) + command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
                 + brief_warnings(parsed["tasks"]))
-    return {"change": change_id, "digest": digest(text), **parsed}, warnings
+    return {"change": change_id, "digest": design_model.digest(text), **parsed}, warnings
 
 
 def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: Path) -> dict[str, Any]:
@@ -660,9 +579,9 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
     except FactoryError as exc:  # parse_design only raises design_invalid
         parsed, problems = {"acceptance_criteria": [], "tasks": []}, exc.details
 
-    approval = _read_json(folder / "approval.json")
-    rejection = _read_json(folder / "rejection.json")
-    current = digest(text)
+    approval = design_model.read_json(folder / "approval.json")
+    rejection = design_model.read_json(folder / "rejection.json")
+    current = design_model.digest(text)
     sync_with_main(change_id, main_changes_dir, store)
 
     task_list = []
@@ -678,7 +597,7 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
     else:
         state = "approved"
 
-    title = TITLE.search(normalize(text))
+    title = TITLE.search(design_model.normalize(text))
     return {
         "change": change_id,
         "title": title.group(1).strip() if title else None,
@@ -695,41 +614,21 @@ def show(change_id: str, changes_dir: Path, store: TaskStore, main_changes_dir: 
 
 def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> None:
     """Block or restore the change's tasks from the main checkout's design and approval."""
-    folder = change_folder(main_changes_dir, change_id)
-    if folder is None or approval_of(folder) is None or not (folder / "design.md").exists():
+    folder = design_model.change_folder(main_changes_dir, change_id)
+    if folder is None or design_model.approval_of(folder) is None or not (folder / "design.md").exists():
         return
-    tasks.sync_with_design(approved_task_ids(folder), is_current(folder), store,
+    tasks.sync_with_design(design_model.approved_task_ids(folder), design_model.is_current(folder), store,
                            change_id=change_id, ctx=tasks.Context(main_changes_dir.parent.parent, store))
-
-
-def is_current(folder: Path) -> bool:
-    """Whether the change is approved for the design it has now."""
-    approval = approval_of(folder)
-    return approval is not None and approval.get("design_digest") == digest(
-        (folder / "design.md").read_text(encoding="utf-8"))
-
-
-def approval_of(folder: Path) -> dict[str, Any] | None:
-    return _read_json(folder / "approval.json")
-
-
-def approved_task_ids(folder: Path) -> list[str]:
-    """Task ids of the change's `tasks.yaml` (the last approved task list)."""
-    path = folder / "tasks.yaml"
-    if not path.exists():
-        return []
-    data = load_yaml(path.read_text(encoding="utf-8")) or {}
-    return [str(t["id"]) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t]
 
 
 def known_tasks(changes_dir: Path, exclude: str) -> set[str]:
     """Ids of approved tasks of other changes (their `tasks.yaml`)."""
-    return {task_id for change_id, folder in change_folders(changes_dir) if change_id != exclude
-            for task_id in approved_task_ids(folder)}
+    return {task_id for change_id, folder in design_model.change_folders(changes_dir) if change_id != exclude
+            for task_id in design_model.approved_task_ids(folder)}
 
 
 def _folder(change_id: str, changes_dir: Path) -> Path:
-    folder = change_folder(changes_dir, change_id)
+    folder = design_model.change_folder(changes_dir, change_id)
     if folder is None:
         message = f"{change_id} does not exist in {changes_dir}"
         raise FactoryError("change_not_found", message, EXIT_PRECONDITION)
@@ -741,13 +640,6 @@ def _design_text(folder: Path) -> str:
     if not path.exists():
         raise FactoryError("change_not_found", f"{path} does not exist yet", EXIT_PRECONDITION)
     return path.read_text(encoding="utf-8")
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    if not path.exists():
-        return None
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    return data
 
 
 def approve(
@@ -774,8 +666,8 @@ def approve(
     if removed:
         message = f"the design of {change_id} removes approved tasks"
         raise FactoryError("design_invalid", message, EXIT_PRECONDITION, removed)
-    current = digest(text)
-    previous = _read_json(folder / "approval.json")
+    current = design_model.digest(text)
+    previous = design_model.read_json(folder / "approval.json")
     if previous and previous.get("design_digest") == current:
         raise FactoryError("already_approved", f"{change_id} is already approved", EXIT_PRECONDITION)
     if method == "terminal" and message.strip() != change_id:
@@ -815,7 +707,7 @@ def approve(
         "tasks.yaml": yaml.safe_dump(tasks_yaml, sort_keys=False, allow_unicode=True),
     }
     commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
-    warnings += tasks.sync_with_design(approved_task_ids(folder), True, store,
+    warnings += tasks.sync_with_design(design_model.approved_task_ids(folder), True, store,
                                        change_id=change_id, ctx=tasks.Context(main_checkout, store))
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
@@ -835,7 +727,7 @@ def reject(change_id: str, changes_dir: Path, reason: str, main_checkout: Path,
     warnings = sync.refresh(main_checkout, state_dir, base)
     rejection = {
         "change": change_id,
-        "design_digest": digest(text),
+        "design_digest": design_model.digest(text),
         "rejected_by": email,
         "rejected_at": now(),
         "method": method,
@@ -856,9 +748,9 @@ def _names_change(message: str, change_id: str) -> bool:
 
 def _removed_tasks(text: str, folder: Path) -> list[str]:
     """Problems for approved task ids missing from the design: nothing is deleted."""
-    block = _task_block(normalize(text), []) or []
+    block = _task_block(design_model.normalize(text), []) or []
     ids = {str(t.get("id")) for t in block}
-    missing = [i for i in approved_task_ids(folder) if i not in ids]
+    missing = [i for i in design_model.approved_task_ids(folder) if i not in ids]
     return [f"{i} was approved before and cannot be removed" for i in missing]
 
 
