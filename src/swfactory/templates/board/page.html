@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>swfactory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http%3A//www.w3.org/2000/svg%22%20viewBox=%220%200%2020%2020%22%3E%3Crect%20x=%222%22%20y=%223%22%20width=%224%22%20height=%2214%22%20rx=%222%22%20fill=%22%23D97757%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%228%22%20y=%223%22%20width=%224%22%20height=%2210%22%20rx=%222%22%20fill=%22%234285F4%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3Crect%20x=%2214%22%20y=%223%22%20width=%224%22%20height=%226%22%20rx=%222%22%20fill=%22%23FFFFFF%22%20stroke=%22%238B8D98%22%20stroke-width=%220.4%22/%3E%3C/svg%3E">
+<script>
+  // Before the first paint: the person's choice, else the system's setting.
+  const THEME_KEY = "swfactory.theme", SYSTEM_DARK = matchMedia("(prefers-color-scheme: dark)");
+  function savedTheme() {
+    try { const saved = localStorage.getItem(THEME_KEY); return saved === "dark" || saved === "light" ? saved : null; }
+    catch (e) { return null; }  // storage unavailable
+  }
+  document.documentElement.dataset.theme = savedTheme() || (SYSTEM_DARK.matches ? "dark" : "light");
+</script>
+<style>
+/*__PART styles.css__*/
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" fill="#D97757" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="8" y="3" width="4" height="10" rx="2" fill="#4285F4" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="14" y="3" width="4" height="6" rx="2" fill="#FFFFFF" style="stroke:var(--n8)" stroke-width="0.6"/></svg>
+    <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span><span class="branch" id="base" hidden></span>
+  </div>
+  <nav role="tablist" aria-label="Views">
+    <button class="tab" role="tab" id="tab-planning" aria-selected="true" data-view="planning">Planning <span class="count" id="count-planning" hidden></span></button>
+    <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development">Development <span class="count" id="count-development" hidden></span></button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="usage" id="usage" hidden>
+    <button class="btn sm ghost usage-btn" type="button" id="usage-btn" aria-expanded="false" aria-haspopup="dialog"></button>
+    <div class="usage-pop" id="usage-panel" role="dialog" aria-label="Agent usage" hidden></div>
+  </div>
+  <label class="search">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="sr">Search</span><input id="search" placeholder="Search features and tasks" autocomplete="off"><kbd id="search-kbd">/</kbd><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
+  </label>
+  <button class="btn sm ghost desk" type="button" id="notify" hidden></button>
+  <div class="live" id="live"><i></i><span id="updated">Loading…</span></div>
+  <button class="btn sm ghost" type="button" id="theme"></button>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main id="main"></main>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Details"></aside>
+<dialog id="dialog"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+/*__PART js__*/
+</script>
+</body>
+</html>

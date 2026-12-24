@@ -1,0 +1,298 @@
+// --- Render, routing and polling --------------------------------------------------------------------
+function switchView(view) { ui.view = view; setHash(); render(); window.scrollTo(0, 0); }
+function setHash() {
+  const hash = ui.drawer ? ui.drawer.id : ui.view;
+  if (location.hash.slice(1) !== hash) history.replaceState(null, "", "#" + hash);
+}
+// What the page shows of a value: without the moments and counters that change on every read and are
+// never printed (relative times are live labels, so they need no re-render).
+const VOLATILE = new Set(["generated_at", "minutes_since_checkpoint", "last_activity", "active"]);
+const semantic = (value) => JSON.stringify(value, (key, v) => VOLATILE.has(key) ? undefined : v);
+// Run `replace` and give the focus (and cursor) back to the element with the same keys under `root`.
+function keepingFocus(root, replace) {
+  const keysOf = (node) => {
+    const keys = [];
+    for (; node && node !== root; node = node.parentElement) {
+      const key = node.dataset.key || node.id;
+      if (key) keys.push(key);
+    }
+    return keys.join(">");
+  };
+  const active = document.activeElement;
+  const wanted = active && root.contains(active) ? keysOf(active) : "";
+  const cursor = wanted && active.selectionStart;
+  replace();
+  if (!wanted) return;
+  const found = [...root.querySelectorAll("[data-key], [id]")].find((node) => keysOf(node) === wanted);
+  if (!found) return;
+  found.focus({ preventScroll: true });
+  try { found.setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ }
+}
+let frame = 0;
+function render() {  // however many times it is asked for, once per frame
+  if (!frame) frame = requestAnimationFrame(renderNow);
+}
+function updateTitle() {
+  if (!data) return;
+  const n = alertItems(data).filter((a) => a.attention).length;
+  document.title = n ? `(${n}) swfactory` : "swfactory";
+}
+function renderNow() {
+  frame = 0;
+  if (!data) return;
+  $("repo").textContent = data.repo;
+  $("usage").hidden = !visibleUsage().length;
+  if ($("usage").hidden && usageOpen) setUsageOpen(false);
+  $("base").hidden = !data.base; $("base").textContent = data.base || "";
+  for (const view of ["planning", "development"]) {
+    $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
+    const n = (data.counts || {})[view] || 0;
+    $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
+    $("count-" + view).className = "count attn";
+  }
+  updateTitle();
+  keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView()));
+  if (ui.drawer) renderDrawer();
+  tick();
+}
+let usageKey = "", usageOpen = false;
+function setUsageOpen(open) {
+  usageOpen = open;
+  $("usage-btn").setAttribute("aria-expanded", String(open));
+  $("usage-panel").hidden = !open;
+  if (open) { usageKey = ""; renderUsage(); }
+}
+function renderUsage() {
+  if (!data) return;
+  const blocks = usagePanel();
+  const key = blocks.map((b) => b.textContent).join("|");
+  if (key !== usageKey) {
+    usageKey = key;
+    usageButton($("usage-btn"));
+    if (usageOpen) $("usage-panel").replaceChildren(...blocks);
+  }
+}
+function tick() {
+  if (!data) return;
+  for (const node of document.querySelectorAll("[data-at]")) {
+    const text = ago(node.dataset.at);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  renderUsage();  // a window that resets empties without new data
+  const live = $("live");
+  if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
+  live.className = "live" + (failing ? " stale" : "");
+  $("updated").textContent = failing ? "Board unreachable" : "Live";
+  live.title = failing ? "Board unreachable" : `Updated ${ago(new Date(fetchedAt).toISOString())}`;
+}
+// The button names the theme it switches to. Until the person chooses, the page follows the system.
+let theme = document.documentElement.dataset.theme;
+function setTheme(wanted) {
+  theme = wanted;
+  document.documentElement.dataset.theme = theme;
+  const other = theme === "dark" ? "Light" : "Dark";
+  $("theme").title = `Switch to ${other.toLowerCase()}`;
+  $("theme").replaceChildren(theme === "dark" ? ICON.sun() : ICON.moon(), h("span", {}, other));
+}
+function toggleTheme() {
+  setTheme(theme === "dark" ? "light" : "dark");
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable: until the page closes */ }
+}
+SYSTEM_DARK.addEventListener("change", () => { if (!savedTheme()) setTheme(SYSTEM_DARK.matches ? "dark" : "light"); });
+const NOTIFY_KEY = "swfactory.notify";
+let notifyOn = false;
+try { notifyOn = localStorage.getItem(NOTIFY_KEY) === "1"; } catch (e) { notifyOn = false; }
+const notifySupported = () => !EMBEDDED && typeof Notification !== "undefined";
+const notifyActive = () => notifySupported() && notifyOn && Notification.permission === "granted";
+function saveNotify(on) {
+  notifyOn = on;
+  try { localStorage.setItem(NOTIFY_KEY, on ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+  renderNotify();
+}
+function renderNotify() {
+  const btn = $("notify");
+  if (!btn) return;
+  if (!notifySupported()) { btn.hidden = true; return; }
+  btn.hidden = false;
+  if (Notification.permission === "denied") {
+    btn.disabled = true;
+    btn.removeAttribute("aria-pressed");
+    btn.title = "Notifications are blocked in browser settings";
+    btn.replaceChildren(ICON.bell(), "Alerts blocked");
+    return;
+  }
+  const active = notifyActive();
+  btn.disabled = false;
+  btn.setAttribute("aria-pressed", String(active));
+  btn.title = active ? "Turn off notifications for tasks that need you" : "Notify when a task starts to need you";
+  btn.replaceChildren(ICON.bell(), active ? "Alerts on" : "Alerts");
+}
+function toggleNotify() {
+  if (!notifySupported() || Notification.permission === "denied") return;
+  if (notifyActive()) { saveNotify(false); return; }
+  if (Notification.permission === "granted") { saveNotify(true); return; }
+  Notification.requestPermission().then((perm) => saveNotify(perm === "granted"));
+}
+// Everything that can need the person: tasks, designs (a design to approve, a designer that asks) and ideas being designed.
+function alertItems(d) {
+  return [...(d.tasks || []).map((t) => ({ key: "task:" + t.id, id: t.id, title: t.title, attention: t.attention, planning: t.column === "planning",
+      words: () => attentionText(t), open: () => openTask(t.id) })),
+    ...(d.changes || []).map((c) => ({ key: "change:" + c.id, id: c.id, title: c.title, attention: c.attention, planning: true,
+      words: () => designerWords(c), open: () => openChange(c.id) })),
+    ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
+      words: () => designerWords(i), open: () => {} }))];
+}
+function notifyNeeded(prevAlerts) {
+  if (!notifyActive()) return;
+  for (const item of alertItems(data)) {
+    const kind = item.attention && item.attention.kind;
+    if (!kind || kind === "ci_pending") continue;  // nothing to do yet
+    if (kind === prevAlerts.get(item.key)) continue;
+    let note;
+    try { note = new Notification(`${shortId(item.id)}: ${item.title}`, { body: item.words(), tag: `${item.key}:${kind}` }); }
+    catch (e) { return; }  // some mobile browsers only notify from a service worker
+    note.onclick = () => {
+      window.focus();
+      ui.view = item.planning ? "planning" : "development";
+      item.open();
+      render();
+      note.close();
+    };
+  }
+}
+function use(next) {
+  const hadData = Boolean(data);
+  const before = changesById;
+  const prevAlerts = new Map(hadData ? alertItems(data).map((a) => [a.key, a.attention && a.attention.kind]) : []);
+  data = next;
+  loadUiState(data.repo);
+  tasksById = new Map(data.tasks.map((t) => [t.id, t]));
+  changesById = new Map((data.changes || []).map((c) => [c.id, c]));
+  updateTitle();
+  if (hadData) notifyNeeded(prevAlerts);
+  for (const id of Object.keys(ui.design)) {
+    if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
+    // The open design stays on screen until its new text arrives.
+    if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
+  }
+}
+// Each poll refreshes the conversations on screen, also when the board itself has not changed.
+function refreshConversations() {
+  const task = !document.hidden && ui.drawer && (ui.drawer.kind === "task" ? taskOf(ui.drawer.id) : changeOf(ui.drawer.id));
+  for (const r of (task && (task.runs || (task.agent ? [task.agent] : []))) || [])
+    if (r.kind !== "subagent" && r.active && ui.open.has("conv:" + r.run)) fetchConversation(r.run);
+}
+function banner(parsed) {
+  const problems = [parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
+    parsed.refresh_error ? `The board could not be refreshed and shows what it read before (${parsed.refresh_error}).` : ""].filter(Boolean);
+  $("banner").hidden = !problems.length;
+  $("banner").textContent = problems.join(" ");
+}
+async function fetchBoard() {
+  if ((document.hidden && !notifyActive()) || EMBEDDED) return;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), POLL_TIMEOUT_MS);
+  try {
+    const reply = await fetch("api/board", { cache: "no-store", signal: abort.signal,
+      headers: etag ? { "If-None-Match": etag } : {} });
+    if (reply.status === 304) {  // nothing changed: nothing to parse or render
+      if (failing) banner(data);
+      failing = false; fetchedAt = Date.now(); tick(); refreshConversations(); return;
+    }
+    const parsed = JSON.parse(await reply.text());
+    if (!reply.ok) throw new Error(parsed.error || reply.statusText);
+    failing = false; fetchedAt = Date.now(); etag = reply.headers.get("ETag") || "";
+    banner(parsed);
+    const key = semantic(parsed);
+    use(parsed);
+    if (key !== lastKey) { lastKey = key; render(); } else tick();
+    refreshConversations();
+  } catch (error) {
+    failing = true; etag = ""; tick();
+    $("banner").hidden = false;
+    $("banner").textContent = `Could not refresh the board: ${error.message}. Is it still running? (swfactory board status)`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing") || data.tasks.some((t) =>
+  waitsForMerge(t)  // a merge on GitHub shows within seconds
+  || (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
+  || Object.values(t.review_status || {}).some((s) => s === "running" || s === "pending")));
+// One chain of polls: the next one is set when the last ends, and none while the page is hidden.
+let polling = null, pollTimer = 0;
+function poll(soon) {
+  clearTimeout(pollTimer);
+  const run = (polling || Promise.resolve()).then(fetchBoard);
+  polling = run;
+  return run.finally(() => {
+    if (polling !== run) return;
+    polling = null;
+    if (!EMBEDDED && (!document.hidden || notifyActive())) {
+      pollTimer = setTimeout(poll, document.hidden ? QUIET_MS : soon === true ? SOON_MS : working() ? BUSY_MS : QUIET_MS);
+    }
+  });
+}
+function route() {
+  let wanted = "";
+  try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (e) { wanted = ""; }
+  if (wanted === "planning" || wanted === "development") { ui.view = wanted; return; }
+  if (!wanted || !data) return;
+  if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; ui.drawer = { kind: "task", id: wanted }; }
+  else if (changeOf(wanted)) { ui.view = "planning"; openChange(wanted); }
+}
+
+for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
+$("scrim").addEventListener("click", closeDrawer);
+let searching = 0;
+function syncSearchIcons() {
+  const has = Boolean($("search").value);
+  if ($("search-kbd")) $("search-kbd").hidden = has;
+  if ($("search-clear")) $("search-clear").hidden = !has;
+}
+$("search").addEventListener("input", (e) => { ui.query = e.target.value; syncSearchIcons(); clearTimeout(searching); searching = setTimeout(render, 100); });
+if ($("search-clear")) $("search-clear").addEventListener("click", (e) => {
+  e.preventDefault(); ui.query = ""; $("search").value = ""; syncSearchIcons(); $("search").focus(); render();
+});
+$("usage-btn").addEventListener("click", (e) => { e.stopPropagation(); setUsageOpen(!usageOpen); });
+document.addEventListener("click", (e) => { if (usageOpen && !$("usage").contains(e.target)) setUsageOpen(false); });
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !phone) {
+    event.preventDefault(); $("search").focus(); return;
+  }
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
+  if (event.key === "Escape") {
+    if ($("dialog").open) return;
+    if (usageOpen) { setUsageOpen(false); $("usage-btn").focus(); return; }
+    if (typing) document.activeElement.blur(); else closeDrawer();
+    return;
+  }
+  if (phone || typing || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === "/") { event.preventDefault(); $("search").focus(); }
+  else if (event.key === "1") switchView("planning");
+  else if (event.key === "2") switchView("development");
+});
+window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
+  if (!data) return;
+  ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open");
+  route(); render();
+});
+// Crossing 600 px (rotating, resizing) switches the layout and rebuilds the open sheet.
+function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; if (data) render(); }
+phoneQuery.addEventListener("change", setPhone);
+document.body.classList.toggle("phone", phone);
+setTheme(theme);
+$("theme").addEventListener("click", toggleTheme);
+$("notify").addEventListener("click", toggleNotify);
+renderNotify();
+if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
+else {
+  poll(true).then(() => { route(); render(); });
+  setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearTimeout(pollTimer);
+      if (notifyActive() && !polling) pollTimer = setTimeout(poll, QUIET_MS);
+    } else poll(true);
+  });
+}

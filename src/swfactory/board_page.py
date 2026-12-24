@@ -1,0 +1,30 @@
+"""The board page's template: `templates/board/page.html` with `styles.css` and the JavaScript parts
+put in at their markers. To add a piece of the page, put it in the part it belongs to, or add a new
+file under `templates/board/js/` and list it in `PARTS` (the order is the order in the page)."""
+
+from __future__ import annotations
+
+from importlib import resources
+
+# Ordered JS modules assembled into `templates/board/page.html` at the `/*__PART js__*/` marker
+# (`/*__PART styles.css__*/` receives `styles.css`). No globbing: order is explicit.
+PARTS: tuple[str, ...] = (
+    "js/core.js",
+    "js/actions.js",
+    "js/usage.js",
+    "js/status.js",
+    "js/planning.js",
+    "js/development.js",
+    "js/drawer.js",
+    "js/design.js",
+    "js/boot.js",
+)
+
+
+def template() -> str:
+    """Assemble `templates/board/page.html` from `styles.css` and `PARTS`."""
+    root = resources.files("swfactory").joinpath("templates/board")
+    skeleton = root.joinpath("page.html").read_text(encoding="utf-8")
+    css = root.joinpath("styles.css").read_text(encoding="utf-8").removesuffix("\n")
+    js = "".join(root.joinpath(rel).read_text(encoding="utf-8") for rel in PARTS).removesuffix("\n")
+    return skeleton.replace("/*__PART styles.css__*/", css, 1).replace("/*__PART js__*/", js, 1)

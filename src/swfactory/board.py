@@ -29,13 +29,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from swfactory import (
     activity,
     antigravity,
+    board_page,
     config,
     conversation,
     design,
@@ -1223,7 +1223,7 @@ def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
 def page(data: dict[str, Any] | None = None, token: str = "") -> str:
     """The board page; with `data` the board is embedded (a snapshot) and does not poll. `token` is
     the running board's action token: only the live page gets it (a snapshot has no actions)."""
-    html = resources.files("swfactory").joinpath("templates/board/board.html").read_text(encoding="utf-8")
+    html = board_page.template()
     embedded = "null" if data is None else _script_json(data)
     return html.replace("__BOARD_DATA__", embedded).replace("__BOARD_TOKEN__", _script_json(token))
 

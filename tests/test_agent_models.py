@@ -12,7 +12,7 @@ from test_claim_launch import launched_run
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
-from swfactory import board, tasks
+from swfactory import board, board_page, tasks
 from swfactory.cli import main
 from swfactory.config import load_config
 from swfactory.state import TaskStore
@@ -165,7 +165,7 @@ def test_the_board_asks_only_for_the_providers(project, home, fake_orca):  # noq
     ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
     providers = board.collect(ctx, home)["providers"]
     assert (providers["agent"], providers["reviewer"]) == ("claude", "codex")
-    page = resources.files("swfactory").joinpath("templates/board/board.html").read_text(encoding="utf-8")
+    page = board_page.template()
     for words in ('providerForm(values, true)', '"f-reviewer", "Reviews"', '"Implements"', "avatar(values[name])"):
         assert words in page
     assert "f-model" not in page and "f-effort" not in page and "values.model" not in page

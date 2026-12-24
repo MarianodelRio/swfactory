@@ -1,0 +1,159 @@
+"use strict";
+const EMBEDDED = __BOARD_DATA__;
+const TOKEN = __BOARD_TOKEN__;  // this board process's action token; empty in a snapshot
+const BUSY_MS = 3000;     // while an agent works or a review runs
+const QUIET_MS = 15000;   // otherwise
+const SOON_MS = 2500;     // after opening, coming back or acting: the server may still be recomputing
+const POLL_TIMEOUT_MS = 60000;
+const ACTION_TIMEOUT_MS = 180000;  // starting a task creates its workspace
+const REPLY_TIMEOUT_MS = 15000;  // a reply waits for the agent to be resumed; later than this it is shown as sent
+const REPLY_LIMIT = 4000;  // characters of one reply (the launcher's)
+const DONE_DAYS = 7;
+
+// Who builds a task: one entry per agent. A new agent is one more entry; an unknown one gets its initial.
+const AGENTS = {
+  claude: { name: "Claude", color: "#D97757", bg: "rgba(217, 119, 87, .14)", viewBox: "0 0 24 24",
+    path: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" },
+  codex: { name: "Codex", color: "var(--n1)", bg: "var(--n12)", viewBox: "0 0 16 16", stroke: true,
+    path: "M4.5 5.5 7 8l-2.5 2.5M8.5 10.5h3" },
+  antigravity: { name: "Antigravity", color: "#4285F4", bg: "rgba(66, 133, 244, .14)", viewBox: "0 0 24 24",
+    path: "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" },
+};
+
+let data = null, lastKey = "", etag = "", fetchedAt = 0, failing = false;
+let tasksById = new Map(), changesById = new Map();
+const phoneQuery = window.matchMedia("(max-width: 600px)");
+let phone = phoneQuery.matches;
+const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
+             quickMerged: false, tools: new Set(), group: "", query: "", pending: {}, armed: {}, design: {}, conv: {}, reply: {}, requests: {}, note: {}, tokens: {}, timelines: {}, commands: {} };
+let uiLoadedRepo = "", lastTriggerKey = "";
+const uiKey = (repo) => `swfactory.ui.${repo}`;
+function loadUiState(repo) {
+  if (!repo || repo === uiLoadedRepo) return;
+  uiLoadedRepo = repo;
+  try {
+    const saved = JSON.parse(localStorage.getItem(uiKey(repo)) || "null");
+    if (!saved || typeof saved !== "object") return;
+    if (Array.isArray(saved.open)) ui.open = new Set(saved.open.map(String));
+    if (Array.isArray(saved.folded)) ui.folded = new Set(saved.folded.map(String));
+    if (typeof saved.group === "string") ui.group = saved.group;
+    if (typeof saved.showOldDone === "boolean") ui.showOldDone = saved.showOldDone;
+    if (typeof saved.quickMerged === "boolean") ui.quickMerged = saved.quickMerged;
+  } catch (e) { /* storage unavailable */ }
+}
+function saveUiState() {
+  if (!data || !data.repo) return;
+  try {
+    localStorage.setItem(uiKey(data.repo), JSON.stringify({
+      open: [...ui.open], folded: [...ui.folded], group: ui.group,
+      showOldDone: ui.showOldDone, quickMerged: ui.quickMerged,
+    }));
+  } catch (e) { /* storage unavailable */ }
+}
+function toggleSet(set, key) { if (set.has(key)) set.delete(key); else set.add(key); saveUiState(); }
+
+// --- DOM helpers ----------------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+// A relative time that `tick` keeps current without a re-render.
+const when = (iso) => iso ? h("span", { "data-at": iso }, ago(iso)) : null;
+function h(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "value") node.value = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+// A colour that is a CSS variable has to be a style; the attribute does not resolve `var()`.
+function paint(el, prop, value) { if (String(value).startsWith("var(")) el.style[prop] = value; else el.setAttribute(prop, value); }
+function svg(viewBox, paths, opts = {}) {
+  const node = document.createElementNS(SVGNS, "svg");
+  node.setAttribute("viewBox", viewBox);
+  node.setAttribute("width", opts.size || 16); node.setAttribute("height", opts.size || 16);
+  node.setAttribute("aria-hidden", "true");
+  for (const d of [].concat(paths)) {
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", d);
+    if (opts.stroke) { p.setAttribute("fill", "none"); paint(p, "stroke", opts.color || "currentColor");
+      p.setAttribute("stroke-width", opts.width || 1.5); p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("stroke-linejoin", "round"); }
+    else paint(p, "fill", opts.color || "currentColor");
+    node.append(p);
+  }
+  return node;
+}
+const ICON = {
+  chevron: () => svg("0 0 16 16", "m4 6 4 4 4-4", { stroke: true, size: 14 }),
+  close: () => svg("0 0 16 16", "m4.5 4.5 7 7m0-7-7 7", { stroke: true, size: 14 }),
+  arrow: () => svg("0 0 16 16", "M6 4h6v6M12 4l-8 8", { stroke: true, size: 12 }),
+  plus: () => svg("0 0 16 16", "M8 3.5v9M3.5 8h9", { stroke: true, size: 14 }),
+  terminal: () => svg("0 0 16 16", ["M4.5 6 7 8l-2.5 2", "M8.5 10.5h3"], { stroke: true, size: 14 }),
+  bell: () => svg("0 0 16 16", ["M4 6.5a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4H2.5S4 9.5 4 6.5Z", "M6.5 12.5a1.5 1.5 0 0 0 3 0"], { stroke: true, size: 14 }),
+  moon: () => svg("0 0 16 16", "M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3Z", { stroke: true, size: 14 }),
+  sun: () => svg("0 0 16 16", ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z", "M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"], { stroke: true, size: 14 }),
+};
+// A status ring: empty (to do), half (working), full with a check (done), dashed (being designed).
+function ring(kind) {
+  const node = document.createElementNS(SVGNS, "svg");
+  node.setAttribute("viewBox", "0 0 16 16"); node.setAttribute("width", 14); node.setAttribute("height", 14);
+  node.setAttribute("aria-hidden", "true"); node.style.flex = "none";
+  const color = { design: "var(--n9)", waiting: "var(--amber-dot)", ready: "var(--n11)", working: "var(--blue-dot)",
+                  done: "var(--green-dot)", rejected: "var(--n8)" }[kind] || "var(--n9)";
+  const add = (tag, attrs) => { const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) { if (k === "fill" || k === "stroke") paint(el, k, v); else el.setAttribute(k, v); }
+    node.append(el); };
+  if (kind === "done") {
+    add("circle", { cx: 8, cy: 8, r: 6.5, fill: color });
+    add("path", { d: "m5.3 8.2 1.8 1.8 3.6-3.8", fill: "none", stroke: "var(--surface)", "stroke-width": 1.6,
+                  "stroke-linecap": "round", "stroke-linejoin": "round" });
+  } else {
+    add("circle", { cx: 8, cy: 8, r: 6, fill: "none", stroke: color, "stroke-width": 1.5,
+                    ...(kind === "design" ? { "stroke-dasharray": "2.4 2.2" } : {}) });
+    if (kind === "working") add("path", { d: "M8 4.5a3.5 3.5 0 0 1 0 7z", fill: color });
+    if (kind === "waiting") add("path", { d: "M8 4.5a3.5 3.5 0 1 1-3.5 3.5H8z", fill: color });
+  }
+  return node;
+}
+const marks = new Map();  // one SVG per agent, cloned
+function avatar(agent, opts = {}) {
+  if (!agent) return null;
+  const known = AGENTS[agent];
+  const label = (known ? known.name : agent) + (opts.role ? ` · ${opts.role}` : "");
+  if (!known) return h("span", { class: "av" + (opts.lg ? " lg" : ""), title: label, role: "img", "aria-label": label },
+    agent.slice(0, 1).toUpperCase());
+  if (!marks.has(agent)) marks.set(agent, svg(known.viewBox, known.path, { stroke: known.stroke, color: known.color, width: 1.6 }));
+  const mark = marks.get(agent).cloneNode(true);
+  return h("span", { class: "av" + (opts.lg ? " lg" : ""), style: `background:${known.bg}`, title: label,
+    role: "img", "aria-label": label }, mark);
+}
+const agentName = (agent) => (AGENTS[agent] || { name: agent || "" }).name;
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (isNaN(s)) return "";
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  const d = Math.round(s / 86400);
+  return d === 1 ? "yesterday" : `${d}d ago`;
+}
+const shortId = (id) => String(id).replace(/^CHG-/, "");
+const changeOf = (id) => changesById.get(id);
+const taskOf = (id) => tasksById.get(id);
+const canAct = () => !EMBEDDED && Boolean(TOKEN);
+function safeUrl(url) {
+  try { return url && ["https:", "http:"].includes(new URL(url).protocol) ? url : null; } catch (e) { return null; }
+}
+function stop(fn) { return (event) => { event.stopPropagation(); fn(event); }; }
+// Enter or Space on a row or a card itself; on a button inside it, the key is that button's.
+function pressed(fn) { return (event) => { if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+  event.preventDefault(); fn(event); }; }
+
