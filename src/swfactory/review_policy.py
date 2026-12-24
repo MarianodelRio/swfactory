@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from swfactory import task_states
 from swfactory.proof import invalid, nonempty
 from swfactory.state import State
 
@@ -83,8 +84,6 @@ def _diagnosis(value: Any) -> dict[str, Any]:
 
 
 def append(state: State, saved: dict[str, Any], cfg: dict[str, Any]) -> State:
-    from swfactory import tasks
-
     state["reviews"].append(saved)
     if not saved.get("historical") and saved["verdict"] == "pass":
         state["review_diagnosis"] = None
@@ -96,6 +95,6 @@ def append(state: State, saved: dict[str, Any], cfg: dict[str, Any]) -> State:
                                      **saved["diagnosis"]}
         if count >= limit(cfg):
             if state["state"] == "blocked":  # paused by a usage limit while the report arrived
-                state = tasks.transition(state, "unblock")
-            state = tasks.transition(state, "block", reason=tasks.REVIEW_NOT_CONVERGING)
+                state = task_states.transition(state, "unblock")
+            state = task_states.transition(state, "block", reason=task_states.REVIEW_NOT_CONVERGING)
     return state

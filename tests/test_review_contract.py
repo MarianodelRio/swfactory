@@ -10,7 +10,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import board, improve, proof, reviews, tasks
+from swfactory import board, improve, proof, reviews, task_states, tasks
 from swfactory.output import FactoryError
 
 
@@ -140,7 +140,8 @@ def test_assessment_cannot_lower_the_severity_of_an_unresolved_finding(ctx, tmp_
 
 def test_late_prior_period_result_cannot_consume_new_allowance(ctx, tmp_path):
     run = reserve(ctx)
-    ctx.store.update_task(TASK, lambda s: tasks.transition(s, "block", reason=tasks.REVIEW_NOT_CONVERGING), "test")
+    ctx.store.update_task(
+        TASK, lambda s: task_states.transition(s, "block", reason=task_states.REVIEW_NOT_CONVERGING), "test")
     tasks.unblock(TASK, ctx)
     result = deliver(ctx, tmp_path, run, "fail", [MAJOR])
     assert result["review"]["historical"] and result["state"] == "in_review"

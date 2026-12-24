@@ -42,6 +42,7 @@ from swfactory import (
     design_model,
     git,
     launcher,
+    limit_text,
     limits,
     locks,
     orca,
@@ -53,6 +54,7 @@ from swfactory import (
     sync,
     system,
     task_resume,
+    task_states,
     tasks,
     tokens,
     trust,
@@ -212,7 +214,7 @@ def collect(ctx: tasks.Context, home: Path, *, antigravity_usage: dict[str, Any]
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
-        working = record is not None and record["state"] in tasks.WORKING
+        working = record is not None and record["state"] in task_states.WORKING
         active = record is not None and record["state"] in tasks.ACTIVE
         live = activity.liveness(record, ctx.store.root) if working and record else None
         missing = activity.workspace_missing(record) if active and record else False
@@ -650,15 +652,15 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     if row.get("needs_you") and row["liveness"] == "finished":  # a setup that failed: its agent never started
         return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "blocked":
-        if reason == limits.REASON:
-            return {"kind": reason, "text": limits.describe(row.get("limit"))}
-        if reason == tasks.DESIGN_CHANGED:
+        if reason == task_states.REASON:
+            return {"kind": reason, "text": limit_text.describe(row.get("limit"))}
+        if reason == task_states.DESIGN_CHANGED:
             return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
         if reason == "design_change_requested":
             return {"kind": "design_change_requested", "text": "Waiting for the design change"}
-        if reason == tasks.PAUSED:
+        if reason == task_states.PAUSED:
             return {"kind": "paused", "text": "Paused by you: continue in its terminal"}
-        if reason == tasks.REVIEW_NOT_CONVERGING:
+        if reason == task_states.REVIEW_NOT_CONVERGING:
             return {"kind": "review_stuck", "text": "Its reviews do not converge: decide how to go on"}
         att: dict[str, str] = {"kind": "blocked", "text": f"Stopped: {reason}"}
         if suggestion := row.get("blocked_suggestion"):
@@ -892,7 +894,7 @@ def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: 
     """Whether `task resume` can continue this task's lead session right now, from the runs already read."""
     if record is None or not task["approved"] or missing or not record.get("workspace"):
         return False
-    if record["state"] not in ("interrupted", *tasks.WORKING):
+    if record["state"] not in ("interrupted", *task_states.WORKING):
         return False
     lead_id = tasks.last_attempt(record).get("run")
     if not lead_id:
@@ -901,7 +903,7 @@ def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: 
     if lead is None or not lead.get("session_id"):
         return False
     live = runs.liveness(lead)
-    return live == "finished" if record["state"] in tasks.WORKING else live != "alive"
+    return live == "finished" if record["state"] in task_states.WORKING else live != "alive"
 
 
 def design_text(ctx: tasks.Context, change_id: str) -> dict[str, Any]:

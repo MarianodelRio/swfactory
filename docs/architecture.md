@@ -23,6 +23,8 @@ published to PyPI via GitHub Actions trusted publishing.
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
   in the order the verifies asked) and the landing turn.
+- `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
+- `task_states.py` — the task state machine: transitions, blocked reasons and their guards.
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task
   and says what can be done about it.
 - `task_resume.py` — `task resume`: the same session or a fresh lead for usage limits, and continuing an

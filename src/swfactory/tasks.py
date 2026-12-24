@@ -53,7 +53,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 from swfactory import (
     activity,
@@ -67,6 +67,7 @@ from swfactory import (
     landing,
     language,
     launcher,
+    limit_text,
     limits,
     locks,
     models,
@@ -81,6 +82,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_states,
     terminals,
     verification,
     workspaces,
@@ -98,91 +100,8 @@ from swfactory.output import (
 )
 from swfactory.state import State, TaskStore, iso, now, parse
 
-# Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
-PAUSED = "paused"
-DESIGN_CHANGED = "design_changed"
-DESIGN_CHANGE_REQUESTED = "design_change_requested"
-DESIGN_BLOCK_REASONS = (DESIGN_CHANGED, DESIGN_CHANGE_REQUESTED)
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
-REVIEW_NOT_CONVERGING = "review_not_converging"
-
-# (state, action) -> next state. `block` records the previous state in
-# `blocked_from`; `unblock` and `reapprove` return to it. The callers check the conditions
-# that are not about states: a valid approval for `unblock`, liveness for `recover`.
-TRANSITIONS: dict[tuple[str, str], str] = {
-    ("ready", "claim"): "in_progress",  # swfactory task claim
-    ("interrupted", "recover"): "in_progress",  # swfactory task recover --confirm
-    ("in_progress", "recover"): "in_progress",  # only when liveness is unknown
-    ("in_review", "recover"): "in_progress",  # also only when unknown; the new lead reviews again
-    ("blocked", "recover"): "in_progress",  # a new agent takes over (not for design_changed)
-    ("interrupted", "resume"): "in_progress",  # swfactory task resume: continue the lead's session
-    ("in_progress", "resume"): "in_progress",  # lead run finished before status marked it interrupted
-    ("in_review", "resume"): "in_review",  # its reviews go on, and count
-    ("in_progress", "submit"): "in_review",  # swfactory task review
-    ("in_progress", "finish"): "to_merge",  # swfactory task finish (closing gates)
-    ("in_review", "finish"): "to_merge",
-    ("to_merge", "merged"): "done",  # sync saw it in the base branch, or the person said so
-    ("to_merge", "rework"): "in_progress",  # swfactory task rework: the person requests changes
-    ("done", "unmerged"): "to_merge",  # a task finished before `to_merge` existed, not merged yet
-    ("in_progress", "block"): "blocked",  # task block, a read pause note, a design change
-    ("in_review", "block"): "blocked",  # also a review that does not converge
-    ("interrupted", "block"): "blocked",  # a design change
-    ("in_progress", "interrupt"): "interrupted",  # status/recover: the lead agent finished
-    ("in_review", "interrupt"): "interrupted",  # before finish, while the reviews run
-}
-RETURNS = {"unblock", "reapprove"}
-# States that a design change blocks.
-BLOCKED_BY_DESIGN_CHANGE = ("in_progress", "in_review", "interrupted")
-
-
-def transition(task: State, action: str, current: str | None = None, reason: str | None = None) -> State:
-    """Return a copy of `task` after `action`. `current` is the computed state (`pending` or
-    `ready`) of a task that has no stored state yet; a stored state always wins."""
-    state: str = task["state"] or current or ""
-    result = copy.deepcopy(task)
-
-    if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == limits.REASON:
-        # The limit it comes back from is not applied again; only a later one is.
-        result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
-
-    if action in RETURNS and state == "blocked":
-        if action == "reapprove" and task["blocked_reason"] not in DESIGN_BLOCK_REASONS:
-            _reject(task, action, f"it is blocked for '{task['blocked_reason']}', not by a design change")
-        result.update(state=task["blocked_from"], blocked_reason=None, blocked_from=None)
-        result.pop("blocked_suggestion", None)
-        result.pop("blocked_detail", None)
-        return result
-
-    target = TRANSITIONS.get((state, action))
-    if target is None:
-        _reject(task, action, f"not allowed from '{state}'")
-    if state == "blocked" and action == "recover":
-        if task["blocked_reason"] in DESIGN_BLOCK_REASONS:
-            _reject(task, action, "it is blocked by a design change: approve the design again first")
-        result.update(blocked_reason=None, blocked_from=None)
-        result.pop("blocked_suggestion", None)
-        result.pop("blocked_detail", None)
-    if action == "block":
-        if not reason:
-            _reject(task, action, "a reason is required")
-        result.update(blocked_reason=reason, blocked_from=state)
-        result.pop("blocked_suggestion", None)
-        result.pop("blocked_detail", None)
-    result["state"] = target
-    return result
-
-
-def _reject(task: State, action: str, why: str) -> NoReturn:
-    message = f"cannot {action} {task['task']}: {why}"
-    if task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block"):
-        message += (f" (blocked: {task.get('blocked_reason')}). If the person resumed the work, they unblock it "
-                    f"first: swfactory task unblock {task['task']}")
-    blocked = task.get("state") == "blocked" and action not in ("unblock", "reapprove", "recover", "block")
-    command = "unblock" if blocked else "show"
-    raise FactoryError("invalid_transition", message, EXIT_PRECONDITION,
-                       next=f"swfactory task {command} {task['task']}")
-
 
 def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
                           change_id: str | None, ctx: Context | None) -> str | None:
@@ -221,34 +140,17 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
         stored = store.read_task(task_id)
         if stored is None:
             continue
-        if not approved and stored["state"] in BLOCKED_BY_DESIGN_CHANGE:
-            block_fn = _if_state(BLOCKED_BY_DESIGN_CHANGE, "block", DESIGN_CHANGED)
+        if not approved and stored["state"] in task_states.BLOCKED_BY_DESIGN_CHANGE:
+            block_fn = task_states.if_state(task_states.BLOCKED_BY_DESIGN_CHANGE, "block", task_states.DESIGN_CHANGED)
             store.update_task(task_id, block_fn, "design_changed")
-        elif approved and stored["state"] == "blocked" and stored.get("blocked_reason") in DESIGN_BLOCK_REASONS:
-            updated = store.update_task(task_id, _if_state(("blocked",), "reapprove", None), "reapproved")
+        elif (approved and stored["state"] == "blocked"
+              and stored.get("blocked_reason") in task_states.DESIGN_BLOCK_REASONS):
+            updated = store.update_task(task_id, task_states.if_state(("blocked",), "reapprove", None), "reapproved")
             if updated["state"] != "blocked":
                 warning = _tell_reapproved_lead(task_id, updated, store, change_id, ctx)
                 if warning:
                     warnings.append(warning)
     return warnings
-
-
-def _require(task: State, states: tuple[str, ...], action: str) -> None:
-    if task["state"] not in states:
-        _reject(task, action, f"it is {task['state']}")
-
-
-def _if_state(states: tuple[str, ...], action: str, reason: str | None) -> Callable[[State], State]:
-    """A transition applied inside the task lock only if the state is still one of `states`."""
-
-    def apply(task: State) -> State:
-        if task["state"] not in states:
-            return task
-        if action == "reapprove" and task["blocked_reason"] not in DESIGN_BLOCK_REASONS:
-            return task
-        return transition(task, action, reason=reason)
-
-    return apply
 
 
 class Context:
@@ -449,10 +351,10 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
             return current  # something else changed it meanwhile
         if merged:
             if current["state"] == "to_merge":
-                current = transition(current, "merged")
+                current = task_states.transition(current, "merged")
             current["merged_at"] = when
         elif current["state"] == "done":
-            current = transition(current, "unmerged")
+            current = task_states.transition(current, "unmerged")
         if current.get("pull_request"):
             current["pull_request"]["closed"] = closed
         return current
@@ -706,7 +608,7 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     would be refused now. Changes nothing and does not run the archive hook."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
-        _reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
+        task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
     path = workspace_path(record)
     branch = (record.get("workspace") or {}).get("branch")
     present = path.is_dir()
@@ -739,7 +641,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     repo's archive hook fails (unless `ignore_hook_failure`)."""
     _, record = _started(task_id, ctx)
     if record["state"] != "done":
-        _reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
+        task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
     if keep:
         ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "kept"}, "cleanup_kept")
         return {"task": task_id, "kept": True}, []
@@ -941,7 +843,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         data["freshness"] = task_freshness(task, record, cfg, ctx)
     if unfinished and (rework_round := _open_rework(stored)):
         data["rework"] = rework_round
-    if limits.limited(record):
+    if task_states.limited(record):
         data["limit"] = stored.get("limit")
     data.update(_verify_lock(task_id, ctx))
     return data
@@ -1259,7 +1161,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         workspace = workspaces.create(name, start_ref, ctx.main_checkout, _config(ctx))
         try:
             def start(state: State) -> State:
-                state = transition(state, "claim", current="ready")
+                state = task_states.transition(state, "claim", current="ready")
                 state["workspace"] = {"path": workspace["path"], "branch": workspace["branch"]}
                 state["attempts"] = [new_attempt(1)]
                 return state
@@ -1399,7 +1301,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     names the opener of an earlier run to reuse while it is usable."""
     task = _task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
-        _reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
+        task_states.reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
     chosen, warnings = launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
@@ -1416,7 +1318,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         if state["state"] != "in_progress":
             how = (f"swfactory task recover {task_id} --confirm, then launch" if state["state"] == "interrupted"
                    else "only a task in progress is launched")
-            _reject(state, "launch", f"it is {state['state']}; {how}")
+            task_states.reject(state, "launch", f"it is {state['state']}; {how}")
         attempt = state["attempts"][-1]
         if attempt["agent"] is not None and not attempt.get("inherited"):
             message = f"attempt {attempt['id']} of {task_id} already has a lead agent"
@@ -1566,8 +1468,8 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     if state == "in_review":
         return "review pending" if pending else "review passed: finish"
     if state == "blocked":
-        if record["blocked_reason"] == limits.REASON:
-            return limits.describe(record.get("limit"))
+        if record["blocked_reason"] == task_states.REASON:
+            return limit_text.describe(record.get("limit"))
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
         pr = (record.get("pull_request") or {}).get("number")
@@ -1590,9 +1492,9 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     delivered: list[dict[str, Any]] = []
 
     def apply(state: State) -> State:
-        _require(state, WORKING, "checkpoint")
+        task_states.require(state, task_states.WORKING, "checkpoint")
         state["last_checkpoint"] = {"at": now(), "done": [done], "next": next_step}
-        return _deliver_notes(state, delivered)
+        return task_states.deliver_notes(state, delivered)
 
     record = ctx.store.update_task(task_id, apply, "checkpoint")
     paused = record["state"] == "blocked"
@@ -1600,17 +1502,6 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     if paused:
         data["message"] = "paused by the person: stop here; they continue with swfactory task unblock"
     return data, _card(task, record, ctx)
-
-
-def _deliver_notes(state: State, delivered: list[dict[str, Any]]) -> State:
-    """Mark the unread notes as read, adding them to `delivered`; a pause note blocks the task."""
-    unread = [n for n in state["notes"] if not n["read"]]
-    for note in unread:
-        note["read"] = True
-    delivered.extend(dict(n) for n in unread)
-    if any(n.get("pause") for n in unread):
-        return transition(state, "block", reason=PAUSED)
-    return state
 
 
 def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1632,7 +1523,7 @@ def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -
     task, _ = _started(task_id, ctx)
 
     def apply(state: State) -> State:
-        updated = transition(state, "block", reason=reason)
+        updated = task_states.transition(state, "block", reason=reason)
         if suggest is not None:
             updated["blocked_suggestion"] = suggest
         return updated
@@ -1648,9 +1539,9 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     task, record = _started(task_id, ctx)
-    _require(record, ("in_progress", "blocked"), "redesign")
-    if record["state"] == "blocked" and record.get("blocked_reason") == limits.REASON:
-        _reject(record, "redesign", "it is blocked by a usage limit")
+    task_states.require(record, ("in_progress", "blocked"), "redesign")
+    if record["state"] == "blocked" and record.get("blocked_reason") == task_states.REASON:
+        task_states.reject(record, "redesign", "it is blocked by a usage limit")
     change = str(task["change"])
     folder = design_model.change_folder(ctx.changes_dir, change)
     if folder is None:
@@ -1661,10 +1552,10 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     def apply(state: State) -> State:
         if state["state"] == "blocked":
             updated = copy.deepcopy(state)
-            updated["blocked_reason"] = DESIGN_CHANGE_REQUESTED
+            updated["blocked_reason"] = task_states.DESIGN_CHANGE_REQUESTED
             updated.pop("blocked_suggestion", None)
         else:
-            updated = transition(state, "block", reason=DESIGN_CHANGE_REQUESTED)
+            updated = task_states.transition(state, "block", reason=task_states.DESIGN_CHANGE_REQUESTED)
         updated["blocked_detail"] = reason
         return updated
 
@@ -1673,7 +1564,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     return {
         "task": task_id,
         "state": "blocked",
-        "reason": DESIGN_CHANGE_REQUESTED,
+        "reason": task_states.DESIGN_CHANGE_REQUESTED,
         "designer": designer,
     }, warnings
 
@@ -1685,8 +1576,8 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         message = f"{task['change']} is awaiting approval: approve the design again before unblocking"
         raise FactoryError("approval_not_valid", message, EXIT_PRECONDITION)
     def apply(state: State) -> State:
-        review_stop = state["blocked_reason"] == REVIEW_NOT_CONVERGING
-        state = transition(state, "unblock")
+        review_stop = state["blocked_reason"] == task_states.REVIEW_NOT_CONVERGING
+        state = task_states.transition(state, "unblock")
         if review_stop:
             state["review_period"] = state.get("review_period", 0) + 1
             state["review_diagnosis"] = None
@@ -1870,7 +1761,7 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
         fresh = task_freshness(task, record, _config(ctx), ctx)
         if fresh is not None and fresh["verify"] == "repeat":
             return task, record
-    _require(record, WORKING, "verify")
+    task_states.require(record, task_states.WORKING, "verify")
     return task, record
 
 
@@ -2064,9 +1955,9 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     def apply(state: State) -> State:
         nonlocal executions, discarded
-        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
         if state["state"] not in allowed:
-            _reject(state, "verify", f"it became {state['state']} while verifying")
+            task_states.reject(state, "verify", f"it became {state['state']} while verifying")
         kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
         discarded = partial and not kept and bool(state.get("verification_runs"))
         # A result left to CI does not count once the task needs it here.
@@ -2425,9 +2316,9 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     changed, _ = git.uncommitted(cwd)
 
     def apply(state: State) -> State:
-        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
         if state["state"] not in allowed:
-            _reject(state, "verify", "the task changed while attaching evidence")
+            task_states.reject(state, "verify", "the task changed while attaching evidence")
         state["acceptance"][ac] = {"status": "verified", "evidence": relative, "commit": commit, "by": by,
                                    "dirty": bool(changed) or git.run(["rev-parse", "HEAD"], cwd) != commit}
         return state
@@ -2446,9 +2337,9 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     refreshed: State = {}
 
     def apply(state: State) -> State:
-        allowed = (*WORKING, "to_merge") if record["state"] == "to_merge" else WORKING
+        allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
         if state["state"] not in allowed:
-            _reject(state, "verify", "the task changed while refreshing evidence")
+            task_states.reject(state, "verify", "the task changed while refreshing evidence")
         entry = state["acceptance"].get(ac) or {}
         if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):
             message = f"{ac} has no earlier evidence to refresh: record it with --evidence"
@@ -2524,8 +2415,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
 
     def read_notes(state: State) -> State:
         """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
-        _require(state, WORKING, "finish")
-        return _deliver_notes(state, delivered)
+        task_states.require(state, task_states.WORKING, "finish")
+        return task_states.deliver_notes(state, delivered)
 
     record = ctx.store.update_task(task_id, read_notes, "finish_notes")
     if record["state"] == "blocked":
@@ -2585,7 +2476,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     behind = git.behind(base, cwd)
 
     def apply(state: State) -> State:
-        state = transition(state, "finish")
+        state = task_states.transition(state, "finish")
         state["memory"] = memory
         state["scope_warnings"] = out_of_scope
         state["commits"] = commits
@@ -2846,7 +2737,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
 
     def apply(state: State) -> State:
         nonlocal replaced
-        _require(state, ACTIVE, "approve a category for")
+        task_states.require(state, ACTIVE, "approve a category for")
         others = [e for e in state.get("category_approvals") or [] if e.get("category") != category]
         replaced = len(others) != len(state.get("category_approvals") or [])
         state["category_approvals"] = [*others, entry]
@@ -2946,7 +2837,8 @@ def _unpublished(task: dict[str, Any], record: State | None, cfg: dict[str, Any]
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = _started(task_id, ctx)
     if record["state"] != "to_merge":
-        _reject(record, "publish", f"it is {record['state']}; only a finished task waiting to be merged is published")
+        task_states.reject(record, "publish",
+                           f"it is {record['state']}; only a finished task waiting to be merged is published")
     base = ctx.base_or_raise()
     branch = record["workspace"]["branch"]
     git.push_branch(branch, ctx.main_checkout)
@@ -2975,7 +2867,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     scan_mode = str(_config(ctx)["git"]["code_scanning"])
 
     def apply(state: State) -> State:
-        _require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
+        task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = pull_request or state.get("pull_request")
         state["published_at"] = now()
         return state
@@ -3116,8 +3008,6 @@ def pr_body(task: dict[str, Any], record: State, lang: str = "en",
 
 STALE_MINUTES = 10
 ACTIVE = ("in_progress", "in_review", "blocked", "interrupted")
-# States whose lead agent must still be running: liveness is checked and recover is allowed.
-WORKING = ("in_progress", "in_review")
 
 
 def _liveness_and_interrupt(task: dict[str, Any], ctx: Context,
@@ -3126,15 +3016,15 @@ def _liveness_and_interrupt(task: dict[str, Any], ctx: Context,
     finished before `finish` moves the task to `interrupted` now (not with `persist` false: a
     preview changes nothing)."""
     record = ctx.store.read_task(task["id"])
-    if record is None or record["state"] not in WORKING:
+    if record is None or record["state"] not in task_states.WORKING:
         return None, record
     attempt = record["attempts"][-1]["id"]
     liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     if liveness == "finished" and persist:
         def interrupt(state: State) -> State:
-            if state["state"] not in WORKING or state["attempts"][-1]["id"] != attempt:
+            if state["state"] not in task_states.WORKING or state["attempts"][-1]["id"] != attempt:
                 return state  # something else changed the task meanwhile
-            return transition(state, "interrupt")
+            return task_states.transition(state, "interrupt")
 
         record = ctx.store.update_task(task["id"], interrupt, "interrupted")
         _card(task, record, ctx)
@@ -3288,13 +3178,13 @@ def _attention(row: dict[str, Any]) -> list[str]:
     notes = []
     if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
         notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
-    if state == "blocked" and reason == limits.REASON:
-        notes.append(f"{task}: {limits.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+    if state == "blocked" and reason == task_states.REASON:
+        notes.append(f"{task}: {limit_text.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
     elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted" and not row.get("needs_you"):
         notes.append(f"{task} is interrupted: recover it with /factory-status")
-    if row.get("needs_you") and not (state == "blocked" and reason == limits.REASON):  # that one says it already
+    if row.get("needs_you") and not (state == "blocked" and reason == task_states.REASON):  # that one says it already
         notes.append(row["needs_note"])
     if state == "pending" and reason and "merged into" in reason:
         notes.append(f"{task} is pending: {reason}")
@@ -3329,7 +3219,7 @@ def _next_step(
             return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
                     f"{task['id']} --review <id>) and request another")
         return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
-    if state == "blocked" and row["reason"] == limits.REASON:
+    if state == "blocked" and row["reason"] == task_states.REASON:
         return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
                 "--relaunch)")
     if state == "blocked":
@@ -3362,7 +3252,7 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool =
     return f"swfactory task publish {task['id']}"
 
 
-RECOVERABLE = (*WORKING, "interrupted", "blocked")
+RECOVERABLE = (*task_states.WORKING, "interrupted", "blocked")
 
 
 MAX_FEEDBACK = 4000
@@ -3384,7 +3274,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     if record["state"] == "done":
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",
                            EXIT_PRECONDITION)
-    _require(record, ("to_merge",), "request changes on")
+    task_states.require(record, ("to_merge",), "request changes on")
     if not workspaces.exists(workspace_path(record)):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists",
                            EXIT_PRECONDITION)
@@ -3392,7 +3282,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     ctx.store.create_claim(task_id, number)
 
     def apply(state: State) -> State:
-        _require(state, ("to_merge",), "request changes on")
+        task_states.require(state, ("to_merge",), "request changes on")
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="rework")
         inherited = {key: last.get(key) for key in AGENT_CHOICES}
@@ -3402,7 +3292,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
         rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
                        "commit": commits[-1] if commits else None})
         state["rework"] = rounds
-        return transition(state, "rework")
+        return task_states.transition(state, "rework")
 
     try:
         previous = record["attempts"][-1]
@@ -3429,9 +3319,9 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     liveness, current = _liveness_and_interrupt(task, ctx)
     assert current is not None
     record = current
-    _require(record, RECOVERABLE, "recover")
-    if record["state"] == "blocked" and record["blocked_reason"] in DESIGN_BLOCK_REASONS:
-        _reject(record, "recover", "it is blocked by a design change: approve the design again first")
+    task_states.require(record, RECOVERABLE, "recover")
+    if record["state"] == "blocked" and record["blocked_reason"] in task_states.DESIGN_BLOCK_REASONS:
+        task_states.reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     broken = _broken_link(record)
@@ -3455,14 +3345,14 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
                            "then try again", EXIT_PRECONDITION)
 
     def apply(state: State) -> State:
-        _require(state, RECOVERABLE, "recover")
-        if state["state"] == "blocked" and state["blocked_reason"] == REVIEW_NOT_CONVERGING:
+        task_states.require(state, RECOVERABLE, "recover")
+        if state["state"] == "blocked" and state["blocked_reason"] == task_states.REVIEW_NOT_CONVERGING:
             state["review_period"] = state.get("review_period", 0) + 1
             state["review_diagnosis"] = None
         state["attempts"][-1].update(ended_at=now(), result="replaced" if state["state"] == "blocked" or replace
                                      else "interrupted")
         state["attempts"].append(new_attempt(len(state["attempts"]) + 1))
-        return transition(state, "recover")
+        return task_states.transition(state, "recover")
 
     updated = ctx.store.update_task(task_id, apply, "recover")
     attempt = updated["attempts"][-1]["id"]
@@ -3482,9 +3372,9 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
     liveness, current = _liveness_and_interrupt(task, ctx, persist=False)
     assert current is not None
     record = current
-    _require(record, RECOVERABLE, "recover")
-    if record["state"] == "blocked" and record["blocked_reason"] in DESIGN_BLOCK_REASONS:
-        _reject(record, "recover", "it is blocked by a design change: approve the design again first")
+    task_states.require(record, RECOVERABLE, "recover")
+    if record["state"] == "blocked" and record["blocked_reason"] in task_states.DESIGN_BLOCK_REASONS:
+        task_states.reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     broken = _broken_link(record)
@@ -3517,7 +3407,7 @@ def unblock_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     """What `unblock` would do, for the board to show before the person agrees: where the task
     returns to, what else changes, and `refusal` when it would be refused now. Changes nothing."""
     task, record = _started(task_id, ctx)
-    _require(record, ("blocked",), "unblock")
+    task_states.require(record, ("blocked",), "unblock")
     reason, returns_to = record["blocked_reason"], record["blocked_from"]
     refusal: dict[str, str] | None = None
     if not task["approved"]:
@@ -3525,7 +3415,7 @@ def unblock_preview(task_id: str, ctx: Context) -> dict[str, Any]:
                    "message": f"{task['change']} is awaiting approval: approve the design again before unblocking"}
     liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
     steps = [f"Return the task to '{returns_to}'."]
-    if reason == REVIEW_NOT_CONVERGING:
+    if reason == task_states.REVIEW_NOT_CONVERGING:
         steps.append("The reviews count again from zero: a new review period starts.")
     steps.append("Nothing is launched: " + (
         "its agent is still running; tell it in its terminal to continue." if liveness == "alive"

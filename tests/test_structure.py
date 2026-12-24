@@ -51,17 +51,14 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
     ('quick', 'planning'),
     ('quick', 'tasks'),
     ('replies', 'tasks'),
-    ('review_policy', 'tasks'),
     ('reviews', 'design'),
     ('reviews', 'limits'),
-    ('reviews', 'review_policy'),
     ('reviews', 'tasks'),
     ('tasks', 'design'),
     ('tasks', 'limits'),
     ('tasks', 'planning'),
     ('tasks', 'quick'),
     ('tasks', 'replies'),
-    ('tasks', 'review_policy'),
     ('tasks', 'reviews'),
 }
 
@@ -76,14 +73,11 @@ ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('quick', 'tasks._touched_categories'),
     ('reviews', 'tasks._card'),
     ('reviews', 'tasks._config'),
-    ('reviews', 'tasks._deliver_notes'),
     ('reviews', 'tasks._judge'),
-    ('reviews', 'tasks._reject'),
     ('reviews', 'tasks._review_report'),
     ('reviews', 'tasks._short_id'),
     ('reviews', 'tasks._started'),
     ('task_resume', 'tasks._card'),
-    ('task_resume', 'tasks._reject'),
     ('task_resume', 'tasks._set_attempt'),
     ('task_resume', 'tasks._started'),
     ('tasks', 'reviews._runs'),
@@ -95,13 +89,13 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
-    'src/swfactory/board.py': 2050,
+    'src/swfactory/board.py': 2100,
     'src/swfactory/cli.py': 850,
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
     'src/swfactory/reviews.py': 900,
-    'src/swfactory/tasks.py': 3600,
+    'src/swfactory/tasks.py': 3500,
     'tests/test_board.py': 3100,
 }
 

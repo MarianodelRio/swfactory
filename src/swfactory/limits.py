@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, system, transcripts
+from swfactory import activity, limit_text, system, task_states, transcripts
 from swfactory.names import NAMES as NAMES  # re-exported: tasks.py reads limits.NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
@@ -25,13 +25,10 @@ from swfactory.state import State, iso
 if TYPE_CHECKING:
     from swfactory.tasks import Context
 
-REASON = "usage_limit"
 TAIL_BYTES = 64 * 1024  # detection reads no more than this of each transcript
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
 NEWEST = 12  # transcripts of one workspace read per provider
-UNFINISHED_RUNS = ("reserved", "running", "launch_unknown")
 WINDOWS = ("session", "weekly")
-MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
 DURATION_RESET = re.compile(
     r"resets\s+in\s+(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?", re.IGNORECASE)
@@ -43,16 +40,6 @@ WAIT_NEXT = "wait for the reset and resume, do not cancel it (the person runs sw
 
 
 # --- Times ----------------------------------------------------------------------------------------
-
-
-def parse_time(value: Any) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        found = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
 def zone(name: str | None) -> tzinfo | None:
@@ -74,7 +61,7 @@ def reset_from_text(text: str, seen: datetime) -> datetime | None:
                                     minutes=int(duration.group("minutes") or 0),
                                     seconds=int(duration.group("seconds") or 0))
     if iso_match := ISO_RESET.search(text):
-        if parsed := parse_time(iso_match.group(1).rstrip(".")):
+        if parsed := limit_text.parse_time(iso_match.group(1).rstrip(".")):
             return parsed
     match = RESET.search(text)
     if not match or not (match["half"] or match["minute"]):
@@ -87,7 +74,7 @@ def reset_from_text(text: str, seen: datetime) -> datetime | None:
     try:
         wall = local.replace(tzinfo=None, hour=hour, minute=minute, second=0, microsecond=0)
         if match["month"]:
-            wall = wall.replace(month=MONTHS.index(match["month"].lower()) + 1, day=int(match["day"]))
+            wall = wall.replace(month=limit_text.MONTHS.index(match["month"].lower()) + 1, day=int(match["day"]))
         found = wall.replace(tzinfo=named) if named else wall.astimezone()
         if found <= seen:
             wall = wall.replace(year=wall.year + 1) if match["month"] else wall + timedelta(days=1)
@@ -95,24 +82,6 @@ def reset_from_text(text: str, seen: datetime) -> datetime | None:
     except ValueError:
         return None
     return found
-
-
-def clock(value: str | None) -> str | None:
-    """A reset time as the person reads it: "13:50", with the date when it is not today."""
-    moment = parse_time(value)
-    if moment is None:
-        return None
-    local = moment.astimezone()
-    if local.date() == datetime.now().astimezone().date():
-        return local.strftime("%H:%M")
-    return f"{MONTHS[local.month - 1].capitalize()} {local.day} {local.strftime('%H:%M')}"
-
-
-def describe(limit: dict[str, Any] | None) -> str:
-    limit = limit or {}
-    name = NAMES.get(str(limit.get("provider")), "Usage")
-    until = clock(limit.get("resets_at"))
-    return f"⏸ {name} limit until {until}" if until else f"⏸ {name} limit (reset time unknown)"
 
 
 # --- Transcripts ----------------------------------------------------------------------------------
@@ -236,7 +205,7 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     from swfactory import tasks
 
     workspace = tasks.workspace_path(record)
-    started = parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
+    started = limit_text.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()
     claude = [p for folder in activity.claude_project_dirs(activity.claude_roots(home, accounts), workspace)
@@ -248,7 +217,7 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     for provider, path in files:
         parse = _claude_entry if provider == "claude" else _codex_entry
         for entry in reversed(_lines(path, TAIL_BYTES, tail=True)):
-            said, at = parse(entry), parse_time(entry.get("timestamp"))
+            said, at = parse(entry), limit_text.parse_time(entry.get("timestamp"))
             if said and at and at.timestamp() >= since:
                 break
         else:
@@ -262,13 +231,13 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
             continue
         if attempt is not None and run.get("attempt") is not None and run.get("attempt") != attempt:
             continue
-        at = parse_time(run.get("last_event_at"))
+        at = limit_text.parse_time(run.get("last_event_at"))
         if at is None or at.timestamp() < since:
             continue
-        limit_text = (run.get("last_message") or run.get("error") or "usage limit"
+        stopped = (run.get("last_message") or run.get("error") or "usage limit"
                       if run.get("agent_state") == "limited" else None)
         found.append({"id": run.get("session_id") or run["id"], "provider": "antigravity", "at": at,
-                      "limit": limit_text, "review_id": run.get("review_id")})
+                      "limit": stopped, "review_id": run.get("review_id")})
     return found
 
 
@@ -276,12 +245,12 @@ def evaluate(record: State, ctx: Context, sessions: list[dict[str, Any]]) -> dic
     """`{provider, window, resets_at, seen_at, sessions}` when an agent of the task is stopped at a
     limit, else None. Counts the lead (the newest session that is not a review) and the reviewer of
     every unfinished review; a limit the task already came back from is not counted again."""
-    unfinished = {r["id"] for r in record.get("review_runs", []) if r["status"] in UNFINISHED_RUNS}
+    unfinished = {r["id"] for r in record.get("review_runs", []) if r["status"] in task_states.UNFINISHED_RUNS}
     newest: dict[str | None, dict[str, Any]] = {}
     for session in sorted(sessions, key=lambda s: s["at"]):
         if session["review_id"] is None or session["review_id"] in unfinished:
             newest[session["review_id"]] = session
-    acknowledged = parse_time(record.get("limit_ack"))
+    acknowledged = limit_text.parse_time(record.get("limit_ack"))
     limited = [s for s in newest.values()
                if s["limit"] is not None and (acknowledged is None or s["at"] > acknowledged)]
     if not limited:
@@ -298,7 +267,7 @@ def evaluate(record: State, ctx: Context, sessions: list[dict[str, Any]]) -> dic
 def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     window = "weekly" if "weekly" in session["limit"].lower() else "session"
     usage = (ctx.accounts().get(session["provider"]) or {}).get(window) or {}
-    reported = parse_time(usage.get("resets_at"))
+    reported = limit_text.parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
     # Antigravity's message does not say which window it is: only the weekly one resets that late.
@@ -313,10 +282,6 @@ def active_account(accounts: dict[str, Any], provider: str) -> str | None:
 
 
 # --- Blocking -------------------------------------------------------------------------------------
-
-
-def limited(record: State | None) -> bool:
-    return record is not None and record["state"] == "blocked" and record["blocked_reason"] == REASON
 
 
 def refresh(task_id: str, ctx: Context, home: Path | None = None) -> State | None:
@@ -338,14 +303,15 @@ def _apply(task_id: str, record: State | None, ctx: Context,
            home: Path) -> tuple[State | None, dict[str, Any] | None]:
     from swfactory import tasks
 
-    if record is None or not record.get("workspace") or not (record["state"] in tasks.WORKING or limited(record)):
+    if record is None or not record.get("workspace") or not (
+            record["state"] in task_states.WORKING or task_states.limited(record)):
         return record, None
     sessions = scan(record, ctx, home)
     found = evaluate(record, ctx, sessions)
-    blocked = limited(record)
-    seen = parse_time((record.get("limit") or {}).get("seen_at"))
+    blocked = task_states.limited(record)
+    seen = limit_text.parse_time((record.get("limit") or {}).get("seen_at"))
     if found:
-        latest = parse_time(found["seen_at"])
+        latest = limit_text.parse_time(found["seen_at"])
         if blocked and seen and latest and latest <= seen:
             return record, found
     elif not (blocked and seen and any(s["at"] > seen for s in sessions)):
@@ -359,11 +325,11 @@ def _apply(task_id: str, record: State | None, ctx: Context,
         if state["attempts"][-1]["id"] != attempt or state.get("limit_ack") != record.get("limit_ack"):
             return state  # something else changed the task meanwhile
         if not found:
-            return tasks.transition(state, "unblock") if limited(state) else state
-        if state["state"] in tasks.WORKING:
+            return task_states.transition(state, "unblock") if task_states.limited(state) else state
+        if state["state"] in task_states.WORKING:
             account = active_account(ctx.accounts(), found["provider"])
-            state = tasks.transition(state, "block", reason=REASON)
-        elif limited(state):  # the account the limit was first seen on stays
+            state = task_states.transition(state, "block", reason=task_states.REASON)
+        elif task_states.limited(state):  # the account the limit was first seen on stays
             account = (state.get("limit") or {}).get("account")
         else:
             return state
@@ -371,7 +337,7 @@ def _apply(task_id: str, record: State | None, ctx: Context,
                           "account": account}
         return state
 
-    updated = ctx.store.update_task(task_id, apply, REASON if found else "usage_limit_over")
+    updated = ctx.store.update_task(task_id, apply, task_states.REASON if found else "usage_limit_over")
     tasks._card(task, updated, ctx)
     return updated, found
 
@@ -380,7 +346,7 @@ def _apply(task_id: str, record: State | None, ctx: Context,
 
 
 def _passed(limit: dict[str, Any]) -> bool:
-    resets = parse_time(limit.get("resets_at"))
+    resets = limit_text.parse_time(limit.get("resets_at"))
     return resets is not None and resets <= datetime.now(UTC)
 
 
@@ -405,11 +371,11 @@ def can_resume(record: State, accounts: dict[str, Any]) -> bool:
     limit = record.get("limit") or {}
     provider = str(limit.get("provider"))
     same_account = active_account(accounts, provider) == limit.get("account")
-    return limited(record) and (_passed(limit) or (same_account and _below(accounts, provider)))
+    return task_states.limited(record) and (_passed(limit) or (same_account and _below(accounts, provider)))
 
 
 def can_relaunch(record: State, accounts: dict[str, Any]) -> bool:
-    if not limited(record):
+    if not task_states.limited(record):
         return False
     limit = record.get("limit") or {}
     provider = str(record["attempts"][-1].get("agent") or limit.get("provider"))
@@ -422,7 +388,7 @@ def check_reviewer(provider: str, ctx: Context) -> None:
     used = used_percent(ctx.accounts(), provider)
     if used is None or used[0] < 100:
         return
-    until = clock(used[1])
+    until = limit_text.clock(used[1])
     raise FactoryError("agent_limited",
                        f"{NAMES.get(provider, provider)} is at its usage limit"
                        + (f" until {until}" if until else "")

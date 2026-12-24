@@ -31,7 +31,7 @@ from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_PRECONDITION, Facto
 State = dict[str, Any]
 
 # Every task state a task can show: the two computed ones (no state file yet) and those in
-# `tasks.TRANSITIONS`.
+# `task_states.TRANSITIONS`.
 TASK_STATES = ("pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done")
 
 
