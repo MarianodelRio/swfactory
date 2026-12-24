@@ -424,3 +424,194 @@ def test_the_command_of_a_manual_run_works_from_any_folder(project: Any, tmp_pat
     assert main(["agent", "run", "--run", "r-1", "--repo", str(project.root)]) == 0
     [(root, run_id)] = seen
     assert root.resolve() == (project.root / ".factory/state").resolve() and run_id == "r-1"
+
+
+# --- golden: spawn.resolve matrix & config validation ------------------------------------------
+
+
+def _setup_resolve_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *,
+                       orca_up: bool, plat: str, headless: bool, which_bins: set[str]) -> None:
+    monkeypatch.setattr(spawn, "detect", terminals.detect)
+    monkeypatch.setattr(terminals, "platform", lambda: plat)
+    monkeypatch.setattr(terminals, "which", lambda name: f"/bin/{name}" if name in which_bins else None)
+    if headless:
+        monkeypatch.delenv("DISPLAY", raising=False)
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", ":0")
+    if not orca_up:
+        monkeypatch.setenv("SWFACTORY_ORCA", json.dumps([str(tmp_path / "no-such-orca")]))
+        orca.reset_ready()
+
+
+@pytest.mark.parametrize(
+    ("setting", "orca_up", "plat", "headless", "which_bins", "prefer", "expected"),
+    [
+        # auto: Orca wins whenever up, regardless of OS or headless
+        ("auto", True, "linux", False, {"xterm"}, None, "orca"),
+        ("auto", True, "linux", True, set(), None, "orca"),
+        ("auto", True, "darwin", False, {"osascript"}, None, "orca"),
+        ("auto", True, "win32", False, {"wt"}, None, "orca"),
+        # auto without Orca: OS terminal when graphical + installed, else manual
+        ("auto", False, "linux", False, {"xterm"}, None, "xterm"),
+        ("auto", False, "linux", False, {"gnome-terminal", "xterm"}, None, "gnome-terminal"),
+        ("auto", False, "linux", False, set(), None, "manual"),
+        ("auto", False, "linux", True, {"xterm"}, None, "manual"),
+        ("auto", False, "darwin", False, {"osascript"}, None, "macos-terminal"),
+        ("auto", False, "darwin", False, set(), None, "manual"),
+        ("auto", False, "win32", False, {"wt"}, None, "windows-terminal"),
+        ("auto", False, "win32", False, set(), None, "console"),
+        # orca setting
+        ("orca", True, "linux", True, set(), None, "orca"),
+        # manual setting
+        ("manual", True, "linux", False, {"xterm"}, None, "manual"),
+        ("manual", False, "win32", False, {"wt"}, None, "manual"),
+        # explicit OS terminal setting
+        ("xterm", True, "linux", False, {"xterm"}, None, "xterm"),
+        ("xterm", False, "linux", False, {"gnome-terminal", "xterm"}, None, "xterm"),
+        ("macos-terminal", False, "darwin", False, {"osascript"}, None, "macos-terminal"),
+        ("windows-terminal", False, "win32", False, {"wt"}, None, "windows-terminal"),
+        ("console", False, "win32", False, set(), None, "console"),
+        # prefer overrides setting when usable, falls back to setting when unusable
+        ("manual", True, "linux", False, {"xterm"}, "orca", "orca"),
+        ("auto", True, "linux", False, {"xterm"}, "manual", "manual"),
+        ("auto", False, "linux", False, {"xterm"}, "orca", "xterm"),
+        ("auto", False, "linux", True, {"xterm"}, "xterm", "manual"),
+        ("manual", False, "linux", False, {"gnome-terminal", "xterm"}, "xterm", "xterm"),
+        ("manual", False, "linux", False, {"gnome-terminal"}, "xterm", "manual"),
+    ],
+)
+def test_resolve_matrix_success(fake_orca: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                setting: str, orca_up: bool, plat: str, headless: bool,
+                                which_bins: set[str], prefer: str | None, expected: str) -> None:
+    _setup_resolve_env(monkeypatch, tmp_path, orca_up=orca_up, plat=plat, headless=headless, which_bins=which_bins)
+    assert spawn.resolve(setting, prefer=prefer).name == expected
+
+
+@pytest.mark.parametrize(
+    ("setting", "orca_up", "plat", "headless", "which_bins", "prefer", "err_code", "err_substrings"),
+    [
+        ("orca", False, "linux", False, {"xterm"}, None,
+         "orca_unavailable", ["Orca is not installed or `orca` is not on PATH"]),
+        ("xterm", True, "linux", True, {"xterm"}, None,
+         "no_graphical_session", ["there is no graphical session (DISPLAY and WAYLAND_DISPLAY are not set)"]),
+        ("xterm", False, "linux", False, set(), None,
+         "terminal_unavailable", ["no terminal program was found to open the agent in"]),
+        ("xterm", False, "linux", False, {"gnome-terminal"}, None,
+         "terminal_unavailable", ["the terminal 'xterm' is not available here"]),
+        ("windows-terminal", False, "linux", False, {"xterm"}, None,
+         "terminal_unavailable", ["the terminal 'windows-terminal' is not available here"]),
+        ("macos-terminal", False, "darwin", False, set(), None,
+         "terminal_unavailable", ["no terminal program was found to open the agent in"]),
+        ("orca", False, "linux", False, {"xterm"}, "konsole",
+         "orca_unavailable", ["Orca is not installed"]),
+    ],
+)
+def test_resolve_matrix_errors(fake_orca: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                               setting: str, orca_up: bool, plat: str, headless: bool,
+                               which_bins: set[str], prefer: str | None,
+                               err_code: str, err_substrings: list[str]) -> None:
+    _setup_resolve_env(monkeypatch, tmp_path, orca_up=orca_up, plat=plat, headless=headless, which_bins=which_bins)
+    with pytest.raises(FactoryError) as exc:
+        spawn.resolve(setting, prefer=prefer)
+    assert exc.value.code == err_code
+    for sub in err_substrings:
+        assert sub in exc.value.message
+
+
+def test_config_terminal_open_error_text(project: Any) -> None:
+    from swfactory import config
+
+    path = project.root / ".factory/config.toml"
+    path.write_text('[terminal]\nopen = "alacritty"\n')
+    with pytest.raises(FactoryError) as exc:
+        config.load_config(path)
+    assert exc.value.code == "config_invalid"
+    assert exc.value.message == (
+        "terminal.open is 'alacritty'; allowed values: auto, orca, manual, "
+        + ", ".join(terminals.names())
+    )
+
+
+# --- golden: spawn.focus / close / message / receipt per stored opener ------------------------
+
+
+def _make_run(tmp_path: Path, opener: str | None, ref: str | None, *, missing_terminal: bool = False) -> runs.Run:
+    run = runs.create(tmp_path, {"kind": "task", "id": "T-1"}, "lead", "claude", "prompt", str(tmp_path),
+                      "T-1 · lead", None, None)
+    if missing_terminal:
+        return run
+    return runs.update(tmp_path, run["id"], lambda r: r.update(terminal={"opener": opener, "ref": ref}))
+
+
+def test_stored_opener_orca_focus_close_message_receipt(tmp_path: Path, fake_orca: Any) -> None:
+    run = _make_run(tmp_path, "orca", "term_1")
+    assert spawn.receipt(run) == {"terminal": "term_1", "opener": "orca"}
+    assert spawn.message(run) == "open it from the Orca sidebar"
+    assert spawn.message(run, conversation=True) == "continue the conversation in its Orca terminal"
+    assert spawn.focus(run) == (True, "brought to the front in Orca")
+    assert spawn.close(run) is True
+    assert fake_orca.calls() == [
+        ["terminal", "switch", "--terminal", "term_1", "--json"],
+        ["terminal", "close", "--terminal", "term_1", "--json"],
+    ]
+
+
+def test_stored_opener_orca_errors_on_focus_and_swallowed_on_close(tmp_path: Path, fake_orca: Any) -> None:
+    run = _make_run(tmp_path, "orca", "term_1")
+    fake_orca.fail("terminal switch", code="not_found", message="gone")
+    with pytest.raises(orca.OrcaError):
+        spawn.focus(run)
+    fake_orca.fail("terminal close", code="not_found", message="gone")
+    assert spawn.close(run) is False
+
+
+def test_stored_opener_manual_focus_close_message_receipt(tmp_path: Path) -> None:
+    run = _make_run(tmp_path, "manual", None)
+    receipt = spawn.receipt(run)
+    assert receipt["opener"] == "manual" and receipt["terminal"] is None
+    assert f"agent run --run {run['id']} --repo " in receipt["command"].replace(Q, "")
+    assert spawn.message(run).startswith("run this in any terminal: ")
+    assert spawn.message(run, conversation=True).startswith("run this in any terminal to continue: ")
+    focused, msg = spawn.focus(run)
+    assert focused is False
+    assert msg.startswith("it was not opened by swfactory: go to the terminal you ran it in (or run: ")
+    assert spawn.close(run) is False
+
+
+def test_stored_opener_os_terminal_focus_close_message_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = FakeOpener(name="xterm")
+    monkeypatch.setattr(spawn, "named", lambda name, version=None: opener if name == "xterm" else None)
+    run = _make_run(tmp_path, "xterm", "win-42")
+    assert spawn.receipt(run) == {"terminal": "win-42", "opener": "xterm"}
+    assert spawn.message(run) == "it opened in xterm"
+    assert spawn.message(run, conversation=True) == "continue the conversation in the xterm it opened in"
+    assert spawn.focus(run) == (True, "brought to the front in xterm")
+    opener.can_focus = False
+    assert spawn.focus(run) == (False, "xterm cannot bring that window to the front: switch to it yourself")
+    assert spawn.close(run) is False
+
+
+def test_stored_opener_missing_terminal_and_legacy_handle(tmp_path: Path, fake_orca: Any) -> None:
+    run = _make_run(tmp_path, None, None, missing_terminal=True)
+    assert spawn.receipt(run) == {"terminal": None, "opener": None}
+    assert spawn.message(run) == "open it from the Orca sidebar"
+    assert spawn.message(run, conversation=True) == "continue the conversation in its Orca terminal"
+    assert spawn.focus(run) == (False, "Orca cannot bring that window to the front: switch to it yourself")
+    assert spawn.close(run) is False
+    # Legacy handle fallback (before runs stored terminal)
+    assert spawn.focus(run, handle="legacy_1") == (True, "brought to the front in Orca")
+    assert spawn.close(run, handle="legacy_1") is True
+    assert fake_orca.calls() == [
+        ["terminal", "switch", "--terminal", "legacy_1", "--json"],
+        ["terminal", "close", "--terminal", "legacy_1", "--json"],
+    ]
+
+
+def test_stored_opener_unknown_name(tmp_path: Path, no_orca: None) -> None:
+    run = _make_run(tmp_path, "warp", "w-9")
+    assert spawn.receipt(run) == {"terminal": "w-9", "opener": "warp"}
+    assert spawn.message(run) == "it opened in warp"
+    assert spawn.message(run, conversation=True) == "continue the conversation in the warp it opened in"
+    assert spawn.focus(run) == (False, "warp cannot bring that window to the front: switch to it yourself")
+    assert spawn.close(run) is False
