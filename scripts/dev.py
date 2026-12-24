@@ -3,8 +3,9 @@
 
 Standard library only (Python 3.11+). Run from the main checkout or any linked worktree:
 
-    uv run scripts/dev.py assign <issue> <slug> [--type feat|fix|docs|test|chore|refactor] [--brief FILE]
-    uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity] [--model M] [--read-only]
+    uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
+        [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
+    uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity] [--model M] [--read-only] [--brief FILE]
     uv run scripts/dev.py pr <worktree> --title T --body FILE [--assisted-by "Tool (model)"]
     uv run scripts/dev.py queue <pr>[:<worktree>]...
     uv run scripts/dev.py wait [<pr>...] [--main]
@@ -43,7 +44,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-BRANCH_TYPES = ("feat", "fix", "docs", "test", "chore", "refactor")
+BRANCH_TYPES = ("feat", "fix", "docs", "test", "chore", "refactor", "perf")
 AGENTS = ("claude", "codex", "antigravity")
 CHANGELOG_SECTIONS = ("Added", "Changed", "Fixed", "Removed")
 FRAGMENT_RE = re.compile(r"^(.+)\.(added|changed|fixed|removed)\.md$", re.IGNORECASE)
@@ -181,8 +182,21 @@ def cmd_assign(args: argparse.Namespace) -> int:
     worker_cfg = cfg.get("worker", {})
     opener = str(worker_cfg.get("opener", "terminal"))
 
-    branch = f"{args.type}/{args.issue}-{args.slug}"
-    wt_name = f"{args.issue}-{args.slug}"
+    if args.second is not None:
+        if args.issue:
+            print("Cannot specify both positional issue and --issue", file=sys.stderr)
+            return 1
+        issue = None if args.first == "-" else args.first
+        slug = args.second
+    else:
+        if args.first == "-":
+            print("Missing slug", file=sys.stderr)
+            return 1
+        issue = None if args.issue in (None, "-") else args.issue
+        slug = args.first
+
+    branch = f"{args.type}/{issue}-{slug}" if issue else f"{args.type}/{slug}"
+    wt_name = f"{issue}-{slug}" if issue else slug
 
     _git("fetch", "-q", "origin", cwd=main_root)
 
@@ -301,7 +315,19 @@ def cmd_launch(args: argparse.Namespace) -> int:
 
     wt_path = Path(args.worktree).resolve()
     assignment = wt_path / ".dev" / "assignment.md"
-    if not assignment.is_file():
+    if args.brief:
+        brief_path = Path(args.brief)
+        if not brief_path.is_file():
+            print(f"Brief file not found: {brief_path}", file=sys.stderr)
+            return 1
+        if assignment.is_file():
+            n = 1
+            while (assignment.parent / f"assignment.{n}.md").exists():
+                n += 1
+            assignment.rename(assignment.parent / f"assignment.{n}.md")
+        assignment.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(brief_path, assignment)
+    elif not assignment.is_file():
         print(f"Assignment file not found: {assignment}", file=sys.stderr)
         return 1
 
@@ -945,8 +971,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_assign = sub.add_parser("assign", help="Create a worktree and write .dev/assignment.md")
-    p_assign.add_argument("issue", help="Issue number")
-    p_assign.add_argument("slug", help="Short kebab-case slug")
+    p_assign.add_argument("first", metavar="issue_or_slug", help="Issue number (or '-' for none), or slug")
+    p_assign.add_argument("second", nargs="?", metavar="slug", help="Short kebab-case slug when issue is given")
+    p_assign.add_argument("--issue", help="Issue number")
     p_assign.add_argument("--type", choices=BRANCH_TYPES, default="feat", help="Branch type (default: feat)")
     p_assign.add_argument("--brief", help="Path to a markdown brief appended to the shared rules")
     p_assign.set_defaults(func=cmd_assign)
@@ -956,6 +983,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--agent", choices=AGENTS, help="Worker agent")
     p_launch.add_argument("--model", help="Model name/id")
     p_launch.add_argument("--read-only", action="store_true", help="Use read-only permissions (Antigravity)")
+    p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
     p_launch.set_defaults(func=cmd_launch)
 
     p_pr = sub.add_parser("pr", help="Check title, commit with trailers, push, and open a PR")

@@ -25,12 +25,14 @@ everyone.
 2. **Issue, then design only if needed.** A bug or feature gets an issue. A design is written only
    when something must be decided: the lead brings each decision to the person with its context,
    the options and a recommendation, and records the answer.
-3. **Assign.** `uv run scripts/dev.py assign <issue> <slug>` makes the worktree and its
+3. **Assign.** `uv run scripts/dev.py assign [<issue>] <slug>` makes the worktree and its
    assignment: the shared worker rules (`scripts/dev/assignment.md`) plus a short brief that points
-   to the issue and to the exact design section. One topic per assignment.
-4. **Launch.** `uv run scripts/dev.py launch <worktree>` starts the worker (in an Orca tab, a
-   terminal or as a subagent, per `.dev.local.toml`). Independent issues run in parallel; never two
-   workers in one worktree.
+   to the issue and to the exact design section. One topic per assignment; chores and refactors
+   that need no issue can omit `<issue>` (or pass `-`).
+4. **Launch.** `uv run scripts/dev.py launch <worktree> [--brief FILE]` starts the worker (in an
+   Orca tab, a terminal or as a subagent, per `.dev.local.toml`). `--brief` replaces
+   `.dev/assignment.md` (keeping the previous one as `.dev/assignment.<n>.md`) for a review or
+   follow-up. Independent issues run in parallel; never two workers in one worktree.
 5. **Review.** When a worker reports, the lead reads the whole diff, not the summary. It runs the
    tests of the touched modules, `ruff` and `mypy`. It fixes small things itself, or sends the worker
    a precise follow-up. Something unexpected found here (a wrong assumption, an older bug) is checked

@@ -716,3 +716,61 @@ def test_wait_waits_for_main_and_prs(dev_env: DevEnv) -> None:
     res_fail = dev_env.run("wait", "42")
     assert res_fail.returncode == 1
     assert "#42" in res_fail.stdout and "lint" in res_fail.stdout and "fail" in res_fail.stdout
+
+
+def test_assign_optional_issue_and_perf_type(dev_env: DevEnv, tmp_path: Path) -> None:
+    worktrees_dir = tmp_path / "wts"
+    (dev_env.repo.root / ".dev.local.toml").write_text(
+        f'[worker]\nopener = "terminal"\nworktrees = {json.dumps(str(worktrees_dir))}\n',
+        encoding="utf-8",
+    )
+
+    res_dash = dev_env.run("assign", "-", "clean-docs", "--type", "chore")
+    assert res_dash.returncode == 0, res_dash.stderr
+    wt_dash = Path(res_dash.stdout.strip())
+    assert wt_dash.name == "clean-docs"
+    assert git("branch", "--show-current", cwd=wt_dash) == "chore/clean-docs"
+
+    res_single = dev_env.run("assign", "fast-loop", "--type", "perf")
+    assert res_single.returncode == 0, res_single.stderr
+    wt_single = Path(res_single.stdout.strip())
+    assert wt_single.name == "fast-loop"
+    assert git("branch", "--show-current", cwd=wt_single) == "perf/fast-loop"
+
+    res_flag = dev_env.run("assign", "--issue", "77", "fast-path", "--type", "perf")
+    assert res_flag.returncode == 0, res_flag.stderr
+    wt_flag = Path(res_flag.stdout.strip())
+    assert wt_flag.name == "77-fast-path"
+    assert git("branch", "--show-current", cwd=wt_flag) == "perf/77-fast-path"
+
+    res_both = dev_env.run("assign", "12", "conflict", "--issue", "99")
+    assert res_both.returncode != 0
+
+    res_only_dash = dev_env.run("assign", "-")
+    assert res_only_dash.returncode != 0
+
+
+def test_launch_brief_rotates_previous_assignment(dev_env: DevEnv, tmp_path: Path) -> None:
+    wt = dev_env.repo.add_worktree("feat/88-brief")
+    (wt / ".dev").mkdir(parents=True, exist_ok=True)
+    (wt / ".dev" / "assignment.md").write_text("First assignment\n", encoding="utf-8")
+    (dev_env.repo.root / ".dev.local.toml").write_text('[worker]\nopener = "terminal"\nagent = "claude"\n')
+
+    brief1 = tmp_path / "review.md"
+    brief1.write_text("Review brief\n", encoding="utf-8")
+    res1 = dev_env.run("launch", str(wt), "--brief", str(brief1))
+    assert res1.returncode == 0, res1.stderr
+    assert (wt / ".dev" / "assignment.md").read_text(encoding="utf-8") == "Review brief\n"
+    assert (wt / ".dev" / "assignment.1.md").read_text(encoding="utf-8") == "First assignment\n"
+
+    brief2 = tmp_path / "followup.md"
+    brief2.write_text("Followup brief\n", encoding="utf-8")
+    res2 = dev_env.run("launch", str(wt), "--brief", str(brief2))
+    assert res2.returncode == 0, res2.stderr
+    assert (wt / ".dev" / "assignment.md").read_text(encoding="utf-8") == "Followup brief\n"
+    assert (wt / ".dev" / "assignment.1.md").read_text(encoding="utf-8") == "First assignment\n"
+    assert (wt / ".dev" / "assignment.2.md").read_text(encoding="utf-8") == "Review brief\n"
+
+    res_missing = dev_env.run("launch", str(wt), "--brief", str(tmp_path / "missing.md"))
+    assert res_missing.returncode == 1
+    assert (wt / ".dev" / "assignment.md").read_text(encoding="utf-8") == "Followup brief\n"
