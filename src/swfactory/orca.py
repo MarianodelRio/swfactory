@@ -19,10 +19,11 @@ import shlex
 import shutil
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
+from swfactory import system, terminals
 from swfactory.clock import iso
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
@@ -386,17 +387,29 @@ def open_terminal(selector: str, title: str, argv: list[str]) -> str:
         raise OrcaError("orca terminal create answered without a terminal handle") from exc
 
 
-class OrcaTerminal:
-    """Orca as an opener (`terminals.Opener`): a tab in the Orca workspace at the folder. Its reference is
+class OrcaTerminal(terminals.TerminalOpener):
+    """Orca as an opener (`terminals.TerminalOpener`): a tab in the Orca workspace at the folder. Its reference is
     the terminal handle; `available` is `ready`."""
 
     name = "orca"
+    label = "Orca"
 
-    def __init__(self, min_version: str | None = None) -> None:
-        self.min_version = min_version
+    def __init__(self, settings: Mapping[str, Any] | str | None = None) -> None:
+        if isinstance(settings, Mapping):
+            raw_orca = settings.get("orca")
+            orca_cfg: Mapping[str, Any] = raw_orca if isinstance(raw_orca, Mapping) else settings
+            raw = orca_cfg.get("min_version")
+            self.min_version: str | None = str(raw) if raw is not None else None
+            super().__init__(settings)
+        else:
+            self.min_version = settings
+            super().__init__(None)
 
     def available(self) -> bool:
         return ready(self.min_version)
+
+    def require(self) -> None:
+        check(self.min_version or "0")
 
     def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
         return open_terminal(f"path:{cwd}", title, argv)
@@ -404,6 +417,19 @@ class OrcaTerminal:
     def focus(self, ref: str) -> bool:
         focus_terminal(ref)
         return True
+
+    def close(self, ref: str) -> bool:
+        try:
+            close_terminal(ref)
+        except FactoryError:
+            return False
+        return True
+
+    def opened_message(self) -> str:
+        return "open it from the Orca sidebar"
+
+    def conversation_message(self) -> str:
+        return "answer its questions in its Orca terminal"
 
 
 def accounts() -> dict[str, Any]:

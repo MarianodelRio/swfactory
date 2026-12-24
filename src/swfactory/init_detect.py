@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, facts, init_files, init_skills, orca, spawn, terminals, trust, workspaces
+from swfactory import config, facts, init_files, init_skills, orca, spawn, trust, workspaces
 from swfactory.output import FactoryError
 
 NOT_TRUSTED = "does not trust"
@@ -90,7 +90,7 @@ def terminal_facts(configured: dict[str, Any] | None, setting: str, warnings: li
         if exc.code == "terminal_unavailable" or setting != "orca":
             warnings.append(f"[terminal] open = \"{setting}\" cannot be met here: {exc.message}")
         return {"setting": setting, "opener": None, "problem": exc.message}
-    return {"setting": setting, "opener": found.name, "label": terminals.LABELS.get(found.name, found.name)}
+    return {"setting": setting, "opener": found.name, "label": getattr(found, "label", found.name)}
 
 
 def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
