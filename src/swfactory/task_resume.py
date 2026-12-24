@@ -25,6 +25,7 @@ from swfactory import (
     runs,
     spawn,
     system,
+    task_cards,
     task_catalog,
     task_context,
     task_states,
@@ -119,7 +120,7 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
         raise
     if now_run != lead["id"]:
         task_context.set_attempt(ctx, task_id, {"run": now_run}, "resumed")
-    warnings = _manual_command(ctx, now_run) + tasks._card(task, updated, ctx)
+    warnings = _manual_command(ctx, now_run) + task_cards.card(task, updated, ctx)
     return {"task": task_id, "state": updated["state"], "sent": [now_run]}, warnings
 
 
@@ -208,7 +209,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
         except FactoryError:
             ctx.store.update_task(task_id, lambda state: {**state, **previous}, "resume_failed")
             raise
-    warnings += tasks._card(task, updated, ctx)
+    warnings += task_cards.card(task, updated, ctx)
     return {"task": task_id, "state": updated["state"], "sent": sent}, warnings
 
 

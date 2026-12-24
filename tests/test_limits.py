@@ -19,6 +19,7 @@ from swfactory import (
     orca,
     reviews,
     runs,
+    task_cards,
     task_catalog,
     task_context,
     task_resume,
@@ -792,7 +793,7 @@ def test_task_resume_interrupted_rolls_back_when_terminal_fails(working, monkeyp
 
 
 def test_task_resume_goes_back_to_the_review_that_was_running(working, monkeypatch):
-    monkeypatch.setattr(tasks, "_card", lambda *a: [])  # it reads more of a review than this sample has
+    monkeypatch.setattr(task_cards, "card", lambda *a: [])  # it reads more of a review than this sample has
     store = store_of(working)
     _finish_lead(working, "sess-abc")
 
