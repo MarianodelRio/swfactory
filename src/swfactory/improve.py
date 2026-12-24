@@ -29,11 +29,10 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, config, git, init_skills, runs, sessions, system, telemetry
+from swfactory import activity, config, git, init_skills, runs, sessions, system, task_context, telemetry
 from swfactory import tokens as tokens_of
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
-from swfactory.tasks import workspace_path
 from swfactory.telemetry import BAD, jsonl
 
 REPEATED_LIMIT = 20
@@ -231,7 +230,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
 
 def _workspace_path(record: State) -> Path | None:
     try:
-        return workspace_path(record)
+        return task_context.workspace_path(record)
     except (KeyError, TypeError, IndexError):
         return None
 

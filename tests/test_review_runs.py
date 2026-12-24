@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, reviews, runs, tasks
+from swfactory import design_model, reviews, runs, task_context, tasks
 from swfactory.cli import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -43,7 +43,7 @@ def test_reservation_launch_and_direct_delivery(ctx, tmp_path):
     assert run["launched"] and run["agent"] == "claude"
     assert run["review_id"] in run["prompt"] and "review-complete" in run["prompt"]
     assert "git diff " in run["prompt"]
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
+    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "running"}
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["verdict"] == "pass" and not saved["review"]["historical"]
@@ -110,7 +110,7 @@ def test_old_cancelled_delivery_cannot_replace_new_pass(ctx, tmp_path):
     new = reserve(ctx)
     reviews.complete(TASK, new["review_id"], report(tmp_path, new), ctx)
     reviews.complete(TASK, old["review_id"], report(tmp_path, old, "fail"), ctx)
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
+    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "passed"}
     assert ctx.store.read_task(TASK)["review_runs"][0]["status"] == "cancelled"
 
@@ -118,12 +118,12 @@ def test_old_cancelled_delivery_cannot_replace_new_pass(ctx, tmp_path):
 def test_changed_code_is_visible_before_finish(ctx, tmp_path, working, capsys):
     run = reserve(ctx)
     reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/new.py", "x = 1\n", "change after review", cwd=cwd)
     code, shown = cli(capsys, "task", "show", TASK)
     assert code == 0 and shown["data"]["review_status"] == {"review": "stale"}
     task = tasks.catalog(ctx)[TASK]
-    assert reviews.gates(task, ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {"review": "stale"}
+    assert reviews.gates(task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
 
 
 def test_wait_timeout_and_cancel(ctx):
@@ -146,11 +146,11 @@ def test_complete_cli_stdin_masks_secrets(ctx, tmp_path, monkeypatch, capsys):
 
 def test_no_agent_edit_during_review_can_claim_a_current_pass(ctx, tmp_path, working):
     run = reserve(ctx)
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/new.py", "x = 1\n", "concurrent correction", cwd=cwd)
     saved = reviews.complete(TASK, run["review_id"], report(tmp_path, run), ctx)[0]
     assert saved["review"]["historical"]
-    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx) == {
+    assert reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx) == {
         "review": "stale"}
 
 
@@ -181,7 +181,7 @@ def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys): 
     assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "codex"]) == 0
     prove()
     ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     project.commit("src/new.py", "x = 1\n", "work, so the task does not count as merged", cwd=cwd)
     ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
     ctx.store.release_claim(TASK)  # as `task finish` does
@@ -232,7 +232,7 @@ def test_allow_empty_diff_flag_does_not_mark_a_real_diff(ctx, capsys):
 
 @pytest.mark.parametrize("recorded", [True, False])
 def test_manual_evidence_stale_refuses_the_review_until_manual_refresh(ctx, working, tmp_path, capsys, recorded):
-    workspace = tasks.workspace_path(ctx.store.read_task(TASK))
+    workspace = task_context.workspace_path(ctx.store.read_task(TASK))
     if not recorded:
         ctx.store.update_task(TASK, lambda s: {**s, "acceptance": {
             k: v for k, v in s["acceptance"].items() if k != "AC-02"}}, "test")
@@ -401,7 +401,7 @@ def test_last_task_review_records_integration_and_is_not_a_delta_from_a_normal_r
     reviews.complete(TASK, first["review_id"], report(tmp_path, first), ctx)
 
     # New commit + re-verify, and now the other task is done: this task is last.
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/bookings/extra.py", "EXTRA = 1\n", "more work", cwd=cwd)
     prove()
     _mark_other_task(ctx, "done")

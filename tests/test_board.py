@@ -20,7 +20,19 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, critiques, design_model, orca, planning, reviews, runs, spawn, task_states, tasks
+from swfactory import (
+    board,
+    critiques,
+    design_model,
+    orca,
+    planning,
+    reviews,
+    runs,
+    spawn,
+    task_context,
+    task_states,
+    tasks,
+)
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -242,7 +254,7 @@ def test_a_usage_limit_in_a_run_needs_you_too(working, home):
 def test_a_missing_workspace_folder_is_a_broken_link(working, home):
     import shutil
 
-    shutil.rmtree(tasks.workspace_path(TaskStore(working.root / ".factory" / "state").read_task(TASK)))
+    shutil.rmtree(task_context.workspace_path(TaskStore(working.root / ".factory" / "state").read_task(TASK)))
     task = task_in(collect(working, home))
     assert task["broken_link"] is True and task["attention"]["kind"] == "workspace_missing"
 
@@ -2576,7 +2588,7 @@ def test_recover_a_live_lead_needs_replace(working):
 def test_the_recover_preview_names_a_missing_workspace(working):
     set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")
     record = TaskStore(working.root / ".factory" / "state").read_task(TASK)
-    shutil.rmtree(tasks.workspace_path(record), ignore_errors=True)
+    shutil.rmtree(task_context.workspace_path(record), ignore_errors=True)
     data, _ = board.act(board.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
     assert data["refusal"]["code"] == "workspace_missing"
     with pytest.raises(board.FactoryError) as refused:
@@ -2720,7 +2732,7 @@ def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project
         return record
 
     monkeypatch.setattr(planning.spawn, "start", start)
-    monkeypatch.setattr(planning.tasks, "opener", lambda ctx, prefer=None: None)
+    monkeypatch.setattr(planning.task_context, "opener", lambda ctx, prefer=None: None)
     body = {"change": "CHG-0012", "text": f"fewer tasks {SECRET}"}
     got, data = post(url + "api/changes/request-changes", body, token)
     assert (got, data["error"]["code"]) == (409, "session_unknown") and not started

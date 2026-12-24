@@ -32,6 +32,7 @@ from typing import Any
 from swfactory import config, critiques, design_model, git, language, sync, system, tasks, verification, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore, now
+from swfactory.task_context import Context
 
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")
 TITLE = re.compile(r"^# (?:CHG-\d+\s*[—-]\s*)?(.+)$", re.MULTILINE)
@@ -618,7 +619,7 @@ def sync_with_main(change_id: str, main_changes_dir: Path, store: TaskStore) -> 
     if folder is None or design_model.approval_of(folder) is None or not (folder / "design.md").exists():
         return
     tasks.sync_with_design(design_model.approved_task_ids(folder), design_model.is_current(folder), store,
-                           change_id=change_id, ctx=tasks.Context(main_changes_dir.parent.parent, store))
+                           change_id=change_id, ctx=Context(main_changes_dir.parent.parent, store))
 
 
 def known_tasks(changes_dir: Path, exclude: str) -> set[str]:
@@ -708,7 +709,7 @@ def approve(
     }
     commit = _write_and_commit(folder, files, _message(cfg, "Approve {change}", change_id))
     warnings += tasks.sync_with_design(design_model.approved_task_ids(folder), True, store,
-                                       change_id=change_id, ctx=tasks.Context(main_checkout, store))
+                                       change_id=change_id, ctx=Context(main_checkout, store))
     warnings += sync.push_approvals(main_checkout, base)
     warnings += command_warnings(parsed["tasks"], changes_dir.parent.parent, checks)
     warnings += brief_warnings(parsed["tasks"])

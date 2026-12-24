@@ -6,7 +6,7 @@ from review_support import commit_work, deliver_review, prove, report_data
 from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
-from swfactory import tasks
+from swfactory import task_context, tasks
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -105,7 +105,7 @@ def test_review_refuses_checks_that_do_not_prove_the_code(working, store, capsys
     error = refused(capsys)
     assert (error["code"], error["next"]) == ("verify_needed", f"swfactory task verify {TASK}")
     prove()
-    cwd = tasks.workspace_path(store.read_task(TASK))
+    cwd = task_context.workspace_path(store.read_task(TASK))
     working.commit("src/later.py", "x = 1\n", "after the verify", cwd=cwd)
     capsys.readouterr()
     error = refused(capsys)
@@ -223,7 +223,7 @@ def test_card_in_review_says_the_reviews_passed(proven, fake_orca, tmp_path):
 def test_review_stores_the_reviewed_commit_not_head(proven, store, tmp_path, capsys):
     _, out = cli(capsys, "task", "review", TASK)
     reviewed = workspace_head()
-    cwd = tasks.workspace_path(store.read_task(TASK))
+    cwd = task_context.workspace_path(store.read_task(TASK))
     proven.commit("src/later.py", "x = 1\n", "after the review", cwd=cwd)
     path = tmp_path / "late.json"
     path.write_text(json.dumps(report_data({**store.read_task(TASK)["review_runs"][-1], "commit": reviewed})))

@@ -18,7 +18,7 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, replies, runs, system, tasks, terminals
+from swfactory import launcher, replies, runs, system, task_context, terminals
 from swfactory.output import FactoryError
 
 SECRET = "password=hunter2xyz"
@@ -222,7 +222,7 @@ def test_a_run_that_is_not_alive_is_resumed_in_a_new_run_in_the_old_opener(tmp_p
                    terminal={"opener": "manual", "ref": None})
     set_liveness(state, run["id"], "finished")
     openers = []
-    monkeypatch.setattr(tasks, "opener", lambda ctx, prefer=None: openers.append(prefer) or terminals.Manual())
+    monkeypatch.setattr(task_context, "opener", lambda ctx, prefer=None: openers.append(prefer) or terminals.Manual())
     answer = replies.send(state, context(state), run["id"], f"{SECRET} change it", "answer", "board", "t1")
     assert openers == ["manual"]
     assert answer["mode"] == "new_run" and answer["new_run"] != run["id"] and answer["opener"] == "manual"
@@ -241,7 +241,7 @@ def test_changes_asked_of_a_designer_that_is_not_alive_are_framed_and_not_an_app
     state = tmp_path / "state"
     run = make_run(state, tmp_path, agent_state="idle", session_id="s-1", last_event_at="t1", role="designer")
     set_liveness(state, run["id"], "finished")
-    monkeypatch.setattr(tasks, "opener", lambda ctx, prefer=None: terminals.Manual())
+    monkeypatch.setattr(task_context, "opener", lambda ctx, prefer=None: terminals.Manual())
     answer = replies.send(state, context(state), run["id"], f"fewer tasks {SECRET}", "changes", "board", "t1")
     new = runs.read(state, answer["new_run"])
     real = runs.take_prompt(state, answer["new_run"]) or ""

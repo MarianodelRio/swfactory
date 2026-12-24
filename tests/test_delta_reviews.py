@@ -11,12 +11,12 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401
 
-from swfactory import reviews, tasks
+from swfactory import reviews, task_context, tasks
 from swfactory.output import FactoryError
 
 
 def workspace(ctx):
-    return tasks.workspace_path(ctx.store.read_task(TASK))
+    return task_context.workspace_path(ctx.store.read_task(TASK))
 
 
 def change(repo, ctx, lines=5, name="src/fix.py"):
@@ -32,7 +32,7 @@ def review(ctx, tmp_path, verdict="pass", findings=(), whole=False):
 
 
 def gates(ctx):
-    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), tasks._config(ctx), ctx)
+    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_delta_review_names_the_change_and_the_previous_findings(ctx, working, tmp_path, capsys):

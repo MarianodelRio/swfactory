@@ -6,7 +6,7 @@ from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import config, file_policy, git, proof, tasks
+from swfactory import config, file_policy, git, proof, task_context, tasks
 from swfactory.output import FactoryError
 
 
@@ -39,13 +39,13 @@ def test_nested_prose_keeps_checks_but_invalidates_the_review(ctx, tmp_path, wor
     cfg.write_text(cfg.read_text() + '[memory]\npaths = ["harness/docs/*.md"]\n')
     prove()
     deliver(ctx, tmp_path, reserve(ctx))
-    cwd = tasks.workspace_path(ctx.store.read_task(TASK))
-    before = git.last_code_commit("main", cwd, tasks._config(ctx))
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
+    before = git.last_code_commit("main", cwd, task_context.task_config(ctx))
     working.commit("harness/docs/conventions.md", "lesson\n", "record lesson", cwd=cwd)
-    assert git.last_code_commit("main", cwd, tasks._config(ctx)) == before
+    assert git.last_code_commit("main", cwd, task_context.task_config(ctx)) == before
     assert status(ctx) == {"review": "stale"}
     working.commit("harness/docs/example.py", "print('changed')\n", "executable documentation", cwd=cwd)
-    assert git.last_code_commit("main", cwd, tasks._config(ctx)) != before
+    assert git.last_code_commit("main", cwd, task_context.task_config(ctx)) != before
     assert status(ctx) == {"review": "stale"}
 
 
