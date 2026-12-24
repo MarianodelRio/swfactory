@@ -142,3 +142,17 @@ def test_account_error_needs_words_and_agent_detail(tmp_path):
     assert activity.needs_words(agent) == (
         "Claude cannot use your account: Org is not allowed. Fix the account, or continue with another agent"
     )
+
+
+def test_claude_roots_dedupes_symlinked_projects_dir(tmp_path):
+    home = tmp_path / "home"
+    target = home / ".claude" / "projects"
+    target.mkdir(parents=True)
+    account_home = tmp_path / "orca-claude"
+    account_home.mkdir()
+    try:
+        (account_home / "projects").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not supported on this platform")
+    roots = activity.claude_roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
+    assert roots == [target]

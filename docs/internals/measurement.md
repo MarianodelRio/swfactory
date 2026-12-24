@@ -21,14 +21,17 @@ Lifecycle counts distinguish attempts, recovery events, unblocks and recorded re
 
 ### Windows, roles and continued sessions
 
-`improve extract --since` selects tasks whose first event or first attempt is in the window, and
-lists the main checkout's own sessions under `repo`. A task session's `role` is the registered one
+`improve extract --since` selects tasks whose first event or first attempt is in the window
+(naive timestamps are parsed as UTC unless an offset is given, and `--json` echoes the resolved UTC
+`window`), and lists the main checkout's Claude, Codex and Antigravity sessions under `repo`. `--all`
+selects every recorded task and its full event span for `repo`. A task session's `role` is the registered one
 (`attribution: registered`), else the role of the run record that launched it (`run_record`, for every
 provider); otherwise `review` when it started during a review run, `lead` when
 during an attempt (`time_window`), else `unknown`; a subagent takes its parent's attribution. Claude
 sessions that start with the same first message ids are one conversation resumed: the later one is
-marked `continues`, its copied calls and usage are not counted again, and only the last one's
-cost state is added (it already holds what came before). `swfactory_errors` is read from Claude and
+marked `continues`, its copied calls and usage are not counted again, and the highest-cost entry
+in the chain (tie-break: latest end) counts so a continuation with missing or lower cost never drops
+its predecessor's total (a non-zero lower cost also emits a coverage gap). `swfactory_errors` is read from Claude and
 Antigravity transcripts; Codex has none yet. A tool result that covers a command line with several
 different swfactory commands is counted under `swfactory_errors_ambiguous` (key: their names joined
 by ` | `), not under the first one. With `--tasks` and no `--since`, `repo` covers from the first to

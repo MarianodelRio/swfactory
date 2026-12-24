@@ -171,9 +171,11 @@ fixes, each with its evidence. It never edits this project's code, skills, docs 
 proposal becomes a `design_<slug>.md` only after you confirm it.
 
 It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
-the window) or `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
-event). Besides each task's lifecycle, extract gives the `repo` block (the Claude and Codex sessions
-of the main checkout: first prompt, skills used, Factory files edited), the Claude, Codex and
+the window; naive timestamps are UTC unless an offset is given, and `--json` echoes the resolved UTC
+`window`), `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
+event), or `--all` (every recorded task and its full event span). Besides each task's lifecycle,
+extract gives the `repo` block (the Claude, Codex and Antigravity sessions of the main checkout: first
+prompt, skills used, Factory files edited), the Claude, Codex and
 Antigravity sessions of each task with their `role` and `attribution` (`registered`, `run_record`,
 `time_window` or `unknown`), `continues` for a resumed session, `swfactory_errors` (error codes
 seen, per command; a command line that calls several swfactory commands does not say which failed,

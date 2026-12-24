@@ -87,7 +87,7 @@ ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'agents.py': 7,
     'antigravity.py': 1,
     'board.py': 8,
-    'improve.py': 15,
+    'improve.py': 17,
     'init_detect.py': 3,
     'init_plan.py': 5,
     'init_warnings.py': 5,

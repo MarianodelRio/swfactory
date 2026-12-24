@@ -97,7 +97,7 @@ def test_cli_needs_tasks_or_since(tmp_path, monkeypatch, repo, capsys):
     set_home(monkeypatch, tmp_path / "home")
     monkeypatch.chdir(repo.root)
     assert main(["improve", "extract", "--json"]) == 2
-    assert "needs --tasks or --since" in capsys.readouterr().out
+    assert "needs --tasks, --since or --all" in capsys.readouterr().out
     assert main(["improve", "extract", "--until", "2026-12-01", "--json"]) == 2
     capsys.readouterr()
     assert main(["improve", "extract", "--since", "2020-01-01", "--json"]) == 0
@@ -340,3 +340,199 @@ def test_a_transcript_older_than_since_is_not_read(tmp_path, monkeypatch):
     repo = improve.extract([], store, home, since=SINCE, main=main_checkout)["repo"]
 
     assert read == ["new"] and [item["id"] for item in repo["sessions"]] == ["new"]
+
+
+def test_continuation_with_zero_or_lower_cost_does_not_drop_predecessor(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    work = tmp_path / "work" / TASK
+    seed(store, TASK, work)
+
+    # Task evidence: $4.98 -> $0.00 keeps $4.98; $5.00 -> $1.00 keeps $5.00 + gap
+    lead_a = (user("start", at(2, 10), uuid="u-a1"), user("m2", at(2, 10), uuid="u-a2"),
+              user("m3", at(2, 10), uuid="u-a3"))
+    session(home, work, "c1", *lead_a, cost_state(4.98))
+    session(home, work, "c2", *lead_a, user("resume", at(2, 11), uuid="u-a4"), cost_state(0.0))
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    assert task["evidence"]["claude"]["tokens"]["cost_usd"] == pytest.approx(4.98)
+
+    task2 = "CHG-0020-02"
+    work2 = tmp_path / "work" / task2
+    seed(store, task2, work2)
+    lead_b = (user("start", at(2, 10), uuid="u-b1"), user("m2", at(2, 10), uuid="u-b2"),
+              user("m3", at(2, 10), uuid="u-b3"))
+    session(home, work2, "d1", *lead_b, cost_state(5.00))
+    session(home, work2, "d2", *lead_b, user("resume", at(2, 11), uuid="u-b4"), cost_state(1.00))
+    [t2] = improve.extract([task2], store, home)["tasks"]
+    assert t2["evidence"]["claude"]["tokens"]["cost_usd"] == pytest.approx(5.00)
+    assert any("lower cost" in g for g in t2["coverage_gaps"])
+
+    # Repo sessions: $5.71 -> missing cost or outside --until keeps $5.71
+    lead_r = (user("start", at(3, 10), uuid="u-r1"), user("m2", at(3, 10), uuid="u-r2"),
+              user("m3", at(3, 10), uuid="u-r3"))
+    session(home, main_checkout, "r1", *lead_r, cost_state(5.71))
+    session(home, main_checkout, "r2", *lead_r, user("resume", at(3, 11), uuid="u-r4"))  # no cost_state
+    session(home, main_checkout, "r3", *lead_r, user("outside", at(9, 10), uuid="u-r5"), cost_state(1.23))
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+    assert repo["cost_usd"] == pytest.approx(5.71)
+
+
+def test_symlinked_claude_root_not_double_counted(tmp_path):
+    from swfactory import sessions
+
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    work = tmp_path / "work" / TASK
+    seed(store, TASK, work)
+    session(home, work, "s1", user("hi", at(2, 10)),
+            tool_use_assistant("t1", "Bash", "pytest"), tool_result_user("t1"), cost_state(2.5))
+    session(home, main_checkout, "m1", user("hi", at(3, 10)),
+            tool_use_assistant("t2", "Bash", "git status"), tool_result_user("t2"), cost_state(1.25))
+
+    acct_projects = tmp_path / "acct" / "projects"
+    acct_projects.parent.mkdir()
+    try:
+        acct_projects.symlink_to(home / ".claude" / "projects", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not supported on this platform")
+
+    folders = [home / ".claude" / "projects", acct_projects]
+    gaps: list[str] = []
+    roots, _ = sessions.claude_files(home, work, [], gaps, folders=folders)
+    assert len(roots) == 1
+
+    repo = improve._repo_sessions(main_checkout, home, [], folders, SINCE, UNTIL)
+    assert len(repo["sessions"]) == 1 and repo["cost_usd"] == pytest.approx(1.25)
+
+
+def test_window_echoed_and_all_flag(tmp_path, monkeypatch, repo, capsys):
+    set_home(monkeypatch, tmp_path / "home")
+    monkeypatch.chdir(repo.root)
+    store = TaskStore(repo.root / ".factory" / "state")
+    for tid in ("CHG-0020-01", "CHG-0020-02"):
+        seed(store, tid, tmp_path / "work" / tid)
+
+    assert main(["improve", "extract", "--since", "2026-12-01T10:00:00+02:00", "--until", "2026-12-07", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["window"] == {"since": "2026-12-01T08:00:00Z", "until": "2026-12-08T00:00:00Z"}
+
+    assert main(["improve", "extract", "--all", "--since", "2026-12-01", "--json"]) == 2
+    capsys.readouterr()
+    assert main(["improve", "extract", "--all", "--tasks", "CHG-0020-01", "--json"]) == 2
+    capsys.readouterr()
+
+    assert main(["improve", "extract", "--all", "--json"]) == 0
+    all_data = json.loads(capsys.readouterr().out)["data"]
+    assert [t["task"] for t in all_data["tasks"]] == ["CHG-0020-01", "CHG-0020-02"]
+    assert "repo" in all_data
+
+
+def test_repo_includes_antigravity_main_checkout_runs(tmp_path):
+    from swfactory import runs
+
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    transcript = logs / "transcript_full.jsonl"
+    transcript.write_text("\n".join([
+        json.dumps({"type": "USER_INPUT", "created_at": at(3, 10), "content": "design the feature"}),
+        json.dumps({"type": "PLANNER_RESPONSE", "created_at": at(3, 11), "model": "gemini-test",
+                    "input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 20,
+                    "tool_calls": [{"name": "read_file", "args": {"Path": "a.py"}}]}),
+    ]) + "\n", encoding="utf-8")
+    run = runs.create(store.root, {"kind": "idea", "id": "I-1"}, "designer", "antigravity", "p",
+                      str(main_checkout), "design")
+    runs.update(store.root, run["id"], lambda r: r.update(transcript_path=str(transcript), session_id="agy-design-1"))
+
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+    assert len(repo["sessions"]) == 1
+    item = repo["sessions"][0]
+    assert item["provider"] == "antigravity" and item["id"] == "agy-design-1"
+    assert item["first_prompt"] == "design the feature" and item["tool_calls"] == {"read_file": 1}
+    assert item["swfactory_errors"] == {}
+
+
+def test_all_flag_ignores_non_task_json_files(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    seed(store, "CHG-0020-01", tmp_path / "work" / "CHG-0020-01")
+    write(store.root / "board.json", json.dumps({"pid": 1234, "port": 8080}))
+    write(store.root / "quick.json", json.dumps([{"id": "Q-1"}]))
+    write(store.root / "planning.json", json.dumps({"active": True}))
+
+    data = improve.extract([], store, tmp_path / "home", all_tasks=True)
+    assert [t["task"] for t in data["tasks"]] == ["CHG-0020-01"]
+
+
+def test_resolved_key_handles_symlink_loop(tmp_path):
+    from swfactory import system
+
+    a, b = tmp_path / "loop_a", tmp_path / "loop_b"
+    try:
+        a.symlink_to(b)
+        b.symlink_to(a)
+    except OSError:
+        pytest.skip("symlinks not supported on this platform")
+    assert system.resolved_key(a) == system.path_key(a)
+
+
+def test_repo_antigravity_dedupes_shared_transcript(tmp_path):
+    from swfactory import runs
+
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    transcript = logs / "transcript_full.jsonl"
+    transcript.write_text("\n".join([
+        json.dumps({"type": "USER_INPUT", "created_at": at(3, 10), "content": "design the feature"}),
+        json.dumps({"type": "PLANNER_RESPONSE", "created_at": at(3, 11), "model": "gemini-test",
+                    "input_tokens": 100, "output_tokens": 20}),
+    ]) + "\n", encoding="utf-8")
+    for sid in ("agy-design-1", "agy-design-1-resumed"):
+        run = runs.create(store.root, {"kind": "idea", "id": "I-1"}, "designer", "antigravity", "p",
+                          str(main_checkout), "design")
+        runs.update(store.root, run["id"], lambda r, s=sid: r.update(transcript_path=str(transcript), session_id=s))
+
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+    assert len(repo["sessions"]) == 1
+    assert repo["sessions"][0]["swfactory_errors"] == {}
+
+
+def test_antigravity_integer_tokens_stay_ints(tmp_path):
+    from swfactory import runs
+
+    store = TaskStore(tmp_path / "state")
+    home, work = tmp_path / "home", tmp_path / "work" / TASK
+    seed(store, TASK, work)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    transcript = logs / "transcript_full.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "PLANNER_RESPONSE", "created_at": at(3, 11), "model": "gemini-test",
+        "input_tokens": 6000, "cache_read_tokens": 1000, "output_tokens": 500,
+    }) + "\n", encoding="utf-8")
+    run = runs.create(store.root, {"kind": "task", "id": TASK}, "worker", "antigravity", "p", str(work), "build")
+    runs.update(store.root, run["id"], lambda r: r.update(transcript_path=str(transcript)))
+
+    [task] = improve.extract([TASK], store, home)["tasks"]
+    toks = task["evidence"]["antigravity"]["tokens"]
+    assert type(toks["input_tokens"]) is int and toks["input_tokens"] == 6000
+    assert type(toks["cache_read_tokens"]) is int and toks["cache_read_tokens"] == 1000
+    assert type(toks["output_tokens"]) is int and toks["output_tokens"] == 500
+
+
+def test_max_chain_costs_only_compares_against_final_winner(tmp_path):
+    store = TaskStore(tmp_path / "state")
+    home, main_checkout = tmp_path / "home", tmp_path / "main"
+    lead = (user("start", at(3, 10), uuid="u-1"), user("m2", at(3, 10), uuid="u-2"),
+            user("m3", at(3, 10), uuid="u-3"))
+    session(home, main_checkout, "chain-a", *lead, cost_state(5.0))
+    session(home, main_checkout, "chain-b", *lead, user("mid", at(3, 11), uuid="u-4"), cost_state(1.0))
+    session(home, main_checkout, "chain-c", *lead, user("mid", at(3, 11), uuid="u-4"),
+            user("end", at(3, 12), uuid="u-5"), cost_state(6.0))
+
+    repo = improve.extract([], store, home, since=SINCE, until=UNTIL, main=main_checkout)["repo"]
+    assert repo["cost_usd"] == pytest.approx(6.0)
+    assert not any("lower cost" in g for g in repo["coverage_gaps"])
+

@@ -71,8 +71,11 @@ def task_ids(value: str) -> list[str]:
 
 
 def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
-    if args.tasks is None and args.since is None:
-        raise FactoryError("usage_error", "improve extract needs --tasks or --since", EXIT_USAGE,
+    if args.all and (args.tasks is not None or args.since is not None or args.until is not None):
+        raise FactoryError("usage_error", "--all cannot be combined with --tasks, --since or --until", EXIT_USAGE,
+                           next="swfactory improve extract --help")
+    if not args.all and args.tasks is None and args.since is None:
+        raise FactoryError("usage_error", "improve extract needs --tasks, --since or --all", EXIT_USAGE,
                            next="swfactory improve extract --help")
     if args.until is not None and args.since is None:
         raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
@@ -81,7 +84,8 @@ def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
 
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
-    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main)
+    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main,
+                           all_tasks=args.all)
 
 
 def improve_audit(args: argparse.Namespace) -> Result:
@@ -658,8 +662,12 @@ def build_parser() -> Parser:
                           "deterministic facts from task state and agent sessions")
     extract_cmd.add_argument("--tasks", type=task_ids, metavar="CHG-N.M,...", help="comma-separated task ids")
     extract_cmd.add_argument("--since", metavar="DATE|COMMIT",
-                             help="every task and main-checkout session from a date or a commit's date on")
-    extract_cmd.add_argument("--until", metavar="DATE|COMMIT", help="with --since, up to this date or commit")
+                             help="every task and main-checkout session from a date or a commit's date on "
+                                  "(UTC unless an offset is given)")
+    extract_cmd.add_argument("--until", metavar="DATE|COMMIT",
+                             help="with --since, up to this date or commit (UTC unless an offset is given)")
+    extract_cmd.add_argument("--all", action="store_true",
+                             help="every recorded task and its full event span for the main checkout")
     audit_cmd = command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
     audit_cmd.add_argument("--installed", action="store_true",
                            help="check the skills installed in this repository (drifted, customized, "
