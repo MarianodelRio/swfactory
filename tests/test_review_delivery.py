@@ -16,7 +16,7 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 
-from swfactory import launcher, paths, reviews, runs, task_context, tasks
+from swfactory import launcher, paths, reviews, runs, task_catalog, task_context, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -142,7 +142,7 @@ def test_wait_returns_early_when_the_reviewer_went_idle_without_a_report(ctx):
     answer = reviews.wait(TASK, started["review_id"], 30, ctx)
     assert answer["pending"] is False and "idle" in answer["stalled"]
     assert "review-cancel" in answer["next_step"] and started["review_id"] in answer["next_step"]
-    task = tasks.catalog(ctx)[TASK]
+    task = task_catalog.catalog(ctx)[TASK]
     status = reviews.gates(task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
     assert status == {"review": "reviewer_ended"}
     assert "ended without a result" in tasks._next_step(

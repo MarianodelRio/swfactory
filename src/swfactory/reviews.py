@@ -35,6 +35,7 @@ from swfactory import (
     reviewers,
     runs,
     spawn,
+    task_catalog,
     task_context,
     task_states,
     verification,
@@ -95,12 +96,10 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
 
 
 def _other_tasks(task: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
-    from swfactory import tasks
-
     change, task_id = task.get("change"), task.get("id")
     if not change or not task_id:
         return []
-    return [t for t in tasks.catalog(ctx, sync=False).values() if t["change"] == change and t["id"] != task_id]
+    return [t for t in task_catalog.catalog(ctx, sync=False).values() if t["change"] == change and t["id"] != task_id]
 
 
 def is_integration(task: dict[str, Any], ctx: Context) -> bool:
@@ -396,7 +395,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
           whole: bool = False) -> tuple[dict[str, Any], list[str]]:
     from swfactory import tasks
 
-    task, record = tasks._started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     if agent is not None and agent not in config.AGENT_NAMES:
         raise FactoryError("review_agent_unknown",
                            f"unknown review agent '{agent}'; use one of: {', '.join(config.AGENT_NAMES)}", EXIT_USAGE)
@@ -581,7 +580,7 @@ def _set(store: TaskStore, task_id: str, run_id: str, fields: dict[str, Any]) ->
 def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     from swfactory import tasks
 
-    task, record = tasks._started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     report = tasks._review_report(path)
     report = json.loads(mask_secrets(json.dumps(report)))
     run = _find(record, run_id)
@@ -765,9 +764,7 @@ def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
 
 
 def _newest(task_id: str, ctx: Context) -> str:
-    from swfactory import tasks
-
-    _, record = tasks._started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     runs = _runs(record)
     if not runs:
         raise FactoryError("review_not_found", f"no review to wait for in {task_id}", EXIT_PRECONDITION,

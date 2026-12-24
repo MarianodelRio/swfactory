@@ -12,7 +12,19 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limit_text, limits, orca, reviews, runs, task_context, task_resume, task_states, tasks
+from swfactory import (
+    improve,
+    limit_text,
+    limits,
+    orca,
+    reviews,
+    runs,
+    task_catalog,
+    task_context,
+    task_resume,
+    task_states,
+    tasks,
+)
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -752,7 +764,7 @@ def test_task_resume_interrupted_refusals_leave_record_unchanged(working, capsys
     assert store.read_task(TASK)["blocked_reason"] == task_states.DESIGN_CHANGED  # recorded, as by any command
     assert store.read_task(TASK)["attempts"] == before["attempts"]
     design_file.write_text(original_design)
-    tasks._started(TASK, context(working))  # the design is valid again: any command unblocks the task
+    task_catalog.started_task(TASK, context(working))  # the design is valid again: any command unblocks the task
 
     # 5. Workspace is gone -> workspace_missing.
     missing_ws = tmp_path / "gone-workspace"

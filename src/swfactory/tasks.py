@@ -74,7 +74,6 @@ from swfactory import (
     orca,
     planning,
     quick_records,
-    replies,
     review_policy,
     reviewers,
     reviews,
@@ -84,6 +83,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_catalog,
     task_context,
     task_states,
     verification,
@@ -100,83 +100,11 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
-from swfactory.state import State, TaskStore, iso, now, parse
+from swfactory.state import State, iso, now, parse
 from swfactory.task_context import Context
 
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
-
-def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
-                          change_id: str | None, ctx: Context | None) -> str | None:
-    change = change_id or task_id.rsplit(".", 1)[0]
-    text = (f"The design of {change} was changed and approved again. "
-            f"Read it again (swfactory design show {change}), then continue this task.")
-    attempts = record.get("attempts") or []
-    run_id = attempts[-1].get("run") if attempts else None
-    try:
-        if run_id and runs.liveness_of(store.root, str(run_id)) == "alive":
-            receipt = replies.send(
-                store.root,
-                lambda: ctx or Context(store.root.parent.parent, store),
-                str(run_id),
-                text,
-                "note",
-                "factory",
-            )
-            store.update_task(task_id, lambda s: {**s, "lead_told": {**receipt, "at": now()}}, "lead_told")
-        else:
-            note_ctx = ctx or Context(store.root.parent.parent, store)
-            note(task_id, text, False, note_ctx)
-    except (FactoryError, OSError):
-        return f"lead_not_told: {task_id}"
-    return None
-
-
-def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
-                     change_id: str | None = None, ctx: Context | None = None) -> list[str]:
-    """Keep the approved tasks of a change in step with its design: while the design does not match its
-    approval, tasks in progress are blocked (`design_changed`); once it matches again (re-approval
-    or a reverted edit), those tasks return to their previous state and their leads are told.
-    `done` tasks are not touched."""
-    warnings: list[str] = []
-    for task_id in task_ids:
-        stored = store.read_task(task_id)
-        if stored is None:
-            continue
-        if not approved and stored["state"] in task_states.BLOCKED_BY_DESIGN_CHANGE:
-            block_fn = task_states.if_state(task_states.BLOCKED_BY_DESIGN_CHANGE, "block", task_states.DESIGN_CHANGED)
-            store.update_task(task_id, block_fn, "design_changed")
-        elif (approved and stored["state"] == "blocked"
-              and stored.get("blocked_reason") in task_states.DESIGN_BLOCK_REASONS):
-            updated = store.update_task(task_id, task_states.if_state(("blocked",), "reapprove", None), "reapproved")
-            if updated["state"] != "blocked":
-                warning = _tell_reapproved_lead(task_id, updated, store, change_id, ctx)
-                if warning:
-                    warnings.append(warning)
-    return warnings
-
-
-def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
-    """Every task of every approved, not rejected change: id -> task definition plus `change`
-    and whether the change's approval is still valid. Syncs each change with its design first,
-    unless `sync` is False (read-only views)."""
-    tasks: dict[str, dict[str, Any]] = {}
-    for change_id, folder in design_model.change_folders(ctx.changes_dir):
-        tasks_file = folder / "tasks.yaml"
-        if not tasks_file.exists() or (folder / "rejection.json").exists():
-            continue
-        approval = design_model.approval_of(folder)
-        current = design_model.digest((folder / "design.md").read_text(encoding="utf-8"))
-        approved = approval is not None and approval.get("design_digest") == current
-        data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
-        if sync and approval is not None:
-            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store,
-                             change_id=change_id, ctx=ctx)
-        for task in data.get("tasks", []):
-            tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
-                                      "design": f".factory/changes/{folder.name}/design.md",
-                                      "design_path": str(folder / "design.md")}
-    return tasks
 
 
 def _base_name(ctx: Context, ask: bool) -> str:
@@ -322,7 +250,7 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
     else:
         return []
     workspace = record.get("workspace")
-    task = catalog(ctx, sync=False).get(task_id)
+    task = task_catalog.catalog(ctx, sync=False).get(task_id)
     warnings = []
     if workspace and task:
         warnings += orca.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"],
@@ -432,7 +360,7 @@ def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any
 def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """`task check-deploy`: run every environment's deploy check for one merged task now, and
     report each environment's `deploy_command` (never run) for the commit checked."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "done":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
@@ -561,7 +489,7 @@ def _in_use_refusal(task_id: str, alive: list[dict[str, Any]]) -> FactoryError:
 def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     """What `cleanup` would remove, for the board to show before the person agrees, and `refusal` when it
     would be refused now. Changes nothing and does not run the archive hook."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "done":
         task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
     path = task_context.workspace_path(record)
@@ -594,7 +522,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     person keeps them). Refused while an agent still runs in the workspace (`workspace_in_use`), while it
     has uncommitted or untracked files, and when the
     repo's archive hook fails (unless `ignore_hook_failure`)."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "done":
         task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
     if keep:
@@ -680,7 +608,7 @@ def retry_cleanups(ctx: Context) -> list[str]:
 def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """The person says a `to_merge` task is merged (for example squashed without `gh`). On a task
     already `done` it changes nothing."""
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "done":
         return {"task": task_id, "state": "done", "already": True}, []
     if record["state"] != "to_merge":
@@ -698,16 +626,8 @@ def list_tasks(ctx: Context, observe: bool = True) -> dict[str, Any]:
     if observe:
         record_merges(ctx)
         record_deploys(ctx)
-    all_tasks = catalog(ctx)
+    all_tasks = task_catalog.catalog(ctx)
     return {"tasks": [view(task, ctx, ask=observe) for task in all_tasks.values()]}
-
-
-def _task(task_id: str, ctx: Context) -> dict[str, Any]:
-    all_tasks = catalog(ctx)
-    if task_id not in all_tasks:
-        raise FactoryError("task_not_found", f"no approved change has a task {task_id}", EXIT_PRECONDITION,
-                           next="swfactory task list")
-    return all_tasks[task_id]
 
 
 def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
@@ -725,7 +645,7 @@ def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
     record_deploys(ctx)
-    task = _task(task_id, ctx)
+    task = task_catalog.find_task(task_id, ctx)
     limits.refresh(task_id, ctx)
     shown = view(task, ctx)
     shown.update(_verify_lock(task_id, ctx))
@@ -764,7 +684,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     """`task show` without `--full`: what the lead needs to decide its next step, from the files.
     Nothing is observed or recorded. Only a claimed, unfinished task asks git (and Orca for the base
     branch), read-only, because whether its reviews and checks still cover the code depends on it."""
-    task = _task(task_id, ctx)
+    task = task_catalog.find_task(task_id, ctx)
     record = ctx.store.read_task(task_id)
     stored: State = record or {}
     cfg = task_context.task_config(ctx)
@@ -1021,7 +941,7 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
 def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
     in progress for the person or the lead; approvals and task state are not touched."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     cwd = task_context.workspace_path(record) if record.get("workspace") else None
     if cwd is None or not cwd.is_dir():
         raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
@@ -1047,8 +967,8 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if not conflicts:
-        data["freshness"] = task_freshness(_task(task_id, ctx), record, task_context.task_config(ctx), ctx,
-                                           fallback=before)
+        data["freshness"] = task_freshness(
+            task_catalog.find_task(task_id, ctx), record, task_context.task_config(ctx), ctx, fallback=before)
         if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
             warnings.append(data["freshness"]["summary"])
     if conflicts:
@@ -1074,7 +994,7 @@ def _off_todo(task_id: str, ctx: Context) -> list[str]:
 def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Claim a ready task and create its workspace (a Git worktree, shown by Orca) from the latest base
     branch (fetched first, so the work starts from what is on the remote)."""
-    task = _task(task_id, ctx)
+    task = task_catalog.find_task(task_id, ctx)
     if ctx.store.read_claim(task_id) is not None:
         raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
                            next=f"swfactory task show {task_id}")
@@ -1156,7 +1076,7 @@ def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
 def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Run the workspace's setup hook now, in the workspace, and record how it ended (the retry after a
     setup that failed before the lead agent started)."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     command = workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "setup")
     if not command:
         raise FactoryError("no_setup_hook", "no setup hook is configured: set `setup` under [workspace] in "
@@ -1186,7 +1106,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     """Open the lead agent in the task's workspace with the brief `/factory-build <id>`. Providers not
     given are those of the previous attempt, else `[agents]`; their models come from the config. `terminal`
     names the opener of an earlier run to reuse while it is usable."""
-    task = _task(task_id, ctx)
+    task = task_catalog.find_task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
         task_states.reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
@@ -1300,15 +1220,6 @@ def _approved_start(change_id: str, base: str, ctx: Context) -> str:
     raise FactoryError("approval_not_on_base", message, EXIT_PRECONDITION)
 
 
-def _started(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
-    task = _task(task_id, ctx)
-    record = ctx.store.read_task(task_id)
-    if record is None:
-        raise FactoryError("task_not_started", f"{task_id} has not been claimed yet", EXIT_PRECONDITION,
-                           next=f"swfactory task claim {task_id}")
-    return task, record
-
-
 def card_detail(record: State, pending: bool = False) -> str | None:
     """The card comment for the task's state."""
     state = record["state"]
@@ -1341,7 +1252,7 @@ def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
 def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Record progress and hand over the person's unread notes, marking them read. A pause note
     moves the task to `blocked` (`paused`)."""
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
     delivered: list[dict[str, Any]] = []
 
     def apply(state: State) -> State:
@@ -1357,23 +1268,10 @@ def checkpoint(task_id: str, done: str, next_step: str, ctx: Context) -> tuple[d
     return data, _card(task, record, ctx)
 
 
-def note(task_id: str, text: str, pause: bool, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Leave a note (or a pause) for the lead agent; it reads it at its next checkpoint or before
-    its first review."""
-    _started(task_id, ctx)
-
-    def apply(state: State) -> State:
-        state["notes"].append({"at": now(), "text": text, "pause": pause, "read": False})
-        return state
-
-    ctx.store.update_task(task_id, apply, "pause_note" if pause else "note")
-    return {"task": task_id, "note": text, "pause": pause}, []
-
-
 def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -> tuple[dict[str, Any], list[str]]:
     if suggest is not None and suggest not in BLOCK_SUGGESTIONS:
         raise FactoryError("usage_error", f"--suggest must be one of {', '.join(BLOCK_SUGGESTIONS)}", EXIT_USAGE)
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
 
     def apply(state: State) -> State:
         updated = task_states.transition(state, "block", reason=reason)
@@ -1391,7 +1289,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     problem = launcher.check_text(reason)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     task_states.require(record, ("in_progress", "blocked"), "redesign")
     if record["state"] == "blocked" and record.get("blocked_reason") == task_states.REASON:
         task_states.reject(record, "redesign", "it is blocked by a usage limit")
@@ -1424,7 +1322,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
 
 def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Return a blocked task to its previous state, only while the change's approval is valid."""
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
     if not task["approved"]:
         message = f"{task['change']} is awaiting approval: approve the design again before unblocking"
         raise FactoryError("approval_not_valid", message, EXIT_PRECONDITION)
@@ -1605,7 +1503,7 @@ def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
 
 
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "to_merge":
         fresh = task_freshness(task, record, task_context.task_config(ctx), ctx)
         if fresh is not None and fresh["verify"] == "repeat":
@@ -1876,7 +1774,7 @@ def _usual_seconds(entries: list[dict[str, Any]], record: State, ctx: Context) -
     keys = [(entry["id"], entry["command"]) for entry in entries]
     if any(key not in own for key in keys):
         try:  # an estimate never fails a verify
-            others = [times(ctx.store.read_task(task)) for task in catalog(ctx, sync=False)]
+            others = [times(ctx.store.read_task(task)) for task in task_catalog.catalog(ctx, sync=False)]
         except FactoryError:
             pass
     found: list[float | None] = []
@@ -2255,7 +2153,7 @@ def _review_report(path: Path) -> dict[str, Any]:
 def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
     its work is merged into the base branch."""
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
     delivered: list[dict[str, Any]] = []
 
     def read_notes(state: State) -> State:
@@ -2527,7 +2425,7 @@ def wait_approval(task_id: str, timeout: float, ctx: Context) -> dict[str, Any]:
     if not 0 <= timeout <= reviews.WAIT_MAX_SECONDS:
         raise FactoryError("usage_error", f"wait timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds",
                            EXIT_USAGE)
-    _started(task_id, ctx)
+    task_catalog.started_task(task_id, ctx)
 
     def mark(until: str | None) -> None:
         def apply(state: State) -> State:
@@ -2561,7 +2459,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
     and in addition to the design approval. It covers the files that trigger the category, as they are
     at the workspace's HEAD, and ends when one of them changes. Approving again replaces the entry.
     A category not in the config, or that the task does not touch, is refused."""
-    _, record = _started(task_id, ctx)
+    _, record = task_catalog.started_task(task_id, ctx)
     cfg = task_context.task_config(ctx)
     categories = cfg["approvals"]["categories"]
     if category not in categories:
@@ -2681,7 +2579,7 @@ def _unpublished(task: dict[str, Any], record: State | None, cfg: dict[str, Any]
 
 
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "to_merge":
         task_states.reject(record, "publish",
                            f"it is {record['state']}; only a finished task waiting to be merged is published")
@@ -2917,7 +2815,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     observe = sync.observation_due(ctx.store.root) or full
     if observe:
         synced += record_merges(ctx) + record_deploys(ctx)
-    all_tasks = catalog(ctx)
+    all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
     attention: list[str] = []
@@ -3115,7 +3013,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     if len(feedback) > MAX_FEEDBACK:
         raise FactoryError("usage_error", f"the feedback has {len(feedback)} characters; the limit is {MAX_FEEDBACK}",
                            EXIT_USAGE)
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     warnings = record_merges(ctx)
     record = ctx.store.read_task(task_id) or record
     if record["state"] == "done":
@@ -3162,7 +3060,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     provider) takes over. `replace` is the person saying the previous session is abandoned even if
     its terminal is still open (an agent out of quota, for example). Files are never touched and
     nothing is launched."""
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
     liveness, current = _liveness_and_interrupt(task, ctx)
     assert current is not None
     record = current
@@ -3215,7 +3113,7 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
     """What `recover --confirm` would do, for the board to show before the person agrees: the
     recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
     confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
-    task, _ = _started(task_id, ctx)
+    task, _ = task_catalog.started_task(task_id, ctx)
     liveness, current = _liveness_and_interrupt(task, ctx, persist=False)
     assert current is not None
     record = current
@@ -3253,7 +3151,7 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
 def unblock_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     """What `unblock` would do, for the board to show before the person agrees: where the task
     returns to, what else changes, and `refusal` when it would be refused now. Changes nothing."""
-    task, record = _started(task_id, ctx)
+    task, record = task_catalog.started_task(task_id, ctx)
     task_states.require(record, ("blocked",), "unblock")
     reason, returns_to = record["blocked_reason"], record["blocked_from"]
     refusal: dict[str, str] | None = None

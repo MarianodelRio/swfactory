@@ -7,7 +7,7 @@ from review_support import deliver_review, report_data
 from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
 
-from swfactory import task_context
+from swfactory import task_catalog, task_context
 from swfactory.cli import main
 from swfactory.state import TaskStore
 
@@ -83,7 +83,7 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
     report = tmp_path / "managed-review.json"
     report.write_text(json.dumps(report_data(run["run"])))
     reviews.complete(TASK, run["review_id"], report, ctx)
-    task = tasks.catalog(ctx)[TASK]
+    task = task_catalog.catalog(ctx)[TASK]
     assert reviews.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "passed"}
 
     if policy_changed:

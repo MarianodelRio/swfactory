@@ -11,8 +11,9 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401
 
-from swfactory import reviews, task_context, tasks
+from swfactory import reviews, task_catalog, task_context, tasks
 from swfactory.output import FactoryError
+from swfactory.state import TaskStore
 
 
 def workspace(ctx):
@@ -32,7 +33,7 @@ def review(ctx, tmp_path, verdict="pass", findings=(), whole=False):
 
 
 def gates(ctx):
-    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
+    return reviews.gates(task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_delta_review_names_the_change_and_the_previous_findings(ctx, working, tmp_path, capsys):
@@ -128,7 +129,7 @@ def test_delta_review_full_when_the_previous_result_is_historical(ctx, working, 
 
 def test_delta_review_full_after_an_empty_diff_review(working, capsys, tmp_path):
     prove()
-    ctx = tasks.Context(working.root, tasks.TaskStore(working.root / ".factory/state"))
+    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
     run = reviews.start(TASK, None, ctx, allow_empty_diff=True)[0]
     path = report(tmp_path, run, "fail")
     data = json.loads(path.read_text())

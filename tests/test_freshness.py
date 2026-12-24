@@ -14,7 +14,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
-from swfactory import config, freshness, landing, reviews, task_context, tasks
+from swfactory import config, freshness, landing, reviews, task_catalog, task_context, tasks
 from swfactory import git as gitmod
 
 KEEP = ("keep", "keep")
@@ -137,7 +137,7 @@ def test_the_branchs_own_change_after_a_merge_still_counts_as_its_own(tmp_path):
 
 def _proof(ctx, cwd):
     """(the checks are current, every AC evidence is current, the review gate): what is still proven."""
-    task, record, cfg = tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx)
+    task, record, cfg = task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx)
     code = gitmod.last_code_commit("main", cwd, cfg)
     judge = task_context.freshness_judge(task, record, cfg, ctx)
     checks = not tasks.check_problems(task, record, code, cwd, cfg, ctx)

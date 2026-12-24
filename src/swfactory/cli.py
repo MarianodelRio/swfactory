@@ -18,6 +18,7 @@ from swfactory import (
     quick,
     reviews,
     sessions,
+    task_catalog,
     task_resume,
     tasks,
 )
@@ -340,7 +341,7 @@ HANDLERS: dict[str, Handler] = {
     "task claim": lambda a: tasks.claim(a.task, task_context()),
     "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
     "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
-    "task note": lambda a: tasks.note(a.task, a.text, a.pause, task_context()),
+    "task note": lambda a: task_catalog.note(a.task, a.text, a.pause, task_context()),
     "task block": lambda a: tasks.block(a.task, a.reason, task_context(), suggest=a.suggest),
     "task unblock": lambda a: tasks.unblock(a.task, task_context()),
     "task redesign": lambda a: tasks.redesign(a.task, a.reason, task_context()),

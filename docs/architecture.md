@@ -25,6 +25,8 @@ published to PyPI via GitHub Actions trusted publishing.
   in the order the verifies asked) and the landing turn.
 - `task_context.py` — what every task operation needs: the context (main checkout, store, base
   branch), the config, where agents open, the task's workspace and its attempts.
+- `task_catalog.py` — the approved task catalog, keeping task state in step with design changes,
+  task lookup and lead notes.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
 - `task_states.py` — the task state machine: transitions, blocked reasons and their guards.

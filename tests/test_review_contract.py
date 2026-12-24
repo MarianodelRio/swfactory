@@ -10,7 +10,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import board, improve, proof, reviews, task_context, task_states, tasks
+from swfactory import board, improve, proof, reviews, task_catalog, task_context, task_states, tasks
 from swfactory.output import FactoryError
 
 
@@ -23,7 +23,7 @@ def deliver(ctx, tmp_path, run, verdict="pass", findings=(), **fields):
 
 
 def status(ctx):
-    return reviews.gates(tasks.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
+    return reviews.gates(task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_a_pass_without_coverage_cannot_complete(ctx, tmp_path):
@@ -80,7 +80,7 @@ def test_new_verification_definition_invalidates_review_context(ctx, tmp_path):
 def test_compiled_task_cannot_silently_drop_an_approved_obligation(ctx):
     import yaml
 
-    task = tasks.catalog(ctx)[TASK]
+    task = task_catalog.catalog(ctx)[TASK]
     path = ctx.main_checkout / task["design"]
     compiled = path.parent / "tasks.yaml"
     data = yaml.safe_load(compiled.read_text())
@@ -311,7 +311,7 @@ def test_integration_prompt_lists_other_tasks_files_and_whole_change_instruction
 
     # When recorded commits are missing/unreachable, fall back to the other task's scope.
     reviews.cancel(TASK, run["review_id"], "recheck scope", ctx)
-    compiled = (ctx.main_checkout / tasks.catalog(ctx)[TASK]["design"]).parent / "tasks.yaml"
+    compiled = (ctx.main_checkout / task_catalog.catalog(ctx)[TASK]["design"]).parent / "tasks.yaml"
     data = yaml.safe_load(compiled.read_text(encoding="utf-8"))
     data["tasks"][1]["scope"] = ["src/calendar/**"]
     compiled.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")

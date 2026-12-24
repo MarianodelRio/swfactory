@@ -633,7 +633,7 @@
   ],
   "task note": [
     {
-      "fn": "tasks.note",
+      "fn": "task_catalog.note",
       "args": [
         "CHG-0012-01",
         "t",
