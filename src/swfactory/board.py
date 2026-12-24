@@ -47,7 +47,7 @@ from swfactory import (
     locks,
     orca,
     planning,
-    quick,
+    quick_records,
     replies,
     runs,
     spawn,
@@ -313,7 +313,7 @@ UNREAD_RUN = {"started"}
 def _quick_items(state_dir: Path) -> list[dict[str, Any]]:
     """Open and published quick changes, plus the last 5 merged (newest first)."""
     try:
-        entries = [e for e in reversed(quick.read(state_dir)["entries"]) if isinstance(e, dict)]
+        entries = [e for e in reversed(quick_records.read(state_dir)["entries"]) if isinstance(e, dict)]
     except FactoryError:
         return []
     recent = iso(time.time() - QUICK_OPEN_DAYS * 86400)  # an older open one was forgotten

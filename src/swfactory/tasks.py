@@ -73,6 +73,7 @@ from swfactory import (
     models,
     orca,
     planning,
+    quick_records,
     replies,
     review_policy,
     reviews,
@@ -320,8 +321,7 @@ def record_merges(ctx: Context) -> list[str]:
             warnings.append(f"cannot tell whether {task_id} is merged: {exc.message}")
             continue
         warnings += _apply_merge(task_id, record["state"], merged, when, closed, ctx)
-    from swfactory import quick
-    warnings += quick.record_merges(ctx)
+    warnings += quick_records.record_merges(ctx)
     warnings += retry_cleanups(ctx)
     return warnings
 

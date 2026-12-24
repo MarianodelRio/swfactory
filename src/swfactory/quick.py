@@ -1,7 +1,6 @@
-"""Short local record of quick changes (`/factory-quick`), kept in `<state_dir>/quick.json`.
-
-Every write is atomic (temp file + replace), happens under an exclusive lock with the whole
-read-modify-write inside it, and goes through `mask_secrets`. Unknown keys are kept on rewrite.
+"""Quick changes (`/factory-quick`): start, bug-fix proof checks, project checks, review
+suggestions, finish and drop. The local ledger (`<state_dir>/quick.json`) and merge tracking live
+in `quick_records`.
 """
 
 from __future__ import annotations
@@ -11,64 +10,19 @@ import json
 import re
 import shutil
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
-from swfactory import config, git, planning, runner, system, tasks
-from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory import config, git, planning, quick_records, runner, tasks
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.state import now
 
-_T = TypeVar("_T")
-SCHEMA_VERSION = 1
 WHAT_MAX = 200
 WHY_MAX = 300
 PROOF_TIMEOUT_MINUTES = 10
 LARGE_FILES = 8
 LARGE_LINES = 300
 SUMMARY_FIELDS = ("id", "what", "state", "branch", "started_at", "finished_at", "pull_request", "commit")
-
-
-def _file(state_dir: Path) -> Path:
-    return state_dir / "quick.json"
-
-
-def _defaults() -> dict[str, Any]:
-    return {"schema_version": SCHEMA_VERSION, "next_id": 1, "entries": []}
-
-
-def read(state_dir: Path) -> dict[str, Any]:
-    """The whole quick-changes document with defaults filled in; a missing file is an empty document."""
-    path = _file(state_dir)
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return _defaults()
-    except (OSError, ValueError) as exc:
-        raise FactoryError("quick_corrupted", f"{path} is unreadable: {exc}", EXIT_ERROR) from exc
-    if not isinstance(loaded, dict):
-        raise FactoryError("quick_corrupted", f"{path} is not a JSON object", EXIT_ERROR)
-    data = {**_defaults(), **loaded}
-    shapes: dict[str, type] = {"entries": list, "next_id": int}
-    for key, kind in shapes.items():
-        if not isinstance(data[key], kind):
-            raise FactoryError("quick_corrupted", f"{path}: '{key}' has the wrong type", EXIT_ERROR)
-    return data
-
-
-def _write(state_dir: Path, data: dict[str, Any]) -> None:
-    system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
-
-
-def _update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
-    """Read, apply `change` and write back, all under the quick lock. If `change` raises,
-    nothing is written."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    with system.exclusive_lock(state_dir / ".quick.mutex"):
-        data = read(state_dir)
-        result = change(data)
-        _write(state_dir, data)
-        return result
 
 
 def _find(data: dict[str, Any], quick_id: str) -> dict[str, Any]:
@@ -137,7 +91,7 @@ def start(what: str, cwd: Path, ctx: tasks.Context, idea_id: str | None = None) 
     branch, started_from = git.current_branch(cwd), git.head(cwd)
     retired_idea: dict[str, str] | None = None
     if idea_id is not None:
-        read(ctx.store.root)
+        quick_records.read(ctx.store.root)
         retired_idea = planning.retire_idea_record(ctx.store.root, idea_id)
 
     def apply(data: dict[str, Any]) -> dict[str, Any]:
@@ -162,13 +116,13 @@ def start(what: str, cwd: Path, ctx: tasks.Context, idea_id: str | None = None) 
         data["entries"].append(entry)
         return entry
 
-    return _update(ctx.store.root, apply), []
+    return quick_records.update(ctx.store.root, apply), []
 
 
 def proof_fails(quick_id: str, command: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run `command` in `cwd`; it must fail (not pass, not_run, or time out), then record `before`."""
     # Verify the entry exists before running the command.
-    current = _find(read(ctx.store.root), quick_id)
+    current = _find(quick_records.read(ctx.store.root), quick_id)
     hashes = _file_hashes(cwd, _changed_files(_start(current, cwd, ctx), cwd))  # before it runs: it may leave files
     done = _run_proof_cmd(command, cwd, PROOF_TIMEOUT_MINUTES)
     if done.status == "not_run":
@@ -186,12 +140,12 @@ def proof_fails(quick_id: str, command: str, cwd: Path, ctx: tasks.Context) -> t
         entry["proof"] = {"command": command, "before": before, "after": None, "files": hashes}
         return {"id": entry["id"], "proof": entry["proof"], "output": done.output[-3000:]}
 
-    return _update(ctx.store.root, apply), []
+    return quick_records.update(ctx.store.root, apply), []
 
 
 def proof_passes(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Re-run the recorded proof command; it must pass, then record `after`."""
-    data = read(ctx.store.root)
+    data = quick_records.read(ctx.store.root)
     current = _find(data, quick_id)
     proof = current.get("proof")
     if not isinstance(proof, dict) or not proof.get("command"):
@@ -223,7 +177,7 @@ def proof_passes(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str
         return {"id": entry["id"], "proof": entry["proof"], "output": done.output[-3000:]}
 
     warnings = [f"proof test file changed since --fails: {path}" for path in changed_tests]
-    return _update(ctx.store.root, apply), warnings
+    return quick_records.update(ctx.store.root, apply), warnings
 
 
 def _suggest_review(start: str, cwd: Path, ctx: tasks.Context) -> list[str]:
@@ -240,7 +194,7 @@ def _suggest_review(start: str, cwd: Path, ctx: tasks.Context) -> list[str]:
 
 def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Run project checks, record the result with the current commit, and report `suggest_review`."""
-    current = _find(read(ctx.store.root), quick_id)
+    current = _find(quick_records.read(ctx.store.root), quick_id)
     content = _content(_start(current, cwd, ctx), cwd)
     result, warnings = tasks.run_checks(cwd, ctx)
     statuses = [c["status"] for c in result["checks"].values()]
@@ -259,7 +213,7 @@ def check(quick_id: str, cwd: Path, ctx: tasks.Context) -> tuple[dict[str, Any],
         entry["checks"] = recorded
         return {**result, "id": entry["id"], "suggest_review": suggest_review}
 
-    return _update(ctx.store.root, apply), warnings
+    return quick_records.update(ctx.store.root, apply), warnings
 
 
 def _in_base(commit: str | None, ctx: tasks.Context) -> bool:
@@ -288,7 +242,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
     """Record the commit, why, review, PR and final state (`published` or `merged`)."""
     clean_why = _clean_text(why, WHY_MAX, "--why")
     commit = git.head(cwd)
-    current = _find(read(ctx.store.root), quick_id)
+    current = _find(quick_records.read(ctx.store.root), quick_id)
     if commit == current["from"]:
         raise FactoryError("nothing_committed", f"{current['id']} has no commit yet", EXIT_PRECONDITION,
                            next="commit the change, then finish it")
@@ -317,7 +271,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         entry["pull_request"] = pr_data
         return entry, warnings
 
-    entry, warnings = _update(ctx.store.root, apply)
+    entry, warnings = quick_records.update(ctx.store.root, apply)
     if entry["pull_request"] and commit and not warnings:
         proof = entry.get("proof") or {}
         words = ["checks passed", *(["fix proven by a test"] if proof.get("after") else []),
@@ -341,64 +295,12 @@ def drop(quick_id: str, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
             result["idea"] = entry["idea"]
         return result
 
-    return _update(ctx.store.root, apply), []
+    return quick_records.update(ctx.store.root, apply), []
 
 
 def list_entries(state_dir: Path, full: bool = False) -> tuple[dict[str, Any], list[str]]:
     """List quick changes newest first; `--full` returns every field."""
-    entries = list(reversed(read(state_dir)["entries"]))
+    entries = list(reversed(quick_records.read(state_dir)["entries"]))
     if not full:
         entries = [{k: e.get(k) for k in SUMMARY_FIELDS} for e in entries]
     return {"quick": entries}, []
-
-
-def _outcome(entry: dict[str, Any], ctx: tasks.Context) -> tuple[str, str] | None:
-    """(`merged` or `dropped`, when) for a published change, or None while it waits."""
-    commit, base = entry.get("commit"), ctx.base()
-    for ref in (f"origin/{base}", base) if commit and base else ():
-        if git.ref_exists(ref, ctx.main_checkout) and git.is_ancestor(str(commit), ref, ctx.main_checkout):
-            return "merged", git.merged_at(str(commit), ref, ctx.main_checkout) or now()
-    pull_request = entry.get("pull_request")
-    if not isinstance(pull_request, dict) or not pull_request.get("number"):
-        return None
-    found = git.pr_state(int(pull_request["number"]), ctx.main_checkout)
-    if found.get("state") == "MERGED":
-        return "merged", str(found.get("mergedAt") or now())
-    return ("dropped", now()) if found.get("state") == "CLOSED" else None
-
-
-def record_merges(ctx: tasks.Context) -> list[str]:
-    """Move `published` quick changes to `merged` (or `dropped` if their PR was closed).
-    Never asks `gh` for entries that are already `merged` or `dropped`, and never raises."""
-    try:
-        data = read(ctx.store.root)
-    except FactoryError as exc:
-        return [exc.message]
-    published = [e for e in data["entries"] if isinstance(e, dict) and e.get("state") == "published"]
-    if not published:
-        return []
-
-    updates: dict[str, tuple[str, str]] = {}
-    for entry in published:
-        try:
-            if found := _outcome(entry, ctx):
-                updates[str(entry.get("id"))] = found
-        except FactoryError:
-            continue  # no `gh`, no network: asked again the next time
-    if not updates:
-        return []
-
-    def apply(doc: dict[str, Any]) -> None:
-        for entry in doc["entries"]:
-            if not isinstance(entry, dict):
-                continue
-            qid = entry.get("id")
-            if qid in updates and entry.get("state") == "published":
-                new_state, when = updates[qid]
-                entry["state"], entry["finished_at"] = new_state, when
-
-    try:
-        _update(ctx.store.root, apply)
-    except FactoryError as exc:
-        return [exc.message]
-    return []

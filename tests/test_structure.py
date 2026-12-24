@@ -48,8 +48,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
     ('planning', 'design'),
     ('planning', 'replies'),
     ('planning', 'tasks'),
-    ('quick', 'planning'),
-    ('quick', 'tasks'),
     ('replies', 'tasks'),
     ('reviews', 'design'),
     ('reviews', 'limits'),
@@ -57,7 +55,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
     ('tasks', 'design'),
     ('tasks', 'limits'),
     ('tasks', 'planning'),
-    ('tasks', 'quick'),
     ('tasks', 'replies'),
     ('tasks', 'reviews'),
 }
