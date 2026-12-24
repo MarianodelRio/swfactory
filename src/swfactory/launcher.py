@@ -136,8 +136,10 @@ REPLY_SECONDS = 5.0  # how long an ending wrapper waits for its last control ans
 class Supervisor:
     """One launcher process: owns the child, the control server and the run's record."""
 
-    def __init__(self, root: Path, run: runs.Run, grace: float) -> None:
+    def __init__(self, root: Path, run: runs.Run, grace: float,
+                 supervise_review: Callable[[Path, runs.Run, bool], bool] | None = None) -> None:
         self.root, self.run_id, self.grace = root, run["id"], grace
+        self.supervise_review = supervise_review
         self.provider, self.cwd = run["provider"], run["cwd"]
         self.reviewer = run["role"] == "reviewer"
         self.review_look = 0.0
@@ -414,15 +416,14 @@ class Supervisor:
                 runs.update(self.root, self.run_id, failed)
 
     def review_over(self, ended: bool = False, now: bool = False) -> bool:
-        """For a reviewer's run: let `reviews.supervise` deliver the report its agent saved and say whether
-        the review is over, so that the agent is closed. It never fails the launcher."""
-        if not self.reviewer or (not now and time.monotonic() < self.review_look):
+        """For a reviewer's run: let `supervise_review` (`reviews.supervise`) deliver the report
+        its agent saved and say whether the review is over, so that the agent is closed. It never fails the
+        launcher."""
+        if not self.reviewer or self.supervise_review is None or (not now and time.monotonic() < self.review_look):
             return False
         self.review_look = time.monotonic() + REVIEW_LOOK_SECONDS
         try:
-            from swfactory import reviews
-
-            return reviews.supervise(self.root, runs.read(self.root, self.run_id) or {}, ended)
+            return self.supervise_review(self.root, runs.read(self.root, self.run_id) or {}, ended)
         except Exception:  # noqa: BLE001 - delivering is a courtesy: the agent's own result stands
             return False
 
@@ -613,12 +614,12 @@ class Supervisor:
         return shell_code(runs.read(self.root, self.run_id) or {})
 
 
-def run_agent(root: Path, run_id: str) -> int:
+def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Run, bool], bool]) -> int:
     """Supervise the run `run_id` in this terminal; the exit code to end with."""
     run = runs.read(root, run_id)
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", 3, next="swfactory agent status <run>")
-    supervisor = Supervisor(root, run, grace_seconds())
+    supervisor = Supervisor(root, run, grace_seconds(), supervise_review)
     if run.get("resume_session"):  # a run that goes on with an earlier session
         supervisor.session = str(run["resume_session"])
     elif run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later

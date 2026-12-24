@@ -211,6 +211,17 @@ def test_the_launcher_delivers_and_then_closes_a_reviewer_that_went_idle(ctx, tm
     assert lead["status"] != "finished" or lead["end_reason"] != "stopped"
 
 
+def test_agent_run_hands_the_review_delivery_to_the_launcher(ctx, monkeypatch):
+    """Forgetting it would stop review delivery without any error."""
+    from swfactory.cli import main
+
+    seen = []
+    monkeypatch.setattr(launcher, "run_agent", lambda *args: seen.append(args) or 0)
+    assert main(["agent", "run", "--run", "r-1", "--repo", str(ctx.store.root.parent.parent)]) == 0
+    [(_, run_id, supervise_review)] = seen
+    assert run_id == "r-1" and supervise_review is reviews.supervise
+
+
 def test_status_lists_agents_alive_whose_task_is_done(ctx, working):
     from launcher_support import set_liveness
 
