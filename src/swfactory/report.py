@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, init_skills, init_warnings, orca, paths, spawn, system, terminals, trust
+from swfactory import config, git, hosts, init_skills, init_warnings, orca, paths, spawn, system, trust
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -136,7 +136,7 @@ def _terminal_setting(root: Path | None) -> str:
     value = section.get("open") if isinstance(section, dict) else None
     if value is None:
         return str(config.DEFAULTS["terminal"]["open"])
-    return value if value in ("auto", "orca", "manual", *terminals.names()) else "other"
+    return value if value in ("auto", *hosts.opener_names()) else "other"
 
 
 def _terminal(setting: str, snapshot: Any) -> dict[str, Any]:

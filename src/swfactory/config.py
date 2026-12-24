@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NotRequired, TypedDict
 
-from swfactory import terminals
+from swfactory import hosts
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 SCHEMA_VERSION = 1
@@ -23,7 +23,7 @@ def _defaults() -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "orca": {"min_version": "1.4.244"},
         # Where agents open: `auto` (Orca when it is running, else the system terminal, else `manual`), `orca`,
-        # a terminal's name (`terminals.names()`) or `manual` (swfactory prints the command to run).
+        # a terminal's name (`hosts.opener_names()`) or `manual` (swfactory prints the command to run).
         "terminal": {"open": "auto"},
         "checks": {},
         "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
@@ -175,7 +175,7 @@ def _validate(config: dict[str, Any]) -> None:
     if type(version) is not int or version != SCHEMA_VERSION:
         raise _invalid(f"schema_version {version!r} is not supported (expected {SCHEMA_VERSION})")
     _str("orca.min_version", config["orca"]["min_version"])
-    _choice("terminal.open", config["terminal"]["open"], ("auto", "orca", "manual", *terminals.names()))
+    _choice("terminal.open", config["terminal"]["open"], ("auto", *hosts.opener_names()))
     config["checks"] = {name: _check(f"checks.{name}", value) for name, value in config["checks"].items()}
     _bool("verify.exclusive", config["verify"]["exclusive"])
     if "max_parallel" in config["verify"]:

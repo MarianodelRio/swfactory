@@ -27,9 +27,9 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from swfactory import system
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
@@ -75,33 +75,68 @@ def run(argv: list[str], timeout: float) -> tuple[int, str]:
     return done.returncode, (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip()
 
 
+class TerminalOpener:
+    """Base class for terminal openers (OS terminals, Orca, manual)."""
+
+    name: str = ""
+    label: str = ""
+
+    def __init__(self, settings: Mapping[str, Any] | None = None) -> None:
+        self.settings = settings
+
+    def available(self) -> bool:
+        return False
+
+    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
+        """Open `argv` in `cwd` in a new terminal window or tab titled `title`. `key` is a stable id
+        (the run id). Returns a reference for `focus`, or None when this opener cannot focus."""
+        raise NotImplementedError
+
+    def require(self) -> None:
+        """Raise the specific `FactoryError` when this opener cannot be used."""
+        if not self.available():
+            raise FactoryError(
+                "terminal_unavailable",
+                f"the terminal '{self.name}' is not available here",
+                EXIT_UNAVAILABLE,
+                next=f"set [terminal] open to one of: auto, orca, manual, {', '.join(o.name for o in openers())}",
+            )
+
+    def focus(self, ref: str) -> bool:
+        return False
+
+    def close(self, ref: str) -> bool:
+        return False
+
+    def opened_message(self) -> str:
+        return f"it opened in {self.label}"
+
+    def conversation_message(self) -> str:
+        return f"answer its questions in the {self.label} it opened in"
+
+
 class Opener(Protocol):
     name: str
 
     def available(self) -> bool: ...
 
-    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
-        """Open `argv` in `cwd` in a new terminal window or tab titled `title`. `key` is a stable id
-        (the run id). Returns a reference for `focus`, or None when this opener cannot focus."""
-        ...
+    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None: ...
 
     def focus(self, ref: str) -> bool: ...
 
 
-class Manual:
+class Manual(TerminalOpener):
     """No terminal is opened: the person runs the command (`command_line`) wherever they like (SSH, tmux,
     an IDE's terminal). Nothing to focus."""
 
     name = "manual"
+    label = "your own terminal"
 
     def available(self) -> bool:
         return True
 
     def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
         return None
-
-    def focus(self, ref: str) -> bool:
-        return False
 
 
 def command_line(argv: list[str]) -> str:
@@ -124,11 +159,12 @@ def escape_wt(text: str) -> str:
     return text.replace(";", "\\;")
 
 
-class WindowsTerminal:
+class WindowsTerminal(TerminalOpener):
     """One named Windows Terminal window (`wt -w swfactory`), one tab per agent. wt can focus a tab
     only by its index, which we cannot know once tabs are closed or moved, so `focus` is False."""
 
     name = "windows-terminal"
+    label = "Windows Terminal"
 
     def available(self) -> bool:
         return platform() == "win32" and which("wt") is not None
@@ -141,23 +177,18 @@ class WindowsTerminal:
         spawn(self.command(title, cwd, argv), None, creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         return None
 
-    def focus(self, ref: str) -> bool:
-        return False
 
-
-class Console:
+class Console(TerminalOpener):
     """A plain console window per agent (always there on Windows), for a PC without Windows Terminal."""
 
     name = "console"
+    label = "a console window"
 
     def available(self) -> bool:
         return platform() == "win32"
 
     def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
         return str(spawn(argv, cwd, creationflags=CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP))
-
-    def focus(self, ref: str) -> bool:
-        return False
 
 
 # --- macOS -----------------------------------------------------------------------------------
@@ -190,11 +221,12 @@ def osascript(lines: tuple[str, ...], *args: str) -> list[str]:
     return [*command, *args]
 
 
-class MacTerminal:
+class MacTerminal(TerminalOpener):
     """Terminal.app through `osascript`. The first use asks the person to let the calling program
     control Terminal (Automation permission); until they accept, osascript fails with -1743."""
 
     name = "macos-terminal"
+    label = "Terminal.app"
 
     def available(self) -> bool:
         return platform() == "darwin" and which("osascript") is not None
@@ -231,16 +263,28 @@ def x11_focus(match: list[str], role: str | None = None) -> bool:
     return bool(ids) and run(["xdotool", "windowactivate", ids[-1]], XDOTOOL_TIMEOUT)[0] == 0
 
 
-class LinuxTerminal:
+def _require_graphical_session() -> None:
+    if platform() == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise FactoryError("no_graphical_session", "there is no graphical session (DISPLAY and WAYLAND_DISPLAY "
+                           "are not set), so no terminal window can be opened", EXIT_UNAVAILABLE,
+                           next="run swfactory from a desktop session, not over plain SSH")
+
+
+class LinuxTerminal(TerminalOpener):
     """A terminal found by its program name. Subclasses say how to ask it for a window."""
 
     name = ""
+    label = ""
     program = ""
     # The window class `xdotool` can search by; the title is the fallback key.
     window_class = ""
 
     def available(self) -> bool:
         return platform() == "linux" and which(self.program) is not None
+
+    def require(self) -> None:
+        _require_graphical_session()
+        super().require()
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
         raise NotImplementedError
@@ -265,6 +309,7 @@ class Ptyxis(LinuxTerminal):
     """`--tab` joins the most recent window of the running instance; no way to focus it from outside."""
 
     name = "ptyxis"
+    label = "Ptyxis"
     program = "ptyxis"
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
@@ -279,6 +324,7 @@ class GnomeTerminal(LinuxTerminal):
     role (`swfactory-<key>`) survives title changes the agent makes, so it is the key to focus it."""
 
     name = "gnome-terminal"
+    label = "GNOME Terminal"
     program = "gnome-terminal"
     window_class = "gnome-terminal"
 
@@ -294,6 +340,7 @@ class Konsole(LinuxTerminal):
     """`-p tabtitle=` sets the tab's title; `-e` takes the rest of the line as the command."""
 
     name = "konsole"
+    label = "Konsole"
     program = "konsole"
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
@@ -302,6 +349,7 @@ class Konsole(LinuxTerminal):
 
 class Xfce4Terminal(LinuxTerminal):
     name = "xfce4-terminal"
+    label = "Xfce Terminal"
     program = "xfce4-terminal"
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
@@ -312,6 +360,7 @@ class XTerminalEmulator(LinuxTerminal):
     """Debian's alternatives link: whatever terminal the system chose. Only `-e` is common to them."""
 
     name = "x-terminal-emulator"
+    label = "the system terminal"
     program = "x-terminal-emulator"
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
@@ -323,6 +372,7 @@ class XTerminalEmulator(LinuxTerminal):
 
 class Xterm(LinuxTerminal):
     name = "xterm"
+    label = "xterm"
     program = "xterm"
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
@@ -331,15 +381,11 @@ class Xterm(LinuxTerminal):
 
 # --- Choosing --------------------------------------------------------------------------------
 
-ORDER: dict[str, tuple[Opener, ...]] = {
+ORDER: dict[str, tuple[TerminalOpener, ...]] = {
     "win32": (WindowsTerminal(), Console()),
     "darwin": (MacTerminal(),),
     "linux": (Ptyxis(), GnomeTerminal(), Konsole(), Xfce4Terminal(), XTerminalEmulator(), Xterm()),
 }
-LABELS = {"orca": "Orca", "manual": "your own terminal", "windows-terminal": "Windows Terminal",
-          "console": "a console window", "macos-terminal": "Terminal.app", "ptyxis": "Ptyxis",
-          "gnome-terminal": "GNOME Terminal", "konsole": "Konsole", "xfce4-terminal": "Xfce Terminal",
-          "x-terminal-emulator": "the system terminal", "xterm": "xterm"}
 HINTS = {
     "win32": "install Windows Terminal (winget install Microsoft.WindowsTerminal)",
     "darwin": "Terminal.app and osascript are part of macOS; check that osascript is on PATH",
@@ -347,7 +393,7 @@ HINTS = {
 }
 
 
-def openers() -> tuple[Opener, ...]:
+def openers() -> tuple[TerminalOpener, ...]:
     """The openers of this operating system, in the order `detect` prefers them."""
     return ORDER.get(platform(), ())
 
@@ -357,12 +403,9 @@ def names() -> list[str]:
     return [opener.name for group in ORDER.values() for opener in group]
 
 
-def detect(preferred: str | None = None) -> Opener:
+def detect(preferred: str | None = None) -> TerminalOpener:
     """The opener named `preferred` if it is available here, else the first available for this OS."""
-    if platform() == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        raise FactoryError("no_graphical_session", "there is no graphical session (DISPLAY and WAYLAND_DISPLAY "
-                           "are not set), so no terminal window can be opened", EXIT_UNAVAILABLE,
-                           next="run swfactory from a desktop session, not over plain SSH")
+    _require_graphical_session()
     found = [opener for opener in openers() if opener.available()]
     for opener in found:
         if opener.name == preferred:

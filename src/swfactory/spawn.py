@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import agents, orca, runs, terminals
+from swfactory import agents, hosts, orca, runs, terminals
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 
 
@@ -31,10 +31,10 @@ def detect(preferred: str | None = None) -> terminals.Opener:
 
 def named(name: str, min_version: str | None = None) -> terminals.Opener | None:
     """The opener called `name` if it can be used now (Orca running, the terminal installed), else None."""
-    if name == "manual":
-        return terminals.Manual()
-    if name == "orca":
-        return orca.OrcaTerminal(min_version) if orca.ready(min_version) else None
+    settings = {"orca": {"min_version": min_version}} if min_version is not None else None
+    found_opener = hosts.opener(name, settings)
+    if found_opener is not None and not hosts.is_os_opener(name):
+        return found_opener if found_opener.available() else None
     try:
         found = detect(name)
     except FactoryError:
@@ -46,20 +46,22 @@ def resolve(setting: str, min_version: str | None = None, prefer: str | None = N
     """The opener for `[terminal] open = setting`. `auto`: Orca when it is installed and running, else the
     operating system's terminal, else `manual`. `orca`: Orca or its error. A terminal's name: that terminal
     or `terminal_unavailable`. `prefer` (the opener of an earlier run) wins when it can still be used."""
+    settings = {"orca": {"min_version": min_version}} if min_version is not None else None
     if prefer and (found := named(prefer, min_version)):
         return found
     if setting == "auto":
-        if orca.ready(min_version):
-            return orca.OrcaTerminal(min_version)
+        for cls in hosts.AUTO_FIRST:
+            candidate = cls(settings)
+            if candidate.available():
+                return candidate
         try:
             return detect()
         except FactoryError:  # no terminal, or no graphical session (SSH): the person opens it
             return terminals.Manual()
-    if setting == "orca":
-        orca.check(min_version or "0")
-        return orca.OrcaTerminal(min_version)
-    if setting == "manual":
-        return terminals.Manual()
+    registered = hosts.opener(setting, settings)
+    if registered is not None and not hosts.is_os_opener(setting):
+        registered.require()
+        return registered
     found = detect(setting)  # no_graphical_session when there is no desktop
     if found.name != setting:
         raise FactoryError("terminal_unavailable", f"the terminal '{setting}' is not available here",
@@ -77,12 +79,13 @@ def command_for(run: runs.Run) -> str:
 def message(run: runs.Run, conversation: bool = False) -> str:
     """Where the person finds the agent, named by the opener the run really used. With `conversation`,
     where they answer its questions (a design)."""
-    opener = (run.get("terminal") or {}).get("opener")
-    if opener == "manual":
+    opener_name = (run.get("terminal") or {}).get("opener")
+    if opener_name == "manual":
         return f"run this in any terminal{' to answer its questions' if conversation else ''}: {command_for(run)}"
-    if opener in (None, "orca"):
-        return "answer its questions in its Orca terminal" if conversation else "open it from the Orca sidebar"
-    label = terminals.LABELS.get(str(opener), str(opener))
+    found = hosts.opener(str(opener_name or hosts.LEGACY_OPENER))
+    if found is not None:
+        return found.conversation_message() if conversation else found.opened_message()
+    label = str(opener_name)
     return f"answer its questions in the {label} it opened in" if conversation else f"it opened in {label}"
 
 
@@ -100,32 +103,28 @@ def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
     """Bring the terminal of `run` to the front with the opener that opened it: whether it worked, and what to
     tell the person. `handle` is an Orca terminal from a record that predates runs."""
     terminal = (run or {}).get("terminal") or {}
-    opener, ref = str(terminal.get("opener") or "orca"), terminal.get("ref") or handle
-    label = terminals.LABELS.get(opener, opener)
-    if opener == "manual":
+    opener_name, ref = str(terminal.get("opener") or hosts.LEGACY_OPENER), terminal.get("ref") or handle
+    registered = hosts.opener(opener_name)
+    label = registered.label if registered is not None else opener_name
+    if opener_name == "manual":
         again = f" (or run: {command_for(run)})" if run else ""
         return False, f"it was not opened by swfactory: go to the terminal you ran it in{again}"
-    if opener == "orca" and ref:
-        orca.focus_terminal(str(ref))  # Orca's own errors reach the caller
-        return True, "brought to the front in Orca"
-    found = named(opener) if ref else None
-    if found is not None and found.focus(str(ref)):
-        return True, f"brought to the front in {label}"
+    if ref:
+        found = named(opener_name) if (registered is None or hosts.is_os_opener(opener_name)) else registered
+        if found is not None and found.focus(str(ref)):
+            return True, f"brought to the front in {label}"
     return False, f"{label} cannot bring that window to the front: switch to it yourself"
 
 
 def close(run: runs.Run | None, handle: str | None = None) -> bool:
-    """Close the Orca terminal of `run`. Terminals opened outside Orca are left to the person: a
-    terminal window may hold other tabs. Never raises: returns whether it was closed."""
+    """Close the terminal of `run` if its opener supports it. Terminals opened outside Orca are left to
+    the person: a terminal window may hold other tabs. Never raises: returns whether it was closed."""
     terminal = (run or {}).get("terminal") or {}
-    opener, ref = str(terminal.get("opener") or "orca"), terminal.get("ref") or handle
-    if opener != "orca" or not ref:
+    opener_name, ref = str(terminal.get("opener") or hosts.LEGACY_OPENER), terminal.get("ref") or handle
+    if not ref:
         return False
-    try:
-        orca.close_terminal(str(ref))
-    except FactoryError:
-        return False
-    return True
+    found = hosts.opener(opener_name)
+    return found.close(str(ref)) if found is not None else False
 
 
 def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
