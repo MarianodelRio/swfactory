@@ -22,6 +22,7 @@ NAMED: tuple[type[TerminalOpener], ...] = (
     orca.OrcaTerminal,
     terminals.Manual,
     *(type(o) for group in terminals.ORDER.values() for o in group),
+    terminals.Tmux,
 )
 
 _BY_NAME: dict[str, type[TerminalOpener]] = {cls.name: cls for cls in NAMED}

@@ -116,7 +116,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
             return real_spawn(argv, cwd, **options)
 
         def guarded_run(argv: list[str], timeout: float) -> tuple[int, str]:
-            if argv[0] in ("osascript", "xdotool", "xprop"):
+            if argv[0] in ("osascript", "xdotool", "xprop", "tmux"):
                 raise AssertionError(f"a test tried to drive a real terminal: {argv[0]}")
             return real_run(argv, timeout)
 
@@ -128,6 +128,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
     for name in list(os.environ):
         if name.startswith("ORCA_"):
             monkeypatch.delenv(name)
+    monkeypatch.delenv("TMUX", raising=False)  # tests that want an inside-tmux session set it explicitly
     real_which = shutil.which  # an installed swfactory is never the one a test's hooks or launcher run
     monkeypatch.setattr("swfactory.agents.shutil.which",
                         lambda name, *args, **kw: None if name == "swfactory" else real_which(name, *args, **kw))

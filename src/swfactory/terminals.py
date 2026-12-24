@@ -87,6 +87,7 @@ class TerminalOpener:
     def available(self) -> bool:
         return False
 
+
     def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
         """Open `argv` in `cwd` in a new terminal window or tab titled `title`. `key` is a stable id
         (the run id). Returns a reference for `focus`, or None when this opener cannot focus."""
@@ -377,6 +378,85 @@ class Xterm(LinuxTerminal):
 
     def command(self, title: str, cwd: Path, argv: list[str], key: str) -> list[str]:
         return ["xterm", "-T", title, "-e", *argv]
+
+
+# --- tmux ------------------------------------------------------------------------------------
+
+TMUX_SESSION = "swfactory"
+TMUX_TIMEOUT = 10.0
+TMUX_ENV_VARS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")  # paths only: never secrets on a command line
+
+
+def _tmux_env_args() -> list[str]:
+    names = sorted({k for k in os.environ if k.startswith("SWFACTORY_") or k in TMUX_ENV_VARS})
+    args: list[str] = []
+    for name in names:
+        args.extend(["-e", f"{name}={os.environ[name]}"])
+    return args
+
+
+def _parse_tmux_ref(ref: str) -> tuple[str, str] | None:
+    pid, sep, window_id = ref.strip().partition(":")
+    if sep and pid.isdigit() and window_id.startswith("@") and window_id[1:].isdigit():
+        return pid, window_id
+    return None
+
+
+def _tmux_same_server(pid: str) -> bool:
+    code, out = run(["tmux", "display-message", "-p", "#{pid}"], TMUX_TIMEOUT)
+    return code == 0 and out.strip() == pid
+
+
+class Tmux(TerminalOpener):
+    """A tmux window in the current session (when `$TMUX` is set) or in a detached `swfactory`
+    session. The ref is `<server_pid>:<window_id>` so a restarted server never matches."""
+
+    name = "tmux"
+    label = "tmux"
+
+    def available(self) -> bool:
+        return which("tmux") is not None
+
+
+    def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
+        env_args = _tmux_env_args()
+        tail = ["-P", "-F", "#{pid}:#{window_id}", "-n", title, "-c", str(cwd), *env_args, "--", *argv]
+        if os.environ.get("TMUX"):
+            command = ["tmux", "new-window", "-d", *tail]
+        elif run(["tmux", "has-session", "-t", TMUX_SESSION], TMUX_TIMEOUT)[0] == 0:
+            command = ["tmux", "new-window", "-d", "-t", TMUX_SESSION, *tail]
+        else:
+            command = ["tmux", "new-session", "-d", "-s", TMUX_SESSION, *tail]
+        code, out = run(command, TMUX_TIMEOUT)
+        if code != 0:
+            raise failed(f"tmux could not open a window: {out}")
+        parsed = _parse_tmux_ref(out)
+        return f"{parsed[0]}:{parsed[1]}" if parsed else None
+
+    def focus(self, ref: str) -> bool:
+        parsed = _parse_tmux_ref(ref)
+        if parsed is None:
+            return False
+        pid, window_id = parsed
+        if not _tmux_same_server(pid):
+            return False
+        if run(["tmux", "select-window", "-t", window_id], TMUX_TIMEOUT)[0] != 0:
+            return False
+        return run(["tmux", "switch-client", "-t", window_id], TMUX_TIMEOUT)[0] == 0
+
+    def close(self, ref: str) -> bool:
+        parsed = _parse_tmux_ref(ref)
+        if parsed is None:
+            return False
+        pid, window_id = parsed
+        if not _tmux_same_server(pid):
+            return False
+        return run(["tmux", "kill-window", "-t", window_id], TMUX_TIMEOUT)[0] == 0
+
+    def opened_message(self) -> str:
+        if os.environ.get("TMUX"):
+            return "it opened in the current tmux session"
+        return f"it opened in tmux (tmux attach -t {TMUX_SESSION})"
 
 
 # --- Choosing --------------------------------------------------------------------------------
