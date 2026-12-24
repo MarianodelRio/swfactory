@@ -95,7 +95,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `language.py` — the few texts swfactory writes in `[language] artifacts` (commits, PR body): English, and Spanish.
 - `models.py` — Orca's model catalog (its database, then `orca agent models`); turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
-- `quick.py` — short local record of `/factory-quick` changes (`<state_dir>/quick.json`), bug-fix proof checks, review suggestions and merge tracking.
+- `quick.py` — `/factory-quick` workflow: start, bug-fix proof checks, project checks, review suggestions, finish and drop.
+- `quick_records.py` — short local record of `/factory-quick` changes (`<state_dir>/quick.json`), atomic locked read/update, and merge tracking (`record_merges`).
 - `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
   with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
 - `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,

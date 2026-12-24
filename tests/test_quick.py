@@ -8,8 +8,8 @@ import threading
 import pytest
 from conftest import cli, git
 
+from swfactory import board, planning, quick, quick_records, tasks
 from swfactory import git as swgit
-from swfactory import planning, quick, tasks
 from swfactory.cli import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -43,7 +43,7 @@ def quick_file(state):
 
 
 def test_missing_file_is_empty_defaults(state):
-    data = quick.read(state)
+    data = quick_records.read(state)
     assert data == {"schema_version": 1, "next_id": 1, "entries": []}
     assert not (state / "quick.json").exists()
 
@@ -72,7 +72,7 @@ def test_start_list_and_drop(project, state, capsys):
 
     code, out = cli(capsys, "quick", "drop", "1")
     assert code == 0 and out["data"] == {"dropped": "Q-1"}
-    assert [e["state"] for e in quick.read(state)["entries"]] == ["dropped", "open"]
+    assert [e["state"] for e in quick_records.read(state)["entries"]] == ["dropped", "open"]
 
     store = state / "quick.json"
     store.write_text(store.read_text(encoding="utf-8").replace('"open"', '"merged"'), encoding="utf-8")
@@ -112,7 +112,7 @@ def test_proof_that_does_not_fail(project, capsys):
     code, out = cli(capsys, "quick", "proof", qid, "--fails", py_cmd("print('ok')"))
     assert code != 0
     assert out["error"]["code"] == "proof_not_failing"
-    entry = quick.read(project.root / ".factory" / "state")["entries"][0]
+    entry = quick_records.read(project.root / ".factory" / "state")["entries"][0]
     assert entry["proof"] is None
 
 
@@ -161,7 +161,7 @@ def test_check_and_suggest_review(configured, state, capsys):
 
     code, out = cli(capsys, "quick", "check", qid)
     assert code == 0, out
-    assert out["data"]["passed"] and quick.read(state)["entries"][-1]["checks"]["status"] == "passed"
+    assert out["data"]["passed"] and quick_records.read(state)["entries"][-1]["checks"]["status"] == "passed"
     assert out["data"]["suggest_review"] == []
     assert main(["quick", "check", qid, "--json"]) == 0  # compact, as the skill runs it
     shown = json.loads(capsys.readouterr().out)["data"]
@@ -246,7 +246,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
     assert warnings == []
     assert sorted(asked) == [10, 11]
 
-    entries = {e["id"]: e for e in quick.read(state)["entries"]}
+    entries = {e["id"]: e for e in quick_records.read(state)["entries"]}
     assert entries[out1["data"]["id"]]["state"] == "dropped"
     assert entries[out2["data"]["id"]]["state"] == "merged"
     assert entries[out3["data"]["id"]]["state"] == "dropped"
@@ -268,7 +268,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
     monkeypatch.setattr(swgit, "pr_state", missing_gh)
     warnings = tasks.record_merges(ctx)
     assert isinstance(warnings, list)
-    assert quick.read(state)["entries"][-1]["state"] == "published"
+    assert quick_records.read(state)["entries"][-1]["state"] == "published"
 
 
 def test_concurrent_commands_at_once(project, state):
@@ -288,7 +288,7 @@ def test_concurrent_commands_at_once(project, state):
         t.join()
 
     assert not errors
-    entries = quick.read(state)["entries"]
+    entries = quick_records.read(state)["entries"]
     assert len(entries) == 10
     assert len({e["id"] for e in entries}) == 10
 
@@ -380,3 +380,22 @@ def test_start_without_idea_has_no_idea_key(project, state, capsys):
     assert "idea" not in quick_file(state)["entries"][0]
     code, dropped = cli(capsys, "quick", "drop", "1")
     assert code == 0 and dropped["data"] == {"dropped": "Q-1"}
+
+
+def test_quick_records_monkeypatch_reaches_callers(project, state, monkeypatch):
+    ctx = tasks.Context(project.root, TaskStore(state))
+    seen: list[str] = []
+    monkeypatch.setattr(quick_records, "record_merges", lambda c: seen.append("record_merges") or ["sentinel"])
+    warnings = tasks.record_merges(ctx)
+    assert seen == ["record_merges"]
+    assert "sentinel" in warnings
+
+    fake_doc = {
+        "schema_version": 1,
+        "next_id": 2,
+        "entries": [{"id": "Q-9", "what": "Patched", "state": "published"}],
+    }
+    monkeypatch.setattr(quick_records, "read", lambda d: fake_doc)
+    listed, _ = quick.list_entries(state)
+    assert [e["id"] for e in listed["quick"]] == ["Q-9"]
+    assert [e["id"] for e in board._quick_items(state)] == ["Q-9"]
