@@ -22,6 +22,8 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory import (
     board,
+    board_merges,
+    board_starts,
     critiques,
     design_model,
     orca,
@@ -536,7 +538,7 @@ def waiting_for_merge(working):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
                                        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
-    board._merge_checks.clear()
+    board_merges._merge_checks.clear()
     return store, tasks.Context(working.root, store)
 
 
@@ -551,27 +553,27 @@ def test_only_tasks_ready_to_merge_are_asked_at_the_fast_pace(working, monkeypat
     asked = []
     monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: asked.append(number) or {"state": "OPEN"})
     ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
-    board._merge_checks.clear()
-    board._watch_merges(ctx)  # in progress: GitHub is not asked
+    board_merges._merge_checks.clear()
+    board_merges.watch_merges(ctx)  # in progress: GitHub is not asked
     assert asked == []
     store, ctx = waiting_for_merge(working)
-    board._watch_merges(ctx)
-    board._watch_merges(ctx)  # answered a moment ago: reused
+    board_merges.watch_merges(ctx)
+    board_merges.watch_merges(ctx)  # answered a moment ago: reused
     assert asked == [7]
     key = (str(store.root), TASK)
-    board._merge_checks[key] = (time.monotonic() - board.MERGE_WAIT_SECONDS - 1, "t", None)
-    board._watch_merges(ctx)
+    board_merges._merge_checks[key] = (time.monotonic() - board_merges.MERGE_WAIT_SECONDS - 1, "t", None)
+    board_merges.watch_merges(ctx)
     assert asked == [7, 7]
     store.update_task(TASK, lambda s: {**s, "pull_request": {**s["pull_request"], "closed": True}}, "x")
-    board._merge_checks.clear()
-    board._watch_merges(ctx)  # a closed pull request is not waiting for a merge
+    board_merges._merge_checks.clear()
+    board_merges.watch_merges(ctx)  # a closed pull request is not waiting for a merge
     assert asked == [7, 7]
 
 
 def test_a_merge_on_github_moves_the_task_to_done(working, home, monkeypatch):
     monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: MERGED)
     store, ctx = waiting_for_merge(working)
-    board._watch_merges(ctx)
+    board_merges.watch_merges(ctx)
     record = store.read_task(TASK)
     assert (record["state"], record["merged_at"]) == ("done", "2026-10-02T09:00:00Z")
     assert task_in(collect(working, home))["column"] == "done"
@@ -605,10 +607,10 @@ def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
     monkeypatch.setattr(board.git, "pr_state", missing)
     monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: None)
     store, ctx = waiting_for_merge(working)
-    board._watch_merges(ctx)  # the automatic check never raises
+    board_merges.watch_merges(ctx)  # the automatic check never raises
     task = task_in(collect(working, home))
     assert "gh is not installed" in task["merge_wait"]["error"] and task["state"] == "to_merge"
-    board._merge_checks.clear()
+    board_merges._merge_checks.clear()
     with pytest.raises(FactoryError) as caught:  # Check now answers with the same error
         board.act(board.CHECK_MERGE, {"task": TASK}, ctx)
     assert caught.value.code == "gh_unavailable"
@@ -842,7 +844,7 @@ def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: 
 
 @pytest.fixture(autouse=True)
 def no_starts_left():
-    board._starts.clear()
+    board_starts._starts.clear()
 
 
 def slow_claim(monkeypatch, fail=None):
@@ -929,7 +931,7 @@ def test_a_refused_start_is_not_a_failed_one(live, project, fake_orca):  # noqa:
     assert again[1]["error"]["code"] == "task_claimed"
     assert board_task(url)["start_failed"] is None
     assert post(url + "api/tasks/launch", {"task": "CHG-0099-01", "agent": "claude"}, token)[0] == 404
-    assert not board._starts
+    assert not board_starts._starts
 
 
 def test_the_page_says_starting_and_why_a_start_failed():

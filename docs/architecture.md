@@ -76,6 +76,10 @@ published to PyPI via GitHub Actions trusted publishing.
   shows changes; relative times are updated in place. Its HTML/CSS/JS live under `templates/board/`
   (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, and `js/*.js` ordered by
   `board_page.PARTS` in `board_page.py`): add a new UI piece to the matching `js/*.js` module (or register a new one in `PARTS`).
+- `board_starts.py` — in-memory start markers for the board: tracks tasks currently starting and
+  recent start failures.
+- `board_merges.py` — merge checks and `MERGE_WAIT_SECONDS` polling cache for ready-to-merge tasks on
+  the board.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.

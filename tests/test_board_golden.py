@@ -26,7 +26,9 @@ from test_board import get, home, live, post  # noqa: F401
 
 from swfactory import (
     board,
+    board_merges,
     board_page,
+    board_starts,
     design,
     launcher,
     planning,
@@ -282,7 +284,8 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (launcher, "launcher", {"stop": True}),
             (runs, "runs", {"read": run_record, "terminal_ref": "term-1"}),
             (spawn, "spawn", {"focus": (True, "focused")}),
-            (board, "board", {"_dismiss_start": None, "_check_merge": ({}, [])}),
+            (board_starts, "board_starts", {"dismiss_start": None}),
+            (board_merges, "board_merges", {"check_merge": ({}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():

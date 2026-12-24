@@ -144,7 +144,7 @@
   ],
   "dismiss-start": [
     {
-      "fn": "board._dismiss_start",
+      "fn": "board_starts.dismiss_start",
       "args": [
         "<STATE>",
         "CHG-0012-01"
@@ -594,7 +594,7 @@
   ],
   "check-merge": [
     {
-      "fn": "board._check_merge",
+      "fn": "board_merges.check_merge",
       "args": [
         {
           "__type__": "Context",

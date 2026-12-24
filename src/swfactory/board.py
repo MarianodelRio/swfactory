@@ -35,7 +35,9 @@ from typing import Any
 from swfactory import (
     activity,
     antigravity,
+    board_merges,
     board_page,
+    board_starts,
     config,
     design,
     design_model,
@@ -87,7 +89,6 @@ MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged 
 USAGE_SECONDS = 60.0  # how often the server asks Orca / agy for the accounts' usage
 USAGE_BACKOFF_SECONDS = 300.0  # back off to 5 minutes when agy is missing or fails
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused
-MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's PR is reused
 INFO_FILE = "board.json"
 LOCK_FILE = "board.lock"
 TOKEN_HEADER = "X-Swfactory-Token"
@@ -225,7 +226,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads)
         row["ci"] = _ci(ctx, task["id"], record) if finished and record else None
         row["code_scanning"] = _code_scanning(ctx, task["id"], record) if finished and record else None
-        row["merge_wait"] = _merge_wait(ctx, task["id"], record)
+        row["merge_wait"] = board_merges.merge_wait(ctx, task["id"], record)
         if place := places.get(task["id"]):  # set every time: it changes without the task changing
             row["verify_lock"] = place
         row["design_changed"] = active and not task["approved"]
@@ -238,7 +239,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["needs_text"] = activity.needs_words(needing) if needing else None
         row["account_error"] = _exited_account_error(task["id"], run_index) if active and not needing else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
-        _mark_start(row, ctx.store.root)
+        board_starts.mark_start(row, ctx.store.root)
         row["column"] = _column(row)
         row["can_resume"] = record is not None and limits.can_resume(record, accounts)
         row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
@@ -305,8 +306,6 @@ _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
 _ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 _scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
-# When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
-_merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
 
 
 # What the page never reads of a task row (`status --json` keeps them) and of its runs.
@@ -438,14 +437,14 @@ def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any],
 def _prune(ctx: Context, task_ids: Any) -> None:
     """Forget the tasks this repository no longer has."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_merge_checks, *_sensitive_cache]
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *_ci_cache, *_scan_cache, *_sensitive_cache]
                                  if k[0] == root and k[1] not in task_ids}
     for key in stale:
         _rows.pop(key, None)
         _ci_cache.pop(key, None)
         _scan_cache.pop(key, None)
-        _merge_checks.pop(key, None)
         _sensitive_cache.pop(key, None)
+    board_merges.prune(root, task_ids)
 
 
 def _ci(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
@@ -484,57 +483,6 @@ def _fetch_ci(ctx: Context, records: dict[str, Any]) -> None:
             list(pool.map(lambda item: (_ci(ctx, *item), _code_scanning(ctx, *item)), due))
 
 
-def _waits_for_merge(record: dict[str, Any] | None) -> bool:
-    """A task ready to merge, with an open pull request: only these are asked to GitHub at the fast pace."""
-    pull_request = (record or {}).get("pull_request") or {}
-    return bool(record and record["state"] == "to_merge" and pull_request.get("number")
-                and not pull_request.get("closed"))
-
-
-def _check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
-    """Ask GitHub about the task's pull request now and remember what happened, `gh` failing included."""
-    key = (str(ctx.store.root), task_id)
-    try:
-        found = tasks.check_pull_request(task_id, ctx)
-    except FactoryError as exc:
-        _merge_checks[key] = (time.monotonic(), iso(time.time()), mask_secrets(exc.message))
-        raise
-    _merge_checks[key] = (time.monotonic(), iso(time.time()), None)
-    return found
-
-
-def _watch_merges(ctx: Context) -> list[str]:
-    """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
-    answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
-    root, now_ = str(ctx.store.root), time.monotonic()
-    due: list[str] = []
-    for task_id in task_catalog.catalog(ctx, sync=False):
-        cached = _merge_checks.get((root, task_id))
-        stale = cached is None or now_ - cached[0] >= MERGE_WAIT_SECONDS
-        if stale and _waits_for_merge(ctx.store.read_task(task_id)):
-            due.append(task_id)
-
-    def ask(task_id: str) -> list[str]:
-        try:
-            return _check_merge(ctx, task_id)[1]
-        except FactoryError:
-            return []  # remembered: the card says it cannot check
-
-    if not due:
-        return []
-    with ThreadPoolExecutor(max_workers=CI_WORKERS) as pool:
-        return [w for found in pool.map(ask, due) for w in found]
-
-
-def _merge_wait(ctx: Context, task_id: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """What the card says of a task waiting for its merge: when GitHub was last asked and, if it could
-    not be, why."""
-    if not _waits_for_merge(record):
-        return None
-    cached = _merge_checks.get((str(ctx.store.root), task_id))
-    return {"checked_at": cached[1] if cached else None, "error": cached[2] if cached else None}
-
-
 def _state_mtime(ctx: Context, task_id: str) -> float:
     try:
         return (ctx.store.root / f"{task_id}.json").stat().st_mtime
@@ -561,57 +509,6 @@ def _epoch(timestamp: str | None) -> float:
         return parse_stamp(str(timestamp)).timestamp()
     except ValueError:
         return 0.0
-
-
-# The starts the board is running (in memory, so every tab and a reload see them) and the last one that
-# failed, per task, until Start is pressed again or the person dismisses it.
-_starts: dict[tuple[str, str], dict[str, Any]] = {}
-_starts_lock = threading.Lock()
-
-
-def begin_start(state_dir: Path, body: dict[str, Any], ctx: Context) -> str:
-    """Record that a Start of this task is running, or refuse a second one. Returns the task id."""
-    task_id = design.full_id(_text(body, "task"))
-    agent = _agent(body, "agent")
-    _agent(body, "reviewer")
-    key = (str(state_dir), task_id)
-    with _starts_lock:
-        if (_starts.get(key) or {}).get("since"):
-            raise FactoryError("start_running", f"{task_id} is already starting", EXIT_CONFLICT)
-        _starts[key] = {"since": now(), "agent": agent or config.load_config(
-            ctx.main_checkout / ".factory" / "config.toml")["agents"]["lead"] or None}
-    return task_id
-
-
-def end_start(state_dir: Path, task_id: str, error: FactoryError | None = None) -> None:
-    """The start ended: forget it, and keep why it failed. A refusal that is not a failed start (the
-    task is claimed, not ready or unknown) is not kept."""
-    with _starts_lock:
-        key = (str(state_dir), task_id)
-        if error is None or error.code in ("task_claimed", "task_not_ready", "task_not_found"):
-            _starts.pop(key, None)
-        else:
-            _starts[key] = {"failed": {"reason": mask_secrets(error.message), "at": now()}}
-
-
-def _dismiss_start(state_dir: Path, task_id: str) -> None:
-    with _starts_lock:
-        if "failed" in (_starts.get((str(state_dir), task_id)) or {}):
-            del _starts[(str(state_dir), task_id)]
-
-
-def _mark_start(row: dict[str, Any], state_dir: Path) -> None:
-    """`starting` (since when) while a Start runs, `start_failed` (reason, at) after one failed."""
-    with _starts_lock:
-        found = _starts.get((str(state_dir), row["id"]))
-    row["starting"], row["start_failed"] = None, None
-    if not found:
-        return
-    if found.get("since"):
-        row["starting"] = {"since": found["since"]}
-        row["agent"] = row.get("agent") or found.get("agent")
-    elif row["state"] in ("pending", "ready") or (row["state"] == "in_progress" and row["liveness"] != "alive"):
-        row["start_failed"] = found["failed"]
 
 
 def _column(row: dict[str, Any]) -> str:
@@ -1324,7 +1221,7 @@ def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, An
             raise
         return data, warnings + more
     if route == DISMISS_START:
-        _dismiss_start(ctx.store.root, design.full_id(_text(body, "task")))
+        board_starts.dismiss_start(ctx.store.root, design.full_id(_text(body, "task")))
         return {"task": design.full_id(_text(body, "task"))}, []
     if route == DISMISS_MERGE_WARNINGS:
         task_id = design.full_id(_text(body, "task"))
@@ -1375,7 +1272,7 @@ def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, An
     if route == OPEN_RUN:
         return tasks.open_run(_text(body, "run"), ctx)
     if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
-        return _check_merge(ctx, design.full_id(_text(body, "task")))
+        return board_merges.check_merge(ctx, design.full_id(_text(body, "task")))
     if route == PUBLISH_TASK:
         return tasks.publish(design.full_id(_text(body, "task")), ctx)
     if route == ADD_IDEA:
@@ -1716,7 +1613,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
         if jobs:
-            _watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
+            board_merges.watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
         if usage["accounts"] is None or time.monotonic() - usage["at"] > USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
@@ -1832,7 +1729,11 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             try:
                 body = self._json_body()
                 if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
-                    starting = begin_start(state_dir, body, Context(main_checkout, TaskStore(state_dir)))
+                    task_id = design.full_id(_text(body, "task"))
+                    agent = _agent(body, "agent")
+                    _agent(body, "reviewer")
+                    starting = board_starts.begin_start(
+                        state_dir, task_id, agent, Context(main_checkout, TaskStore(state_dir)))
                     snapshot_cache.invalidate()
                 # One action at a time: each reads state, then changes it. Requesting changes waits for the
                 # launcher (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
@@ -1845,7 +1746,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 failure = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
                 status, envelope = 500, error_envelope(failure)
             if starting:
-                end_start(state_dir, starting, failure)
+                board_starts.end_start(state_dir, starting, failure)
             snapshot_cache.invalidate()  # the next poll shows what the action changed
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
 
