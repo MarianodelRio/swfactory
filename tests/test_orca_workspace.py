@@ -184,3 +184,138 @@ def test_after_merge_a_failing_hook_keeps_the_workspace(finished, tmp_path, caps
     record = finished["store"].read_task(TASK)
     assert record["state"] == "done" and record["merged_at"]
     assert_kept(finished)
+
+
+# --- golden: Orca call log for claim -> launch -> merge -> cleanup -----------------------------
+
+
+def _normalize_orca_call(argv, main_root, worktree, run_id):
+    """Replace dynamic paths and run id so the call log is a stable cross-platform snapshot."""
+    out = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--command" and i + 1 < len(argv):
+            cmd = argv[i + 1]
+            assert f"--run {run_id}" in cmd.replace("'", "")
+            out.extend(["--command", "<launcher>"])
+            i += 2
+            continue
+        arg = arg.replace(str(worktree), "<wt>").replace(str(main_root), "<repo>")
+        out.append(arg)
+        i += 1
+    return out
+
+
+def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, capsys, monkeypatch):
+    from review_support import CHECKS, commit_work, prove
+
+    from swfactory import landing
+
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
+    (project.root / ".factory/config.toml").write_text(
+        'schema_version = 1\n[review]\nmode = "never"\n[git]\nintegrate = "merge"\n' + CHECKS
+    )
+
+    assert cli(capsys, "task", "claim", TASK)[0] == 0
+    code, launched = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert code == 0, launched
+    run_id = launched["data"]["run"]
+
+    commit_work(project)
+    prove()
+    code, finished_out = cli(capsys, "task", "finish", TASK, "--memory", "none")
+    assert code == 0, finished_out
+    code, published_out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, published_out
+    worktree = project.root.parent.resolve() / "project-worktrees" / BRANCH
+    import shutil
+    shutil.rmtree(worktree / "tests/bookings/__pycache__", ignore_errors=True)
+    code, cleaned_out = cli(capsys, "task", "cleanup", TASK)
+    assert code == 0, cleaned_out
+    snapshot = [_normalize_orca_call(c, project.root, worktree, run_id) for c in fake_orca.calls()]
+    title = f"{TASK} · Add recurrence model and validation"
+    assert snapshot == [
+        ["--version"],
+        ["status", "--json"],
+        ["agent-context", "--json"],
+        ["repo", "show", "--repo", "path:<repo>", "--json"],
+        ["repo", "set", "--repo", "path:<repo>", "--external-worktree-visibility", "show", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "in-progress",
+         "--comment", f"launch the lead agent (swfactory task launch {TASK})", "--json"],
+        ["terminal", "create", "--worktree", "path:<wt>", "--command", "<launcher>",
+         "--title", f"{TASK} · lead", "--focus", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "in-progress", "--comment", "lead agent claude working", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "in-review", "--comment", "2/2 AC verified · to merge", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "in-review", "--comment", "2/2 AC verified · PR #1 · to merge", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--pr", "1", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "completed", "--comment", "2/2 AC verified · PR #1 · merged", "--json"],
+    ]
+
+
+# --- golden: doctor & init --plan JSON for Orca and terminal -----------------------------------
+
+
+def test_doctor_orca_and_terminal_json(project, fake_orca, capsys):
+    code, out = cli(capsys, "doctor")
+    assert code == 0, out
+    data = out["data"]
+    assert data["orca"] == {
+        "ok": True,
+        "installed": True,
+        "version": "1.4.244",
+        "repo_registered": True,
+        "external_worktrees_shown": False,
+        "orca_skills_installed": True,
+    }
+    assert data["terminal"] == {"setting": "auto", "opener": "orca", "label": "Orca"}
+
+
+def test_doctor_orca_down_with_auto_vs_orca_json(project, fake_orca, capsys):
+    fake_orca.fail("status", code="runtime_unavailable", message="Orca is closed")
+    code, out = cli(capsys, "doctor")
+    assert code == 0, out
+    assert out["data"]["orca"] == {
+        "ok": False,
+        "installed": True,
+        "problem": "Orca is not running: orca status failed: Orca is closed. Open Orca.",
+    }
+    assert out["data"]["terminal"] == {"setting": "auto", "opener": "manual", "label": "your own terminal"}
+
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[terminal]\nopen = "orca"\n')
+    code, out = cli(capsys, "doctor")
+    assert code == 0, out
+    assert out["data"]["terminal"]["setting"] == "orca"
+    assert out["data"]["terminal"]["opener"] is None
+    assert "Orca is closed" in out["data"]["terminal"]["problem"]
+
+
+def test_init_plan_orca_and_terminal_json(project, fake_orca, capsys):
+    fake_orca.respond_fixture("repo show", "repo-show-not-found", exit=1)
+    skills = load_fixture("skills-installed")
+    skills["result"]["skills"] = [s for s in skills["result"]["skills"] if s["name"] != "orca-cli"]
+    fake_orca.respond("skills installed", skills)
+
+    code, out = cli(capsys, "init", "--plan")
+    assert code == 0, out
+    data = out["data"]
+    assert data["terminal"] == {"setting": "auto", "opener": "orca", "label": "Orca"}
+    assert data["orca"] == [
+        {"id": "repo-add", "command": ["repo", "add", "--path", str(project.root)]},
+        {"id": "show-worktrees", "command": [
+            "repo", "set", "--repo", f"path:{project.root}", "--external-worktree-visibility", "show"]},
+        {"id": "skills-install", "command": ["skills", "install", "--skill", "orca-cli"], "global": True},
+    ]
+
+
+def test_init_plan_manual_terminal_skips_orca_actions(project, fake_orca, capsys):
+    (project.root / ".factory/config.toml").write_text('schema_version = 1\n[terminal]\nopen = "manual"\n')
+    code, out = cli(capsys, "init", "--plan")
+    assert code == 0, out
+    assert out["data"]["terminal"] == {"setting": "manual", "opener": "manual", "label": "your own terminal"}
+    assert out["data"]["orca"] == []
