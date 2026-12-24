@@ -20,7 +20,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import board, critiques, design_model, orca, planning, reviews, runs, spawn, tasks
+from swfactory import board, critiques, design_model, orca, planning, reviews, runs, spawn, task_states, tasks
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -1560,7 +1560,7 @@ def test_can_continue_reflects_interrupted_resumable_state(working, home):
                                                        end_reason="exited", session_id="sess-1"))
     assert task_in(collect(working, home))["can_continue"] is True
     # Interrupted state with session_id -> True
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
     assert task_in(collect(working, home))["can_continue"] is True
     # No session_id -> False
     runs.update(store.root, run_id, lambda r: r.update(session_id=None))

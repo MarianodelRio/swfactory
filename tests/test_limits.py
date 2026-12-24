@@ -12,7 +12,7 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limits, orca, reviews, runs, task_resume, tasks
+from swfactory import improve, limit_text, limits, orca, reviews, runs, task_resume, task_states, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -165,7 +165,7 @@ def test_accounts_parses_antigravity_without_accounts_block(working, fake_orca):
 
     record = {
         "state": "blocked",
-        "blocked_reason": limits.REASON,
+        "blocked_reason": task_states.REASON,
         "attempts": [{"id": 1, "agent": "antigravity"}],
         "limit": {"provider": "antigravity", "window": "session", "account": None,
                   "resets_at": session_reset.strftime("%Y-%m-%dT%H:%M:%SZ")},
@@ -238,9 +238,9 @@ def test_usage_limit_detected_and_blocks_with_orcas_reset(working, home, fake_or
 def test_usage_limit_detected_falls_back_to_the_text(working, home, capsys):
     limited_lead(home, working)  # this Orca has no `account list`
     limit = show(capsys)["record"]["limit"]
-    local = limits.parse_time(limit["resets_at"]).astimezone(limits.zone("Europe/Madrid"))
+    local = limit_text.parse_time(limit["resets_at"]).astimezone(limits.zone("Europe/Madrid"))
     assert (local.hour, local.minute, limit["account"]) == (21, 40, None)
-    assert limits.parse_time(limit["resets_at"]) > datetime.now(UTC)
+    assert limit_text.parse_time(limit["resets_at"]) > datetime.now(UTC)
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -691,9 +691,9 @@ def test_task_resume_continues_interrupted_or_finished_lead(working, capsys, sta
     store = store_of(working)
     old_run = _finish_lead(working, "sess-abc")
     if state == "interrupted":
-        store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+        store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
     elif state == "in_review":
-        store.update_task(TASK, lambda s: tasks.transition(s, "submit"), "submit")
+        store.update_task(TASK, lambda s: task_states.transition(s, "submit"), "submit")
     attempt_before = store.read_task(TASK)["attempts"][-1]["id"]
     ws_before = store.read_task(TASK)["workspace"]
 
@@ -718,7 +718,7 @@ def test_task_resume_continues_interrupted_or_finished_lead(working, capsys, sta
 def test_task_resume_interrupted_refusals_leave_record_unchanged(working, capsys, tmp_path):
     store = store_of(working)
     lead_id = _finish_lead(working, "sess-abc")
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
 
     # 1. --relaunch is refused when not at a usage limit.
     before = store.read_task(TASK)
@@ -749,7 +749,7 @@ def test_task_resume_interrupted_refusals_leave_record_unchanged(working, capsys
     design_file.write_text(original_design + "\nchanged\n")
     code, out = cli(capsys, "task", "resume", TASK)
     assert (code, out["error"]["code"]) == (3, "approval_not_valid")
-    assert store.read_task(TASK)["blocked_reason"] == tasks.DESIGN_CHANGED  # recorded, as by any command
+    assert store.read_task(TASK)["blocked_reason"] == task_states.DESIGN_CHANGED  # recorded, as by any command
     assert store.read_task(TASK)["attempts"] == before["attempts"]
     design_file.write_text(original_design)
     tasks._started(TASK, context(working))  # the design is valid again: any command unblocks the task
@@ -766,7 +766,7 @@ def test_task_resume_interrupted_refusals_leave_record_unchanged(working, capsys
 def test_task_resume_interrupted_rolls_back_when_terminal_fails(working, monkeypatch):
     store = store_of(working)
     _finish_lead(working, "sess-abc")
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
     before = store.read_task(TASK)
 
     def boom(*args, **kwargs):
@@ -785,7 +785,7 @@ def test_task_resume_goes_back_to_the_review_that_was_running(working, monkeypat
     _finish_lead(working, "sess-abc")
 
     def reviewing(state):
-        state = tasks.transition(tasks.transition(state, "submit"), "interrupt")
+        state = task_states.transition(task_states.transition(state, "submit"), "interrupt")
         return {**state, "review_runs": [{"id": "R1", "type": "review", "status": "running"}]}
 
     store.update_task(TASK, reviewing, "test")
@@ -796,7 +796,7 @@ def test_task_resume_goes_back_to_the_review_that_was_running(working, monkeypat
 def test_task_resume_is_undone_by_any_failure_and_an_earlier_failed_run_is_not_the_lead(working, monkeypatch):
     store = store_of(working)
     old = _finish_lead(working, "sess-abc")
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
     failed = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "claude", "p", ".", "t", attempt=1)
     runs.abandon(store.root, failed["id"])
     before = store.read_task(TASK)
@@ -812,7 +812,7 @@ def test_task_resume_is_undone_by_any_failure_and_an_earlier_failed_run_is_not_t
 def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
     store = store_of(working)
     old = _finish_lead(working, "sess-abc")
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
 
     def no_answer(*args, **kwargs):
         raise orca.OrcaError("timed out")
@@ -831,7 +831,7 @@ def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
 def test_task_resume_interrupted_concurrent_starts_only_one_agent(working):
     store = store_of(working)
     _finish_lead(working, "sess-abc")
-    store.update_task(TASK, lambda s: tasks.transition(s, "interrupt"), "interrupted")
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
     before_runs = len(runs.list_runs(store.root))
     results = []
 

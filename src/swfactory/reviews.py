@@ -34,6 +34,7 @@ from swfactory import (
     review_policy,
     runs,
     spawn,
+    task_states,
     verification,
 )
 from swfactory.names import NAMES
@@ -240,7 +241,7 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
         status = "stale"
     elif run["status"] != "completed":
         status = str(run["status"])
-        stuck = reviewer_condition(ctx.store.root, run) if status in limits.UNFINISHED_RUNS else None
+        stuck = reviewer_condition(ctx.store.root, run) if status in task_states.UNFINISHED_RUNS else None
         if stuck and stuck[0] == "stalled":
             status = "reviewer_ended"
     elif report is None or report.get("historical"):
@@ -258,7 +259,7 @@ def _find(state: State, run_id: str) -> dict[str, Any]:
     for run in state.get("review_runs", []):
         if run["id"] == run_id:
             return dict(run)
-    open_run = next((r["id"] for r in reversed(_runs(state)) if r["status"] in limits.UNFINISHED_RUNS), None)
+    open_run = next((r["id"] for r in reversed(_runs(state)) if r["status"] in task_states.UNFINISHED_RUNS), None)
     raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION,
                        next=f"the open review of {state.get('task')} is {open_run}: use --review {open_run}"
                        if open_run else None)
@@ -479,13 +480,13 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise FactoryError("review_agent_unknown",
                            f"unknown review agent '{agent}'; use one of: {', '.join(config.AGENT_NAMES)}", EXIT_USAGE)
     if record["state"] not in ("in_progress", "in_review"):
-        tasks._reject(record, "review", f"it is {record['state']}")
+        task_states.reject(record, "review", f"it is {record['state']}")
     cfg = tasks._config(ctx)
     delivered: list[dict[str, Any]] = []
     if record["state"] == "in_progress" and any(n.get("pause") and not n["read"] for n in record["notes"]):
 
         def pause(state: State) -> State:
-            return tasks._deliver_notes(state, delivered) if state["state"] == "in_progress" else state
+            return task_states.deliver_notes(state, delivered) if state["state"] == "in_progress" else state
 
         return _paused(task, ctx.store.update_task(task_id, pause, "submit"), delivered, ctx)
     if not task["approved"]:
@@ -496,7 +497,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     # Always the reviewer's model, never the lead's.
     model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), tasks.orca_in_use(ctx))
-    if not any(r["status"] in limits.UNFINISHED_RUNS for r in _runs(record)):  # reusing one launches nothing
+    if not any(r["status"] in task_states.UNFINISHED_RUNS for r in _runs(record)):  # reusing one launches nothing
         limits.check_reviewer(str(agent), ctx)
     cwd = tasks.workspace_path(record)
     if not git.is_clean(cwd):
@@ -561,16 +562,16 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
 
     def reserve(state: State) -> State:
         if state["state"] not in ("in_progress", "in_review"):
-            tasks._reject(state, "review", "the task changed while reserving the review")
+            task_states.reject(state, "review", "the task changed while reserving the review")
         if state["state"] == "in_progress":  # the first review hands over the notes and moves the task
-            state = tasks._deliver_notes(state, delivered)
+            state = task_states.deliver_notes(state, delivered)
             if state["state"] == "blocked":
                 return state
-            state = tasks.transition(state, "submit")
+            state = task_states.transition(state, "submit")
         if (state.get("review_period", 0) != run["period"]
                 or review_policy.findings(state, REVIEW) != run["previous_findings"]):
             raise proof.invalid("review context changed while reserving; request it again")
-        active = [r for r in _runs(state) if r["status"] in limits.UNFINISHED_RUNS]
+        active = [r for r in _runs(state) if r["status"] in task_states.UNFINISHED_RUNS]
         if active:
             previous = active[-1]
             if (previous["commit"] != run["commit"] or previous["design_digest"] != run["design_digest"]
@@ -693,7 +694,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
         current = (digest(task, ctx) == run["design_digest"] and cwd.is_dir()
                    and git.run(["rev-parse", "HEAD"], cwd) == run["commit"] and git.is_clean(cwd))
         # A task paused by a usage limit is still under review: another agent's report counts.
-        phase = state.get("blocked_from") if limits.limited(state) else state["state"]
+        phase = state.get("blocked_from") if task_states.limited(state) else state["state"]
         historical = (not current or newer or active["status"] == "cancelled" or phase != "in_review"
                       or run.get("period", 0) != state.get("review_period", 0)
                       or not context_matches(run, task, state, tasks._config(ctx), ctx))
@@ -727,7 +728,7 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
         record = ctx.store.read_task(task_id) or {}
         run = _find(record, run_id)
         report = _report(record, run_id)
-        if not report and run["status"] in limits.UNFINISHED_RUNS and time.monotonic() >= look_at:
+        if not report and run["status"] in task_states.UNFINISHED_RUNS and time.monotonic() >= look_at:
             look_at = time.monotonic() + LIMIT_SECONDS
             stopped = limits.review_limited(task_id, run_id, ctx)
             if stopped:
@@ -851,7 +852,7 @@ def _newest(task_id: str, ctx: Context) -> str:
     if not runs:
         raise FactoryError("review_not_found", f"no review to wait for in {task_id}", EXIT_PRECONDITION,
                            next=f"swfactory task review {task_id}")
-    unfinished = [r for r in runs if r["status"] in limits.UNFINISHED_RUNS]
+    unfinished = [r for r in runs if r["status"] in task_states.UNFINISHED_RUNS]
     return str((unfinished or runs)[-1]["id"])
 
 

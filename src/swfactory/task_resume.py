@@ -14,7 +14,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import launcher, limits, orca, replies, reviews, runs, spawn, system, tasks, workspaces
+from swfactory import (
+    launcher,
+    limit_text,
+    limits,
+    orca,
+    replies,
+    reviews,
+    runs,
+    spawn,
+    system,
+    task_states,
+    tasks,
+    workspaces,
+)
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import State, now
 from swfactory.tasks import Context
@@ -41,13 +54,14 @@ def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str
             raise FactoryError("approval_not_valid",
                                f"{task['change']} is awaiting approval: approve the design again before resuming",
                                EXIT_PRECONDITION)
-        if limits.limited(record):
+        if task_states.limited(record):
             return (_relaunch if relaunch else _resume_sessions)(task, record, ctx)
         why = record["state"] + (f" ({record['blocked_reason']})" if record["state"] == "blocked" else "")
         if relaunch:
-            tasks._reject(record, "resume", f"--relaunch is only for a task blocked by a usage limit (it is {why})")
-        if record["state"] not in ("interrupted", *tasks.WORKING):
-            tasks._reject(record, "resume", f"it is {why}, not interrupted or blocked by a usage limit")
+            task_states.reject(record, "resume",
+                               f"--relaunch is only for a task blocked by a usage limit (it is {why})")
+        if record["state"] not in ("interrupted", *task_states.WORKING):
+            task_states.reject(record, "resume", f"it is {why}, not interrupted or blocked by a usage limit")
         return _resume_interrupted(task, record, ctx)
 
 
@@ -60,8 +74,8 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
     lead_id = record["attempts"][-1].get("run")
     lead = runs.read(ctx.store.root, lead_id) if lead_id else None
     live = runs.liveness(lead) if lead else "unknown"
-    if record["state"] in tasks.WORKING and live != "finished":
-        tasks._reject(record, "resume", f"it is {record['state']} and its lead agent has not finished")
+    if record["state"] in task_states.WORKING and live != "finished":
+        task_states.reject(record, "resume", f"it is {record['state']} and its lead agent has not finished")
     if live == "alive":
         raise FactoryError("session_alive",
                            f"the lead agent of {task_id} is still alive: continue in its terminal",
@@ -76,10 +90,10 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
     previous_state = record["state"]
 
     def apply(state: State) -> State:
-        if state["state"] not in ("interrupted", *tasks.WORKING) or state["attempts"][-1]["id"] != attempt_id:
-            tasks._reject(state, "resume", "its state changed meanwhile")
-        resumed = tasks.transition(state, "resume")
-        if any(r["status"] in limits.UNFINISHED_RUNS for r in state.get("review_runs", [])):
+        if state["state"] not in ("interrupted", *task_states.WORKING) or state["attempts"][-1]["id"] != attempt_id:
+            task_states.reject(state, "resume", "its state changed meanwhile")
+        resumed = task_states.transition(state, "resume")
+        if any(r["status"] in task_states.UNFINISHED_RUNS for r in state.get("review_runs", [])):
             resumed["state"] = "in_review"  # it was interrupted there: a report only counts in that state
         return resumed
 
@@ -108,7 +122,7 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
 
 def _still_limited(record: State, hint: str) -> FactoryError:
     limit = record.get("limit") or {}
-    return FactoryError("agent_limited", f"{limits.describe(limit).removeprefix('⏸ ')}: {hint}", EXIT_PRECONDITION,
+    return FactoryError("agent_limited", f"{limit_text.describe(limit).removeprefix('⏸ ')}: {hint}", EXIT_PRECONDITION,
                         next=f"swfactory task resume {record['task']}, once the limit resets")
 
 
@@ -145,7 +159,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
     found = limits.evaluate(record, ctx, limits.scan(record, ctx, Path.home()))
     stopped = {s["review_id"] for s in (found or {}).get("sessions", [])}
     reviewers = [r for r in record.get("review_runs", [])
-                 if r["id"] in stopped and r["status"] in limits.UNFINISHED_RUNS]
+                 if r["id"] in stopped and r["status"] in task_states.UNFINISHED_RUNS]
     lead = record["attempts"][-1].get("run")
     if lead and not _can_continue(ctx, lead):
         warning = (f"the lead agent of {task_id} ended and left no session to resume, so it stays blocked: "
@@ -155,9 +169,9 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
     previous = {key: record.get(key) for key in ("state", "blocked_reason", "blocked_from", "limit", "limit_ack")}
 
     def apply(state: State) -> State:
-        if not limits.limited(state):
-            tasks._reject(state, "resume", "it is no longer blocked by a usage limit")
-        return tasks.transition(state, "unblock")
+        if not task_states.limited(state):
+            task_states.reject(state, "resume", "it is no longer blocked by a usage limit")
+        return task_states.transition(state, "unblock")
 
     updated = ctx.store.update_task(task_id, apply, "resume")
     sent: list[str] = []
@@ -215,7 +229,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
                            f"no agent run is recorded for the lead of {task_id}: close its terminal, then use "
                            f"swfactory task recover {task_id}", EXIT_PRECONDITION)
 
-    unfinished = [r for r in record.get("review_runs", []) if r["status"] in limits.UNFINISHED_RUNS]
+    unfinished = [r for r in record.get("review_runs", []) if r["status"] in task_states.UNFINISHED_RUNS]
     live = list(dict.fromkeys([previous["run"], *(r["agent_run"] for r in unfinished if r.get("agent_run"))]))
     for run_id in live:
         launcher.stop(ctx.store.root, run_id)  # a failure shows in the check below
@@ -230,18 +244,18 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     number = previous["id"] + 1
 
     def apply(state: State) -> State:
-        if not limits.limited(state) or state["attempts"][-1]["id"] != previous["id"]:
-            tasks._reject(state, "resume", "it is no longer blocked by a usage limit")
+        if not task_states.limited(state) or state["attempts"][-1]["id"] != previous["id"]:
+            task_states.reject(state, "resume", "it is no longer blocked by a usage limit")
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="replaced", limit=state.get("limit"))
         inherited = {key: last.get(key) for key in tasks.AGENT_CHOICES}
         state["attempts"].append({**tasks.new_attempt(number), **inherited, "inherited": True,
-                                  "relaunched_after": limits.REASON})
-        return tasks.transition(state, "recover")
+                                  "relaunched_after": task_states.REASON})
+        return task_states.transition(state, "recover")
 
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
-    stopped = limits.clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
+    stopped = limit_text.clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
     prefer = ((runs.read(ctx.store.root, previous["run"]) or {}).get("terminal") or {}).get("opener")
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:

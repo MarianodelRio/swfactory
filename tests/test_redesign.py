@@ -5,7 +5,7 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import make_run, set_liveness
 
-from swfactory import design, planning, replies, runs, spawn, tasks
+from swfactory import design, planning, replies, runs, spawn, task_states, tasks
 from swfactory.output import FactoryError
 
 
@@ -100,7 +100,7 @@ def test_redesign_invalid_text_is_usage_error(claimed, capsys, reason):
 
 
 def test_redesign_rejects_usage_limit_block(claimed, store, capsys):
-    store.update_task(TASK, lambda s: tasks.transition(s, "block", reason="usage_limit"), "block")
+    store.update_task(TASK, lambda s: task_states.transition(s, "block", reason="usage_limit"), "block")
     code, out = cli(capsys, "task", "redesign", TASK, "--reason", "Change it")
     assert code == 3
     assert out["error"]["code"] == "invalid_transition"
