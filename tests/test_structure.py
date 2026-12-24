@@ -81,6 +81,31 @@ SIZE_LIMITS: dict[str, int] = {
 }
 
 
+# Provider names ("claude", "codex", "antigravity", "agy") as string constants outside `adapters/agents`
+# (POSIX path under src/swfactory -> count). Shrink-only: the provider port moves them into the adapters.
+PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
+ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
+    'activity.py': 5,
+    'agents.py': 7,
+    'antigravity.py': 1,
+    'board.py': 8,
+    'improve.py': 15,
+    'init_detect.py': 3,
+    'init_plan.py': 5,
+    'init_warnings.py': 5,
+    'launcher.py': 3,
+    'limits.py': 7,
+    'models.py': 6,
+    'orca.py': 3,
+    'planning.py': 2,
+    'reviews.py': 2,
+    'sessions.py': 2,
+    'tasks.py': 2,
+    'tokens.py': 4,
+    'trust.py': 7,
+}
+
+
 def _discover_modules(pkg_root: Path) -> dict[str, Path]:
     """Return {module_id: path} for every .py under pkg_root, excluding templates/."""
     modules: dict[str, Path] = {}
@@ -494,6 +519,28 @@ def test_file_size_ratchet() -> None:
     assert not violations, "\n".join(violations)
 
 
+def _provider_literals(pkg_root: Path) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    adapters = pkg_root / "adapters" / "agents"
+    for path in _discover_modules(pkg_root).values():
+        if path.is_relative_to(adapters):
+            continue
+        found = sum(1 for node in _walk(path)
+                    if isinstance(node, ast.Constant) and node.value in PROVIDER_LITERALS)
+        if found:
+            counts[path.relative_to(pkg_root).as_posix()] = found
+    return counts
+
+
+def test_no_new_provider_literals() -> None:
+    """A provider's name belongs to its adapter: no new ones elsewhere, and the list only shrinks."""
+    actual = _provider_literals(SRC)
+    grew = {f: n for f, n in actual.items() if n > ALLOWED_PROVIDER_LITERALS.get(f, 0)}
+    shrank = {f: n for f, n in ALLOWED_PROVIDER_LITERALS.items() if actual.get(f, 0) < n}
+    assert not grew, f"provider names added outside adapters/agents: {grew} (allowed {ALLOWED_PROVIDER_LITERALS})"
+    assert not shrank, f"fewer provider names than allowed, lower ALLOWED_PROVIDER_LITERALS: {shrank} -> {actual}"
+
+
 def _print_allowlists() -> None:
     print("ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {")
     for u, v in sorted(_cycle_edges(SRC)):
@@ -520,6 +567,11 @@ def _print_allowlists() -> None:
     print("SIZE_LIMITS: dict[str, int] = {")
     for rel, limit in sorted(limits.items()):
         print(f"    {rel!r}: {limit},")
+    print("}\n")
+
+    print("ALLOWED_PROVIDER_LITERALS: dict[str, int] = {")
+    for rel, count in sorted(_provider_literals(SRC).items()):
+        print(f"    {rel!r}: {count},")
     print("}")
 
 

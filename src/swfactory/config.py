@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NotRequired, TypedDict
 
 from swfactory import hosts
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 SCHEMA_VERSION = 1
@@ -72,8 +73,8 @@ def _defaults() -> dict[str, Any]:
 DEFAULTS = _defaults()  # for readers; `load_config` starts from its own copy
 
 # The coding agents swfactory can drive. Adding one starts here.
-AGENT_NAMES = ("claude", "codex", "antigravity")
-AGENT_PROGRAMS = {"antigravity": "agy"}  # the program of an agent, where it is not its name
+AGENT_NAMES = agent_providers.names()
+AGENT_PROGRAMS = {p.name: p.program for p in agent_providers.PROVIDERS if p.program != p.name}
 AGENTS = ("", *AGENT_NAMES)  # "" means "ask"
 MODEL_ROLES = ("lead", "reviewer", "advisor", "worker")
 # Replaced by `[models.<provider>]` in 3.5; still read, and moved by `init`.
