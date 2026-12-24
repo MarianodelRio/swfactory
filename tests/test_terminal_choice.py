@@ -531,6 +531,7 @@ def test_config_terminal_open_error_text(project: Any) -> None:
     assert exc.value.message == (
         "terminal.open is 'alacritty'; allowed values: auto, orca, manual, "
         + ", ".join(terminals.names())
+        + ", tmux"
     )
 
 

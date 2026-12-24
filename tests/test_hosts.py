@@ -17,7 +17,7 @@ def test_registered_openers_have_non_empty_unique_names_and_labels() -> None:
 
 
 def test_registry_order_matches_choice_order() -> None:
-    assert hosts.opener_names() == ["orca", "manual", *terminals.names()]
+    assert hosts.opener_names() == ["orca", "manual", *terminals.names(), "tmux"]
     assert hosts.AUTO_FIRST == (orca.OrcaTerminal,)
 
 
