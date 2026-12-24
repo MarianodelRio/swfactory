@@ -1,0 +1,672 @@
+{
+  "approve": [
+    {
+      "fn": "planning.refuse_if_revising",
+      "args": [
+        "<STATE>",
+        "CHG-0012"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "design.approve",
+      "args": [
+        "CHG-0012",
+        "<MAIN>/.factory/changes",
+        "approve CHG-0012 (board)",
+        "board",
+        "<MAIN>",
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {}
+    }
+  ],
+  "reject": [
+    {
+      "fn": "design.reject",
+      "args": [
+        "CHG-0012",
+        "<MAIN>/.factory/changes",
+        "no",
+        "<MAIN>",
+        "<STATE>",
+        "board"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "planning.read",
+      "args": [
+        "<STATE>"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "launcher.stop",
+      "args": [
+        "<STATE>",
+        "r-des"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "request-changes": [
+    {
+      "fn": "planning.request_changes",
+      "args": [
+        "CHG-0012",
+        "  keep spaces  ",
+        true,
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "2026-01-01T00:00:00Z"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "group": [
+    {
+      "fn": "planning.set_group",
+      "args": [
+        "CHG-0012",
+        "grp",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "todo": [
+    {
+      "fn": "planning.set_todo",
+      "args": [
+        "CHG-0012-01",
+        true,
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "launch": [
+    {
+      "fn": "reviewers.launch_choices",
+      "args": [
+        "claude",
+        "codex",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.claim",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.launch",
+      "args": [
+        "CHG-0012-01",
+        "claude",
+        "codex",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "dismiss-start": [
+    {
+      "fn": "board._dismiss_start",
+      "args": [
+        "<STATE>",
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "dismiss-merge-warnings": [
+    {
+      "fn": "store.read_task",
+      "args": [
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "store.update_task",
+      "args": [
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        "CHG-0012-01",
+        "<fn>",
+        "dismiss_merge_warnings"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "rework": [
+    {
+      "fn": "store.read_task",
+      "args": [
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.last_attempt",
+      "args": [
+        {
+          "id": "CHG-0012-01",
+          "attempts": [
+            {
+              "run": "r-lead",
+              "agent": "claude",
+              "terminal": "t-lead"
+            }
+          ]
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "reviewers.launch_choices",
+      "args": [
+        "codex",
+        "claude",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {
+        "previous": {
+          "run": "r-lead",
+          "agent": "claude",
+          "terminal": "t-lead"
+        }
+      }
+    },
+    {
+      "fn": "tasks.rework",
+      "args": [
+        "CHG-0012-01",
+        "fix it",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.launch",
+      "args": [
+        "CHG-0012-01",
+        "codex",
+        "claude",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "resume": [
+    {
+      "fn": "task_resume.resume",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {}
+    }
+  ],
+  "unblock": [
+    {
+      "fn": "tasks.unblock",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "unblock (preview)": [
+    {
+      "fn": "tasks.unblock_preview",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "cleanup": [
+    {
+      "fn": "tasks.cleanup",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {}
+    }
+  ],
+  "cleanup (preview)": [
+    {
+      "fn": "tasks.cleanup_preview",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "recover": [
+    {
+      "fn": "store.read_task",
+      "args": [
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.last_attempt",
+      "args": [
+        {
+          "id": "CHG-0012-01",
+          "attempts": [
+            {
+              "run": "r-lead",
+              "agent": "claude",
+              "terminal": "t-lead"
+            }
+          ]
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "reviewers.launch_choices",
+      "args": [
+        "claude",
+        "codex",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {
+        "previous": {
+          "run": "r-lead",
+          "agent": "claude",
+          "terminal": "t-lead"
+        }
+      }
+    },
+    {
+      "fn": "tasks.recover",
+      "args": [
+        "CHG-0012-01",
+        true,
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.launch",
+      "args": [
+        "CHG-0012-01",
+        "claude",
+        "codex",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "recover (preview)": [
+    {
+      "fn": "tasks.recover_preview",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {
+        "agent": "claude"
+      }
+    }
+  ],
+  "approve-category": [
+    {
+      "fn": "tasks.approve_category",
+      "args": [
+        "CHG-0012-01",
+        "bookings",
+        "ok",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "terminal (run)": [
+    {
+      "fn": "runs.read",
+      "args": [
+        "<STATE>",
+        "r1"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "runs.terminal_ref",
+      "args": [
+        "<STATE>",
+        "r1"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "spawn.focus",
+      "args": [
+        {
+          "id": "r1",
+          "terminal": {
+            "opener": "orca"
+          }
+        },
+        "term-1"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "terminal (idea)": [
+    {
+      "fn": "planning.read",
+      "args": [
+        "<STATE>"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "runs.read",
+      "args": [
+        "<STATE>",
+        "r-idea"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "runs.terminal_ref",
+      "args": [
+        "<STATE>",
+        "r-idea"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "spawn.focus",
+      "args": [
+        {
+          "id": "r1",
+          "terminal": {
+            "opener": "orca"
+          }
+        },
+        "term-1"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "terminal (task)": [
+    {
+      "fn": "store.read_task",
+      "args": [
+        {
+          "__type__": "TaskStore",
+          "root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "tasks.last_attempt",
+      "args": [
+        {
+          "id": "CHG-0012-01",
+          "attempts": [
+            {
+              "run": "r-lead",
+              "agent": "claude",
+              "terminal": "t-lead"
+            }
+          ]
+        }
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "runs.read",
+      "args": [
+        "<STATE>",
+        "r-lead"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "runs.terminal_ref",
+      "args": [
+        "<STATE>",
+        "r-lead"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "spawn.focus",
+      "args": [
+        {
+          "id": "r1",
+          "terminal": {
+            "opener": "orca"
+          }
+        },
+        "term-1"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "stop-run": [
+    {
+      "fn": "runs.read",
+      "args": [
+        "<STATE>",
+        "r1"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "launcher.stop",
+      "args": [
+        "<STATE>",
+        "r1"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "open-run": [
+    {
+      "fn": "tasks.open_run",
+      "args": [
+        "r1",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "check-merge": [
+    {
+      "fn": "board._check_merge",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "publish": [
+    {
+      "fn": "tasks.publish",
+      "args": [
+        "CHG-0012-01",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ],
+  "add-idea": [
+    {
+      "fn": "planning.add_idea",
+      "args": [
+        "<STATE>",
+        "new idea",
+        "t"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "edit-idea": [
+    {
+      "fn": "planning.edit_idea",
+      "args": [
+        "<STATE>",
+        "I-1"
+      ],
+      "kwargs": {
+        "text": "x",
+        "title": "t"
+      }
+    }
+  ],
+  "drop-idea": [
+    {
+      "fn": "planning.drop_idea",
+      "args": [
+        "<STATE>",
+        "I-1"
+      ],
+      "kwargs": {}
+    }
+  ],
+  "design-idea": [
+    {
+      "fn": "planning.design_idea",
+      "args": [
+        "I-1",
+        "claude",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
+  ]
+}

@@ -1,0 +1,500 @@
+"""Golden tests pinning today's board HTTP interface before migrating to a declarative registry.
+
+Regenerate the checked-in golden files under `tests/fixtures/interface/board_*.json` only when
+intentionally changing the board interface:
+
+    uv run python tests/test_board_golden.py --write
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import TASK
+from test_board import get, home, live, post  # noqa: F401
+
+from swfactory import (
+    board,
+    board_page,
+    design,
+    launcher,
+    planning,
+    reviewers,
+    runs,
+    spawn,
+    task_resume,
+    tasks,
+)
+from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.state import TaskStore
+from swfactory.task_context import Context
+
+FIXTURES = Path(__file__).parent / "fixtures" / "interface"
+CHANGE = "CHG-0012"
+GET_ROUTES = ["/health", "/", "/api/board", "/api/design", "/api/tokens", "/api/timeline"]
+LONG_TEXT = "x" * 2001
+LONG_FEEDBACK = "x" * 4001
+
+
+# --- 1. Routes ------------------------------------------------------------------------------------
+
+def collect_routes() -> dict[str, list[str]]:
+    return {"actions": list(board.ACTIONS), "get": list(GET_ROUTES)}
+
+
+# --- 2. Bad bodies --------------------------------------------------------------------------------
+
+BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
+    ("approve: missing change", board.APPROVE_DESIGN, {}),
+    ("approve: bad change id", board.APPROVE_DESIGN, {"change": TASK}),
+    ("approve: bad confirm", board.APPROVE_DESIGN, {"change": CHANGE, "confirm": "yes"}),
+    ("approve: change wins over confirm", board.APPROVE_DESIGN, {"change": "bad", "confirm": "yes"}),
+    ("reject: missing change", board.REJECT_DESIGN, {"reason": "no"}),
+    ("reject: bad change id", board.REJECT_DESIGN, {"change": TASK, "reason": "no"}),
+    ("reject: missing reason", board.REJECT_DESIGN, {"change": CHANGE}),
+    ("reject: change wins over reason", board.REJECT_DESIGN, {"change": "bad", "reason": ""}),
+    ("request-changes: missing text", board.REQUEST_CHANGES, {"change": CHANGE}),
+    ("request-changes: bad fresh", board.REQUEST_CHANGES, {"change": CHANGE, "text": "x", "fresh": "yes"}),
+    ("request-changes: bad expect.event_at", board.REQUEST_CHANGES,
+     {"change": CHANGE, "text": "x", "expect": {"event_at": 1}}),
+    ("request-changes: missing change", board.REQUEST_CHANGES, {"text": "x"}),
+    ("request-changes: text wins over fresh and change", board.REQUEST_CHANGES,
+     {"text": 123, "fresh": "yes", "change": ""}),
+    ("request-changes: fresh wins over change", board.REQUEST_CHANGES,
+     {"text": "x", "fresh": "yes", "change": ""}),
+    ("group: missing change", board.SET_GROUP, {"group": "g"}),
+    ("group: bad group", board.SET_GROUP, {"change": CHANGE, "group": 123}),
+    ("group: change wins over group", board.SET_GROUP, {"change": "", "group": 123}),
+    ("todo: bad remove", board.TODO_TASK, {"task": TASK, "remove": "yes"}),
+    ("todo: missing task", board.TODO_TASK, {}),
+    ("todo: remove wins over task", board.TODO_TASK, {"task": "", "remove": "yes"}),
+    ("launch: missing task", board.LAUNCH_TASK, {}),
+    ("launch: bad agent", board.LAUNCH_TASK, {"task": TASK, "agent": "gpt"}),
+    ("launch: bad reviewer", board.LAUNCH_TASK, {"task": TASK, "reviewer": "gpt"}),
+    ("launch: task wins over agent", board.LAUNCH_TASK, {"task": "", "agent": "gpt"}),
+    ("launch: agent wins over reviewer", board.LAUNCH_TASK, {"task": TASK, "agent": "gpt", "reviewer": "gpt"}),
+    ("dismiss-start: missing task", board.DISMISS_START, {}),
+    ("dismiss-start: long task", board.DISMISS_START, {"task": LONG_TEXT}),
+    ("dismiss-merge-warnings: missing task", board.DISMISS_MERGE_WARNINGS, {}),
+    ("dismiss-merge-warnings: long task", board.DISMISS_MERGE_WARNINGS, {"task": LONG_TEXT}),
+    ("rework: missing task", board.REWORK_TASK, {}),
+    ("rework: long feedback", board.REWORK_TASK, {"task": TASK, "feedback": LONG_FEEDBACK}),
+    ("rework: bad agent", board.REWORK_TASK, {"task": TASK, "agent": "gpt"}),
+    ("rework: bad reviewer", board.REWORK_TASK, {"task": TASK, "reviewer": "gpt"}),
+    ("rework: task wins over feedback", board.REWORK_TASK, {"task": "", "feedback": 123}),
+    ("rework: feedback wins over agent", board.REWORK_TASK, {"task": TASK, "feedback": 123, "agent": "gpt"}),
+    ("resume: bad relaunch", board.RESUME_TASK, {"task": TASK, "relaunch": "yes"}),
+    ("resume: missing task", board.RESUME_TASK, {}),
+    ("resume: relaunch wins over task", board.RESUME_TASK, {"task": "", "relaunch": "yes"}),
+    ("unblock: missing task", board.UNBLOCK_TASK, {}),
+    ("unblock: bad preview", board.UNBLOCK_TASK, {"task": TASK, "preview": "yes"}),
+    ("unblock: task wins over preview", board.UNBLOCK_TASK, {"task": "", "preview": "yes"}),
+    ("cleanup: missing task", board.CLEANUP_TASK, {}),
+    ("cleanup: bad preview", board.CLEANUP_TASK, {"task": TASK, "preview": "yes"}),
+    ("cleanup: bad keep", board.CLEANUP_TASK, {"task": TASK, "keep": "yes"}),
+    ("cleanup: preview wins over keep", board.CLEANUP_TASK, {"task": TASK, "preview": "yes", "keep": "yes"}),
+    ("recover: missing task", board.RECOVER_TASK, {}),
+    ("recover: bad agent", board.RECOVER_TASK, {"task": TASK, "agent": "gpt"}),
+    ("recover: bad preview", board.RECOVER_TASK, {"task": TASK, "preview": "yes"}),
+    ("recover: bad replace", board.RECOVER_TASK, {"task": TASK, "replace": "yes"}),
+    ("recover: bad reviewer", board.RECOVER_TASK, {"task": TASK, "reviewer": "gpt"}),
+    ("recover: agent wins over preview", board.RECOVER_TASK, {"task": TASK, "agent": "gpt", "preview": "yes"}),
+    ("recover: preview wins over replace", board.RECOVER_TASK, {"task": TASK, "preview": "yes", "replace": "yes"}),
+    ("approve-category: missing task", board.APPROVE_CATEGORY, {"category": "c", "note": "n"}),
+    ("approve-category: missing category", board.APPROVE_CATEGORY, {"task": TASK, "note": "n"}),
+    ("approve-category: missing note", board.APPROVE_CATEGORY, {"task": TASK, "category": "c"}),
+    ("approve-category: task wins over category", board.APPROVE_CATEGORY,
+     {"task": "", "category": "", "note": ""}),
+    ("approve-category: category wins over note", board.APPROVE_CATEGORY,
+     {"task": TASK, "category": "", "note": ""}),
+    ("terminal: empty object (needs task)", board.FOCUS_TERMINAL, {}),
+    ("terminal: blank run", board.FOCUS_TERMINAL, {"run": ""}),
+    ("terminal: blank idea", board.FOCUS_TERMINAL, {"idea": ""}),
+    ("terminal: run wins over idea", board.FOCUS_TERMINAL, {"run": "", "idea": ""}),
+    ("stop-run: missing run", board.STOP_RUN, {}),
+    ("stop-run: unknown run", board.STOP_RUN, {"run": "missing-run"}),
+    ("open-run: missing run", board.OPEN_RUN, {}),
+    ("check-merge: missing task", board.CHECK_MERGE, {}),
+    ("publish: missing task", board.PUBLISH_TASK, {}),
+    ("add-idea: missing text", board.ADD_IDEA, {}),
+    ("add-idea: bad title", board.ADD_IDEA, {"text": "idea", "title": 123}),
+    ("add-idea: text wins over title", board.ADD_IDEA, {"text": "", "title": 123}),
+    ("edit-idea: bad text", board.EDIT_IDEA, {"idea": "I-1", "text": 123}),
+    ("edit-idea: bad title", board.EDIT_IDEA, {"idea": "I-1", "title": 123}),
+    ("edit-idea: missing idea", board.EDIT_IDEA, {"text": "x"}),
+    ("edit-idea: text wins over title and idea", board.EDIT_IDEA, {"text": 123, "title": 123, "idea": ""}),
+    ("edit-idea: title wins over idea", board.EDIT_IDEA, {"text": "x", "title": 123, "idea": ""}),
+    ("drop-idea: missing idea", board.DROP_IDEA, {}),
+    ("design-idea: missing idea", board.DESIGN_IDEA, {}),
+    ("design-idea: bad agent", board.DESIGN_IDEA, {"idea": "I-1", "agent": "gpt"}),
+    ("design-idea: idea wins over agent", board.DESIGN_IDEA, {"idea": "", "agent": "gpt"}),
+]
+
+
+def _raw_post(
+    url: str, route: str, raw_body: bytes, token: str, content_type: str = "application/json",
+) -> tuple[int, Any]:
+    req = urllib.request.Request(
+        url + route.lstrip("/"),
+        data=raw_body,
+        method="POST",
+        headers={"Content-Type": content_type, board.TOKEN_HEADER: token},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as reply:
+            return reply.status, json.loads(reply.read())
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        return exc.code, json.loads(payload) if exc.headers.get_content_type() == "application/json" else payload
+
+
+def collect_bad_bodies(url: str, token: str) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    for label, route, body in BAD_BODIES:
+        status, answer = post(url + route.lstrip("/"), body, token)
+        err = answer["error"]
+        rows[label] = {"route": route, "status": status, "code": err["code"], "message": err["message"]}
+
+    for label, raw, content_type in (
+        ("http: non-json content-type", b"task=x", "text/plain"),
+        ("http: invalid json", b"{bad", "application/json"),
+        ("http: non-object json", b'["a"]', "application/json"),
+        ("http: body too large", b"{" + b" " * board.MAX_BODY + b"}", "application/json"),
+    ):
+        status, answer = _raw_post(url, board.LAUNCH_TASK, raw, token, content_type)
+        err = answer["error"]
+        rows[label] = {"route": board.LAUNCH_TASK, "status": status, "code": err["code"], "message": err["message"]}
+    return rows
+
+
+# --- 3. Good bodies (wiring) ----------------------------------------------------------------------
+
+WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
+    ("approve", board.APPROVE_DESIGN, {"change": "chg-0012", "confirm": True}),
+    ("reject", board.REJECT_DESIGN, {"change": "chg-0012", "reason": "no"}),
+    ("request-changes", board.REQUEST_CHANGES,
+     {"change": CHANGE, "text": "  keep spaces  ", "fresh": True, "expect": {"event_at": "2026-01-01T00:00:00Z"}}),
+    ("group", board.SET_GROUP, {"change": CHANGE, "group": "grp"}),
+    ("todo", board.TODO_TASK, {"task": "chg-0012-01", "remove": True}),
+    ("launch", board.LAUNCH_TASK, {"task": "chg-0012-01", "agent": "claude", "reviewer": "codex"}),
+    ("dismiss-start", board.DISMISS_START, {"task": "chg-0012-01"}),
+    ("dismiss-merge-warnings", board.DISMISS_MERGE_WARNINGS, {"task": "chg-0012-01"}),
+    ("rework", board.REWORK_TASK,
+     {"task": "chg-0012-01", "feedback": "fix it", "agent": "codex", "reviewer": "claude"}),
+    ("resume", board.RESUME_TASK, {"task": "chg-0012-01", "relaunch": True}),
+    ("unblock", board.UNBLOCK_TASK, {"task": "chg-0012-01"}),
+    ("unblock (preview)", board.UNBLOCK_TASK, {"task": "chg-0012-01", "preview": True}),
+    ("cleanup", board.CLEANUP_TASK, {"task": "chg-0012-01", "keep": True}),
+    ("cleanup (preview)", board.CLEANUP_TASK, {"task": "chg-0012-01", "preview": True, "keep": "ignored"}),
+    ("recover", board.RECOVER_TASK,
+     {"task": "chg-0012-01", "agent": "claude", "reviewer": "codex", "replace": True}),
+    ("recover (preview)", board.RECOVER_TASK,
+     {"task": "chg-0012-01", "agent": "claude", "preview": True, "replace": "ignored", "reviewer": "gpt"}),
+    ("approve-category", board.APPROVE_CATEGORY, {"task": "chg-0012-01", "category": "bookings", "note": "ok"}),
+    ("terminal (run)", board.FOCUS_TERMINAL, {"run": "r1"}),
+    ("terminal (idea)", board.FOCUS_TERMINAL, {"idea": "I-1"}),
+    ("terminal (task)", board.FOCUS_TERMINAL, {"task": "chg-0012-01"}),
+    ("stop-run", board.STOP_RUN, {"run": "r1"}),
+    ("open-run", board.OPEN_RUN, {"run": "r1"}),
+    ("check-merge", board.CHECK_MERGE, {"task": "chg-0012-01"}),
+    ("publish", board.PUBLISH_TASK, {"task": "chg-0012-01"}),
+    ("add-idea", board.ADD_IDEA, {"text": "new idea", "title": "t"}),
+    ("edit-idea", board.EDIT_IDEA, {"idea": "I-1", "title": "t", "text": "x"}),
+    ("drop-idea", board.DROP_IDEA, {"idea": "I-1"}),
+    ("design-idea", board.DESIGN_IDEA, {"idea": "I-1", "agent": "claude"}),
+]
+
+
+def _serialize_arg(value: Any) -> Any:
+    if isinstance(value, TaskStore):
+        return {"__type__": "TaskStore", "root": _serialize_arg(value.root)}
+    if isinstance(value, Context):
+        return {
+            "__type__": "Context",
+            "main_checkout": _serialize_arg(value.main_checkout),
+            "store_root": _serialize_arg(value.store.root),
+        }
+    if isinstance(value, Path):
+        return value.as_posix()
+    if isinstance(value, list | tuple):
+        return [_serialize_arg(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _serialize_arg(v) for k, v in value.items()}
+    if callable(value):
+        return "<fn>"
+    return value
+
+
+def collect_wiring() -> dict[str, list[dict[str, Any]]]:
+    recorded: list[dict[str, Any]] = []
+
+    def make_recorder(label: str, retval: Any) -> Any:
+        def _record(*args: Any, **kwargs: Any) -> Any:
+            recorded.append({
+                "fn": label,
+                "args": [_serialize_arg(a) for a in args],
+                "kwargs": {k: _serialize_arg(v) for k, v in kwargs.items()},
+            })
+            return retval
+        return _record
+
+    patch = pytest.MonkeyPatch()
+    try:
+        task_record = {"id": TASK, "attempts": [{"run": "r-lead", "agent": "claude", "terminal": "t-lead"}]}
+        planning_data = {
+            "designers": {CHANGE: {"run": "r-des"}},
+            "ideas": [{"id": "I-1", "designing": {"run": "r-idea"}}],
+        }
+        run_record = {"id": "r1", "terminal": {"opener": "orca"}}
+
+        patch.setattr(TaskStore, "read_task", make_recorder("store.read_task", task_record))
+        patch.setattr(TaskStore, "update_task", make_recorder("store.update_task", task_record))
+
+        domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
+            (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
+            (planning, "planning", {
+                "refuse_if_revising": None, "set_group": ({}, []), "set_todo": ({}, []),
+                "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),
+                "design_idea": ({}, []), "read": planning_data, "request_changes": ({"run": "r-des"}, []),
+            }),
+            (reviewers, "reviewers", {"launch_choices": None}),
+            (tasks, "tasks", {
+                "claim": ({}, []), "launch": ({"run": "r-lead"}, []), "last_attempt": task_record["attempts"][0],
+                "rework": ({}, []), "unblock_preview": {}, "unblock": ({}, []),
+                "cleanup_preview": {}, "cleanup": ({}, []), "recover_preview": {},
+                "recover": ({}, []), "approve_category": ({}, []), "open_run": ({}, []),
+                "publish": ({}, []),
+            }),
+            (task_resume, "task_resume", {"resume": ({}, [])}),
+            (launcher, "launcher", {"stop": True}),
+            (runs, "runs", {"read": run_record, "terminal_ref": "term-1"}),
+            (spawn, "spawn", {"focus": (True, "focused")}),
+            (board, "board", {"_dismiss_start": None, "_check_merge": ({}, [])}),
+        ]
+        for mod, mod_name, fns in domain_specs:
+            for fn_name, retval in fns.items():
+                patch.setattr(mod, fn_name, make_recorder(f"{mod_name}.{fn_name}", retval))
+
+        ctx = Context(Path("<MAIN>"), TaskStore(Path("<STATE>")))
+        result: dict[str, list[dict[str, Any]]] = {}
+        for label, route, body in WIRING_CALLS:
+            recorded.clear()
+            board.act(route, body, ctx)
+            result[label] = list(recorded)
+        return result
+    finally:
+        patch.undo()
+
+
+# --- Golden tests ---------------------------------------------------------------------------------
+
+def _load(name: str) -> Any:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def test_routes_match_golden():
+    assert collect_routes() == _load("board_routes.json")
+
+
+def test_bad_bodies_match_golden(live):  # noqa: F811
+    url, token, _ = live
+    actual = collect_bad_bodies(url, token)
+    assert {row["route"] for row in actual.values()} == set(board.ACTIONS)
+    assert actual == _load("board_bad_bodies.json")
+
+
+def test_wiring_matches_golden():
+    actual = collect_wiring()
+    assert {route for _, route, _ in WIRING_CALLS} == set(board.ACTIONS)
+    assert actual == _load("board_wiring.json")
+
+
+# --- Transport, lock, start marker, GET tokens, Host/Origin ---------------------------------------
+
+def test_request_changes_is_unlocked_while_other_actions_serialize(live, monkeypatch):  # noqa: F811
+    url, token, _ = live
+    entered = threading.Event()
+    release = threading.Event()
+    second_done = threading.Event()
+
+    def slow_drop(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], list[str]]:
+        entered.set()
+        release.wait(timeout=5)
+        return {}, []
+
+    monkeypatch.setattr(planning, "drop_idea", slow_drop)
+    monkeypatch.setattr(planning, "add_idea", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "request_changes", lambda *_a, **_k: ({"change": CHANGE}, []))
+
+    t1 = threading.Thread(target=post, args=(url + "api/ideas/drop", {"idea": "I-1"}, token), daemon=True)
+    t1.start()
+    assert entered.wait(timeout=5)
+
+    def run_locked() -> None:
+        post(url + "api/ideas/add", {"text": "x"}, token)
+        second_done.set()
+
+    t2 = threading.Thread(target=run_locked, daemon=True)
+    t2.start()
+
+    # Unlocked route completes immediately while `acting` is held by drop_idea.
+    status, answer = post(url + "api/changes/request-changes", {"change": CHANGE, "text": "fix"}, token)
+    assert (status, answer["ok"]) == (200, True)
+    assert not second_done.is_set()
+
+    release.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert second_done.is_set()
+
+
+def test_launch_start_marker_lifecycle(live, monkeypatch):  # noqa: F811
+    url, token, _ = live
+    entered = threading.Event()
+    release = threading.Event()
+    outcome: list[FactoryError | None] = [None]
+
+    def fake_launch(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], list[str]]:
+        entered.set()
+        release.wait(timeout=5)
+        if outcome[0] is not None:
+            raise outcome[0]
+        return {"run": "r-new"}, []
+
+    monkeypatch.setattr(tasks, "claim", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "launch", fake_launch)
+
+    t = threading.Thread(target=post, args=(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token),
+                         daemon=True)
+    t.start()
+    assert entered.wait(timeout=5)
+
+    row = next(r for r in json.loads(get(url + "api/board")[1])["tasks"] if r["id"] == TASK)
+    assert row["starting"] is not None and row["starting"]["since"]
+    assert row["start_failed"] is None
+
+    # A second launch while starting is refused with 409 start_running.
+    status, conflict = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
+    assert (status, conflict["error"]["code"]) == (409, "start_running")
+
+    # Failure records start_failed until dismissed.
+    outcome[0] = FactoryError("launch_failed", "boom", EXIT_PRECONDITION)
+    release.set()
+    t.join(timeout=5)
+
+    row = next(r for r in json.loads(get(url + "api/board")[1])["tasks"] if r["id"] == TASK)
+    assert row["starting"] is None
+    assert "boom" in row["start_failed"]["reason"]
+
+    assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
+    row = next(r for r in json.loads(get(url + "api/board")[1])["tasks"] if r["id"] == TASK)
+    assert row["start_failed"] is None
+
+
+def test_get_routes_tokens_refusal_shapes_and_host_origin(live):  # noqa: F811
+    url, token, state = live
+    stop_token = board._read_info(state)["token"]
+    host_port = url.removeprefix("http://").rstrip("/")
+    port = int(host_port.split(":")[1])
+
+    def request_raw(method: str, path: str, headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request(method, path, body=b"{}" if method == "POST" else None, headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.getheader("Content-Type", ""), resp.read()
+        finally:
+            conn.close()
+
+    # Public GETs succeed without token; /api/design refusal has {"error"} only.
+    assert request_raw("GET", "/health")[0] == 200
+    assert request_raw("GET", "/")[0] == 200
+    status, _ctype, _body = request_raw("GET", "/api/board")
+    assert status == 200
+    status, _ctype, raw_design_err = request_raw("GET", "/api/design?change=CHG-9999")
+    assert status == 404
+    assert set(json.loads(raw_design_err)) == {"error"}
+
+    # Token-protected GETs refuse without token or with stop_token, and return {"code", "error"} on refusal.
+    for path in ("/api/tokens?task=CHG-9999-01", "/api/timeline?task=CHG-9999-01"):
+        assert request_raw("GET", path)[0] == 403
+        assert request_raw("GET", path, {board.TOKEN_HEADER: stop_token})[0] == 403
+        status, _ctype, raw_err = request_raw("GET", path, {board.TOKEN_HEADER: token})
+        assert status == 404
+        assert set(json.loads(raw_err)) == {"code", "error"}
+
+    # Host header check (GET & POST) and Origin header check (POST).
+    assert request_raw("GET", "/health", {"Host": "evil.example:80"}) == (403, "text/plain", b"forbidden")
+    assert request_raw("GET", "/health", {"Host": f"localhost:{port}"})[0] == 200
+    assert request_raw("POST", board.ADD_IDEA, {
+        "Host": "evil.example:80", "Content-Type": "application/json", board.TOKEN_HEADER: token,
+    }) == (403, "text/plain", b"forbidden")
+    assert request_raw("POST", board.ADD_IDEA, {
+        "Host": host_port, "Origin": "http://evil.example",
+        "Content-Type": "application/json", board.TOKEN_HEADER: token,
+    }) == (403, "text/plain", b"forbidden")
+    assert request_raw("POST", board.ADD_IDEA, {
+        "Host": host_port, "Origin": f"http://localhost:{port}",
+        "Content-Type": "application/json", board.TOKEN_HEADER: token,
+    })[0] == 400  # empty {} reached action validation
+
+
+# --- 7. JS routes match board.ACTIONS -------------------------------------------------------------
+
+def test_js_routes_match_board_actions():
+    root = Path(board_page.__file__).parent / "templates" / "board"
+    js = "".join((root / rel).read_text(encoding="utf-8") for rel in board_page.PARTS)
+    called = set(re.findall(r'"api/([a-z/-]+)', js))
+    action_routes = {r.removeprefix("/api/") for r in board.ACTIONS}
+    get_routes = {"board", "design", "tokens", "timeline"}
+    assert called == action_routes | get_routes
+
+
+# --- Regeneration helper --------------------------------------------------------------------------
+
+def write_all() -> None:
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / ".factory" / "state"
+        state.mkdir(parents=True)
+        (root / ".factory" / "config.toml").write_text("[board]\nidle_minutes = 1\n", encoding="utf-8")
+        thread = threading.Thread(target=board.serve, args=(root, state, 0, 1, root), daemon=True)
+        thread.start()
+        info: dict[str, Any] = {}
+        deadline = time.monotonic() + 10
+        while not info and time.monotonic() < deadline:
+            info = board._read_info(state)
+            time.sleep(0.02)
+        assert info, "board failed to start for golden generation"
+        try:
+            page = get(info["url"])[1].decode()
+            token = json.loads(page.split("const TOKEN = ")[1].split(";")[0])
+            bad_bodies = collect_bad_bodies(info["url"], token)
+        finally:
+            board.stop(root, state)
+            thread.join(timeout=10)
+
+    for filename, data in (
+        ("board_routes.json", collect_routes()),
+        ("board_bad_bodies.json", bad_bodies),
+        ("board_wiring.json", collect_wiring()),
+    ):
+        (FIXTURES / filename).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    if "--write" not in sys.argv:
+        raise SystemExit("Pass --write to regenerate tests/fixtures/interface/board_*.json")
+    write_all()

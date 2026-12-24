@@ -1,0 +1,35 @@
+{
+  "actions": [
+    "/api/changes/approve",
+    "/api/changes/reject",
+    "/api/changes/request-changes",
+    "/api/changes/group",
+    "/api/tasks/todo",
+    "/api/tasks/launch",
+    "/api/tasks/rework",
+    "/api/tasks/resume",
+    "/api/tasks/approve-category",
+    "/api/terminal",
+    "/api/runs/stop",
+    "/api/runs/open",
+    "/api/tasks/check-merge",
+    "/api/tasks/publish",
+    "/api/ideas/add",
+    "/api/ideas/edit",
+    "/api/ideas/drop",
+    "/api/ideas/design",
+    "/api/tasks/dismiss-start",
+    "/api/tasks/dismiss-merge-warnings",
+    "/api/tasks/unblock",
+    "/api/tasks/recover",
+    "/api/tasks/cleanup"
+  ],
+  "get": [
+    "/health",
+    "/",
+    "/api/board",
+    "/api/design",
+    "/api/tokens",
+    "/api/timeline"
+  ]
+}

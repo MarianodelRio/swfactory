@@ -1,0 +1,494 @@
+{
+  "approve: missing change": {
+    "route": "/api/changes/approve",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'change' is required"
+  },
+  "approve: bad change id": {
+    "route": "/api/changes/approve",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'CHG-0012-01' is not a change id (CHG-N)"
+  },
+  "approve: bad confirm": {
+    "route": "/api/changes/approve",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'confirm' must be true or false"
+  },
+  "approve: change wins over confirm": {
+    "route": "/api/changes/approve",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'bad' is not a change id (CHG-N)"
+  },
+  "reject: missing change": {
+    "route": "/api/changes/reject",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'change' is required"
+  },
+  "reject: bad change id": {
+    "route": "/api/changes/reject",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'CHG-0012-01' is not a change id (CHG-N)"
+  },
+  "reject: missing reason": {
+    "route": "/api/changes/reject",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'reason' is required"
+  },
+  "reject: change wins over reason": {
+    "route": "/api/changes/reject",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'bad' is not a change id (CHG-N)"
+  },
+  "request-changes: missing text": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' is required"
+  },
+  "request-changes: bad fresh": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'fresh' must be true or false"
+  },
+  "request-changes: bad expect.event_at": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'expect.event_at' must be a text"
+  },
+  "request-changes: missing change": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'change' is required"
+  },
+  "request-changes: text wins over fresh and change": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' is required"
+  },
+  "request-changes: fresh wins over change": {
+    "route": "/api/changes/request-changes",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'fresh' must be true or false"
+  },
+  "group: missing change": {
+    "route": "/api/changes/group",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'change' is required"
+  },
+  "group: bad group": {
+    "route": "/api/changes/group",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'group' must be a text of at most 2000 characters"
+  },
+  "group: change wins over group": {
+    "route": "/api/changes/group",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'change' is required"
+  },
+  "todo: bad remove": {
+    "route": "/api/tasks/todo",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'remove' must be true or false"
+  },
+  "todo: missing task": {
+    "route": "/api/tasks/todo",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "todo: remove wins over task": {
+    "route": "/api/tasks/todo",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'remove' must be true or false"
+  },
+  "launch: missing task": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "launch: bad agent": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "launch: bad reviewer": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'reviewer' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "launch: task wins over agent": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "launch: agent wins over reviewer": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "dismiss-start: missing task": {
+    "route": "/api/tasks/dismiss-start",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "dismiss-start: long task": {
+    "route": "/api/tasks/dismiss-start",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' must be a text of at most 2000 characters"
+  },
+  "dismiss-merge-warnings: missing task": {
+    "route": "/api/tasks/dismiss-merge-warnings",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "dismiss-merge-warnings: long task": {
+    "route": "/api/tasks/dismiss-merge-warnings",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' must be a text of at most 2000 characters"
+  },
+  "rework: missing task": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "rework: long feedback": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'feedback' must be a text of at most 4000 characters"
+  },
+  "rework: bad agent": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "rework: bad reviewer": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'reviewer' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "rework: task wins over feedback": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "rework: feedback wins over agent": {
+    "route": "/api/tasks/rework",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'feedback' must be a text of at most 4000 characters"
+  },
+  "resume: bad relaunch": {
+    "route": "/api/tasks/resume",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'relaunch' must be true or false"
+  },
+  "resume: missing task": {
+    "route": "/api/tasks/resume",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "resume: relaunch wins over task": {
+    "route": "/api/tasks/resume",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'relaunch' must be true or false"
+  },
+  "unblock: missing task": {
+    "route": "/api/tasks/unblock",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "unblock: bad preview": {
+    "route": "/api/tasks/unblock",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'preview' must be true or false"
+  },
+  "unblock: task wins over preview": {
+    "route": "/api/tasks/unblock",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "cleanup: missing task": {
+    "route": "/api/tasks/cleanup",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "cleanup: bad preview": {
+    "route": "/api/tasks/cleanup",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'preview' must be true or false"
+  },
+  "cleanup: bad keep": {
+    "route": "/api/tasks/cleanup",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'keep' must be true or false"
+  },
+  "cleanup: preview wins over keep": {
+    "route": "/api/tasks/cleanup",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'preview' must be true or false"
+  },
+  "recover: missing task": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "recover: bad agent": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "recover: bad preview": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'preview' must be true or false"
+  },
+  "recover: bad replace": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'replace' must be true or false"
+  },
+  "recover: bad reviewer": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'reviewer' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "recover: agent wins over preview": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "recover: preview wins over replace": {
+    "route": "/api/tasks/recover",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'preview' must be true or false"
+  },
+  "approve-category: missing task": {
+    "route": "/api/tasks/approve-category",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "approve-category: missing category": {
+    "route": "/api/tasks/approve-category",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'category' is required"
+  },
+  "approve-category: missing note": {
+    "route": "/api/tasks/approve-category",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'note' is required"
+  },
+  "approve-category: task wins over category": {
+    "route": "/api/tasks/approve-category",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "approve-category: category wins over note": {
+    "route": "/api/tasks/approve-category",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'category' is required"
+  },
+  "terminal: empty object (needs task)": {
+    "route": "/api/terminal",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "terminal: blank run": {
+    "route": "/api/terminal",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'run' is required"
+  },
+  "terminal: blank idea": {
+    "route": "/api/terminal",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'idea' is required"
+  },
+  "terminal: run wins over idea": {
+    "route": "/api/terminal",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'run' is required"
+  },
+  "stop-run: missing run": {
+    "route": "/api/runs/stop",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'run' is required"
+  },
+  "stop-run: unknown run": {
+    "route": "/api/runs/stop",
+    "status": 404,
+    "code": "run_not_found",
+    "message": "no run 'missing-run'"
+  },
+  "open-run: missing run": {
+    "route": "/api/runs/open",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'run' is required"
+  },
+  "check-merge: missing task": {
+    "route": "/api/tasks/check-merge",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "publish: missing task": {
+    "route": "/api/tasks/publish",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
+  "add-idea: missing text": {
+    "route": "/api/ideas/add",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' is required"
+  },
+  "add-idea: bad title": {
+    "route": "/api/ideas/add",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'title' must be a text of at most 2000 characters"
+  },
+  "add-idea: text wins over title": {
+    "route": "/api/ideas/add",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' is required"
+  },
+  "edit-idea: bad text": {
+    "route": "/api/ideas/edit",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' must be a text"
+  },
+  "edit-idea: bad title": {
+    "route": "/api/ideas/edit",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'title' must be a text"
+  },
+  "edit-idea: missing idea": {
+    "route": "/api/ideas/edit",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'idea' is required"
+  },
+  "edit-idea: text wins over title and idea": {
+    "route": "/api/ideas/edit",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'text' must be a text"
+  },
+  "edit-idea: title wins over idea": {
+    "route": "/api/ideas/edit",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'title' must be a text"
+  },
+  "drop-idea: missing idea": {
+    "route": "/api/ideas/drop",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'idea' is required"
+  },
+  "design-idea: missing idea": {
+    "route": "/api/ideas/design",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'idea' is required"
+  },
+  "design-idea: bad agent": {
+    "route": "/api/ideas/design",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
+  "design-idea: idea wins over agent": {
+    "route": "/api/ideas/design",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'idea' is required"
+  },
+  "http: non-json content-type": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "send the action as application/json"
+  },
+  "http: invalid json": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "the action body is not JSON"
+  },
+  "http: non-object json": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "the action body must be a JSON object"
+  },
+  "http: body too large": {
+    "route": "/api/tasks/launch",
+    "status": 400,
+    "code": "usage_error",
+    "message": "the action body must be at most 16384 bytes"
+  }
+}
