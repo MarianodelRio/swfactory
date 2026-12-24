@@ -51,6 +51,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_resume,
     tasks,
     tokens,
     trust,
@@ -1320,7 +1321,7 @@ def act(route: str, body: dict[str, Any], ctx: tasks.Context) -> tuple[dict[str,
         relaunch = body.get("relaunch", False)
         if not isinstance(relaunch, bool):
             raise FactoryError("usage_error", "'relaunch' must be true or false", EXIT_USAGE)
-        return limits.resume(design.full_id(_text(body, "task")), ctx, relaunch)
+        return task_resume.resume(design.full_id(_text(body, "task")), ctx, relaunch)
     if route == UNBLOCK_TASK:  # `task unblock`; with `preview`, only what it would do
         task_id = design.full_id(_text(body, "task"))
         if _flag(body, "preview"):

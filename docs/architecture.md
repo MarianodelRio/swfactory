@@ -21,9 +21,10 @@ published to PyPI via GitHub Actions trusted publishing.
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
   in the order the verifies asked) and the landing turn.
-- `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task,
-  and `task resume` (same session or a fresh lead for usage limits, and continuing an interrupted
-  task's lead session).
+- `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task
+  and says what can be done about it.
+- `task_resume.py` — `task resume`: the same session or a fresh lead for usage limits, and continuing an
+  interrupted task's lead session.
 - `conversation.py` — reads the recent masked conversation of one run from its recorded `.jsonl`
   transcript (last 256 KB, 40 entries, tool calls as one short line, no tool outputs or thinking).
 - `tokens.py` — a task's tokens by role and kind from its runs' sessions (Claude, Codex, Antigravity), unknown
@@ -113,7 +114,7 @@ published to PyPI via GitHub Actions trusted publishing.
   `expect` event time is still the last, and one request at a time, so of two replies one is delivered. The
   only module that runs agent programs.
 - `replies.py` — the person's text to a run's agent: `launcher.reply` when its launcher is alive, else a new
-  run that resumes its session in the old opener (`resume_in_new_run`, shared with `limits`). The text is
+  run that resumes its session in the old opener (`resume_in_new_run`, shared with `task_resume`). The text is
   never stored: `runs.note_reply` keeps a masked excerpt in the run's `replies`.
 - `spawn.py` — starts an agent: creates the run record, leaves the real prompt in a private side file
   (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked

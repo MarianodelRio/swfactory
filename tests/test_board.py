@@ -1346,7 +1346,7 @@ def test_usage_cache_never_blocks_snapshot_and_backs_off_on_failure():
 @pytest.mark.parametrize("relaunch", [False, True])
 def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
     seen = []
-    monkeypatch.setattr(board.limits, "resume",
+    monkeypatch.setattr(board.task_resume, "resume",
                         lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
     ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     data, _ = board.act(board.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)

@@ -12,7 +12,7 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limits, orca, reviews, runs, tasks
+from swfactory import improve, limits, orca, reviews, runs, task_resume, tasks
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -288,7 +288,7 @@ def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(workin
     # Once the reset time passed, resume continues the antigravity session
     store.update_task(
         TASK, lambda s: {**s, "limit": {**s["limit"], "resets_at": "2020-01-01T00:00:00Z"}}, "past")
-    result, warnings = limits.resume(TASK, ctx)
+    result, warnings = task_resume.resume(TASK, ctx)
     assert result["state"] == "in_progress" and len(result["sent"]) == 1
     assert warnings == [] or all("was not opened" in w for w in warnings)
 
@@ -625,7 +625,7 @@ def test_task_resume_relaunch_twice_launches_once(stopped, in_review, fake_orca)
 
     def go():
         try:
-            limits.resume(TASK, context(in_review), relaunch=True)
+            task_resume.resume(TASK, context(in_review), relaunch=True)
             results.append("ok")
         except FactoryError as exc:
             results.append(exc.code)
@@ -772,9 +772,9 @@ def test_task_resume_interrupted_rolls_back_when_terminal_fails(working, monkeyp
     def boom(*args, **kwargs):
         raise FactoryError("terminal_unavailable", "no terminal", 5)
 
-    monkeypatch.setattr(limits.spawn, "start", boom)
+    monkeypatch.setattr(task_resume.spawn, "start", boom)
     with pytest.raises(FactoryError) as exc:
-        limits.resume(TASK, context(working))
+        task_resume.resume(TASK, context(working))
     assert exc.value.code == "terminal_unavailable"
     assert store.read_task(TASK) == before
 
@@ -789,7 +789,7 @@ def test_task_resume_goes_back_to_the_review_that_was_running(working, monkeypat
         return {**state, "review_runs": [{"id": "R1", "type": "review", "status": "running"}]}
 
     store.update_task(TASK, reviewing, "test")
-    limits.resume(TASK, context(working))
+    task_resume.resume(TASK, context(working))
     assert store.read_task(TASK)["state"] == "in_review"
 
 
@@ -805,7 +805,7 @@ def test_task_resume_is_undone_by_any_failure_and_an_earlier_failed_run_is_not_t
             raise error
         monkeypatch.setattr(tasks, "opener", fail)  # before any run is created
         with pytest.raises(type(error)):
-            limits.resume(TASK, context(working))
+            task_resume.resume(TASK, context(working))
         assert store.read_task(TASK) == before and before["attempts"][-1]["run"] == old
 
 
@@ -819,12 +819,12 @@ def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
 
     monkeypatch.setattr(orca.OrcaTerminal, "open", no_answer)
     with pytest.raises(FactoryError) as exc:
-        limits.resume(TASK, context(working))
+        task_resume.resume(TASK, context(working))
     assert exc.value.code == "launch_unconfirmed"
     record, count = store.read_task(TASK), len(runs.list_runs(store.root))
     assert record["state"] == "in_progress" and record["attempts"][-1]["run"] != old
     with pytest.raises(FactoryError):  # it may still start: never a second agent on the same session
-        limits.resume(TASK, context(working))
+        task_resume.resume(TASK, context(working))
     assert len(runs.list_runs(store.root)) == count
 
 
@@ -837,7 +837,7 @@ def test_task_resume_interrupted_concurrent_starts_only_one_agent(working):
 
     def go():
         try:
-            limits.resume(TASK, context(working))
+            task_resume.resume(TASK, context(working))
             results.append("ok")
         except FactoryError as exc:
             results.append(exc.code)
