@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import config, git, hosts, init_skills, init_warnings, orca, paths, spawn, system, trust
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import MASK, FactoryError, mask_secrets
 from swfactory.state import TASK_STATES
 
@@ -73,9 +74,8 @@ def build(cwd: Path) -> dict[str, Any]:
         git_job = pool.submit(lambda: _probe(lambda: system.parse_version(git.version(VERSION_TIMEOUT))))
         gh_job = pool.submit(_gh, root or cwd)
         uv_job = pool.submit(lambda: system.probe_version("uv", timeout=VERSION_TIMEOUT)["version"])
-        agent_jobs = {name: pool.submit(system.probe_version, config.AGENT_PROGRAMS.get(name, name),
-                                        f"SWFACTORY_{name.upper()}", VERSION_TIMEOUT)
-                      for name in config.AGENT_NAMES}
+        agent_jobs = {p.name: pool.submit(p.probe_version, VERSION_TIMEOUT)
+                      for p in agent_providers.PROVIDERS}
         repo_job = pool.submit(_repo, root) if root else None
         snapshot = _guard(orca_job.result)
         orca_facts: Any = UNAVAILABLE

@@ -17,8 +17,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from swfactory import antigravity, config, system
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory import antigravity, system
+from swfactory.adapters import agents as agent_providers
+from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex a list of command-line arguments
 # (`-c key=value` pairs and flags). None adds nothing.
@@ -36,9 +37,7 @@ CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRe
 
 
 def program(provider: str) -> list[str]:
-    if provider not in config.AGENT_NAMES:
-        raise FactoryError("unknown_provider", f"unknown agent provider '{provider}'", EXIT_USAGE)
-    return system.tool_command(config.AGENT_PROGRAMS.get(provider, provider), f"SWFACTORY_{provider.upper()}")
+    return agent_providers.get(provider).command()
 
 
 def mcp_config(mcp: Mcp, cwd: str | Path | None = None) -> tuple[str | None, list[str]]:
@@ -173,8 +172,7 @@ def hook_settings(provider: str, program: list[str] | None = None, windows: bool
     the Windows quoting (default: this system). Claude: the JSON for `--settings`. Codex: the arguments
     for the hooks (`-c hooks.<Event>=...`) and the flag that skips its hook trust prompt, which a hook
     passed on the command line would otherwise trigger. Antigravity: `--add-dir` and `--settings`."""
-    if provider not in config.AGENT_NAMES:
-        raise FactoryError("unknown_provider", f"unknown agent provider '{provider}'", EXIT_USAGE)
+    agent_providers.get(provider)
     command = swfactory_program() if program is None else program
     windows = system.WINDOWS if windows is None else windows
     if provider == "claude":
