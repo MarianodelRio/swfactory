@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
-from swfactory import config, design, limits, locks, paths, planning, quick, reviews, sessions, tasks
+from swfactory import config, design, locks, paths, planning, quick, reviews, sessions, task_resume, tasks
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -347,7 +347,7 @@ HANDLERS: dict[str, Handler] = {
     "task setup": lambda a: tasks.setup(a.task, task_context()),
     "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
     "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
-    "task resume": lambda a: limits.resume(a.task, task_context(), a.relaunch),
+    "task resume": lambda a: task_resume.resume(a.task, task_context(), a.relaunch),
     "status": lambda a: tasks.status(task_context(), full=a.full),
     "sync": lambda _: tasks.sync_command(task_context()),
     "check": lambda _: tasks.run_checks(paths.repo_root(), task_context()),

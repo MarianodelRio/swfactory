@@ -609,7 +609,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     try:
         where = tasks.opener(ctx)
     except FactoryError as exc:
-        _update(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
+        update_run(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)
         raise
     subject = {"kind": "task", "id": task_id}
@@ -628,16 +628,16 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
                                                               review_id=run["id"])):
             fields["agent_run"] = found["id"]  # its launcher may still start
-        _update(task_id, run["id"], fields, ctx)
+        update_run(task_id, run["id"], fields, ctx)
         _keep_notes(exc, delivered)
         raise
     receipt = {"agent_run": started["id"], **spawn.receipt(started)}
-    _update(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
+    update_run(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
     sent = _find(ctx.store.read_task(task_id) or {}, run["id"])
     return {**data, "launched": True, **receipt, "run": sent}, warnings
 
 
-def _update(task_id: str, run_id: str, fields: dict[str, Any], ctx: Context) -> None:
+def update_run(task_id: str, run_id: str, fields: dict[str, Any], ctx: Context) -> None:
     _set(ctx.store, task_id, run_id, fields)
 
 
