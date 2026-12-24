@@ -22,6 +22,7 @@ from swfactory import (
     antigravity,
     config,
     design,
+    design_model,
     file_policy,
     freshness,
     git,
@@ -146,7 +147,7 @@ def report_file(root: Path, run_id: str) -> Path:
 
 
 def digest(task: dict[str, Any], ctx: Context) -> str:
-    return design.digest((ctx.main_checkout / task["design"]).read_text(encoding="utf-8"))
+    return design_model.digest((ctx.main_checkout / task["design"]).read_text(encoding="utf-8"))
 
 
 def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
@@ -159,7 +160,7 @@ def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
     except FactoryError:
         return False
     if (run["verification_digest"] != current_plan or run["policy_digest"] != file_policy.digest(cfg)
-            or run["task_definition"] != design.definition(task)):
+            or run["task_definition"] != design_model.definition(task)):
         return False
     cwd = workspace_path(record)
     base = ctx.base()
@@ -310,7 +311,7 @@ def _write(path: Path, text: str) -> None:
 
 def _snapshot(task_id: str, text: str, ctx: Context) -> str:
     """Keep the approved design once per digest; return its path relative to the state dir."""
-    name = f"design-{design.digest(text).removeprefix('sha256:')[:12]}.md"
+    name = f"design-{design_model.digest(text).removeprefix('sha256:')[:12]}.md"
     path = _evidence_path(task_id, name, ctx)
     if not path.is_file():
         _write(path, text)
@@ -508,7 +509,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     parsed = design.parse_design(text, task["change"], design.known_tasks(ctx.changes_dir, task["change"]),
                                  cfg["checks"])
     definition = next((t for t in parsed["tasks"] if t["id"] == task_id), None)
-    if definition != design.definition(task):
+    if definition != design_model.definition(task):
         raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
     required = proof.requirements(text, task)
     plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
@@ -537,7 +538,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
     run = {"id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent, "agent_source": agent_source,
            "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
-           "base_commit": base_commit, "design_digest": design.digest(text),
+           "base_commit": base_commit, "design_digest": design_model.digest(text),
            "status": "reserved", "requested_at": now(), "agent_run": None,
            "design_snapshot": snapshot, "requirements": required,
            "task_definition": definition,

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import CHANGE, DESIGN, FOLDER, cli
 
-from swfactory import critiques, design
+from swfactory import critiques, design, design_model
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def test_a_design_without_a_record_has_no_critique(project, capsys):
 def test_start_records_the_exact_version_and_show_says_running(project, capsys):
     code, out = cli(capsys, "design", "critique", "start", CHANGE, "--agent", "claude")
     assert code == 0, out
-    digest = design.digest(DESIGN)
+    digest = design_model.digest(DESIGN)
     assert out["data"] == {"change": CHANGE, "round": "C1", "design_digest": digest}
     stored = json.loads(record_path(project).read_text())
     assert stored["rounds"][0]["design_digest"] == digest and stored["rounds"][0]["result"] is None

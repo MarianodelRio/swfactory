@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from swfactory import agents, design, launcher, replies, runs, spawn, system, tasks
+from swfactory import agents, design, design_model, launcher, replies, runs, spawn, system, tasks
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import now
 
@@ -289,7 +289,7 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: tasks.Context,
     turn (`revising`). With `fresh`, and only if the designer left no session to resume, a new designer starts on
     the change instead. The text is never in an error or an answer."""
     change = design.full_id(change_id)
-    folder = design.change_folder(ctx.changes_dir, change) if design.CHANGE_ID.match(change) else None
+    folder = design_model.change_folder(ctx.changes_dir, change) if design_model.CHANGE_ID.match(change) else None
     if folder is None:
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     design._refuse_rejected(change, folder)
@@ -370,7 +370,7 @@ def _group_name(name: str | None) -> str | None:
 def set_group(change_id: str, name: str | None, ctx: tasks.Context) -> tuple[dict[str, Any], list[str]]:
     """Name the group a change belongs to on the board; no name clears it."""
     change = design.full_id(change_id)
-    if not design.CHANGE_ID.match(change) or design.change_folder(ctx.changes_dir, change) is None:
+    if not design_model.CHANGE_ID.match(change) or design_model.change_folder(ctx.changes_dir, change) is None:
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     group = _group_name(name)
 

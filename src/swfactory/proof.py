@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from swfactory import design_model
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 
@@ -13,12 +14,10 @@ def invalid(message: str, details: list[str] | None = None) -> FactoryError:
 
 def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
     """ACs assigned to this task plus explicit change-wide constraints C-NN."""
-    from swfactory import design
-
     result: dict[str, str] = {}
     for section, prefix in (("Acceptance criteria", "AC"), ("Constraints", "C")):
-        body = design.section(design.normalize(text), section) or ""
-        pattern = design.requirement_line(prefix)
+        body = design_model.section(design_model.normalize(text), section) or ""
+        pattern = design_model.requirement_line(prefix)
         for match in filter(None, map(pattern.match, body.splitlines())):
             key, value = match.groups()
             if not value:
@@ -35,11 +34,9 @@ def requirements(text: str, task: dict[str, Any]) -> dict[str, str]:
 
 def all_acceptance_criteria(text: str) -> dict[str, str]:
     """Every AC-NN in the design's Acceptance criteria section."""
-    from swfactory import design
-
     result: dict[str, str] = {}
-    body = design.section(design.normalize(text), "Acceptance criteria") or ""
-    pattern = design.requirement_line("AC")
+    body = design_model.section(design_model.normalize(text), "Acceptance criteria") or ""
+    pattern = design_model.requirement_line("AC")
     for match in filter(None, map(pattern.match, body.splitlines())):
         key, value = match.groups()
         if value:

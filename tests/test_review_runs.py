@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design, reviews, runs, tasks
+from swfactory import design_model, reviews, runs, tasks
 from swfactory.cli import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -261,7 +261,7 @@ def amend_design(ctx, extra):
     path.write_text(text, encoding="utf-8")
     approval = path.parent / "approval.json"
     data = json.loads(approval.read_text(encoding="utf-8"))
-    approval.write_text(json.dumps({**data, "design_digest": design.digest(text)}), encoding="utf-8")
+    approval.write_text(json.dumps({**data, "design_digest": design_model.digest(text)}), encoding="utf-8")
     return text
 
 

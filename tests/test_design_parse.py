@@ -7,12 +7,12 @@ from swfactory.design import (
     brief_warnings,
     command_problem,
     command_warnings,
-    digest,
     next_change_id,
     parse_design,
     scope_overlaps,
     task_sections,
 )
+from swfactory.design_model import digest
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 VALID = """# CHG-0012 — Recurring bookings

@@ -12,7 +12,9 @@ published to PyPI via GitHub Actions trusted publishing.
 - `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
 - `landing.py` — merging one pull request safely: one at a time per repository, the base merged
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
-- `design.py` — changes: digest, ids and the task block of `design.md`.
+- `design.py` — changes: validation, approval/rejection, critiques and the task block of `design.md`.
+- `design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest,
+  cached YAML loading and approval state.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
 - `clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
 - `names.py` — display names of the agent providers.
