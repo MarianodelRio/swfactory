@@ -352,7 +352,7 @@ HANDLERS: dict[str, Handler] = {
                             else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
     "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
     "task session-attach": session_attach,
-    "task finish": lambda a: tasks.finish(a.task, a.memory, task_context()),
+    "task finish": lambda a: tasks.finish(a.task, a.memory, task_context(), summary=a.summary),
     "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
     "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
     "task check-deploy": lambda a: tasks.check_deploy(a.task, task_context()),
@@ -610,6 +610,8 @@ def build_parser() -> Parser:
     finish = command(task_cmds, "finish", "task finish", "close a task when every gate passes")
     finish.add_argument("task", type=task_id)
     finish.add_argument("--memory", required=True, help='memory summary, or "none"')
+    finish.add_argument("--summary", default="",
+                        help="2-5 plain lines for a technical product manager: what changes and why")
 
     command(task_cmds, "check-deploy", "task check-deploy",
             "observe a merged task's deploys with each environment's deploy_check").add_argument("task", type=task_id)

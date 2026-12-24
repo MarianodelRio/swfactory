@@ -65,7 +65,6 @@ from swfactory import (
     freshness,
     git,
     landing,
-    language,
     launcher,
     limit_text,
     limits,
@@ -73,6 +72,7 @@ from swfactory import (
     models,
     orca,
     planning,
+    pr_body,
     quick_records,
     review_policy,
     review_status,
@@ -2101,7 +2101,7 @@ def _review_report(path: Path) -> dict[str, Any]:
             if key in report}
 
 
-def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
     """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
     its work is merged into the base branch."""
     task, _ = task_catalog.started_task(task_id, ctx)
@@ -2169,10 +2169,13 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     out_of_scope = _outside_scope(task, changed_files, cfg)
     commits = git.branch_commits(base, cwd)
     behind = git.behind(base, cwd)
+    clean_summary = mask_secrets(summary.strip()) if summary and summary.strip() else ""
 
     def apply(state: State) -> State:
         state = task_states.transition(state, "finish")
         state["memory"] = memory
+        if clean_summary:
+            state["summary"] = clean_summary
         state["scope_warnings"] = out_of_scope
         state["commits"] = commits
         return state
@@ -2220,6 +2223,8 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         "task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
         "notes": delivered, "open_findings": unfixed, "published": published,
     }
+    if clean_summary:
+        data["summary"] = clean_summary
     if next_step:
         data["next_step"] = next_step
     return data, warnings
@@ -2502,8 +2507,12 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         git.gh_version(ctx.main_checkout)
         lang = task_context.task_config(ctx)["language"]["artifacts"]
         judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+        left_checks, left_acceptance = deferred_to_ci(record, judge)
+        ci_deferred = ((_named_deferred(left_checks, left_acceptance), deferred_quick_passed(record))
+                       if left_checks else None)
+        body = pr_body.build(task, record, lang, deferred=ci_deferred)
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
-            base, branch, f"{task_id}: {task['title']}", mask_secrets(pr_body(task, record, lang, judge)),
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
             ctx.main_checkout
         )
     except FactoryError as exc:
@@ -2613,51 +2622,6 @@ def _proven_words(record: State) -> str:
     return ", ".join([f"{found.count('verified')}/{len(found)} criteria" + (f" ({left} left to CI)" if left else ""),
                       f"checks {(record.get('checks') or {}).get('status', 'not run')}",
                       *(["reviewed"] if record["reviews"] else [])])
-
-
-def pr_body(task: dict[str, Any], record: State, lang: str = "en",
-            judge: Callable[..., freshness.Decision] | None = None) -> str:
-    """PR description from the task: change, AC with evidence, reviews with every finding, memory
-    and what remains pending, in `[language] artifacts` (`lang`)."""
-    def say(english: str, **fields: object) -> str:
-        return language.text(lang, english, **fields)
-
-    lines = [say("Task {task} of change {change} (design: `{design}`).",
-                 task=task["id"], change=task["change"], design=task["design"])]
-    if unfixed := review_policy.open_findings(record):
-        lines += ["", f"## {say('Open findings (not confirmed as fixed)')}", ""]
-        for finding in unfixed:
-            at = review_policy.where(finding)
-            lines.append(f"- {finding['id']} {finding['severity']}{f' {at}' if at else ''}: "
-                         f"{' '.join(finding['problem'].split())}")
-    lines += ["", f"## {say('Acceptance criteria')}", ""]
-    for ac, how in task["acceptance"].items():
-        entry = record["acceptance"].get(ac) or {}
-        evidence = Path(entry["evidence"]).name if entry.get("evidence") else say("no evidence")
-        lines.append("- " + say("{ac} ({how}): {status} — evidence `{evidence}`", ac=ac, how=verification.describe(how),
-                                status=entry.get("status", "pending"), evidence=evidence))
-    checks = record.get("checks") or {}
-    lines += ["", say("Project checks: {status}.", status=checks.get("status", "not run"))]
-    left_checks, left_acceptance = deferred_to_ci(record, judge)
-    if left_checks:
-        if deferred_quick_passed(record):
-            lines += ["", say("**Related tests passed locally; full suite in CI** ({named}): do not merge it on red.",
-                              named=_named_deferred(left_checks, left_acceptance))]
-        else:
-            lines += ["", say("**Proven by this PR's CI** ({named}), not run locally: do not merge it on red.",
-                              named=_named_deferred(left_checks, left_acceptance))]
-    lines += ["", f"## {say('Reviews')}", ""]
-    if not record["reviews"]:
-        lines.append(f"- {say('none required')}")
-    for review in record["reviews"]:
-        lines.append("- " + say("{type} by {reviewer}, round {round}: {verdict}", type=review["type"],
-                                reviewer=review["reviewer"], round=review["round"], verdict=review["verdict"]))
-        for finding in review["findings"]:
-            lines.append(f"  - {finding['severity']} {review_policy.where(finding)}: {finding['problem']}")
-    lines += ["", f"## {say('Memory')}", "", str(record.get("memory") or say("none")), "", f"## {say('Pending')}", ""]
-    pending = [say("changed outside the task scope: `{path}`", path=p) for p in record.get("scope_warnings") or []]
-    lines += [f"- {p}" for p in pending] or [f"- {say('nothing')}"]
-    return "\n".join(lines) + "\n"
 
 
 STALE_MINUTES = 10

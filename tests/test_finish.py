@@ -605,3 +605,23 @@ def test_finish_with_pr_on_done_never_has_null_published(ready_to_finish, capsys
     assert code == 0, out
     assert out["data"]["published"] is None
     assert "next_step" not in out["data"]
+
+
+def test_finish_stores_and_masks_summary(ready_to_finish, capsys):
+    secret = "ghp_" + "s" * 36
+    code = main(["task", "finish", TASK, "--memory", "none",
+                 "--summary", f"Adds weekly recurrence using {secret}", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert secret not in out["data"]["summary"]
+    assert "Adds weekly recurrence using" in out["data"]["summary"]
+    record = ready_to_finish["store"].read_task(TASK)
+    assert record["summary"] == out["data"]["summary"]
+    assert secret not in record["summary"]
+
+
+def test_finish_without_summary_is_optional(ready_to_finish, capsys):
+    code, out = finish(capsys, memory="none")
+    assert code == 0, out
+    assert "summary" not in out["data"]
+    assert "summary" not in ready_to_finish["store"].read_task(TASK)

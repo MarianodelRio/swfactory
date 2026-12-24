@@ -4338,6 +4338,21 @@
               "required": true,
               "help": "memory summary, or \"none\"",
               "metavar": null
+            },
+            {
+              "class": "_StoreAction",
+              "option_strings": [
+                "--summary"
+              ],
+              "dest": "summary",
+              "nargs": null,
+              "const": null,
+              "default": "",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "2-5 plain lines for a technical product manager: what changes and why",
+              "metavar": null
             }
           ],
           "mutually_exclusive_groups": [],

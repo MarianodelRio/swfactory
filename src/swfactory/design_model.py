@@ -88,6 +88,19 @@ def section(text: str, title: str) -> str | None:
     return match.group(1) if match else None
 
 
+def criteria_texts(text: str) -> dict[str, str]:
+    """Map each `AC-NN` in `## Acceptance criteria` to its plain text, stripping `— verified by: ...`."""
+    body = section(normalize(text), "Acceptance criteria") or ""
+    pattern = requirement_line("AC")
+    result: dict[str, str] = {}
+    for line in body.splitlines():
+        match = pattern.match(line)
+        if match:
+            plain = re.sub(r"\s*(?:—|--)\s*verified by:.*$", "", match.group(2), flags=re.IGNORECASE).strip()
+            result[match.group(1)] = plain
+    return result
+
+
 def definition(task: dict[str, Any]) -> dict[str, Any]:
     """The part of a task that the approved design defines (what `tasks.yaml` keeps)."""
     return {key: task[key] for key in REQUIRED + OPTIONAL if key in task}
