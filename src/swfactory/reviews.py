@@ -11,7 +11,6 @@ import os
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 from importlib import resources
 from itertools import takewhile
 from pathlib import Path
@@ -32,18 +31,19 @@ from swfactory import (
     paths,
     proof,
     review_policy,
+    review_status,
     reviewers,
     runs,
     spawn,
     task_catalog,
     task_context,
+    task_evidence,
     task_states,
     verification,
 )
-from swfactory.names import NAMES
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.review_policy import REVIEW
-from swfactory.state import State, TaskStore, now, parse
+from swfactory.state import State, TaskStore, now
 from swfactory.task_context import Context
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
@@ -53,7 +53,6 @@ DELTA_MAX_CHAIN = 3
 WAIT_MAX_SECONDS = 3600
 
 LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
-STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
 DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits before it delivers or closes
 DELIVERY_GRACE = 5.0
 
@@ -72,122 +71,15 @@ def report_file(root: Path, run_id: str) -> Path:
     return antigravity.hooks_dir(root) / "reports" / f"{run_id}.json"
 
 
-def digest(task: dict[str, Any], ctx: Context) -> str:
-    return design_model.digest((ctx.main_checkout / task["design"]).read_text(encoding="utf-8"))
-
-
-def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
-                    cfg: dict[str, Any], ctx: Context) -> bool:
-    """Whether what the run was reserved against (task, checks, policy, project memory) still holds."""
-    try:
-        current_plan = verification.digest(verification.plan(task, cfg["checks"]))
-    except FactoryError:
-        return False
-    if (run["verification_digest"] != current_plan or run["policy_digest"] != file_policy.digest(cfg)
-            or run["task_definition"] != design_model.definition(task)):
-        return False
-    cwd = task_context.workspace_path(record)
-    base = ctx.base()
-    # Memory that only came in from the base is not the task's change; one the branch edited, or a merge
-    # resolved by hand, is.
-    changed = (git.changed_by_branch_since(run["commit"], base, cwd) if base
-               else git.run(["diff", "--name-only", run["commit"], "HEAD"], cwd).splitlines())
-    return not any(file_policy.memory(p, cfg) for p in changed)
-
-
-def _other_tasks(task: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
-    change, task_id = task.get("change"), task.get("id")
-    if not change or not task_id:
-        return []
-    return [t for t in task_catalog.catalog(ctx, sync=False).values() if t["change"] == change and t["id"] != task_id]
-
-
-def is_integration(task: dict[str, Any], ctx: Context) -> bool:
-    """Whether `task`'s review also covers the whole change: the change has 2 or more tasks and
-    every other task is `done` (merged)."""
-    others = _other_tasks(task, ctx)
-    return bool(others) and all((ctx.store.read_task(o["id"]) or {}).get("state") == "done" for o in others)
-
-
-def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context) -> bool:
-    """Whether the task's latest review covered the whole change (or, before any review, will)."""
-    if record:
-        active_runs = _runs(record)
-        if active_runs:
-            return bool(active_runs[-1].get("integration"))
-        if record.get("state") in ("to_merge", "done"):
-            return False
-    return is_integration(task, ctx)
-
-
-def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Context) -> bool:
-    """True when `task` is finishing with every other task of its multi-task change already
-    `to_merge` or `done`, and no integration review covered the whole change (parallel last tasks)."""
-    others = _other_tasks(task, ctx)
-    if not others:
-        return False
-    if not all((ctx.store.read_task(o["id"]) or {}).get("state") in ("to_merge", "done") for o in others):
-        return False
-    return not covers_whole_change(task, record, ctx)
-
-
-def _runs(record: State) -> list[dict[str, Any]]:
-    """The review runs that count: not cancelled, and not of the two types of 3.x (history)."""
-    return [r for r in record.get("review_runs", []) if r["type"] == REVIEW and r["status"] != "cancelled"]
-
-
-def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
-          last_behavior: str | None = None) -> dict[str, str]:
-    """{"review": missing/running/failed/stale/passed/...}, or {} when the task needs none; shared by
-    views and finish. `last_behavior` is `git.last_code_commit` when the caller already holds it."""
-    from swfactory import tasks
-
-    runs = _runs(record)
-    if not runs and not tasks.needs_review(task, cfg, ctx):
-        return {}
-    cwd = task_context.workspace_path(record) if record.get("workspace") else None
-    base = ctx.base() if cwd else None
-    if cwd is None or base is None or not cwd.is_dir():
-        return {REVIEW: "unknown"}
-    if not runs:
-        return {REVIEW: "missing"}
-    run = runs[-1]
-    report = _report(record, run["id"])
-    last_behavior = last_behavior or git.last_code_commit(base, cwd, cfg)
-    judge = task_context.freshness_judge(task, record, cfg, ctx)
-    if (run["design_digest"] != digest(task, ctx)
-            or (last_behavior != run["commit"] and not git.is_ancestor(last_behavior, run["commit"], cwd))
-            or (judge is not None and judge(run["commit"]).review != "keep")
-            or not context_matches(run, task, record, cfg, ctx)):
-        status = "stale"
-    elif run["status"] != "completed":
-        status = str(run["status"])
-        stuck = reviewer_condition(ctx.store.root, run) if status in task_states.UNFINISHED_RUNS else None
-        if stuck and stuck[0] == "stalled":
-            status = "reviewer_ended"
-    elif report is None or report.get("historical"):
-        status = "stale" if report else "missing"
-    elif report["verdict"] == "pass" and _open(record):
-        status = "failed"
-    elif any(not (ctx.store.root / p).is_file() for p in run.get("evidence", []) if not p.startswith("git:")):
-        status = "evidence_missing"
-    else:
-        status = "passed" if report["verdict"] == "pass" else "failed"
-    return {REVIEW: status}
-
-
 def _find(state: State, run_id: str) -> dict[str, Any]:
     for run in state.get("review_runs", []):
         if run["id"] == run_id:
             return dict(run)
-    open_run = next((r["id"] for r in reversed(_runs(state)) if r["status"] in task_states.UNFINISHED_RUNS), None)
+    open_run = next((r["id"] for r in reversed(review_status.review_runs_of(state))
+                     if r["status"] in task_states.UNFINISHED_RUNS), None)
     raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION,
                        next=f"the open review of {state.get('task')} is {open_run}: use --review {open_run}"
                        if open_run else None)
-
-
-def _report(state: State, run_id: str) -> dict[str, Any] | None:
-    return next((r for r in state.get("reviews", []) if r.get("run_id") == run_id), None)
 
 
 def _delta(run: dict[str, Any], record: State, cwd: Path,
@@ -195,11 +87,11 @@ def _delta(run: dict[str, Any], record: State, cwd: Path,
     """What `run` can limit itself to: the change since the last completed review of the same design
     and base, or, when the base moved with code the task depends on (`freshness`), of the same design: the
     reviewer gets what came in. None means the whole diff."""
-    completed = [r for r in _runs(record) if r["status"] == "completed"]
+    completed = [r for r in review_status.review_runs_of(record) if r["status"] == "completed"]
     if not completed or run.get("empty_diff"):
         return None
     previous = completed[-1]
-    report = _report(record, previous["id"])
+    report = review_status.review_report(record, previous["id"])
     chain = len(list(takewhile(lambda r: "delta" in r, reversed(completed))))
     if (report is None or report.get("historical") or previous.get("empty_diff") or chain >= DELTA_MAX_CHAIN
             or (run.get("integration") and not previous.get("integration"))
@@ -291,7 +183,7 @@ def _requirements(run: dict[str, Any]) -> str:
 
 def _integration_brief(task: dict[str, Any], run: dict[str, Any], cwd: Path, ctx: Context) -> str:
     """Whole-change scope and instructions, added to the prompt only for an integration review."""
-    others = _other_tasks(task, ctx)
+    others = review_status.other_tasks(task, ctx)
     task_lines = []
     for other in others:
         record = ctx.store.read_task(other["id"]) or {}
@@ -417,7 +309,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
     # Always the reviewer's model, never the lead's.
     model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), task_context.orca_in_use(ctx))
-    if not any(r["status"] in task_states.UNFINISHED_RUNS for r in _runs(record)):  # reusing one launches nothing
+    if not any(r["status"] in task_states.UNFINISHED_RUNS
+               for r in review_status.review_runs_of(record)):  # reusing one launches nothing
         limits.check_reviewer(str(agent), ctx)
     cwd = task_context.workspace_path(record)
     if not git.is_clean(cwd):
@@ -434,11 +327,11 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
     required = proof.requirements(text, task)
     plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
-    unproven = tasks.check_problems(task, record, last_behavior, cwd, cfg, ctx)
+    unproven = task_evidence.check_problems(task, record, last_behavior, cwd, cfg, ctx)
     if unproven:
         raise FactoryError("verify_needed", f"verify {task_id} before a review: its checks do not prove the "
                            "current code", EXIT_PRECONDITION, unproven, next=f"swfactory task verify {task_id}")
-    outdated = tasks.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
+    outdated = task_evidence.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
     if outdated:
         message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
                    "--manual (--refresh --reason, or new --evidence) before the review")
@@ -467,13 +360,13 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
            "evidence": sorted(evidence),
            "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
            "acceptance_status": {
-               key: value.get("status") if tasks.covers_behavior(value, last_behavior, cwd, judge) else "stale"
+               key: value.get("status") if task_evidence.covers_behavior(value, last_behavior, cwd, judge) else "stale"
                for key, value in record["acceptance"].items()},
            "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0)}
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
-    if is_integration(task, ctx):
+    if review_status.is_integration(task, ctx):
         run["integration"] = True
     delta = None if whole else _delta(run, record, cwd, judge)
     if delta:
@@ -491,11 +384,11 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         if (state.get("review_period", 0) != run["period"]
                 or review_policy.findings(state, REVIEW) != run["previous_findings"]):
             raise proof.invalid("review context changed while reserving; request it again")
-        active = [r for r in _runs(state) if r["status"] in task_states.UNFINISHED_RUNS]
+        active = [r for r in review_status.review_runs_of(state) if r["status"] in task_states.UNFINISHED_RUNS]
         if active:
             previous = active[-1]
             if (previous["commit"] != run["commit"] or previous["design_digest"] != run["design_digest"]
-                    or not context_matches(previous, task, state, cfg, ctx)):
+                    or not review_status.context_matches(previous, task, state, cfg, ctx)):
                 raise FactoryError("review_in_flight", "cancel the obsolete review before starting another",
                                    EXIT_CONFLICT)
             if whole and "delta" in previous:
@@ -518,7 +411,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if record["state"] == "in_progress":
         warnings = warnings + tasks._card(task, reserved, ctx)
     since = selected.get("delta")
-    prompt = _launch_prompt(task, selected, _report(reserved, since["from_run"]) if since else None, cwd, ctx)
+    prompt = _launch_prompt(task, selected,
+                            review_status.review_report(reserved, since["from_run"]) if since else None, cwd, ctx)
     data = {"task": task_id, "agent": selected["agent"], "model": selected["model"],
             "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected,
             "notes": delivered, "paused": False,
@@ -611,13 +505,13 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
             return state
         newer = any(r["type"] == run["type"] and r["status"] != "cancelled"
                     for r in state["review_runs"][state["review_runs"].index(active) + 1:])
-        current = (digest(task, ctx) == run["design_digest"] and cwd.is_dir()
+        current = (review_status.digest(task, ctx) == run["design_digest"] and cwd.is_dir()
                    and git.run(["rev-parse", "HEAD"], cwd) == run["commit"] and git.is_clean(cwd))
         # A task paused by a usage limit is still under review: another agent's report counts.
         phase = state.get("blocked_from") if task_states.limited(state) else state["state"]
         historical = (not current or newer or active["status"] == "cancelled" or phase != "in_review"
                       or run.get("period", 0) != state.get("review_period", 0)
-                      or not context_matches(run, task, state, task_context.task_config(ctx), ctx))
+                      or not review_status.context_matches(run, task, state, task_context.task_config(ctx), ctx))
         submitted = json.loads(json.dumps(report))
         # Historical reports are assessed against the context they actually saw.
         prepared = review_policy.prepare(json.loads(json.dumps(report)), run_id, state,
@@ -647,62 +541,30 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
     while True:
         record = ctx.store.read_task(task_id) or {}
         run = _find(record, run_id)
-        report = _report(record, run_id)
+        report = review_status.review_report(record, run_id)
         if not report and run["status"] in task_states.UNFINISHED_RUNS and time.monotonic() >= look_at:
             look_at = time.monotonic() + LIMIT_SECONDS
             stopped = limits.review_limited(task_id, run_id, ctx)
             if stopped:
                 return {"task": task_id, "run": run, "review": None, "pending": False, "limited": stopped,
                         "next_step": limits.WAIT_NEXT.format(task=task_id)}
-            condition = reviewer_condition(ctx.store.root, run)
+            condition = review_status.reviewer_condition(ctx.store.root, run)
             waiting = condition[1] if condition and condition[0] == "waiting" else None
             if condition and condition[0] == "stalled":
-                if deliver(ctx.store.root, _agent_record(ctx.store.root, run)) in ("delivered", "over"):
+                if deliver(ctx.store.root, review_status.agent_record(ctx.store.root, run)) in ("delivered", "over"):
                     continue  # its report was valid, or the review ended meanwhile: the next look finds it
-                return {"task": task_id, "run": run, "review": None, "open": _open(record), "pending": False,
-                        "stalled": condition[1], "next_step": _stalled_next(task_id, run, ctx)}
+                return {"task": task_id, "run": run, "review": None, "open": review_status.open_reviews(record),
+                        "pending": False, "stalled": condition[1], "next_step": _stalled_next(task_id, run, ctx)}
         if report or run["status"] in ("cancelled", "launch_failed") or time.monotonic() >= deadline:
             pending = not report and run["status"] not in ("cancelled", "launch_failed")
-            data = {"task": task_id, "run": run, "review": report, "open": _open(record), "pending": pending}
+            data = {"task": task_id, "run": run, "review": report, "open": review_status.open_reviews(record),
+                    "pending": pending}
             if pending:
                 data["next_step"] = f"swfactory task wait {task_id} --review {run_id} --timeout 1800 --json"
                 if waiting:
                     data["waiting_for_person"] = waiting
             return data
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
-
-
-def _age(stamp: str | None) -> float:
-    """Seconds since `stamp` (long ago when there is none)."""
-    return (datetime.now(UTC) - parse(stamp)).total_seconds() if stamp else float("inf")
-
-
-def _agent_record(root: Path, run: dict[str, Any]) -> runs.Run:
-    return runs.read(root, str(run["agent_run"])) or {}
-
-
-def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | None:
-    """What stops a review that has no report: ("stalled", why) when its reviewer's agent has been idle or
-    ended for STALL_SECONDS (a late report may still come, but nobody is working on it), ("waiting", what)
-    when the agent waits for the person (a permission, a question); None otherwise."""
-    agent = _agent_record(root, run) if run.get("agent_run") else None
-    if not agent:
-        return None
-    if agent.get("agent_state") == "error" and agent.get("error_kind") == "account":
-        reason = agent.get("last_message") or agent.get("error") or "account error"
-        name = NAMES.get(str(agent.get("provider")), "The reviewer")
-        return "stalled", f"{name} cannot use your account: {reason}"
-    if runs.liveness(agent) == "finished":
-        since, how = agent.get("ended_at") or agent.get("last_event_at"), "ended"
-    elif agent.get("agent_state") == "waiting":
-        return "waiting", "the reviewer waits for the person: answer its agent in its terminal"
-    elif agent.get("agent_state") in ("idle", "error"):
-        since, how = agent.get("last_event_at"), "has been idle"
-    else:
-        return None
-    if _age(since) < STALL_SECONDS:
-        return None
-    return "stalled", f"the reviewer's agent {how} for over {STALL_SECONDS} seconds without a valid report"
 
 
 def _stalled_next(task_id: str, run: dict[str, Any], ctx: Context) -> str:
@@ -757,27 +619,20 @@ def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
     if run is None:
         return False
     if run["status"] in ("completed", "cancelled"):
-        return ended or _age(run.get("completed_at") or run.get("cancelled_at")) >= grace
-    if ended or (agent.get("agent_state") == "idle" and _age(agent.get("last_event_at")) >= grace):
+        return ended or review_status.age(run.get("completed_at") or run.get("cancelled_at")) >= grace
+    if ended or (agent.get("agent_state") == "idle" and review_status.age(agent.get("last_event_at")) >= grace):
         return deliver(root, agent) == "delivered" and ended
     return False
 
 
 def _newest(task_id: str, ctx: Context) -> str:
     _, record = task_catalog.started_task(task_id, ctx)
-    runs = _runs(record)
+    runs = review_status.review_runs_of(record)
     if not runs:
         raise FactoryError("review_not_found", f"no review to wait for in {task_id}", EXIT_PRECONDITION,
                            next=f"swfactory task review {task_id}")
     unfinished = [r for r in runs if r["status"] in task_states.UNFINISHED_RUNS]
     return str((unfinished or runs)[-1]["id"])
-
-
-def _open(record: State) -> list[dict[str, Any]]:
-    """The unresolved blocker and major findings."""
-    return [{key: finding.get(key) for key in ("id", "problem", "file", "line")}
-            for finding in review_policy.findings(record, REVIEW).values()
-            if finding["severity"] in ("blocker", "major") and finding["status"] != "resolved"]
 
 
 def cancel(task_id: str, run_id: str, reason: str, ctx: Context) -> dict[str, Any]:

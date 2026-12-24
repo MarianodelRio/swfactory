@@ -75,6 +75,7 @@ from swfactory import (
     planning,
     quick_records,
     review_policy,
+    review_status,
     reviewers,
     reviews,
     runner,
@@ -85,6 +86,7 @@ from swfactory import (
     system,
     task_catalog,
     task_context,
+    task_evidence,
     task_states,
     verification,
     workspaces,
@@ -102,6 +104,8 @@ from swfactory.output import (
 )
 from swfactory.state import State, iso, now, parse
 from swfactory.task_context import Context
+
+_review_status = review_status
 
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
@@ -665,8 +669,8 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_agent": reviewers.review_agent(record, cfg),
-            "review_status": reviews.gates(task, record, cfg, ctx) if record else {},
-            "review_integration": reviews.covers_whole_change(task, record, ctx),
+            "review_status": review_status.gates(task, record, cfg, ctx) if record else {},
+            "review_integration": review_status.covers_whole_change(task, record, ctx),
             "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
@@ -691,7 +695,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     row = view(task, ctx, ask=False)
     state = row["state"]
     unfinished = state in ACTIVE
-    statuses = reviews.gates(task, stored, cfg, ctx) if record and unfinished else {}
+    statuses = review_status.gates(task, stored, cfg, ctx) if record and unfinished else {}
     pending = _unverified(task, stored)
     workspace = stored.get("workspace")
     pull_request = stored.get("pull_request")
@@ -766,7 +770,7 @@ def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx:
             if last and last != checks["commit"] and not git.is_ancestor(last, checks["commit"], cwd):
                 return "stale"
             judge = task_context.freshness_judge(task, record, cfg, ctx)
-            if judge and _stale_checks_reason(record, judge):
+            if judge and task_evidence.stale_checks_reason(record, judge):
                 return "stale"  # code came in from the base after they ran
         except FactoryError:
             return "stale"  # the commit they ran on cannot be placed
@@ -807,28 +811,9 @@ def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx
     return "defer", None
 
 
-def _ci_kept_run(run: dict[str, Any]) -> bool:
-    """Whether `run` is a `ci = true` check that passed locally or was deferred to CI."""
-    return bool(run.get("ci")) and run.get("status") in ("passed", "ci")
-
-
 def _ci_kept_executions(record: State) -> set[str]:
     """Execution ids that have a passed or CI-deferred `ci = true` result."""
-    return {str(r["id"]) for r in record.get("verification_runs", []) if _ci_kept_run(r)}
-
-
-def _stale_checks_reason(record: State, judge: Callable[..., freshness.Decision]) -> str | None:
-    """Why the recorded checks do not cover what came in from the base, or None when they still hold."""
-    runs = [r for r in record.get("verification_runs") or [] if r.get("checks")]
-    if runs:
-        for run in runs:
-            decision = judge(str(run["commit"]), ci=_ci_kept_run(run))
-            if decision.verify != "keep":
-                return _why_repeat(decision)
-        return None
-    checks = record.get("checks") or {}
-    decision = judge(str(checks["commit"]))
-    return _why_repeat(decision) if decision.verify != "keep" else None
+    return {str(r["id"]) for r in record.get("verification_runs", []) if task_evidence.ci_kept_run(r)}
 
 
 def deferred_to_ci(record: State,
@@ -839,7 +824,7 @@ def deferred_to_ci(record: State,
     for run in record.get("verification_runs", []):
         if run["status"] == "ci":
             runs.append(run)
-        elif (judge is not None and _ci_kept_run(run) and run.get("commit")
+        elif (judge is not None and task_evidence.ci_kept_run(run) and run.get("commit")
               and judge(str(run["commit"]), ci=False).verify != "keep"
               and judge(str(run["commit"]), ci=True).verify == "keep"):
             runs.append(run)
@@ -926,13 +911,13 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
         return None
     cwd = task_context.workspace_path(record)
     try:
-        commits = [str(r["commit"]) for r in reviews._runs(record)]
+        commits = [str(r["commit"]) for r in review_status.review_runs_of(record)]
         commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
                     if e.get("commit")]
         oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
         since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
         runs = record.get("verification_runs") or []
-        ci_only = bool(runs) and all(_ci_kept_run(r) for r in runs if r.get("commit") == since)
+        ci_only = bool(runs) and all(task_evidence.ci_kept_run(r) for r in runs if r.get("commit") == since)
         return judge(since, ci=ci_only).as_json()
     except FactoryError:
         return None
@@ -1245,7 +1230,7 @@ def card_detail(record: State, pending: bool = False) -> str | None:
 def _card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
     workspace = task_context.workspace_path(record)
     pending = record["state"] == "in_review" and any(
-        status != "passed" for status in reviews.gates(task, record, task_context.task_config(ctx), ctx).values())
+        status != "passed" for status in review_status.gates(task, record, task_context.task_config(ctx), ctx).values())
     return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
 
 
@@ -1547,11 +1532,12 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     def current(run: dict[str, Any]) -> bool:
         """Whether a result still speaks for the branch: taken on `HEAD`, or on committed code of
         this branch with only memory or docs committed since."""
-        ci_ok = _ci_kept_run(run)
+        ci_ok = task_evidence.ci_kept_run(run)
         key = (run["commit"], run.get("dirty"), ci_ok)
         if key not in seen:
-            seen[key] = run["commit"] == commit or (covers_behavior(run, code_commit, cwd, judge, ci=ci_ok)
-                                                    and git.is_ancestor(run["commit"], commit, cwd))
+            seen[key] = (run["commit"] == commit
+                         or (task_evidence.covers_behavior(run, code_commit, cwd, judge, ci=ci_ok)
+                             and git.is_ancestor(run["commit"], commit, cwd)))
         return seen[key]
 
     kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
@@ -1812,7 +1798,7 @@ def _kept_runs(record: State, plan_digest: str, policy_digest: str, ctx: Context
     if checks.get("plan_digest") != plan_digest or checks.get("policy_digest") != policy_digest:
         return {}
     return {run["id"]: {"dirty": checks.get("dirty", False), **run}
-            for run in record.get("verification_runs", []) if _evidence_exists(run.get("evidence"), ctx)}
+            for run in record.get("verification_runs", []) if task_evidence.evidence_exists(run.get("evidence"), ctx)}
 
 
 def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], current: set[str]) -> str:
@@ -2018,29 +2004,6 @@ def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
     return record
 
 
-def covers_behavior(entry: State, code_commit: str, cwd: Path,
-                    judge: Callable[..., freshness.Decision] | None = None, *, ci: bool = False) -> bool:
-    """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
-    task, and (with `judge`) nothing that must be verified again came in from the base since."""
-    commit = str(entry.get("commit") or "")
-    return (bool(commit) and not entry.get("dirty")
-            and (code_commit == commit or git.is_ancestor(code_commit, commit, cwd))
-            and (judge is None or judge(commit, ci=ci).verify == "keep"))
-
-
-def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: str, cwd: Path,
-                             ctx: Context) -> list[str]:
-    """The task's `manual` ACs whose evidence is missing or stale."""
-    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
-    outdated = []
-    for ac, how in task["acceptance"].items():
-        entry = record["acceptance"].get(ac) or {}
-        if how == "manual" and not (entry.get("status") == "verified" and _evidence_exists(entry.get("evidence"), ctx)
-                                    and covers_behavior(entry, code_commit, cwd, judge)):
-            outdated.append(ac)
-    return outdated
-
-
 def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
                   by: str = "agent") -> tuple[dict[str, Any], list[str]]:
     """Record a `manual` AC with the person's or agent's evidence file."""
@@ -2088,7 +2051,7 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
         if state["state"] not in allowed:
             task_states.reject(state, "verify", "the task changed while refreshing evidence")
         entry = state["acceptance"].get(ac) or {}
-        if not entry.get("commit") or not _evidence_exists(entry.get("evidence"), ctx):
+        if not entry.get("commit") or not task_evidence.evidence_exists(entry.get("evidence"), ctx):
             message = f"{ac} has no earlier evidence to refresh: record it with --evidence"
             raise FactoryError("evidence_not_found", message, EXIT_PRECONDITION)
         entry.update(commit=commit, dirty=dirty, previous_commit=entry["commit"], reason=reason, refreshed_at=now())
@@ -2103,18 +2066,6 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
 SEVERITIES = ("blocker", "major", "minor")
 FINDING_KINDS = ("quality", "conformance", "rule")
 VERDICTS = ("pass", "fail")
-
-
-def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None = None) -> bool:
-    """The task's `review` field (true, or a non-empty list in older designs), with the config's
-    `always` / `never` applied. The last task of a multi-task change always gets a review unless
-    reviews are disabled (`mode = "never"`)."""
-    mode = cfg["review"]["mode"]
-    if mode == "never":
-        return False
-    if mode == "always" or bool(task.get("review")):
-        return True
-    return ctx is not None and reviews.is_integration(task, ctx)
 
 
 def _review_report(path: Path) -> dict[str, Any]:
@@ -2183,9 +2134,10 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
         status = entry.get("status", "pending")
         if status != "verified" and not (status == "deferred" and mode == "defer"):
             problems.append(f"{ac} is {status}, not verified")
-        elif not _evidence_exists(entry.get("evidence"), ctx):
+        elif not task_evidence.evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
-        elif not covers_behavior(entry, code_commit, cwd, judge, ci=entry.get("execution") in ci_execs):
+        elif not task_evidence.covers_behavior(entry, code_commit, cwd, judge,
+                                               ci=entry.get("execution") in ci_execs):
             if task["acceptance"][ac] == "manual":
                 problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
                                 "behavior; renew it with task verify --manual (--refresh --reason, or new "
@@ -2196,11 +2148,11 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if changed:
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
-    problems += check_problems(task, record, code_commit, cwd, cfg, ctx)
-    status = reviews.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
+    problems += task_evidence.check_problems(task, record, code_commit, cwd, cfg, ctx)
+    status = review_status.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
     if status == "stale":
         problems.append("the review does not cover the last commit with code or current design"
-                        + (f" or what came in from the base ({_why_repeat(decision)})"
+                        + (f" or what came in from the base ({task_evidence.why_repeat(decision)})"
                            if (decision := _review_decision(task, record, cfg, ctx)) else ""))
     elif status != "passed":
         problems.append(f"the review has no current pass verdict ({status})")
@@ -2245,7 +2197,7 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     if behind:
         warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
                         "run `swfactory task update` and verify again")
-    if cfg["review"]["mode"] != "never" and reviews.missing_whole_change_review(task, updated, ctx):
+    if cfg["review"]["mode"] != "never" and review_status.missing_whole_change_review(task, updated, ctx):
         warnings.append("no review covered the whole change")
     pr_on_done = str(cfg["git"]["pr_on_done"])
     integrate = _integrate_mode(task, cfg)
@@ -2273,56 +2225,13 @@ def finish(task_id: str, memory: str, ctx: Context) -> tuple[dict[str, Any], lis
     return data, warnings
 
 
-def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: Path, cfg: dict[str, Any],
-                   ctx: Context) -> list[str]:
-    """Why the task's checks do not prove the current code; empty when they do. `finish` and every
-    review require it."""
-    problems: list[str] = []
-    checks = record.get("checks") or {}
-    if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
-        problems.append("memory/freshness policy changed: verify again")
-    if not cfg["checks"]:
-        problems.append("the repository has no project checks, and a task needs at least one: add it to [checks] in "
-                        ".factory/config.toml (for example test = \"pytest\")")
-    elif checks.get("status", "not_run") != "passed":
-        problems.append(f"the project checks are {checks.get('status', 'not_run')}, not passed")
-    elif checks.get("dirty"):
-        problems.append("the project checks ran with uncommitted changes: commit them and verify again")
-    elif checks["commit"] != code_commit and not git.is_ancestor(code_commit, checks["commit"], cwd):
-        problems.append("the project checks passed on an older commit: run swfactory task verify again")
-    elif ((judge := task_context.freshness_judge(task, record, cfg, ctx))
-          and (stale_why := _stale_checks_reason(record, judge))):
-        problems.append("the project checks passed before code came in from the base "
-                        f"({stale_why}): run swfactory task verify again")
-    else:
-        problems += [f"the evidence of the {name} check is missing: verify again"
-                     for name, path in (checks.get("evidence") or {}).items() if not _evidence_exists(path, ctx)]
-    if checks.get("plan_digest"):
-        try:
-            current_plan = verification.digest(verification.plan(task, cfg["checks"]))
-        except FactoryError as exc:
-            problems.append(exc.message)
-        else:
-            if checks["plan_digest"] != current_plan:
-                problems.append("verification commands or acceptance bindings changed: verify again")
-    return problems
-
-
 def _review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
                      ctx: Context) -> freshness.Decision | None:
     """What came in from the base after the last review, when that makes the review stale."""
-    runs = reviews._runs(record)
+    runs = review_status.review_runs_of(record)
     judge = task_context.freshness_judge(task, record, cfg, ctx) if runs else None
     decision = judge(str(runs[-1]["commit"])) if judge else None
     return decision if decision and decision.review != "keep" else None
-
-
-def _why_repeat(decision: freshness.Decision) -> str:
-    return "; ".join(decision.reasons[:3]) or ", ".join(decision.incoming[:3])
-
-
-def _evidence_exists(relative: str | None, ctx: Context) -> bool:
-    return bool(relative) and (ctx.store.root / str(relative)).is_file()
 
 
 def _unapproved_categories(task_id: str, record: State, cwd: Path, base: str, cfg: dict[str, Any]) -> list[str]:
@@ -2879,7 +2788,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
     """One task as `status` shows it, from its record and what Orca said about it. `review_status`
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
     row = view(task, ctx)
-    statuses = reviews.gates(task, record, cfg, ctx) if record and review_status else None
+    statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
     attempt = last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
     row.update(
@@ -2959,7 +2868,7 @@ def _next_step(
         return (card_detail(record) or "") if record else ""
     if state == "in_review":
         if statuses is None:
-            statuses = reviews.gates(task, record, cfg, ctx) if record else {}
+            statuses = review_status.gates(task, record, cfg, ctx) if record else {}
         if statuses.get(review_policy.REVIEW) == "reviewer_ended":
             return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
                     f"{task['id']} --review <id>) and request another")

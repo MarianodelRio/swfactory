@@ -74,7 +74,7 @@ def test_finish_happy_path(ready_to_finish, fake_orca, capsys):
 @pytest.mark.parametrize("key", ["paths", "behavior_paths"])
 @pytest.mark.parametrize("policy_changed", [False, True])
 def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_path, key, policy_changed):
-    from swfactory import reviews, tasks
+    from swfactory import review_status, reviews, tasks
     from swfactory.output import FactoryError
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]
@@ -84,12 +84,13 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
     report.write_text(json.dumps(report_data(run["run"])))
     reviews.complete(TASK, run["review_id"], report, ctx)
     task = task_catalog.catalog(ctx)[TASK]
-    assert reviews.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "passed"}
+    assert review_status.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "passed"}
 
     if policy_changed:
         config_path = repo.root / ".factory/config.toml"
         config_path.write_text(config_path.read_text() + f'\n[memory]\n{key} = ["harness/docs/*.md"]\n')
-        assert reviews.gates(task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
+        assert review_status.gates(
+            task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
         with pytest.raises(FactoryError) as error:
             tasks.finish(TASK, "none", ctx)
         assert error.value.code == "gates_not_met"

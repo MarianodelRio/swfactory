@@ -61,7 +61,6 @@ ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('reviews', 'tasks._card'),
     ('reviews', 'tasks._review_report'),
     ('task_resume', 'tasks._card'),
-    ('tasks', 'reviews._runs'),
     ('trial', 'facts._read_meminfo'),
 }
 
@@ -75,8 +74,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
-    'src/swfactory/reviews.py': 850,
-    'src/swfactory/tasks.py': 3250,
+    'src/swfactory/tasks.py': 3150,
     'tests/test_board.py': 3050,
 }
 

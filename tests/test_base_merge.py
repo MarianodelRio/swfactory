@@ -8,14 +8,14 @@ from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import git as gitmod
-from swfactory import task_catalog, task_context, tasks
+from swfactory import task_catalog, task_context, task_evidence, tasks
 
 
 def _evidence_covers(ctx, cwd):
     record, cfg = ctx.store.read_task(TASK), task_context.task_config(ctx)
     code = gitmod.last_code_commit("main", cwd, cfg)
     judge = task_context.freshness_judge(task_catalog.catalog(ctx)[TASK], record, cfg, ctx)
-    return all(tasks.covers_behavior(entry, code, cwd, judge) for entry in record["acceptance"].values())
+    return all(task_evidence.covers_behavior(entry, code, cwd, judge) for entry in record["acceptance"].values())
 
 
 def _merge_main(cwd):

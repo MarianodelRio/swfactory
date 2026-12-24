@@ -10,7 +10,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import board, improve, proof, reviews, task_catalog, task_context, task_states, tasks
+from swfactory import board, improve, proof, review_status, reviews, task_catalog, task_context, task_states, tasks
 from swfactory.output import FactoryError
 
 
@@ -23,7 +23,8 @@ def deliver(ctx, tmp_path, run, verdict="pass", findings=(), **fields):
 
 
 def status(ctx):
-    return reviews.gates(task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
+    return review_status.gates(
+        task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
 
 
 def test_a_pass_without_coverage_cannot_complete(ctx, tmp_path):

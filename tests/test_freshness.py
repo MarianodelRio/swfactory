@@ -14,7 +14,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
-from swfactory import config, freshness, landing, reviews, task_catalog, task_context, tasks
+from swfactory import config, freshness, landing, reviews, task_catalog, task_context, task_evidence, tasks
 from swfactory import git as gitmod
 
 KEEP = ("keep", "keep")
@@ -140,8 +140,8 @@ def _proof(ctx, cwd):
     task, record, cfg = task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx)
     code = gitmod.last_code_commit("main", cwd, cfg)
     judge = task_context.freshness_judge(task, record, cfg, ctx)
-    checks = not tasks.check_problems(task, record, code, cwd, cfg, ctx)
-    covers = all(tasks.covers_behavior(e, code, cwd, judge) for e in record["acceptance"].values())
+    checks = not task_evidence.check_problems(task, record, code, cwd, cfg, ctx)
+    covers = all(task_evidence.covers_behavior(e, code, cwd, judge) for e in record["acceptance"].values())
     return checks, covers, status(ctx)["review"], tasks._brief_checks(task, record, cfg, ctx, True)
 
 
