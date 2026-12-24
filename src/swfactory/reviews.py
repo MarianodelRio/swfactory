@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -35,6 +36,7 @@ from swfactory import (
     reviewers,
     runs,
     spawn,
+    task_cards,
     task_catalog,
     task_context,
     task_evidence,
@@ -272,10 +274,8 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
 def _paused(task: dict[str, Any], record: State, delivered: list[dict[str, Any]],
             ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """The answer when a pause note stops the first review: nothing is reserved."""
-    from swfactory import tasks
-
     data = {"task": task["id"], "state": record["state"], "notes": delivered, "paused": True}
-    return data, tasks._card(task, record, ctx)
+    return data, task_cards.card(task, record, ctx)
 
 
 def _keep_notes(error: FactoryError, delivered: list[dict[str, Any]]) -> None:
@@ -285,8 +285,6 @@ def _keep_notes(error: FactoryError, delivered: list[dict[str, Any]]) -> None:
 
 def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool = False,
           whole: bool = False) -> tuple[dict[str, Any], list[str]]:
-    from swfactory import tasks
-
     task, record = task_catalog.started_task(task_id, ctx)
     if agent is not None and agent not in config.AGENT_NAMES:
         raise FactoryError("review_agent_unknown",
@@ -409,7 +407,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if reserved["state"] == "blocked":
         return _paused(task, reserved, delivered, ctx)
     if record["state"] == "in_progress":
-        warnings = warnings + tasks._card(task, reserved, ctx)
+        warnings = warnings + task_cards.card(task, reserved, ctx)
     since = selected.get("delta")
     prompt = _launch_prompt(task, selected,
                             review_status.review_report(reserved, since["from_run"]) if since else None, cwd, ctx)
@@ -471,11 +469,47 @@ def _set(store: TaskStore, task_id: str, run_id: str, fields: dict[str, Any]) ->
     store.update_task(task_id, apply, "review_launch")
 
 
-def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    from swfactory import tasks
+SEVERITIES = ("blocker", "major", "minor")
+FINDING_KINDS = ("quality", "conformance", "rule")
+VERDICTS = ("pass", "fail")
 
+
+def _review_report(path: Path) -> dict[str, Any]:
+    problems: list[str] = []
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise FactoryError("review_invalid", f"{path} is not a readable JSON file: {exc}", EXIT_PRECONDITION) from exc
+    if not isinstance(report, dict):
+        problems.append("the review must be a JSON object")
+        report = {}
+    if not isinstance(report.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{7,40}", report["commit"]):
+        problems.append("commit must be the reviewed commit (git rev-parse HEAD)")
+    if report.get("verdict") not in VERDICTS:
+        problems.append(f"verdict must be one of {', '.join(VERDICTS)}")
+    findings = report.get("findings")
+    if not isinstance(findings, list):
+        problems.append("findings must be a list")
+        findings = []
+    for number, finding in enumerate(findings, start=1):
+        if not isinstance(finding, dict):
+            problems.append(f"finding {number} must be an object")
+            continue
+        if finding.get("severity") not in SEVERITIES:
+            problems.append(f"finding {number}: severity must be one of {', '.join(SEVERITIES)}")
+        if finding.get("kind") not in FINDING_KINDS:
+            problems.append(f"finding {number}: kind must be one of {', '.join(FINDING_KINDS)}")
+        if not isinstance(finding.get("problem"), str) or not finding["problem"].strip():
+            problems.append(f"finding {number}: problem is required")
+    if problems:
+        raise FactoryError("review_invalid", f"{path} is not a valid review", EXIT_PRECONDITION, problems)
+    return {key: report[key] for key in ("commit", "verdict", "findings", "coverage", "finding_status", "diagnosis")
+            if key in report}
+
+
+def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
-    report = tasks._review_report(path)
+    report = _review_report(path)
     report = json.loads(mask_secrets(json.dumps(report)))
     run = _find(record, run_id)
     cwd = task_context.workspace_path(record)
@@ -525,7 +559,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
         return review_policy.append(state, saved, task_context.task_config(ctx))
 
     updated = ctx.store.update_task(task_id, apply, "review")
-    return {"task": task_id, "state": updated["state"], "review": saved}, tasks._card(task, updated, ctx)
+    return {"task": task_id, "state": updated["state"], "review": saved}, task_cards.card(task, updated, ctx)
 
 
 def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict[str, Any]:

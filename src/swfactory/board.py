@@ -52,6 +52,7 @@ from swfactory import (
     spawn,
     sync,
     system,
+    task_cards,
     task_catalog,
     task_context,
     task_resume,
@@ -247,7 +248,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
         row["approval_waiting"] = _approval_waiting(record)
         row["attention"] = _attention(row)
-        row["lead_run"] = (tasks.last_attempt(record).get("run") or tasks.last_attempt(record).get("terminal")
+        row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
                                 if record and record["state"] in tasks.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
@@ -395,7 +396,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
         row = compute()
         _rows[cache_key] = (key, time.monotonic(), row)
         return dict(row)
-    attempt = tasks.last_attempt(record)
+    attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint") or {}
     return {**cached[2], "liveness": live, "broken_link": missing,
             "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
@@ -788,7 +789,7 @@ def _shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:
 def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
     record = record or {}
     stored = record.get("acceptance") or {}
-    attempt = tasks.last_attempt(record)
+    attempt = task_cards.last_attempt(record)
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
                       "status": (stored.get(ac) or {}).get("status", "pending"),
@@ -934,7 +935,7 @@ def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: 
         return False
     if record["state"] not in ("interrupted", *task_states.WORKING):
         return False
-    lead_id = tasks.last_attempt(record).get("run")
+    lead_id = task_cards.last_attempt(record).get("run")
     if not lead_id:
         return False
     lead = next((r for r in run_index.get(("task", task["id"]), []) if r["id"] == lead_id), None)
@@ -1335,7 +1336,7 @@ def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, An
         task_id = design.full_id(_text(body, "task"))
         feedback = _optional(body, "feedback", limit=4000) or ""
         record = ctx.store.read_task(task_id)
-        previous = tasks.last_attempt(record)
+        previous = task_cards.last_attempt(record)
         agent, explicit_reviewer = _agent(body, "agent") or previous.get("agent"), _agent(body, "reviewer")
         # a bad choice must fail before the task moves back to In progress
         reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
@@ -1411,7 +1412,7 @@ def _recover_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], l
         return tasks.recover_preview(task_id, ctx, agent=agent), []
     replace = _flag(body, "replace")
     record = ctx.store.read_task(task_id)
-    previous = tasks.last_attempt(record)
+    previous = task_cards.last_attempt(record)
     agent, explicit_reviewer = agent or previous.get("agent"), _agent(body, "reviewer")
     if record is not None:  # a bad choice must fail before the task is recovered
         reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
@@ -1470,7 +1471,7 @@ def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any],
         subject = idea_id
     else:
         subject = design.full_id(_text(body, "task"))
-        holder = tasks.last_attempt(ctx.store.read_task(subject))
+        holder = task_cards.last_attempt(ctx.store.read_task(subject))
     run = runs.read(ctx.store.root, str(holder["run"])) if holder.get("run") else None
     handle = runs.terminal_ref(ctx.store.root, holder.get("run")) or holder.get("terminal")
     opener = ((run or {}).get("terminal") or {}).get("opener")

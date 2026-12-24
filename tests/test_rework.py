@@ -9,7 +9,7 @@ from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import tasks
+from swfactory import task_cards
 from swfactory.output import FactoryError
 
 
@@ -70,10 +70,10 @@ def test_launch_works_for_the_new_attempt_and_second_round(finished, fake_orca, 
 def test_card_says_changes_were_requested(finished, capsys):  # noqa: F811
     store = finished["store"]
     assert rework(capsys, "x" * 200)[0] == 0
-    assert tasks.card_detail(store.read_task(TASK)) == "changes requested: " + "x" * 80
+    assert task_cards.card_detail(store.read_task(TASK)) == "changes requested: " + "x" * 80
     store.update_task(TASK, lambda s: {**s, "last_checkpoint": {"at": "9999-01-01T00:00:00Z", "done": ["a"],
                                                                 "next": "doing it"}}, "x")
-    assert tasks.card_detail(store.read_task(TASK)) == "doing it"
+    assert task_cards.card_detail(store.read_task(TASK)) == "doing it"
 
 
 def test_status_shows_rework(finished, capsys):  # noqa: F811
