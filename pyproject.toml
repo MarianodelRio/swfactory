@@ -50,6 +50,7 @@ addopts = "-n auto"
 markers = [
     "platform: depends on the operating system; pull requests run these on macOS and Windows",
     "real_fakes: runs the fake `orca` and `gh` as real processes",
+    "allow_unknown_record_keys: skips the conftest record schema check for tests that seed unknown keys",
 ]
 
 [tool.ruff]

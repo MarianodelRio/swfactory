@@ -293,6 +293,7 @@ def test_concurrent_commands_at_once(project, state):
     assert len({e["id"] for e in entries}) == 10
 
 
+@pytest.mark.allow_unknown_record_keys
 def test_corrupted_file_and_unknown_keys_and_secrets(project, state, capsys):
     state.mkdir(parents=True, exist_ok=True)
     (state / "quick.json").write_text("{nope", encoding="utf-8")

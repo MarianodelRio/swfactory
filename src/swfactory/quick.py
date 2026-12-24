@@ -15,6 +15,16 @@ from typing import Any
 
 from swfactory import config, git, planning, quick_records, runner, tasks
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.records import (
+    QuickChecks,
+    QuickCheckStatus,
+    QuickDocument,
+    QuickEntry,
+    QuickIdea,
+    QuickProofRun,
+    QuickPullRequest,
+    QuickState,
+)
 from swfactory.state import now
 from swfactory.task_context import Context
 
@@ -26,7 +36,7 @@ LARGE_LINES = 300
 SUMMARY_FIELDS = ("id", "what", "state", "branch", "started_at", "finished_at", "pull_request", "commit")
 
 
-def _find(data: dict[str, Any], quick_id: str) -> dict[str, Any]:
+def _find(data: QuickDocument, quick_id: str) -> QuickEntry:
     wanted = "Q-" + quick_id.strip().upper().removeprefix("Q-")
     for entry in data["entries"]:
         if isinstance(entry, dict) and entry.get("id") == wanted:
@@ -45,7 +55,7 @@ def _cfg(ctx: Context) -> dict[str, Any]:
     return config.load_config(ctx.main_checkout / ".factory" / "config.toml")
 
 
-def _start(entry: dict[str, Any], cwd: Path, ctx: Context) -> str:
+def _start(entry: QuickEntry, cwd: Path, ctx: Context) -> str:
     """The commit to compare with: where the change started, or the base commit merged into it since."""
     started, base = str(entry["from"]), ctx.base()
     if base is None:
@@ -86,17 +96,17 @@ def _run_proof_cmd(command: str, cwd: Path, timeout_minutes: int) -> runner.Run:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def start(what: str, cwd: Path, ctx: Context, idea_id: str | None = None) -> tuple[dict[str, Any], list[str]]:
+def start(what: str, cwd: Path, ctx: Context, idea_id: str | None = None) -> tuple[QuickEntry, list[str]]:
     """Start a new quick change record on the current branch."""
     clean = _clean_text(what, WHAT_MAX, "a quick change description")
     branch, started_from = git.current_branch(cwd), git.head(cwd)
-    retired_idea: dict[str, str] | None = None
+    retired_idea: QuickIdea | None = None
     if idea_id is not None:
         quick_records.read(ctx.store.root)
         retired_idea = planning.retire_idea_record(ctx.store.root, idea_id)
 
-    def apply(data: dict[str, Any]) -> dict[str, Any]:
-        entry: dict[str, Any] = {
+    def apply(data: QuickDocument) -> QuickEntry:
+        entry: QuickEntry = {
             "id": f"Q-{data['next_id']}",
             "what": clean,
             "why": None,
@@ -134,9 +144,9 @@ def proof_fails(quick_id: str, command: str, cwd: Path, ctx: Context) -> tuple[d
         raise FactoryError("proof_not_failing", "proof command passed, expected it to fail", EXIT_PRECONDITION)
 
     commit = git.head(cwd)
-    before = {"status": "failed", "commit": commit, "at": now()}
+    before: QuickProofRun = {"status": "failed", "commit": commit, "at": now()}
 
-    def apply(doc: dict[str, Any]) -> dict[str, Any]:
+    def apply(doc: QuickDocument) -> dict[str, Any]:
         entry = _find(doc, quick_id)
         entry["proof"] = {"command": command, "before": before, "after": None, "files": hashes}
         return {"id": entry["id"], "proof": entry["proof"], "output": done.output[-3000:]}
@@ -170,12 +180,14 @@ def proof_passes(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any]
         if new_hash != old_hash:
             changed_tests.append(rel)
 
-    after = {"status": "passed", "commit": git.head(cwd), "at": now()}
+    after: QuickProofRun = {"status": "passed", "commit": git.head(cwd), "at": now()}
 
-    def apply(doc: dict[str, Any]) -> dict[str, Any]:
+    def apply(doc: QuickDocument) -> dict[str, Any]:
         entry = _find(doc, quick_id)
-        entry["proof"]["after"] = after
-        return {"id": entry["id"], "proof": entry["proof"], "output": done.output[-3000:]}
+        proof_entry = entry["proof"]
+        assert proof_entry is not None
+        proof_entry["after"] = after
+        return {"id": entry["id"], "proof": proof_entry, "output": done.output[-3000:]}
 
     warnings = [f"proof test file changed since --fails: {path}" for path in changed_tests]
     return quick_records.update(ctx.store.root, apply), warnings
@@ -199,8 +211,8 @@ def check(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[
     content = _content(_start(current, cwd, ctx), cwd)
     result, warnings = tasks.run_checks(cwd, ctx)
     statuses = [c["status"] for c in result["checks"].values()]
-    overall = "passed" if result["passed"] else ("failed" if "failed" in statuses else "not_run")
-    recorded = {
+    overall: QuickCheckStatus = "passed" if result["passed"] else ("failed" if "failed" in statuses else "not_run")
+    recorded: QuickChecks = {
         "status": overall,
         "names": list(result["checks"].keys()),
         "commit": git.head(cwd),
@@ -209,7 +221,7 @@ def check(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[
     }
     suggest_review = _suggest_review(_start(current, cwd, ctx), cwd, ctx)
 
-    def apply(doc: dict[str, Any]) -> dict[str, Any]:
+    def apply(doc: QuickDocument) -> dict[str, Any]:
         entry = _find(doc, quick_id)
         entry["checks"] = recorded
         return {**result, "id": entry["id"], "suggest_review": suggest_review}
@@ -239,7 +251,7 @@ def _pr_url(branch: str, number: int, cwd: Path) -> str | None:
 
 
 def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
-           cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
+           cwd: Path, ctx: Context) -> tuple[QuickEntry, list[str]]:
     """Record the commit, why, review, PR and final state (`published` or `merged`)."""
     clean_why = _clean_text(why, WHY_MAX, "--why")
     commit = git.head(cwd)
@@ -248,9 +260,9 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         raise FactoryError("nothing_committed", f"{current['id']} has no commit yet", EXIT_PRECONDITION,
                            next="commit the change, then finish it")
     content = _content(_start(current, cwd, ctx), cwd)
-    state = "merged" if _in_base(commit, ctx) else "published"
+    state: QuickState = "merged" if _in_base(commit, ctx) else "published"
 
-    def apply(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    def apply(doc: QuickDocument) -> tuple[QuickEntry, list[str]]:
         entry = _find(doc, quick_id)
         warnings: list[str] = []
         checks = entry.get("checks")
@@ -260,7 +272,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         if isinstance(proof, dict) and proof.get("before") and not proof.get("after"):
             warnings.append("proof has a failing 'before' run without a passing 'after' run")
 
-        pr_data = entry.get("pull_request")
+        pr_data: QuickPullRequest | None = entry.get("pull_request")
         if pr_number is not None:
             pr_data = {"number": pr_number, "url": _pr_url(entry["branch"], pr_number, cwd)}
 
@@ -274,8 +286,8 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
 
     entry, warnings = quick_records.update(ctx.store.root, apply)
     if entry["pull_request"] and commit and not warnings:
-        proof = entry.get("proof") or {}
-        words = ["checks passed", *(["fix proven by a test"] if proof.get("after") else []),
+        proof = entry.get("proof")
+        words = ["checks passed", *(["fix proven by a test"] if proof and proof.get("after") else []),
                  *(["reviewed"] if entry["review"] == "passed" else [])]
         warnings = tasks.mark_proven(commit, ", ".join(words), ctx)
     return entry, warnings
@@ -284,7 +296,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
 def drop(quick_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Mark a quick change as `dropped`."""
 
-    def apply(doc: dict[str, Any]) -> dict[str, Any]:
+    def apply(doc: QuickDocument) -> dict[str, Any]:
         entry = _find(doc, quick_id)
         if entry["state"] == "merged":
             raise FactoryError("quick_merged", f"{entry['id']} is already merged", EXIT_PRECONDITION)
@@ -303,5 +315,5 @@ def list_entries(state_dir: Path, full: bool = False) -> tuple[dict[str, Any], l
     """List quick changes newest first; `--full` returns every field."""
     entries = list(reversed(quick_records.read(state_dir)["entries"]))
     if not full:
-        entries = [{k: e.get(k) for k in SUMMARY_FIELDS} for e in entries]
+        return {"quick": [{k: e.get(k) for k in SUMMARY_FIELDS} for e in entries]}, []
     return {"quick": entries}, []

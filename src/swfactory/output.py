@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import PurePath
 from typing import Any, NamedTuple
 
@@ -33,7 +33,7 @@ class FactoryError(Exception):
         self.next = next
 
 
-def ok_envelope(data: dict[str, Any], warnings: list[str] | None = None) -> dict[str, Any]:
+def ok_envelope(data: Mapping[str, Any], warnings: list[str] | None = None) -> dict[str, Any]:
     return {"ok": True, "data": data, "warnings": list(warnings or [])}
 
 
@@ -224,7 +224,7 @@ def _verify(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def verify_line(data: dict[str, Any]) -> str | None:
+def verify_line(data: Mapping[str, Any]) -> str | None:
     """The one line a person reads after `task verify`; None for `--manual` and `--refresh`."""
     if "executions" not in data:
         return None
@@ -323,14 +323,14 @@ COMPACT: dict[str, Compact] = {
 }
 
 
-def compact(command: str, data: dict[str, Any]) -> dict[str, Any]:
+def compact(command: str, data: Mapping[str, Any]) -> Mapping[str, Any]:
     """`data` of `command` as an agent needs it: the command's own projection (`COMPACT`), then a
     long list of objects as `{count, latest}` and a long string as its first line."""
     rule = COMPACT.get(command, Compact())
     if ALL in rule.payload:
         return data
     if callable(rule.keep):
-        data = rule.keep(data)
+        data = rule.keep(dict(data))
     elif rule.keep:
         data = {key: data[key] for key in rule.keep if key in data}
     return {key: value if key in rule.payload else _shrink(value, rule.payload) for key, value in data.items()}

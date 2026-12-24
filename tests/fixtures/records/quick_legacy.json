@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "next_id": 2,
+  "entries": [
+    {
+      "id": "Q-1",
+      "what": "Legacy quick fix without proof files",
+      "why": "Fixed an edge case.",
+      "branch": "quick/legacy-fix",
+      "from": "0000000000000000000000000000000000000001",
+      "state": "published",
+      "started_at": "2026-01-12T08:00:00Z",
+      "finished_at": "2026-01-12T08:30:00Z",
+      "checks": {
+        "status": "passed",
+        "names": ["test"],
+        "commit": "0000000000000000000000000000000000000002",
+        "content": "abc123",
+        "at": "2026-01-12T08:25:00Z"
+      },
+      "proof": {
+        "command": "pytest -q",
+        "before": {
+          "status": "failed",
+          "commit": "0000000000000000000000000000000000000001",
+          "at": "2026-01-12T08:05:00Z"
+        },
+        "after": {
+          "status": "passed",
+          "commit": "0000000000000000000000000000000000000002",
+          "at": "2026-01-12T08:20:00Z"
+        }
+      },
+      "review": "none",
+      "pull_request": {
+        "number": 7,
+        "url": null
+      },
+      "commit": "0000000000000000000000000000000000000002"
+    }
+  ]
+}

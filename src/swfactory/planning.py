@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from swfactory import (
     agents,
@@ -41,6 +41,14 @@ from swfactory import (
     task_context,
 )
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.records import (
+    DesignerRecord,
+    DesignerRevising,
+    IdeaOrigin,
+    IdeaRecord,
+    PlanningDocument,
+    QuickIdea,
+)
 from swfactory.state import now
 from swfactory.task_context import Context
 
@@ -56,11 +64,11 @@ def _file(state_dir: Path) -> Path:
     return state_dir / "planning.json"
 
 
-def _defaults() -> dict[str, Any]:
+def _defaults() -> PlanningDocument:
     return {"schema_version": SCHEMA_VERSION, "next_idea": 1, "ideas": [], "groups": {}, "todo": []}
 
 
-def read(state_dir: Path) -> dict[str, Any]:
+def read(state_dir: Path) -> PlanningDocument:
     """The whole planning document with defaults filled in; a missing file is an empty document."""
     path = _file(state_dir)
     try:
@@ -76,14 +84,14 @@ def read(state_dir: Path) -> dict[str, Any]:
     for key, kind in shapes.items():
         if not isinstance(data[key], kind):
             raise FactoryError("planning_corrupted", f"{path}: '{key}' has the wrong type", EXIT_ERROR)
-    return data
+    return cast(PlanningDocument, data)
 
 
-def _write(state_dir: Path, data: dict[str, Any]) -> None:
+def _write(state_dir: Path, data: PlanningDocument) -> None:
     system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
-def _update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
+def _update(state_dir: Path, change: Callable[[PlanningDocument], _T]) -> _T:
     """Read, apply `change` and write back, all under the planning lock. If `change` raises,
     nothing is written."""
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -94,12 +102,11 @@ def _update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
         return result
 
 
-def _find(data: dict[str, Any], idea_id: str) -> dict[str, Any]:
+def _find(data: PlanningDocument, idea_id: str) -> IdeaRecord:
     wanted = "I-" + idea_id.strip().upper().removeprefix("I-")
     for idea in data["ideas"]:
         if idea.get("id") == wanted:
-            found: dict[str, Any] = idea
-            return found
+            return idea
     raise FactoryError("idea_not_found", f"there is no idea {wanted}", EXIT_PRECONDITION)
 
 
@@ -121,12 +128,12 @@ def _idea_title(title: str | None) -> str | None:
 
 
 def add_idea(state_dir: Path, text: str, title: str | None = None,
-             from_task: str | None = None, file: str | None = None) -> tuple[dict[str, Any], list[str]]:
+             from_task: str | None = None, file: str | None = None) -> tuple[IdeaRecord, list[str]]:
     """Save a loose idea: whitespace and newlines collapse to single spaces, 1-300 characters,
     with an optional short one-line title and optional origin (`{task, file}`)."""
     clean = _idea_text(text)
     clean_title = _idea_title(title)
-    origin: dict[str, str] = {}
+    origin: IdeaOrigin = {}
     if from_task is not None and from_task.strip():
         origin["task"] = design.full_id(from_task)
     if file is not None and file.strip():
@@ -135,9 +142,9 @@ def add_idea(state_dir: Path, text: str, title: str | None = None,
             raise FactoryError("usage_error", "an origin file must be one line", EXIT_USAGE)
         origin["file"] = clean_file
 
-    def change(data: dict[str, Any]) -> dict[str, Any]:
-        idea: dict[str, Any] = {"id": f"I-{data['next_idea']}", "title": clean_title, "text": clean,
-                                "created_at": now(), "state": "open", "designing": None}
+    def change(data: PlanningDocument) -> IdeaRecord:
+        idea: IdeaRecord = {"id": f"I-{data['next_idea']}", "title": clean_title, "text": clean,
+                            "created_at": now(), "state": "open", "designing": None}
         if origin:
             idea["origin"] = origin
         data["next_idea"] += 1
@@ -148,14 +155,14 @@ def add_idea(state_dir: Path, text: str, title: str | None = None,
 
 
 def edit_idea(state_dir: Path, idea_id: str, *,
-              text: str | None = None, title: str | None = None) -> tuple[dict[str, Any], list[str]]:
+              text: str | None = None, title: str | None = None) -> tuple[IdeaRecord, list[str]]:
     """Update an idea's title and/or text. Passing an empty title clears it."""
     if text is None and title is None:
         raise FactoryError("usage_error", "pass --title or --text to edit an idea", EXIT_USAGE)
     clean_text = _idea_text(text) if text is not None else None
     clean_title = _idea_title(title) if title is not None else None
 
-    def change(data: dict[str, Any]) -> dict[str, Any]:
+    def change(data: PlanningDocument) -> IdeaRecord:
         idea = _find(data, idea_id)
         if clean_text is not None:
             idea["text"] = clean_text
@@ -169,7 +176,7 @@ def edit_idea(state_dir: Path, idea_id: str, *,
 def drop_idea(state_dir: Path, idea_id: str) -> tuple[dict[str, Any], list[str]]:
     """Remove an idea (`3`, `i-3` or `I-3`)."""
 
-    def change(data: dict[str, Any]) -> dict[str, Any]:
+    def change(data: PlanningDocument) -> dict[str, Any]:
         idea = _find(data, idea_id)
         data["ideas"].remove(idea)
         return {"dropped": idea["id"]}
@@ -183,10 +190,11 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
 
     where = task_context.opener(ctx)  # before the idea lock: probing Orca can take seconds
 
-    def start(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    def start(data: PlanningDocument) -> tuple[dict[str, Any], list[str]]:
         idea = _find(data, idea_id)
         if idea["state"] == "designing":
-            run_id = (idea.get("designing") or {}).get("run")
+            holder = idea.get("designing")
+            run_id = holder.get("run") if holder else None
             if runs.liveness_of(ctx.store.root, run_id if isinstance(run_id, str) else None) != "finished":
                 raise FactoryError("idea_designing", f"{idea['id']} is already being designed",
                                    EXIT_PRECONDITION)
@@ -214,7 +222,7 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
     return _update(ctx.store.root, start)
 
 
-def design_brief(idea: dict[str, Any]) -> str:
+def design_brief(idea: IdeaRecord) -> str:
     """The prompt that starts designing an idea; `/factory-design` reserves the change with
     `--idea <id>`, which retires the idea (see `retire_idea`)."""
     title = idea.get("title")
@@ -222,17 +230,19 @@ def design_brief(idea: dict[str, Any]) -> str:
     return f"/factory-design {summary} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
 
 
-def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = None) -> dict[str, str]:
+def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = None) -> QuickIdea:
     """Take `idea_id` off the ideas and return `{id, text}`. Raises `idea_not_found` if missing."""
 
-    def apply(data: dict[str, Any]) -> dict[str, str]:
+    def apply(data: PlanningDocument) -> QuickIdea:
         idea = _find(data, idea_id)
         data["ideas"].remove(idea)
         if change_id is not None:
             designers = data.get("designers")
             designers = designers if isinstance(designers, dict) else {}
-            designers[change_id] = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"],
-                                    **({"title": idea["title"]} if idea.get("title") else {})}
+            entry: DesignerRecord = {**(idea.get("designing") or {}), "idea": idea["id"], "text": idea["text"]}
+            if idea.get("title"):
+                entry["title"] = idea["title"]
+            designers[change_id] = entry
             data["designers"] = designers
         return {"id": str(idea["id"]), "text": str(idea["text"])}
 
@@ -251,8 +261,8 @@ def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
 
 def _designer_run(root: Path, change_id: str) -> runs.Run | None:
     """The last designer run of the idea the change came from, or of the change itself, or None."""
-    holder = read(root).get("designers")
-    holder = holder.get(change_id) if isinstance(holder, dict) else None
+    designers = read(root).get("designers")
+    holder = designers.get(change_id) if isinstance(designers, dict) else None
     idea = holder.get("idea") if isinstance(holder, dict) else None
     if isinstance(idea, str) and idea:
         mine = [r for r in runs.for_subject(root, "idea", idea) if r["role"] == "designer"]
@@ -262,7 +272,7 @@ def _designer_run(root: Path, change_id: str) -> runs.Run | None:
     return mine[-1] if mine else None
 
 
-def revising(root: Path, change_id: str, designers: object = None) -> dict[str, str] | None:
+def revising(root: Path, change_id: str, designers: object = None) -> DesignerRevising | None:
     """`{run, at}` while the designer is revising the design after the person asked for changes, else None. Worked
     out on every read, never cleared on write: it ends when that run's agent ended its turn after the request
     (idle or asking), stopped at a limit or error, or its launcher is gone (ended or crashed), so a designer that
@@ -338,11 +348,13 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
 
 
 def _mark_revising(root: Path, change: str, holder_run: str) -> None:
-    def mark(data: dict[str, Any]) -> None:
+    def mark(data: PlanningDocument) -> None:
         designers = data.get("designers")
         designers = designers if isinstance(designers, dict) else {}
         found = designers.get(change)
-        designers[change] = {**(found if isinstance(found, dict) else {}), "revising": {"run": holder_run, "at": now()}}
+        entry: DesignerRecord = {**(found if isinstance(found, dict) else {}),
+                                 "revising": {"run": holder_run, "at": now()}}
+        designers[change] = entry
         data["designers"] = designers
 
     _update(root, mark)
@@ -392,7 +404,7 @@ def set_group(change_id: str, name: str | None, ctx: Context) -> tuple[dict[str,
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     group = _group_name(name)
 
-    def apply(data: dict[str, Any]) -> None:
+    def apply(data: PlanningDocument) -> None:
         if group is None:
             data["groups"].pop(change, None)
         else:
@@ -416,7 +428,7 @@ def set_todo(task_id: str, remove: bool, ctx: Context) -> tuple[dict[str, Any], 
         if record is not None:
             raise FactoryError("task_started", f"{task_id} is already {record['state']}", EXIT_PRECONDITION)
 
-    def apply(data: dict[str, Any]) -> bool:
+    def apply(data: PlanningDocument) -> bool:
         if remove:
             if task_id not in data["todo"]:
                 return False
@@ -435,7 +447,7 @@ def prune_todo(state_dir: Path, keep: Callable[[str], bool]) -> None:
     if not _file(state_dir).exists():
         return
 
-    def apply(data: dict[str, Any]) -> None:
+    def apply(data: PlanningDocument) -> None:
         data["todo"] = [t for t in data["todo"] if keep(str(t))]
 
     _update(state_dir, apply)

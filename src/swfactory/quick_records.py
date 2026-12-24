@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar, cast
 
 from swfactory import git, system
 from swfactory.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.records import QuickDocument, QuickEntry
 from swfactory.state import TaskStore, now
 
 _T = TypeVar("_T")
@@ -30,11 +31,11 @@ def _file(state_dir: Path) -> Path:
     return state_dir / "quick.json"
 
 
-def _defaults() -> dict[str, Any]:
+def _defaults() -> QuickDocument:
     return {"schema_version": SCHEMA_VERSION, "next_id": 1, "entries": []}
 
 
-def read(state_dir: Path) -> dict[str, Any]:
+def read(state_dir: Path) -> QuickDocument:
     """The whole quick-changes document with defaults filled in; a missing file is an empty document."""
     path = _file(state_dir)
     try:
@@ -50,14 +51,14 @@ def read(state_dir: Path) -> dict[str, Any]:
     for key, kind in shapes.items():
         if not isinstance(data[key], kind):
             raise FactoryError("quick_corrupted", f"{path}: '{key}' has the wrong type", EXIT_ERROR)
-    return data
+    return cast(QuickDocument, data)
 
 
-def _write(state_dir: Path, data: dict[str, Any]) -> None:
+def _write(state_dir: Path, data: QuickDocument) -> None:
     system.write_atomic(_file(state_dir), mask_secrets(json.dumps(data, indent=2, ensure_ascii=False)) + "\n")
 
 
-def update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
+def update(state_dir: Path, change: Callable[[QuickDocument], _T]) -> _T:
     """Read, apply `change` and write back, all under the quick lock. If `change` raises,
     nothing is written."""
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,7 @@ def update(state_dir: Path, change: Callable[[dict[str, Any]], _T]) -> _T:
         return result
 
 
-def _outcome(entry: dict[str, Any], ctx: _Context) -> tuple[str, str] | None:
+def _outcome(entry: QuickEntry, ctx: _Context) -> tuple[Literal["merged", "dropped"], str] | None:
     """(`merged` or `dropped`, when) for a published change, or None while it waits."""
     commit, base = entry.get("commit"), ctx.base()
     for ref in (f"origin/{base}", base) if commit and base else ():
@@ -94,7 +95,7 @@ def record_merges(ctx: _Context) -> list[str]:
     if not published:
         return []
 
-    updates: dict[str, tuple[str, str]] = {}
+    updates: dict[str, tuple[Literal["merged", "dropped"], str]] = {}
     for entry in published:
         try:
             if found := _outcome(entry, ctx):
@@ -104,7 +105,7 @@ def record_merges(ctx: _Context) -> list[str]:
     if not updates:
         return []
 
-    def apply(doc: dict[str, Any]) -> None:
+    def apply(doc: QuickDocument) -> None:
         for entry in doc["entries"]:
             if not isinstance(entry, dict):
                 continue

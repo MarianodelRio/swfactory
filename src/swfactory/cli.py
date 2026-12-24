@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -40,7 +40,7 @@ from swfactory.output import (
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 
-Result = tuple[dict[str, Any], list[str]]
+Result = tuple[Mapping[str, Any], list[str]]
 Handler = Callable[[argparse.Namespace], Result]
 
 

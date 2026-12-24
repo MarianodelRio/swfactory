@@ -25,7 +25,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -185,10 +185,12 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
     categories = cfg["approvals"]["categories"]
     base = ctx.base()
+    plan_error: str | None = None
     try:
         plan = planning.read(ctx.store.root)
     except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
-        plan = {"ideas": [], "groups": {}, "todo": [], "error": exc.message}
+        plan = {"schema_version": planning.SCHEMA_VERSION, "next_idea": 1, "ideas": [], "groups": {}, "todo": []}
+        plan_error = exc.message
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     accounts = ctx.accounts()
     orca_stamp = orca_at or now()
@@ -281,7 +283,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": ideas,
         "quick": _quick_items(ctx.store.root),
-        "planning_error": plan.get("error"),
+        "planning_error": plan_error,
         "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
         "changes": changes,
         "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
@@ -750,7 +752,7 @@ def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -
     return None
 
 
-def _idea_agent(idea: dict[str, Any], run_index: dict[tuple[str, str], list[dict[str, Any]]]) -> dict[str, Any]:
+def _idea_agent(idea: Mapping[str, Any], run_index: dict[tuple[str, str], list[dict[str, Any]]]) -> dict[str, Any]:
     """The agent designing an idea: its state (`agent`) and what it needs from the person (`attention`).
     A designer that ended is not shown as running: its `agent.active` is false."""
     agent = activity.designer(run_index, idea.get("id")) if idea.get("state") == "designing" else None
@@ -1264,7 +1266,7 @@ def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
 # approval wording) lives in `design`/`tasks`/`planning`, never here.
 
 
-def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
+def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
     if route == APPROVE_DESIGN:
         change = design.full_id(_text(body, "change"))
@@ -1435,6 +1437,7 @@ def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any],
     """Bring a run's terminal (or that of a task's lead, or of an idea's designer) to the front, where the person
     answers the agent in its terminal. The terminal is the one the run was opened in; a record
     from before runs has its handle."""
+    holder: Mapping[str, Any]
     if body.get("run") is not None:
         subject = _text(body, "run")
         holder = {"run": subject}
@@ -1442,7 +1445,7 @@ def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any],
         idea_id = _text(body, "idea")
         idea = next((i for i in planning.read(ctx.store.root).get("ideas") or []
                      if str(i.get("id")).lower() == idea_id.lower()), None)
-        holder = (idea or {}).get("designing") or {}
+        holder = (idea.get("designing") if idea is not None else None) or {}
         subject = idea_id
     else:
         subject = design.full_id(_text(body, "task"))

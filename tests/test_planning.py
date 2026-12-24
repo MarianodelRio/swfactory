@@ -108,6 +108,7 @@ def test_corrupted_file(project, state, capsys):
     assert caught.value.code == "planning_corrupted"
 
 
+@pytest.mark.allow_unknown_record_keys
 def test_unknown_keys_are_kept(state):
     state.mkdir(parents=True, exist_ok=True)
     (state / "planning.json").write_text(json.dumps({"schema_version": 1, "future": {"a": 1}}))

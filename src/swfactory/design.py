@@ -68,7 +68,8 @@ def critique_status(change_id: str, state_root: Path, text: str) -> dict[str, An
     current = design_model.digest(text)
     shown: dict[str, Any] = {"status": "none", "round": None, "verdict": None, "blockers": [],
                              "reviewed_digest": None, "current_digest": current}
-    rounds = (critiques.read(state_root, change_id) or {}).get("rounds") or []
+    record = critiques.read(state_root, change_id)
+    rounds = record["rounds"] if record is not None else []
     if not rounds:
         return shown
     same = [r for r in rounds if r.get("design_digest") == current]
