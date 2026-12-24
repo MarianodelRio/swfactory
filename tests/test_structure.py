@@ -74,7 +74,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
-    'src/swfactory/tasks.py': 3150,
+    'src/swfactory/tasks.py': 3100,
     'tests/test_board.py': 3050,
 }
 

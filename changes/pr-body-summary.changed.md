@@ -1,0 +1,1 @@
+Pull request descriptions now open with a plain-language summary (from `swfactory task finish --summary` or the change's goal) and present acceptance criteria, reviews, open findings, and out-of-scope files in a cleaner format for technical product managers.

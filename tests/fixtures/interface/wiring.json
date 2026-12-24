@@ -858,7 +858,9 @@
           "store_root": "<STATE>"
         }
       ],
-      "kwargs": {}
+      "kwargs": {
+        "summary": ""
+      }
     }
   ],
   "task check-deploy": [

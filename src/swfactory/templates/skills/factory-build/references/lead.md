@@ -111,7 +111,7 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    `approve-category`); never approve it yourself. Wait with `swfactory task wait <task> --approval
    --timeout 1800 --json` (as for the review; run it again while `pending`); after changing an approved
    file, ask again.
-1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --json` (or
+1. Check `behind` again (after an update, verify and review again), then `swfactory task finish <task> --memory "<summary>" --summary "<2-5 plain lines for a technical PM: what changes and why, in [language] artifacts, without paths or code symbols>" --json` (or
    `--memory none`). Tell the person any "changed outside the task scope" warning, and list any
    ideas you saved while working.
    If `open_findings` is not empty, state the user or operator risk first and ask the person with your question tool, per finding:

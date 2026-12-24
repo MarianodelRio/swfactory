@@ -57,10 +57,14 @@ def test_publish_pushes_only_the_branch_and_opens_a_pr(done, fake_gh, fake_orca,
 def test_pr_body_has_every_section(done, fake_gh, capsys):
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
-    for text in ("CHG-0012", "## Acceptance criteria", "AC-01", "verified", "AC-02", "evidence",
-                 "## Reviews", "- review by", "pass", "name is vague", "## Memory", "Added ADR 0003",
-                 "## Pending"):
+    assert body.startswith("Weekly recurrence.")
+    assert body.index("Weekly recurrence.") < body.index("CHG-0012")
+    for text in ("CHG-0012", "## Acceptance criteria", "AC-01", "Given a weekly booking", "verified",
+                 "AC-02", "Given the calendar", "manual", "Local checks: passed.",
+                 "## Reviews", "Reviewed by claude", "pass", "## Memory", "Added ADR 0003"):
         assert text in body, text
+    for unwanted in ("## Pending", "## Changed outside the planned files", "shot.txt", "pytest", "history-review-1.F1"):
+        assert unwanted not in body, unwanted
 
 
 def test_pr_body_starts_with_the_open_findings(done, fake_gh, capsys):
@@ -69,15 +73,44 @@ def test_pr_body_starts_with_the_open_findings(done, fake_gh, capsys):
     heading = "## Open findings (not confirmed as fixed)"
     assert body.index(heading) < body.index("## Acceptance criteria")
     section = body[body.index(heading):body.index("## Acceptance criteria")]
-    assert "- history-review-1.F1 minor src/bookings/model.py:1: name is vague" in section
+    assert "- **minor**: name is vague (`src/bookings/model.py:1`)" in section
+    assert "history-review-1.F1" not in section
 
 
 def test_pr_body_has_no_open_findings_section_when_all_are_resolved(done, fake_gh, capsys):
     resolved = {"history-review-1.F1": {"status": "resolved", "reason": "renamed"}}
     done["store"].update_task(TASK, lambda s: {**s, "reviews": [
-        *s["reviews"], {**s["reviews"][0], "findings": [], "finding_status": resolved}]}, "x")
+        *s["reviews"], {**s["reviews"][0], "round": 2, "findings": [], "finding_status": resolved}]}, "x")
     publish(capsys)
-    assert "## Open findings" not in fake_gh.prs()[0]["body"]
+    body = fake_gh.prs()[0]["body"]
+    assert "## Open findings" not in body
+    assert "Reviewed by claude (2 rounds): pass" in body
+    assert "<details>" in body and "name is vague" in body
+
+
+def test_pr_body_uses_finish_summary_and_omits_empty_memory_and_folds_scope(done, fake_gh, capsys):
+    done["store"].update_task(TASK, lambda s: {
+        **s,
+        "summary": "Custom PM summary for weekly bookings.",
+        "memory": "none",
+        "scope_warnings": ["a.py", "b.py", "c.py", "d.py"],
+    }, "x")
+    publish(capsys)
+    body = fake_gh.prs()[0]["body"]
+    assert body.startswith("Custom PM summary for weekly bookings.")
+    assert "Weekly recurrence." not in body
+    assert "## Memory" not in body
+    assert "## Changed outside the planned files" in body
+    assert "<details>" in body and "`a.py`" in body and "`d.py`" in body
+
+
+def test_pr_body_small_out_of_scope_is_not_folded(done, fake_gh, capsys):
+    done["store"].update_task(TASK, lambda s: {**s, "scope_warnings": ["a.py", "b.py"]}, "x")
+    publish(capsys)
+    body = fake_gh.prs()[0]["body"]
+    assert "## Changed outside the planned files" in body
+    assert "- `a.py`" in body and "- `b.py`" in body
+    assert "<details>" not in body
 
 
 def test_republish_pushes_again_to_the_same_pr(done, fake_gh, capsys):
@@ -133,9 +166,11 @@ def test_publish_requires_done(ready_to_finish, fake_gh, capsys):  # noqa: F811
 def test_pr_body_is_masked(done, fake_gh, capsys):
     store = done["store"]
     secret = "ghp_" + "q" * 36
-    store.update_task(TASK, lambda s: {**s, "memory": f"rotated {secret}"}, "x")
+    store.update_task(TASK, lambda s: {**s, "memory": f"rotated {secret}", "summary": f"uses {secret}"}, "x")
     publish(capsys)
-    assert secret not in fake_gh.prs()[0]["body"]
+    body = fake_gh.prs()[0]["body"]
+    assert secret not in body
+    assert "uses " in body
 
 
 def test_publish_runs_once_at_a_time(done, fake_gh, capsys):
@@ -168,11 +203,12 @@ def test_pr_body_is_in_spanish_when_artifacts_are_in_spanish(done, fake_gh, caps
     config = done["repo"].root / ".factory" / "config.toml"
     config.write_text(config.read_text() + '\n[language]\nartifacts = "es"\n' if config.exists()
                       else '[language]\nartifacts = "es"\n')
+    done["store"].update_task(TASK, lambda s: {**s, "scope_warnings": ["extra.py"]}, "x")
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
-    for text in ("Tarea ", "## Criterios de aceptación", "AC-01", "verified", "evidencia",
-                 "Comprobaciones del proyecto:", "## Revisiones", "- review de", "ronda 1", "name is vague",
-                 "## Memoria", "Added ADR 0003", "## Pendiente", "- nada",
+    for text in ("Tarea ", "Diseño:", "## Criterios de aceptación", "AC-01", "verificado",
+                 "Comprobaciones locales:", "## Revisiones", "Revisado por claude",
+                 "## Memoria", "Added ADR 0003", "## Cambios fuera de los archivos previstos", "`extra.py`",
                  "## Hallazgos abiertos (sin confirmar como corregidos)"):
         assert text in body, text
     assert "## Acceptance criteria" not in body and "## Reviews" not in body and "## Open findings" not in body
@@ -184,7 +220,7 @@ def test_pr_body_stays_in_english_for_other_languages(done, fake_gh, capsys):
                       else '[language]\nartifacts = "fr"\n')
     publish(capsys)
     body = fake_gh.prs()[0]["body"]
-    assert "## Acceptance criteria" in body and "## Pending" in body
+    assert "## Acceptance criteria" in body and "## Pending" not in body
 
 
 def test_unpublished_flag_in_show_status_and_board_rows(done, fake_gh, capsys):
