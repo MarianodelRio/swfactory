@@ -1,0 +1,227 @@
+[
+  {
+    "argv": [
+      "init",
+      "--plan",
+      "--delete",
+      "a.txt"
+    ],
+    "exit": 2,
+    "message": "swfactory init: each --delete needs its --reason",
+    "next": "swfactory init --help"
+  },
+  {
+    "argv": [
+      "init",
+      "--plan",
+      "--timeout-minutes",
+      "5"
+    ],
+    "exit": 2,
+    "message": "swfactory init: --timeout-minutes only goes with --trial",
+    "next": "swfactory init --help"
+  },
+  {
+    "argv": [
+      "init",
+      "--trial",
+      "--timeout-minutes",
+      "0"
+    ],
+    "exit": 2,
+    "message": "swfactory init: --timeout-minutes must be a positive integer",
+    "next": "swfactory init --help"
+  },
+  {
+    "argv": [
+      "task",
+      "wait",
+      "CHG-0012-01",
+      "--timeout",
+      "-1"
+    ],
+    "exit": 2,
+    "message": "wait --timeout must be between 0 and 3600 seconds",
+    "next": "swfactory task wait --help"
+  },
+  {
+    "argv": [
+      "env",
+      "lock",
+      "staging",
+      "--task",
+      "CHG-0012-01",
+      "--ttl",
+      "0"
+    ],
+    "exit": 2,
+    "message": "env lock --ttl must be a positive number of seconds",
+    "next": "swfactory env lock --help"
+  },
+  {
+    "argv": [
+      "design",
+      "register",
+      "CHG-0012",
+      "--idea",
+      "I-1"
+    ],
+    "exit": 2,
+    "message": "design register --idea only goes with reserving a new change (no id)",
+    "next": "swfactory design register --help"
+  },
+  {
+    "argv": [
+      "design",
+      "group",
+      "CHG-0012"
+    ],
+    "exit": 2,
+    "message": "swfactory design group: give a name or --clear",
+    "next": "swfactory design group --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--only",
+      "unit",
+      "--force"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: use --only or --force, not both",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--quick",
+      "--force"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: use --quick or --force, not both",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--quick",
+      "--manual",
+      "AC-01",
+      "--evidence",
+      "e.txt"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --only, --force, --dirty and --quick cannot be combined with --manual",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--only",
+      ","
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --only needs at least one id",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--refresh"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --refresh needs --manual and --reason",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--refresh",
+      "--manual",
+      "AC-01",
+      "--reason",
+      "ok",
+      "--evidence",
+      "e.txt"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --refresh keeps the earlier evidence; it cannot be combined with --evidence or --by",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--reason",
+      "because"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --reason only goes with --refresh",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--manual",
+      "AC-01"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --manual and --evidence go together",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--by",
+      "person"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: --by only goes with --manual",
+    "next": "swfactory task verify --help"
+  },
+  {
+    "argv": [
+      "init",
+      "--plan",
+      "--delete",
+      "a.txt",
+      "--timeout-minutes",
+      "5"
+    ],
+    "exit": 2,
+    "message": "swfactory init: each --delete needs its --reason",
+    "next": "swfactory init --help"
+  },
+  {
+    "argv": [
+      "task",
+      "verify",
+      "CHG-0012-01",
+      "--only",
+      "unit",
+      "--force",
+      "--manual",
+      "AC-01"
+    ],
+    "exit": 2,
+    "message": "swfactory task verify: use --only or --force, not both",
+    "next": "swfactory task verify --help"
+  }
+]
