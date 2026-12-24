@@ -235,6 +235,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         needing = activity.needing(row["runs"]) if active else None
         row["needs_you"] = needing is not None
         row["needs_text"] = activity.needs_words(needing) if needing else None
+        row["account_error"] = _exited_account_error(task["id"], run_index) if active and not needing else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         _mark_start(row, ctx.store.root)
         row["column"] = _column(row)
@@ -308,7 +309,7 @@ _merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (mon
 
 
 # What the page never reads of a task row (`status --json` keeps them) and of its runs.
-UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
+UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on", "account_error"}
 UNREAD_RUN = {"started"}
 
 
@@ -643,6 +644,24 @@ def _approval_attention(row: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
+def _exited_account_error(task_id: str, run_index: dict[tuple[str, str], list[runs.Run]]) -> str | None:
+    """Account-error message when the latest lead run ended with an account error (not stopped by user)."""
+    leads = [r for r in run_index.get(("task", task_id), []) if r.get("role") == "lead"]
+    if not leads:
+        return None
+    lead = leads[-1]
+    if (lead.get("end_reason") != "stopped"
+            and lead.get("agent_state") == "error"
+            and lead.get("error_kind") == "account"):
+        return activity.needs_words({
+            "state": "error",
+            "error_kind": "account",
+            "provider": lead.get("provider"),
+            "detail": lead.get("last_message") or lead.get("error"),
+        })
+    return None
+
+
 def _attention(row: dict[str, Any]) -> dict[str, str] | None:
     """What the person has to do for this task, if anything: its kind and the words to show."""
     state, reason = row["state"], str(row.get("reason") or "")
@@ -668,6 +687,8 @@ def _attention(row: dict[str, Any]) -> dict[str, str] | None:
         if suggestion := row.get("blocked_suggestion"):
             att["suggestion"] = str(suggestion)
         return att
+    if row.get("account_error"):
+        return {"kind": "agent_account", "text": row["account_error"]}
     if state == "interrupted":
         return {"kind": "interrupted",
                 "text": "Its lead agent stopped before finishing"}
