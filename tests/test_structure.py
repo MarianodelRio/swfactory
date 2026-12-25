@@ -1,7 +1,7 @@
 """Structural rules for swfactory, enforced with stdlib ast only (fast, no subprocess).
 
 To regenerate the shrink-only allow-lists (ALLOWED_CYCLE_EDGES, ALLOWED_PRIVATE_USES,
-SIZE_LIMITS) after a rebase or refactor, run:
+ALLOWED_UPWARD_EDGES, SIZE_LIMITS, ALLOWED_PROVIDER_LITERALS) after a rebase or refactor, run:
 
     uv run python tests/test_structure.py
 """
@@ -48,6 +48,145 @@ ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('board', 'design._task_block'),
     ('planning', 'design._refuse_rejected'),
     ('trial', 'facts._read_meminfo'),
+}
+
+# Target layer hierarchy (lower number = lower layer; imports may only point downward or sideways).
+LAYERS: dict[str, int] = {
+    "core": 0,
+    "domain": 1,
+    "adapters": 2,
+    "store": 3,
+    "app": 4,
+    "supervisor": 5,
+    "board": 6,
+    "cli": 7,
+    "entry": 8,
+    "__main__": 8,
+}
+
+# While modules are flat, map each non-folder module id -> its target layer in LAYERS.
+# Shrink-only: remove entries as modules move into their layer folders.
+FLAT_LAYER: dict[str, str] = {
+    "": "entry",
+    "activity": "app",
+    "agent_events": "app",
+    "agents": "adapters",
+    "antigravity": "adapters",
+    "board_actions": "board",
+    "board_actions.design": "board",
+    "board_actions.idea": "board",
+    "board_actions.improve": "board",
+    "board_actions.registry": "board",
+    "board_actions.run": "board",
+    "board_actions.spec": "board",
+    "board_actions.task": "board",
+    "board_audit": "board",
+    "board_merges": "board",
+    "board_page": "board",
+    "board_starts": "board",
+    "clock": "core",
+    "config": "store",
+    "critiques": "store",
+    "design": "app",
+    "design_model": "domain",
+    "facts": "app",
+    "file_policy": "core",
+    "freshness": "app",
+    "git": "adapters",
+    "hosts": "adapters",
+    "improve": "app",
+    "improve_run": "app",
+    "init": "app",
+    "init_apply": "app",
+    "init_config": "app",
+    "init_detect": "app",
+    "init_docs": "app",
+    "init_files": "app",
+    "init_plan": "app",
+    "init_skills": "app",
+    "init_warnings": "app",
+    "landing": "app",
+    "language": "domain",
+    "launcher": "supervisor",
+    "limit_text": "domain",
+    "limits": "app",
+    "locks": "store",
+    "memory": "app",
+    "models": "app",
+    "names": "core",
+    "orca": "adapters",
+    "output": "core",
+    "paths": "store",
+    "planning": "app",
+    "pr_body": "app",
+    "proof": "domain",
+    "quick": "app",
+    "quick_records": "app",
+    "records": "domain",
+    "replies": "app",
+    "report": "app",
+    "review_policy": "domain",
+    "review_status": "app",
+    "reviewers": "app",
+    "reviews": "app",
+    "runner": "adapters",
+    "runs": "store",
+    "sensitive": "domain",
+    "sessions": "app",
+    "spawn": "app",
+    "state": "store",
+    "sync": "app",
+    "system": "core",
+    "task_approvals": "app",
+    "task_blocks": "app",
+    "task_branch": "app",
+    "task_cards": "app",
+    "task_catalog": "app",
+    "task_claim": "app",
+    "task_cleanup": "app",
+    "task_context": "app",
+    "task_evidence": "app",
+    "task_execution": "app",
+    "task_finish": "app",
+    "task_launch": "app",
+    "task_merges": "app",
+    "task_publish": "app",
+    "task_recover": "app",
+    "task_remote_checks": "app",
+    "task_resume": "app",
+    "task_states": "domain",
+    "task_verify": "app",
+    "task_views": "app",
+    "tasks": "app",
+    "telemetry": "adapters",
+    "terminals": "adapters",
+    "tokens": "app",
+    "transcripts": "adapters",
+    "trial": "app",
+    "trust": "app",
+    "verification": "domain",
+    "workspaces": "app",
+}
+
+# Directed import edges (importer, imported) where importer's layer is strictly below imported's layer.
+# Shrink-only: never add new upward edges; remove entries as dependencies are inverted or moved.
+ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {
+    ('activity', 'launcher'),
+    ('adapters.agents.antigravity', 'runs'),
+    ('adapters.agents.base', 'runs'),
+    ('adapters.agents.claude', 'runs'),
+    ('git', 'config'),
+    ('git', 'state'),
+    ('names', 'adapters.agents'),
+    ('planning', 'launcher'),
+    ('replies', 'launcher'),
+    ('review_policy', 'state'),
+    ('reviews', 'launcher'),
+    ('task_blocks', 'launcher'),
+    ('task_recover', 'launcher'),
+    ('task_resume', 'launcher'),
+    ('task_states', 'state'),
+    ('verification', 'config'),
 }
 
 DEFAULT_SRC_MAX_LINES = 800
@@ -238,6 +377,27 @@ def _find_sccs(graph: dict[str, set[str]]) -> set[frozenset[str]]:
 def _cycle_edges(pkg_root: Path, pkg_name: str = "swfactory") -> set[tuple[str, str]]:
     edges = _import_graph(pkg_root, pkg_name)
     return {(u, v) for scc in _find_sccs(edges) for u in scc for v in edges[u] if v in scc}
+
+
+def _module_layer(mod_id: str) -> str | None:
+    head = mod_id.split(".", 1)[0]
+    if head in LAYERS:
+        return head
+    return FLAT_LAYER.get(mod_id)
+
+
+def _upward_edges(pkg_root: Path, pkg_name: str = "swfactory") -> set[tuple[str, str]]:
+    edges = _import_graph(pkg_root, pkg_name)
+    upward: set[tuple[str, str]] = set()
+    for importer, targets in edges.items():
+        src_layer = _module_layer(importer)
+        if src_layer is None:
+            continue
+        for imported in targets:
+            dst_layer = _module_layer(imported)
+            if dst_layer is not None and LAYERS[src_layer] < LAYERS[dst_layer]:
+                upward.add((importer, imported))
+    return upward
 
 
 def _private_uses(pkg_root: Path, pkg_name: str = "swfactory") -> set[tuple[str, str]]:
@@ -442,6 +602,47 @@ def test_no_new_cross_module_private_uses() -> None:
     assert not messages, "\n".join(messages)
 
 
+def test_every_module_has_a_layer() -> None:
+    modules = _discover_modules(SRC)
+    missing = sorted(mod_id for mod_id in modules if _module_layer(mod_id) is None)
+    assert not missing, (
+        f"Modules not in a LAYERS folder or FLAT_LAYER: {missing}; "
+        f"place each in a layer folder or add it to FLAT_LAYER in tests/test_structure.py"
+    )
+    stale = sorted(
+        mod_id
+        for mod_id in FLAT_LAYER
+        if mod_id not in modules or mod_id.split(".", 1)[0] in LAYERS
+    )
+    assert not stale, (
+        f"Stale entries in FLAT_LAYER (removed or already in a LAYERS folder): {stale}; "
+        f"remove them from FLAT_LAYER in tests/test_structure.py"
+    )
+    unknown = sorted(
+        (mod_id, layer) for mod_id, layer in FLAT_LAYER.items() if layer not in LAYERS
+    )
+    assert not unknown, f"Unknown layer names in FLAT_LAYER: {unknown}"
+
+
+def test_no_new_upward_imports() -> None:
+    modules = _discover_modules(SRC)
+    actual = _upward_edges(SRC)
+    unexpected = sorted(actual - ALLOWED_UPWARD_EDGES)
+    disappeared = sorted(ALLOWED_UPWARD_EDGES - actual)
+    messages: list[str] = []
+    for importer, imported in unexpected:
+        rel = modules[importer].relative_to(ROOT).as_posix()
+        src_layer = _module_layer(importer)
+        dst_layer = _module_layer(imported)
+        messages.append(
+            f"{rel}: upward import ({importer!r} [{src_layer}] -> {imported!r} [{dst_layer}]) "
+            f"— move or invert the dependency (not in ALLOWED_UPWARD_EDGES)"
+        )
+    for importer, imported in disappeared:
+        messages.append(f"remove ({importer!r}, {imported!r}) from ALLOWED_UPWARD_EDGES")
+    assert not messages, "\n".join(messages)
+
+
 def test_file_size_ratchet() -> None:
     violations: list[str] = []
     checked: set[str] = set()
@@ -516,6 +717,11 @@ def _print_allowlists() -> None:
     print("ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {")
     for mod, name in sorted(_private_uses(SRC)):
         print(f"    ({mod!r}, {name!r}),")
+    print("}\n")
+
+    print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {")
+    for importer, imported in sorted(_upward_edges(SRC)):
+        print(f"    ({importer!r}, {imported!r}),")
     print("}\n")
 
     limits: dict[str, int] = {}
