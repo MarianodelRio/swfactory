@@ -159,3 +159,38 @@ def test_provider_transcript_entries_and_helper_files(tmp_path: Path) -> None:
     )
     assert get("codex").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])
     assert get("antigravity").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])
+
+def test_base_trust_defaults_are_nothing(tmp_path: Path) -> None:
+    base = AgentProvider()
+    assert base.trust_id == ""
+    assert base.requires_trust_dir is False
+    assert base.trust_files([]) == []
+    assert base.trust_key(tmp_path) == ""
+    assert base.edit_trust(None, "/work/repo", tmp_path / "cfg") is None
+    assert base.trust_fix_hint(tmp_path) == ""
+
+
+def test_provider_trust_methods(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = get("claude")
+    codex = get("codex")
+    agy = get("antigravity")
+
+    assert (claude.trust_id, codex.trust_id, agy.trust_id) == ("trust-claude", "trust-codex", "")
+    assert (claude.requires_trust_dir, codex.requires_trust_dir, agy.requires_trust_dir) == (True, False, False)
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    assert claude.trust_files([]) == [tmp_path / "claude-cfg" / ".claude.json"]
+    assert codex.trust_files([]) == [tmp_path / "codex-home" / "config.toml"]
+    assert agy.trust_files([str(tmp_path / "other")]) == []
+
+    repo = tmp_path / "repo"
+    assert claude.trust_key(repo) == repo.as_posix()
+    assert agy.trust_key(repo) == ""
+    assert ".claude.json" in claude.trust_fix_hint(repo)
+    assert "config.toml" in codex.trust_fix_hint(repo)
+    assert agy.trust_fix_hint(repo) == ""
+
+    assert claude.edit_trust(None, "/work/repo", tmp_path / ".claude.json") is not None
+    assert codex.edit_trust(None, "/work/repo", tmp_path / "config.toml") is not None
+    assert agy.edit_trust(None, "/work/repo", tmp_path / "x") is None

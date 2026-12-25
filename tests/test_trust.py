@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from swfactory import trust
+from swfactory.adapters.agents import get
 
 MAIN = Path("/work/repo")
 
@@ -288,7 +289,7 @@ def test_codex_key_is_the_canonical_path(tmp_path: Path) -> None:
         link.symlink_to(real, target_is_directory=True)
     except OSError:
         pytest.skip("no symlinks")
-    assert trust.codex_key(link) == trust.codex_key(real)
+    assert get("codex").trust_key(link) == get("codex").trust_key(real)
 
 
 # --- Which files, for which agents ---

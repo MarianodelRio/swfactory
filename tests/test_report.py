@@ -11,6 +11,7 @@ import pytest
 from conftest import set_home
 
 from swfactory import init_warnings, report, trust
+from swfactory.adapters.agents import get
 from swfactory.cli.dispatch import main
 
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
@@ -128,7 +129,7 @@ def test_trust_is_a_state_per_installed_agent(project: Any, monkeypatch: pytest.
     monkeypatch.setattr(trust, "which", lambda name: name)
     (Path.home() / ".codex").mkdir()
     (Path.home() / ".codex/config.toml").write_text(
-        f'[projects.{json.dumps(trust.codex_key(project.root))}]\ntrust_level = "trusted"\n', encoding="utf-8")
+        f'[projects.{json.dumps(get("codex").trust_key(project.root))}]\ntrust_level = "trusted"\n', encoding="utf-8")
     (Path.home() / ".claude.json").write_text("{broken")
     code, text = run_report(capsys)
     assert code == 0 and "[trust]" in text and "claude: unreadable" in text and "codex: trusted" in text
