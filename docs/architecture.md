@@ -29,8 +29,10 @@ published to PyPI via GitHub Actions trusted publishing.
   branch), the config, where agents open, the task's workspace and its attempts.
 - `task_catalog.py` — the approved task catalog, keeping task state in step with design changes,
   task lookup and lead notes.
-- `task_evidence.py` — task verification and manual-evidence freshness checks (`covers_behavior`,
-  `check_problems`, `outdated_manual_evidence`).
+- `task_approvals.py` — sensitive-category approvals (`[approvals.categories]`): touched categories,
+  approval state, `wait_approval`, and `approve_category`.
+- `task_evidence.py` — task verification, CI-mode/deferred checks, freshness projections, and
+  manual-evidence freshness checks.
 - `task_cards.py` — task card summaries (`card_detail`, `card`, `open_rework`, `last_attempt`,
   `verified_count`) and Orca card updates.
 - `task_execution.py` — running checks and verify environments: readiness, environment variables,

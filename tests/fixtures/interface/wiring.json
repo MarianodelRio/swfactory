@@ -816,7 +816,7 @@
   ],
   "task wait (approval)": [
     {
-      "fn": "tasks.wait_approval",
+      "fn": "task_approvals.wait_approval",
       "args": [
         "CHG-0012-01",
         10.0,
@@ -879,7 +879,7 @@
   ],
   "task approve-category": [
     {
-      "fn": "tasks.approve_category",
+      "fn": "task_approvals.approve_category",
       "args": [
         "CHG-0012-01",
         "auth",

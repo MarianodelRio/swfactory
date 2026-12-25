@@ -32,7 +32,6 @@ Raises FactoryError with these codes:
   exists.
 - feedback_missing (EXIT_USAGE): `task rework` without feedback.
 - already_merged (EXIT_PRECONDITION): `task rework` of a task whose work was already merged.
-- category_unknown (EXIT_PRECONDITION): `task approve-category` names no category in `approvals.categories`.
 Plus the codes of factory.orca (Orca unavailable, not local, ...) and factory.models (model_unknown, ...).
 """
 
@@ -46,7 +45,6 @@ import shutil
 import statistics
 import tempfile
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +55,6 @@ from swfactory import (
     design,
     design_model,
     file_policy,
-    freshness,
     git,
     landing,
     launcher,
@@ -72,13 +69,12 @@ from swfactory import (
     review_policy,
     review_status,
     reviewers,
-    reviews,
     runner,
     runs,
-    sensitive,
     spawn,
     sync,
     system,
+    task_approvals,
     task_cards,
     task_catalog,
     task_context,
@@ -102,7 +98,7 @@ from swfactory.output import (
     mask_secrets,
 )
 from swfactory.records import RunSubject
-from swfactory.state import State, iso, now
+from swfactory.state import State, now
 from swfactory.task_context import Context
 
 _review_status = review_status
@@ -480,25 +476,25 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     if attempts and attempts[-1].get("relaunched_after"):
         shown["previous_limit"] = attempts[-2].get("limit")
     try:
-        mode, why = ci_mode(task, record, cfg, ctx)
+        mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
     except FactoryError as exc:  # showing a task never fails for this
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
     judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
-    owed_checks, owed_acceptance = deferred_to_ci(record, judge) if record else ([], [])
+    owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge) if record else ([], [])
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             "models": _helper_models(attempts, cfg),
             "review_agent": reviewers.review_agent(record, cfg),
             "review_status": review_status.gates(task, record, cfg, ctx) if record else {},
             "review_integration": review_status.covers_whole_change(task, record, ctx),
-            "freshness": (task_freshness(task, record, cfg, ctx)
+            "freshness": (task_evidence.task_freshness(task, record, cfg, ctx)
                           if record and record["state"] in task_views.ACTIVE else None),
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
             **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
-                            "summary": _named_deferred(owed_checks, owed_acceptance)}}
+                            "summary": task_evidence.named_deferred(owed_checks, owed_acceptance)}}
                if owed_checks or owed_acceptance else {}),
-            "sensitive": _sensitive_shown(task_id, record, ctx),
+            "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
             "unpublished": task_views.unpublished(task, record, cfg),
             **({"ci": task_remote_checks.ci_status(record, ctx)} if record and record.get("published_at") else {}),
             **({"code_scanning": scanning}
@@ -539,10 +535,10 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     if task_views.unpublished(task, record, cfg):
         data["unpublished"] = True
     if record and unfinished:
-        data["sensitive"] = _sensitive_shown(task_id, record, ctx)
+        data["sensitive"] = task_approvals.sensitive_shown(task_id, record, ctx)
         data["models"] = _helper_models(stored.get("attempts") or [], cfg)
         data["behind"] = _behind(record, ctx)
-        data["freshness"] = task_freshness(task, record, cfg, ctx)
+        data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
     if unfinished and (rework_round := task_cards.open_rework(stored)):
         data["rework"] = rework_round
     if task_states.limited(record):
@@ -594,55 +590,6 @@ def _helper_models(attempts: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[
     return found
 
 
-def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
-    """Whether the task's `ci = true` checks are left to the PR's CI (`defer`) or must pass here too
-    (`local`, with why): the repo's choice, the task's, or a sensitive category the branch touches."""
-    if cfg["verify"]["ci_checks"] == "local":
-        return "local", '[verify] ci_checks = "local" in the config'
-    if task.get("ci_checks") == "local":
-        return "local", "the task sets ci_checks: local"
-    if cfg["approvals"]["categories"] and record and record.get("workspace"):
-        cwd = task_context.workspace_path(record)
-        if cwd.is_dir():
-            base = ctx.base()
-            if base is None:
-                return "local", f"sensitive categories cannot be checked: {ctx.base_error()}"
-            if touched := _touched_categories(git.changed_files(base, cwd), base, cwd, cfg):
-                return "local", f"the branch touches the sensitive category {', '.join(map(repr, touched))}"
-    return "defer", None
-
-
-def _ci_kept_executions(record: State) -> set[str]:
-    """Execution ids that have a passed or CI-deferred `ci = true` result."""
-    return {str(r["id"]) for r in record.get("verification_runs", []) if task_evidence.ci_kept_run(r)}
-
-
-def deferred_to_ci(record: State,
-                   judge: Callable[..., freshness.Decision] | None = None) -> tuple[list[str], list[str]]:
-    """The checks and ACs the PR's CI still owes: either left to CI (`ci`), or passed locally before
-    an unrelated base update kept them under `[verify] after_update = "ci"`."""
-    runs = []
-    for run in record.get("verification_runs", []):
-        if run["status"] == "ci":
-            runs.append(run)
-        elif (judge is not None and task_evidence.ci_kept_run(run) and run.get("commit")
-              and judge(str(run["commit"]), ci=False).verify != "keep"
-              and judge(str(run["commit"]), ci=True).verify == "keep"):
-            runs.append(run)
-    return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
-
-
-def deferred_quick_passed(record: State) -> bool:
-    """True when at least one CI-deferred check ran and passed its `quick` command locally."""
-    return any(run.get("status") == "ci" and isinstance(run.get("quick"), dict)
-               and run["quick"].get("status") == "passed"
-               for run in record.get("verification_runs", []))
-
-
-def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
-    return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
-
-
 def _behind(record: State | None, ctx: Context) -> int | None:
     """Base commits the task's branch lacks, as last fetched; None without a workspace to ask."""
     base = ctx.base()
@@ -655,28 +602,6 @@ def _behind(record: State | None, ctx: Context) -> int | None:
         return git.behind(base, cwd)
     except FactoryError:
         return None  # showing a task never fails for this
-
-
-def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context,
-                   fallback: str | None = None) -> dict[str, Any] | None:
-    """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
-    AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
-    Showing a task never fails for this."""
-    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
-    if judge is None or record is None:
-        return None
-    cwd = task_context.workspace_path(record)
-    try:
-        commits = [str(r["commit"]) for r in review_status.review_runs_of(record)]
-        commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
-                    if e.get("commit")]
-        oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
-        since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
-        runs = record.get("verification_runs") or []
-        ci_only = bool(runs) and all(task_evidence.ci_kept_run(r) for r in runs if r.get("commit") == since)
-        return judge(since, ci=ci_only).as_json()
-    except FactoryError:
-        return None
 
 
 def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -708,7 +633,7 @@ def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[
                             "commit": None if conflicts else head,
                             "behind": git.behind(base, cwd)}
     if not conflicts:
-        data["freshness"] = task_freshness(
+        data["freshness"] = task_evidence.task_freshness(
             task_catalog.find_task(task_id, ctx), record, task_context.task_config(ctx), ctx, fallback=before)
         if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
             warnings.append(data["freshness"]["summary"])
@@ -1218,7 +1143,7 @@ def _require_clean_code(task_id: str, cwd: Path, cfg: dict[str, Any]) -> None:
 def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "to_merge":
-        fresh = task_freshness(task, record, task_context.task_config(ctx), ctx)
+        fresh = task_evidence.task_freshness(task, record, task_context.task_config(ctx), ctx)
         if fresh is not None and fresh["verify"] == "repeat":
             return task, record
     task_states.require(record, task_states.WORKING, "verify")
@@ -1249,7 +1174,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     deferrable = {entry["id"] for entry in entries if entry.get("ci")}
-    if deferrable and ci_mode(task, record, cfg, ctx)[0] == "local":
+    if deferrable and task_evidence.ci_mode(task, record, cfg, ctx)[0] == "local":
         deferrable = set()
     base = ctx.base()
     code_commit = git.last_code_commit(base, cwd, cfg) if base else commit
@@ -1646,12 +1571,12 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     cfg = task_context.task_config(ctx)
     code_commit = git.last_code_commit(base, cwd, cfg)
     judge = task_context.freshness_judge(task, record, cfg, ctx)
-    mode, why = ci_mode(task, record, cfg, ctx)
-    left_checks, _ = deferred_to_ci(record)
+    mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
+    left_checks, _ = task_evidence.deferred_to_ci(record)
     if mode == "local" and left_checks:
         problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
                         f"({why}): run swfactory task verify {task_id} again")
-    ci_execs = _ci_kept_executions(record)
+    ci_execs = task_evidence.ci_kept_executions(record)
     for ac in task["acceptance"]:
         entry = record["acceptance"].get(ac) or {}
         status = entry.get("status", "pending")
@@ -1676,7 +1601,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if status == "stale":
         problems.append("the review does not cover the last commit with code or current design"
                         + (f" or what came in from the base ({task_evidence.why_repeat(decision)})"
-                           if (decision := _review_decision(task, record, cfg, ctx)) else ""))
+                           if (decision := task_evidence.review_decision(task, record, cfg, ctx)) else ""))
     elif status != "passed":
         problems.append(f"the review has no current pass verdict ({status})")
     if not memory.strip():
@@ -1684,7 +1609,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if not task["approved"]:
         problems.append(f"the approval of {task['change']} is no longer valid")
     changed_files = git.changed_files(base, cwd)
-    problems += _unapproved_categories(task_id, record, cwd, base, cfg)
+    problems += task_approvals.unapproved_categories(task_id, record, cwd, base, cfg)
     if problems:
         raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
                            next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
@@ -1706,14 +1631,14 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     updated = ctx.store.update_task(task_id, apply, "finish")
     ctx.store.release_claim(task_id)
     warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
-    owed_checks, owed_acceptance = deferred_to_ci(record, judge)
+    owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge)
     if owed_checks:
-        if deferred_quick_passed(updated):
+        if task_evidence.deferred_quick_passed(updated):
             warnings.append(f"related tests passed locally; full suite in CI "
-                            f"({_named_deferred(owed_checks, owed_acceptance)}): do not merge on red")
+                            f"({task_evidence.named_deferred(owed_checks, owed_acceptance)}): do not merge on red")
         else:
-            warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(owed_checks, owed_acceptance)}): "
-                            "do not merge on red")
+            warnings.append(f"proven by the PR's CI, not run here "
+                            f"({task_evidence.named_deferred(owed_checks, owed_acceptance)}): do not merge on red")
     warnings += task_execution.untracked_warning(untracked)
     unfixed = review_policy.open_findings(updated)
     for finding in unfixed:
@@ -1751,184 +1676,6 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if next_step:
         data["next_step"] = next_step
     return data, warnings
-
-
-def _review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
-                     ctx: Context) -> freshness.Decision | None:
-    """What came in from the base after the last review, when that makes the review stale."""
-    runs = review_status.review_runs_of(record)
-    judge = task_context.freshness_judge(task, record, cfg, ctx) if runs else None
-    decision = judge(str(runs[-1]["commit"])) if judge else None
-    return decision if decision and decision.review != "keep" else None
-
-
-def _unapproved_categories(task_id: str, record: State, cwd: Path, base: str, cfg: dict[str, Any]) -> list[str]:
-    """A `finish` problem for each sensitive category the branch touches without its approval, or
-    with an approval that a later change to the files that trigger it made outdated."""
-    problems = []
-    for found in sensitive_state(record, base, cwd, cfg, worktree=False):
-        if found["state"] == sensitive.APPROVED:
-            continue
-        name, files = found["category"], ", ".join(found["files"])
-        if found["state"] == sensitive.OUTDATED:
-            problems.append(f"the approval of the sensitive category '{name}' is outdated: "
-                            f"{', '.join(found['changed'])} changed since commit {found['approval']['commit'][:7]}; "
-                            f"the person approves again with swfactory task approve-category {task_id} {name} "
-                            f"--note '<why>'")
-            continue
-        about = f" ({found['description']})" if found["description"] else ""
-        problems.append(f"the change touches the sensitive category '{name}'{about} in {files}: the person approves "
-                        f"it with swfactory task approve-category {task_id} {name} --note '<why>'")
-    return problems
-
-
-def _touching(files: list[str], base: str, cwd: Path, cfg: dict[str, Any],
-              worktree: bool = False) -> dict[str, list[str]]:
-    """The sensitive categories (`approvals.categories`) the branch touches, with the files that
-    trigger each; with `worktree`, uncommitted changes count too."""
-    return sensitive.touching(files, cfg["approvals"]["categories"],
-                              lambda matched: git.changed_lines(base, matched, cwd, worktree))
-
-
-def _touched_categories(files: list[str], base: str, cwd: Path, cfg: dict[str, Any],
-                        worktree: bool = False) -> list[str]:
-    return list(_touching(files, base, cwd, cfg, worktree))
-
-
-def sensitive_state(record: State | None, base: str, cwd: Path, cfg: dict[str, Any],
-                    worktree: bool = True) -> list[dict[str, Any]]:
-    """The sensitive categories the task touches, each with its files, `needed | approved | outdated`
-    (an approval ends when one of the files that triggered it changes) and its approval."""
-    categories = cfg["approvals"]["categories"]
-    if not categories or not cwd.is_dir():
-        return []
-    files = git.changed_files(base, cwd)
-    if worktree:
-        files = sorted({*files, *(path for found in git.uncommitted(cwd) for path in found)})
-    touched = _touching(files, base, cwd, cfg, worktree)
-    if not touched:
-        return []
-    head = git.head(cwd) or "HEAD"
-    entries: dict[str, dict[str, Any]] = {e["category"]: e for e in (record or {}).get("category_approvals") or []}
-    shown = []
-    for name, matched in touched.items():
-        entry = entries.get(name)
-        digest = sensitive.files_digest(git.blob_ids(head, matched, cwd))
-        state = sensitive.status(entry, digest)
-        changed: list[str] = []
-        if state == sensitive.OUTDATED and entry:
-            changed = _changed_since(entry, matched, head, cwd) or matched
-        shown.append({
-            "category": name, "description": categories[name].get("description"), "files": matched, "state": state,
-            "approval": {"approved_at": entry.get("approved_at"), "note": entry.get("note"),
-                         "commit": entry.get("commit"), "legacy": not entry.get("digest")} if entry else None,
-            "changed": changed,
-        })
-    return shown
-
-
-def _changed_since(entry: dict[str, Any], matched: list[str], head: str, cwd: Path) -> list[str]:
-    paths = sorted({*matched, *(entry.get("files") or [])})
-    try:
-        then = git.blob_ids(entry["commit"], paths, cwd)
-    except FactoryError:  # the approved commit is gone: nothing says which one changed
-        return []
-    now_ = git.blob_ids(head, paths, cwd)
-    return [path for path in paths if then[path] != now_[path]]
-
-
-def _sensitive_of(record: State | None, ctx: Context, worktree: bool = True) -> list[dict[str, Any]]:
-    """`sensitive_state` of a task with a workspace; nothing without one or when the base is unknown."""
-    cfg = task_context.task_config(ctx)
-    if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
-        return []
-    base = ctx.base()
-    return sensitive_state(record, base, task_context.workspace_path(record), cfg, worktree) if base else []
-
-
-WAIT_APPROVAL_POLL = 1.0
-
-
-def _sensitive_shown(task_id: str, record: State | None, ctx: Context) -> list[dict[str, Any]]:
-    try:
-        return _sensitive_of(record, ctx)
-    except FactoryError:  # showing a task never fails for this
-        return []
-
-
-def wait_approval(task_id: str, timeout: float, ctx: Context) -> dict[str, Any]:
-    """Wait until every sensitive category the task touches is approved (`pending: true` on timeout).
-    While it waits the record says so, so the board can show the person that the agent is stuck on it."""
-    if not 0 <= timeout <= reviews.WAIT_MAX_SECONDS:
-        raise FactoryError("usage_error", f"wait timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds",
-                           EXIT_USAGE)
-    task_catalog.started_task(task_id, ctx)
-
-    def mark(until: str | None) -> None:
-        def apply(state: State) -> State:
-            state["approval_wait"] = {"until": until} if until else None
-            return state
-        ctx.store.update_task(task_id, apply, "approval_wait")
-
-    deadline = time.monotonic() + timeout
-    waiting = False
-    try:
-        while True:
-            found = _sensitive_of(ctx.store.read_task(task_id), ctx)
-            todo = [c for c in found if c["state"] != sensitive.APPROVED]
-            if not todo or time.monotonic() >= deadline:
-                break
-            if not waiting:
-                waiting = True
-                mark(iso(time.time() + timeout))
-            time.sleep(min(WAIT_APPROVAL_POLL, max(0.0, deadline - time.monotonic())))
-    finally:
-        if waiting:
-            mark(None)
-    data: dict[str, Any] = {"task": task_id, "sensitive": found, "pending": bool(todo)}
-    if todo:
-        data["next_step"] = f"swfactory task wait {task_id} --approval --timeout 1800 --json"
-    return data
-
-
-def approve_category(task_id: str, category: str, note_text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Record the person's explicit approval of a sensitive category for this task, independent of
-    and in addition to the design approval. It covers the files that trigger the category, as they are
-    at the workspace's HEAD, and ends when one of them changes. Approving again replaces the entry.
-    A category not in the config, or that the task does not touch, is refused."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    cfg = task_context.task_config(ctx)
-    categories = cfg["approvals"]["categories"]
-    if category not in categories:
-        known = ", ".join(sorted(categories)) or "none"
-        raise FactoryError("category_unknown", f"no approval category '{category}' in .factory/config.toml "
-                           f"(known: {known})", EXIT_PRECONDITION)
-    found = {c["category"]: c for c in _sensitive_of(record, ctx)}
-    if category not in found:
-        touched = ", ".join(sorted(found)) or "none"
-        raise FactoryError("category_not_touched", f"{task_id} does not touch the sensitive category '{category}' "
-                           f"(it touches: {touched}): an approval would cover nothing", EXIT_PRECONDITION,
-                           next="approve a category the change touches, or wait until the agent changes its files")
-    cwd, matched = task_context.workspace_path(record), found[category]["files"]
-    head = git.head(cwd) or "HEAD"
-    entry = {"category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
-             "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd))}
-    uncommitted = sorted(set(matched) & {p for kind in git.uncommitted(cwd) for p in kind})
-    replaced = False
-
-    def apply(state: State) -> State:
-        nonlocal replaced
-        task_states.require(state, task_views.ACTIVE, "approve a category for")
-        others = [e for e in state.get("category_approvals") or [] if e.get("category") != category]
-        replaced = len(others) != len(state.get("category_approvals") or [])
-        state["category_approvals"] = [*others, entry]
-        return state
-
-    updated = ctx.store.update_task(task_id, apply, "category_approved")
-    warnings = [f"{', '.join(uncommitted)} not committed yet: the approval covers the committed version"
-                ] if uncommitted else []
-    return {"task": task_id, "approval": entry, "replaced": replaced,
-            "category_approvals": updated["category_approvals"]}, warnings
 
 
 def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:
@@ -2015,8 +1762,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         git.gh_version(ctx.main_checkout)
         lang = task_context.task_config(ctx)["language"]["artifacts"]
         judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
-        left_checks, left_acceptance = deferred_to_ci(record, judge)
-        ci_deferred = ((_named_deferred(left_checks, left_acceptance), deferred_quick_passed(record))
+        left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
+        ci_deferred = ((task_evidence.named_deferred(left_checks, left_acceptance),
+                        task_evidence.deferred_quick_passed(record))
                        if left_checks else None)
         body = pr_body.build(task, record, lang, deferred=ci_deferred)
         pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
@@ -2056,9 +1804,10 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                        "--feedback \"<what changed>\", or merge the PR yourself")
             warnings.append(blocker)
         elif mode == "merge":
-            left_checks, left_acceptance = deferred_to_ci(
+            left_checks, left_acceptance = task_evidence.deferred_to_ci(
                 record, task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx))
-            deferred = _named_deferred(left_checks, left_acceptance) if left_checks or left_acceptance else ""
+            deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
+                        if left_checks or left_acceptance else "")
             landed = landing.land(
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,

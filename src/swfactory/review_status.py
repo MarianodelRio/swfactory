@@ -24,6 +24,7 @@ from swfactory.state import State, parse
 from swfactory.task_context import Context
 
 STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled
+WAIT_MAX_SECONDS = 3600
 
 
 def digest(task: dict[str, Any], ctx: Context) -> str:

@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, planning, quick_records, runner, task_execution, tasks
+from swfactory import config, git, planning, quick_records, runner, task_approvals, task_execution, tasks
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.records import (
     QuickChecks,
@@ -196,7 +196,7 @@ def proof_passes(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any]
 def _suggest_review(start: str, cwd: Path, ctx: Context) -> list[str]:
     files = _changed_files(start, cwd)
     reasons = [f"touches sensitive category '{name}'"
-               for name in tasks._touched_categories(files, start, cwd, _cfg(ctx), worktree=True)]
+               for name in task_approvals.touched_categories(files, start, cwd, _cfg(ctx), worktree=True)]
     lines = git.diff_line_count(start, cwd)
     if len(files) > LARGE_FILES or lines > LARGE_LINES:
         reasons.append(

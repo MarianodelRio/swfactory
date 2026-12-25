@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from swfactory import file_policy, freshness, git, task_context, verification
+from swfactory import file_policy, freshness, git, review_status, task_approvals, task_context, verification
 from swfactory.output import FactoryError
 from swfactory.state import State
 from swfactory.task_context import Context
@@ -95,3 +95,83 @@ def why_repeat(decision: freshness.Decision) -> str:
 
 def evidence_exists(relative: str | None, ctx: Context) -> bool:
     return bool(relative) and (ctx.store.root / str(relative)).is_file()
+
+
+def ci_mode(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context) -> tuple[str, str | None]:
+    """Whether the task's `ci = true` checks are left to the PR's CI (`defer`) or must pass here too
+    (`local`, with why): the repo's choice, the task's, or a sensitive category the branch touches."""
+    if cfg["verify"]["ci_checks"] == "local":
+        return "local", '[verify] ci_checks = "local" in the config'
+    if task.get("ci_checks") == "local":
+        return "local", "the task sets ci_checks: local"
+    if cfg["approvals"]["categories"] and record and record.get("workspace"):
+        cwd = task_context.workspace_path(record)
+        if cwd.is_dir():
+            base = ctx.base()
+            if base is None:
+                return "local", f"sensitive categories cannot be checked: {ctx.base_error()}"
+            if touched := task_approvals.touched_categories(git.changed_files(base, cwd), base, cwd, cfg):
+                return "local", f"the branch touches the sensitive category {', '.join(map(repr, touched))}"
+    return "defer", None
+
+
+def ci_kept_executions(record: State) -> set[str]:
+    """Execution ids that have a passed or CI-deferred `ci = true` result."""
+    return {str(r["id"]) for r in record.get("verification_runs", []) if ci_kept_run(r)}
+
+
+def deferred_to_ci(record: State,
+                   judge: Callable[..., freshness.Decision] | None = None) -> tuple[list[str], list[str]]:
+    """The checks and ACs the PR's CI still owes: either left to CI (`ci`), or passed locally before
+    an unrelated base update kept them under `[verify] after_update = "ci"`."""
+    runs = []
+    for run in record.get("verification_runs", []):
+        if run["status"] == "ci":
+            runs.append(run)
+        elif (judge is not None and ci_kept_run(run) and run.get("commit")
+              and judge(str(run["commit"]), ci=False).verify != "keep"
+              and judge(str(run["commit"]), ci=True).verify == "keep"):
+            runs.append(run)
+    return [name for run in runs for name in run["checks"]], sorted(ac for run in runs for ac in run["acceptance"])
+
+
+def deferred_quick_passed(record: State) -> bool:
+    """True when at least one CI-deferred check ran and passed its `quick` command locally."""
+    return any(run.get("status") == "ci" and isinstance(run.get("quick"), dict)
+               and run["quick"].get("status") == "passed"
+               for run in record.get("verification_runs", []))
+
+
+def named_deferred(checks: list[str], acceptance: list[str]) -> str:
+    return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
+
+
+def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, Any], ctx: Context,
+                   fallback: str | None = None) -> dict[str, Any] | None:
+    """What came in from the base since the oldest evidence the task has (a review, the checks, a verified
+    AC), or since `fallback`, and what that makes it repeat: `Decision.as_json`. None without a workspace.
+    Showing a task never fails for this."""
+    judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
+    if judge is None or record is None:
+        return None
+    cwd = task_context.workspace_path(record)
+    try:
+        commits = [str(r["commit"]) for r in review_status.review_runs_of(record)]
+        commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
+                    if e.get("commit")]
+        oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
+        since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
+        runs = record.get("verification_runs") or []
+        ci_only = bool(runs) and all(ci_kept_run(r) for r in runs if r.get("commit") == since)
+        return judge(since, ci=ci_only).as_json()
+    except FactoryError:
+        return None
+
+
+def review_decision(task: dict[str, Any], record: State, cfg: dict[str, Any],
+                    ctx: Context) -> freshness.Decision | None:
+    """What came in from the base after the last review, when that makes the review stale."""
+    runs = review_status.review_runs_of(record)
+    judge = task_context.freshness_judge(task, record, cfg, ctx) if runs else None
+    decision = judge(str(runs[-1]["commit"])) if judge else None
+    return decision if decision and decision.review != "keep" else None

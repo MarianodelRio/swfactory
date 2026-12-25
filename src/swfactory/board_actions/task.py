@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory import board_merges, board_starts, planning, reviewers, task_cards, task_resume, tasks
+from swfactory import board_merges, board_starts, planning, reviewers, task_approvals, task_cards, task_resume, tasks
 from swfactory.board_actions.spec import (
     AGENT,
     REVIEWER,
@@ -70,7 +70,7 @@ def _resume(p: Params, ctx: Context) -> Result:
 
 
 def _approve_category(p: Params, ctx: Context) -> Result:
-    return tasks.approve_category(p["task"], p["category"], p["note"], ctx)
+    return task_approvals.approve_category(p["task"], p["category"], p["note"], ctx)
 
 
 def _check_merge(p: Params, ctx: Context) -> Result:

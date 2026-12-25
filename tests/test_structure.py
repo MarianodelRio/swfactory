@@ -47,7 +47,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('board', 'design._task_block'),
     ('planning', 'design._refuse_rejected'),
-    ('quick', 'tasks._touched_categories'),
     ('trial', 'facts._read_meminfo'),
 }
 
@@ -60,7 +59,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
-    'src/swfactory/tasks.py': 2600,
+    'src/swfactory/tasks.py': 2350,
     'tests/test_board.py': 3050,
 }
 

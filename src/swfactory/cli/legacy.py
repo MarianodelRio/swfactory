@@ -18,6 +18,7 @@ from swfactory import (
     quick,
     reviews,
     sessions,
+    task_approvals,
     task_catalog,
     task_execution,
     task_remote_checks,
@@ -701,7 +702,7 @@ TASK = Legacy(
         "task verify": task_verify,
         "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
         "task review-complete": review_complete,
-        "task wait": lambda a: (tasks.wait_approval(a.task, a.timeout, task_context()) if a.approval
+        "task wait": lambda a: (task_approvals.wait_approval(a.task, a.timeout, task_context()) if a.approval
                                 else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
         "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
         "task session-attach": session_attach,
@@ -709,7 +710,7 @@ TASK = Legacy(
         "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
         "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
         "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
-        "task approve-category": lambda a: tasks.approve_category(a.task, a.category, a.note, task_context()),
+        "task approve-category": lambda a: task_approvals.approve_category(a.task, a.category, a.note, task_context()),
         "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
         "task setup": lambda a: tasks.setup(a.task, task_context()),
         "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
