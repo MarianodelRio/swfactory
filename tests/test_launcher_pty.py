@@ -11,7 +11,7 @@ import time
 import pytest
 from launcher_support import fake_environment, make_run, wait_for, wait_for_status
 
-from swfactory import launcher, runs, system
+from swfactory import run_control, runs, system
 
 pty = pytest.importorskip("pty", reason="needs a POSIX pseudo-terminal")
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="needs a POSIX pseudo-terminal")
@@ -140,7 +140,7 @@ def test_stop_asks_the_agent_and_the_whole_group_goes(terminal, tmp_path):
     term, state, run_id, record = terminal(FAKE_AGENT_GRANDCHILD=str(grandchild))
     wait_for(lambda: grandchild.exists() and grandchild.read_text(), what="the grandchild")  # written, not just created
     pid = int(grandchild.read_text())
-    assert launcher.control(runs.read(state, run_id), "stop")["ok"]
+    assert run_control.control(runs.read(state, run_id), "stop")["ok"]
     done = runs.read(state, run_id)
     assert (done["status"], done["end_reason"], done["exit_code"]) == ("finished", "stopped", 143)
     assert term.exit_code() == 143
@@ -152,7 +152,7 @@ def test_stop_kills_an_agent_that_ignores_it_after_the_grace(terminal):
     term, state, run_id, record = terminal(FAKE_AGENT_STUBBORN="1")
     term.read("FAKE start")
     started = time.monotonic()
-    assert launcher.control(runs.read(state, run_id), "stop")["ok"]
+    assert run_control.control(runs.read(state, run_id), "stop")["ok"]
     took = time.monotonic() - started
     done = runs.read(state, run_id)
     assert done["signal"] == signal.SIGKILL and done["end_reason"] == "stopped"
@@ -164,7 +164,7 @@ def test_stop_kills_an_agent_that_ignores_it_after_the_grace(terminal):
 def test_restart_resumes_in_the_same_terminal(terminal):
     term, state, run_id, record = terminal()
     term.read("FAKE start")
-    answer = launcher.control(runs.read(state, run_id), "restart", "keep going")
+    answer = run_control.control(runs.read(state, run_id), "restart", "keep going")
     assert answer["ok"], answer
     screen = term.read("--resume")
     assert f'"--resume", "{record["session_id"]}"' in screen and "keep going" in screen
@@ -173,7 +173,7 @@ def test_restart_resumes_in_the_same_terminal(terminal):
     assert not system.process_alive(record["child"]["pid"], record["child"]["start"])
     term.type(b"b")  # the new agent has the keyboard
     assert "FAKE key b'b'" in term.read("FAKE key b'b'")
-    assert launcher.control(runs.read(state, run_id), "stop")["ok"]
+    assert run_control.control(runs.read(state, run_id), "stop")["ok"]
 
 
 def test_an_agent_that_ended_can_be_resumed_from_the_same_wrapper(terminal):
@@ -182,10 +182,10 @@ def test_an_agent_that_ended_can_be_resumed_from_the_same_wrapper(terminal):
     term.type(b"q")
     term.read("press Enter to close")
     wait_for_status(state, run_id, "finished")
-    assert launcher.control(runs.read(state, run_id), "restart", "again")["ok"]
+    assert run_control.control(runs.read(state, run_id), "restart", "again")["ok"]
     running = runs.read(state, run_id)
     assert running["status"] == "running" and running["end_reason"] is None and running["restarts"] == 1
-    assert launcher.control(running, "stop")["ok"]
+    assert run_control.control(running, "stop")["ok"]
 
 
 def test_a_resumed_agent_gets_every_key_and_the_wrapper_waits_again_when_it_ends(terminal):
@@ -194,7 +194,7 @@ def test_a_resumed_agent_gets_every_key_and_the_wrapper_waits_again_when_it_ends
     term.type(b"q")
     term.read("press Enter to close")
     wait_for_status(state, run_id, "finished")
-    assert launcher.control(runs.read(state, run_id), "restart", "again")["ok"]
+    assert run_control.control(runs.read(state, run_id), "restart", "again")["ok"]
     term.read('"again"')
     for key in b"abcdefgh":
         term.type(bytes([key]))

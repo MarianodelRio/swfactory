@@ -1173,7 +1173,7 @@
   ],
   "agent status": [
     {
-      "fn": "launcher.status",
+      "fn": "run_control.status",
       "args": [
         "<STATE>",
         "r1"
@@ -1183,7 +1183,7 @@
   ],
   "agent stop": [
     {
-      "fn": "launcher.command",
+      "fn": "run_control.command",
       "args": [
         "<STATE>",
         "r1",
@@ -1209,7 +1209,7 @@
   ],
   "agent restart": [
     {
-      "fn": "launcher.command",
+      "fn": "run_control.command",
       "args": [
         "<STATE>",
         "r1",

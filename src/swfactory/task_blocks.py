@@ -16,8 +16,8 @@ from typing import Any
 
 from swfactory import (
     design_model,
-    launcher,
     planning,
+    run_control,
     runs,
     task_cards,
     task_catalog,
@@ -68,7 +68,7 @@ def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -
 def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Ask the change's designer to revise the design and keep the task blocked with
     `design_change_requested` until the new design is approved."""
-    problem = launcher.check_text(reason)
+    problem = run_control.check_text(reason)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     task, record = task_catalog.started_task(task_id, ctx)

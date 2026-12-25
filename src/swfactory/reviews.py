@@ -687,7 +687,7 @@ def cancel(task_id: str, run_id: str, reason: str, ctx: Context) -> dict[str, An
     # Its agent has nothing left to do; never the one running this command, nor a lead.
     if (run["status"] == "cancelled" and agent and agent["role"] == "reviewer"
             and os.environ.get(runs.RUN_VARIABLE) != agent["id"]):
-        from swfactory import launcher
+        from swfactory import run_control
 
-        launcher.stop(ctx.store.root, agent["id"])
+        run_control.stop(ctx.store.root, agent["id"])
     return {"task": task_id, "run": run}

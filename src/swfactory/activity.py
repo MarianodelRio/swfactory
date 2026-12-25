@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import launcher, workspaces
+from swfactory import run_control, workspaces
 from swfactory import runs as run_records
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import clean_text as _text
@@ -95,7 +95,7 @@ def _can_reply(run: run_records.Run) -> bool:
     of the request), so a busy agent's every event does not change what the page downloads."""
     if not run.get("session_id"):
         return False
-    return launcher.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
+    return run_control.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
 
 
 def task_needing(task_id: str, record: State, state_root: Path,

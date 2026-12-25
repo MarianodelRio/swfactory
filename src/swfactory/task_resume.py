@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import (
-    launcher,
     limit_text,
     limits,
     orca,
     replies,
     reviewers,
     reviews,
+    run_control,
     runs,
     spawn,
     system,
@@ -137,7 +137,7 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
     if run is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
     if runs.liveness(run) == "alive":
-        launcher.command(ctx.store.root, run_id, "restart", prompt)
+        run_control.command(ctx.store.root, run_id, "restart", prompt)
         return run_id
     return str(replies.resume_in_new_run(ctx, run, prompt)["id"])
 
@@ -237,7 +237,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     unfinished = [r for r in record.get("review_runs", []) if r["status"] in task_states.UNFINISHED_RUNS]
     live = list(dict.fromkeys([previous["run"], *(r["agent_run"] for r in unfinished if r.get("agent_run"))]))
     for run_id in live:
-        launcher.stop(ctx.store.root, run_id)  # a failure shows in the check below
+        run_control.stop(ctx.store.root, run_id)  # a failure shows in the check below
     for run_id in live:
         if runs.liveness_of(ctx.store.root, run_id) == "alive":
             raise FactoryError("terminal_still_open",

@@ -16,7 +16,17 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 
-from swfactory import launcher, paths, review_status, reviews, runs, task_catalog, task_context, task_status
+from swfactory import (
+    launcher,
+    paths,
+    review_status,
+    reviews,
+    run_control,
+    runs,
+    task_catalog,
+    task_context,
+    task_status,
+)
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -179,7 +189,7 @@ def test_a_recent_idle_is_not_a_stall(ctx):
 
 def test_cancelling_a_review_stops_its_reviewer_and_never_the_lead(ctx, monkeypatch):
     stopped = []
-    monkeypatch.setattr(launcher, "stop", lambda root, run_id: stopped.append(run_id) or True)
+    monkeypatch.setattr(run_control, "stop", lambda root, run_id: stopped.append(run_id) or True)
     started = reserve(ctx)
     lead_id = ctx.store.read_task(TASK)["attempts"][-1]["run"]
     reviews.cancel(TASK, started["review_id"], "not wanted", ctx)
