@@ -51,16 +51,13 @@ from swfactory import (
     orca,
     planning,
     quick_records,
-    reviewers,
     runs,
-    spawn,
     sync,
     system,
     task_cards,
     task_catalog,
     task_context,
     task_remote_checks,
-    task_resume,
     task_states,
     task_views,
     tasks,
@@ -68,6 +65,8 @@ from swfactory import (
     trust,
     verification,
 )
+from swfactory.board_actions import registry as board_actions_registry
+from swfactory.board_actions import spec as board_actions_spec
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -125,11 +124,7 @@ DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
 CLEANUP_TASK = "/api/tasks/cleanup"
-ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
-           RESUME_TASK, APPROVE_CATEGORY,
-           FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, PUBLISH_TASK, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA,
-           IMPROVE_START,
-           DISMISS_START, DISMISS_MERGE_WARNINGS, UNBLOCK_TASK, RECOVER_TASK, CLEANUP_TASK)
+ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120
@@ -1195,252 +1190,7 @@ def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
 
 def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, Any], list[str]]:
     """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
-    if route == APPROVE_DESIGN:
-        change = design.full_id(_text(body, "change"))
-        if not design_model.CHANGE_ID.match(change):
-            raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
-        confirm = body.get("confirm", False)
-        if not isinstance(confirm, bool):
-            raise FactoryError("usage_error", "'confirm' must be true or false", EXIT_USAGE)
-        planning.refuse_if_revising(ctx.store.root, change)  # its designer is still editing it
-        return design.approve(change, ctx.changes_dir, f"approve {change} (board)", "board",
-                              ctx.main_checkout, ctx.store, confirm)
-    if route == REJECT_DESIGN:  # final; the reason is the person's own words, typed in the dialog
-        return _reject_design(body, ctx)
-    if route == REQUEST_CHANGES:  # the person's text to the designer, before approving: not an approval
-        return _request_changes(body, ctx)
-    if route == SET_GROUP:
-        return planning.set_group(_text(body, "change"), _optional(body, "group"), ctx)
-    if route == TODO_TASK:
-        remove = body.get("remove", False)
-        if not isinstance(remove, bool):
-            raise FactoryError("usage_error", "'remove' must be true or false", EXIT_USAGE)
-        return planning.set_todo(design.full_id(_text(body, "task")), remove, ctx)
-    if route == LAUNCH_TASK:  # what /factory-build does from the main checkout: claim, then launch
-        task_id = design.full_id(_text(body, "task"))
-        agent, reviewer = _agent(body, "agent"), _agent(body, "reviewer")
-        reviewers.launch_choices(agent, reviewer, ctx)  # a bad choice claims nothing
-        _, warnings = tasks.claim(task_id, ctx)
-        try:
-            data, more = tasks.launch(task_id, agent, reviewer, ctx)
-        except FactoryError as exc:
-            _unless_unconfirmed(exc, f"{task_id} was claimed but its lead agent did not start: {exc.message}. "
-                                     f"Launch it with /factory-build {task_id} or recover it with /factory-status")
-            raise
-        return data, warnings + more
-    if route == DISMISS_START:
-        board_starts.dismiss_start(ctx.store.root, design.full_id(_text(body, "task")))
-        return {"task": design.full_id(_text(body, "task"))}, []
-    if route == DISMISS_MERGE_WARNINGS:
-        task_id = design.full_id(_text(body, "task"))
-        if ctx.store.read_task(task_id) is not None:
-            ctx.store.update_task(task_id, lambda s: {k: v for k, v in s.items() if k != "merge_warnings"},
-                                  "dismiss_merge_warnings")
-        return {"task": task_id}, []
-    if route == REWORK_TASK:  # back to In progress with the person's feedback, and a new lead on it
-        task_id = design.full_id(_text(body, "task"))
-        feedback = _optional(body, "feedback", limit=4000) or ""
-        record = ctx.store.read_task(task_id)
-        previous = task_cards.last_attempt(record)
-        agent, explicit_reviewer = _agent(body, "agent") or previous.get("agent"), _agent(body, "reviewer")
-        # a bad choice must fail before the task moves back to In progress
-        reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
-        data, warnings = tasks.rework(task_id, feedback, ctx)
-        try:
-            launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
-        except FactoryError as exc:
-            _unless_unconfirmed(exc, f"changes were requested on {task_id} but its lead agent did not start: "
-                                     f"{exc.message}. Launch it with /factory-build {task_id}")
-            raise
-        return {**data, "launch": launched}, warnings + more
-    if route == RESUME_TASK:
-        relaunch = body.get("relaunch", False)
-        if not isinstance(relaunch, bool):
-            raise FactoryError("usage_error", "'relaunch' must be true or false", EXIT_USAGE)
-        return task_resume.resume(design.full_id(_text(body, "task")), ctx, relaunch)
-    if route == UNBLOCK_TASK:  # `task unblock`; with `preview`, only what it would do
-        task_id = design.full_id(_text(body, "task"))
-        if _flag(body, "preview"):
-            return tasks.unblock_preview(task_id, ctx), []
-        return tasks.unblock(task_id, ctx)
-    if route == CLEANUP_TASK:  # `task cleanup`, never ignoring a failed hook; `preview`: only what it would remove
-        task_id = design.full_id(_text(body, "task"))
-        if _flag(body, "preview"):
-            return tasks.cleanup_preview(task_id, ctx), []
-        return tasks.cleanup(task_id, ctx, _flag(body, "keep"))
-    if route == RECOVER_TASK:
-        return _recover_task(body, ctx)
-    if route == APPROVE_CATEGORY:
-        task_id = design.full_id(_text(body, "task"))
-        return tasks.approve_category(task_id, _text(body, "category"), _text(body, "note"), ctx)
-    if route == FOCUS_TERMINAL:
-        return _focus_terminal(body, ctx)
-    if route == STOP_RUN:
-        return _stop_run(body, ctx)
-    if route == OPEN_RUN:
-        return tasks.open_run(_text(body, "run"), ctx)
-    if route == CHECK_MERGE:  # asks GitHub at once; only its answer moves the task
-        return board_merges.check_merge(ctx, design.full_id(_text(body, "task")))
-    if route == PUBLISH_TASK:
-        return tasks.publish(design.full_id(_text(body, "task")), ctx)
-    if route == ADD_IDEA:
-        return planning.add_idea(ctx.store.root, _text(body, "text"), _optional(body, "title"))
-    if route == EDIT_IDEA:
-        text = body.get("text")
-        title = body.get("title")
-        if text is not None and not isinstance(text, str):
-            raise FactoryError("usage_error", "'text' must be a text", EXIT_USAGE)
-        if title is not None and not isinstance(title, str):
-            raise FactoryError("usage_error", "'title' must be a text", EXIT_USAGE)
-        return planning.edit_idea(ctx.store.root, _text(body, "idea"), text=text, title=title)
-    if route == DROP_IDEA:
-        return planning.drop_idea(ctx.store.root, _text(body, "idea"))
-    if route == DESIGN_IDEA:
-        return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
-    if route == IMPROVE_START:
-        return improve_run.start(_optional(body, "since"), _flag(body, "all"), _agent(body, "agent"), ctx)
-    raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
-
-
-def _flag(body: dict[str, Any], field: str) -> bool:
-    value = body.get(field, False)
-    if not isinstance(value, bool):
-        raise FactoryError("usage_error", f"'{field}' must be true or false", EXIT_USAGE)
-    return value
-
-
-def _recover_task(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`task recover` (a preview of it, or `--confirm` with `replace` when the person says the previous
-    agent is abandoned), then a new lead launched in the same workspace, as the CLI's next step says.
-    `task recover` has no instructions option, so none is taken here."""
-    task_id = design.full_id(_text(body, "task"))
-    agent = _agent(body, "agent")
-    if _flag(body, "preview"):
-        return tasks.recover_preview(task_id, ctx, agent=agent), []
-    replace = _flag(body, "replace")
-    record = ctx.store.read_task(task_id)
-    previous = task_cards.last_attempt(record)
-    agent, explicit_reviewer = agent or previous.get("agent"), _agent(body, "reviewer")
-    if record is not None:  # a bad choice must fail before the task is recovered
-        reviewers.launch_choices(agent, explicit_reviewer, ctx, previous=previous)
-    data, warnings = tasks.recover(task_id, True, ctx, replace)
-    try:
-        launched, more = tasks.launch(task_id, agent, explicit_reviewer, ctx)
-    except FactoryError as exc:
-        _unless_unconfirmed(exc, f"{task_id} was recovered but its lead agent did not start: {exc.message}. "
-                                 f"Launch it with /factory-build {task_id}")
-        raise
-    return {**data, "launch": launched}, warnings + more
-
-
-def _reject_design(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Reject a design with the reason typed on the board (as `design reject`, recorded as `board`),
-    then stop its designer if it is still running."""
-    change = design.full_id(_text(body, "change"))
-    if not design_model.CHANGE_ID.match(change):
-        raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
-    reason = _text(body, "reason")
-    data, warnings = design.reject(change, ctx.changes_dir, reason, ctx.main_checkout, ctx.store.root, "board")
-    try:
-        found = planning.read(ctx.store.root).get("designers")
-    except FactoryError:  # the rejection is done; with no planning file there is no designer to stop
-        found = None
-    holder = found.get(change) if isinstance(found, dict) else None
-    run = holder.get("run") if isinstance(holder, dict) else None
-    stopped = False
-    if isinstance(run, str) and run:
-        stopped = launcher.stop(ctx.store.root, run)
-        if not stopped:
-            warnings.append(f"{change} was rejected but its designer ({run}) could not be stopped: close its terminal")
-    return {**data, "designer_stopped": stopped}, warnings
-
-
-def _unless_unconfirmed(exc: FactoryError, message: str) -> None:
-    """A failed launch says what happened, except `launch_unconfirmed`, which says itself: check
-    Orca, never launch again."""
-    if exc.code != "launch_unconfirmed":
-        exc.message = message
-
-
-def _focus_terminal(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Bring a run's terminal (or that of a task's lead, or of an idea's designer) to the front, where the person
-    answers the agent in its terminal. The terminal is the one the run was opened in; a record
-    from before runs has its handle."""
-    holder: Mapping[str, Any]
-    if body.get("run") is not None:
-        subject = _text(body, "run")
-        holder = {"run": subject}
-    elif body.get("idea") is not None:
-        idea_id = _text(body, "idea")
-        idea = next((i for i in planning.read(ctx.store.root).get("ideas") or []
-                     if str(i.get("id")).lower() == idea_id.lower()), None)
-        holder = (idea.get("designing") if idea is not None else None) or {}
-        subject = idea_id
-    else:
-        subject = design.full_id(_text(body, "task"))
-        holder = task_cards.last_attempt(ctx.store.read_task(subject))
-    run = runs.read(ctx.store.root, str(holder["run"])) if holder.get("run") else None
-    handle = runs.terminal_ref(ctx.store.root, holder.get("run")) or holder.get("terminal")
-    opener = ((run or {}).get("terminal") or {}).get("opener")
-    if not handle and opener != "manual":
-        raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
-    focused, message = spawn.focus(run, str(handle) if handle else None)
-    shown = {"terminal": handle, "focused": focused, "opener": opener or "orca", "message": message}
-    if opener == "manual" and run:
-        shown["command"] = spawn.command_for(run)
-    return shown, []
-
-
-def _stop_run(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Stop one supervised run's agent; refuse if it is still alive afterwards."""
-    run_id = _text(body, "run")
-    if runs.read(ctx.store.root, run_id) is None:
-        raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
-    if not launcher.stop(ctx.store.root, run_id):
-        raise FactoryError("terminal_still_open",
-                           f"{run_id} could not be stopped: close its terminal", EXIT_PRECONDITION)
-    return {"run": run_id, "stopped": True}, []
-
-
-def _request_changes(body: dict[str, Any], ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Ask the designer of a design waiting for approval to change it. The text goes on as it came and is never in
-    the answer or in an error."""
-    text = body.get("text")
-    if not isinstance(text, str):
-        raise FactoryError("usage_error", "'text' is required", EXIT_USAGE)
-    fresh = body.get("fresh", False)
-    if not isinstance(fresh, bool):
-        raise FactoryError("usage_error", "'fresh' must be true or false", EXIT_USAGE)
-    expect = body.get("expect")
-    event_at = expect.get("event_at") if isinstance(expect, dict) else None
-    if event_at is not None and not isinstance(event_at, str):
-        raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
-    sent, warnings = planning.request_changes(_text(body, "change"), text, fresh, ctx, event_at)
-    return {k: sent[k] for k in ("change", "run", "mode", "new_run", "command") if k in sent}, warnings
-
-
-def _text(body: dict[str, Any], field: str) -> str:
-    value = _optional(body, field)
-    if value is None:
-        raise FactoryError("usage_error", f"'{field}' is required", EXIT_USAGE)
-    return value
-
-
-def _optional(body: dict[str, Any], field: str, limit: int = 2000) -> str | None:
-    value = body.get(field)
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return None
-    if not isinstance(value, str) or len(value) > limit:
-        raise FactoryError("usage_error", f"'{field}' must be a text of at most {limit} characters", EXIT_USAGE)
-    return value.strip()
-
-
-def _agent(body: dict[str, Any], field: str) -> str | None:
-    value = _optional(body, field)
-    if value is not None and value not in config.AGENT_NAMES:
-        names = " or ".join(config.AGENT_NAMES)
-        raise FactoryError("usage_error", f"'{field}' must be {names}, not '{value}'", EXIT_USAGE)
-    return value
+    return board_actions_registry.act(route, body, ctx)
 
 
 def _http_status(error: FactoryError) -> int:
@@ -1738,17 +1488,18 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             failure: FactoryError | None = None
             body: dict[str, Any] = {}
             store = TaskStore(state_dir, {"via": "board"})  # a person's click
+            action = board_actions_registry.ACTIONS[self.path]
             try:
                 body = self._json_body()
-                if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
-                    task_id = design.full_id(_text(body, "task"))
-                    agent = _agent(body, "agent")
-                    _agent(body, "reviewer")
+                if action.tracks_start:  # the card moves now, and a second Start is refused
+                    task_id = design.full_id(board_actions_spec.read_text(body, "task"))
+                    agent = board_actions_spec.read_agent(body, "agent")
+                    board_actions_spec.read_agent(body, "reviewer")
                     starting = board_starts.begin_start(state_dir, task_id, agent, Context(main_checkout, store))
                     snapshot_cache.invalidate()
                 # One action at a time: each reads state, then changes it. Requesting changes waits for the
                 # launcher (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
-                with contextlib.nullcontext() if self.path == REQUEST_CHANGES else acting:
+                with contextlib.nullcontext() if not action.locked else acting:
                     data, warnings = act(self.path, body, Context(main_checkout, store))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:
