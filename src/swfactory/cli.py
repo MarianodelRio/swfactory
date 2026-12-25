@@ -12,6 +12,7 @@ from swfactory import (
     config,
     design,
     design_model,
+    improve_run,
     locks,
     paths,
     planning,
@@ -372,6 +373,7 @@ HANDLERS: dict[str, Handler] = {
     "memory check": memory_check,
     "improve extract": lambda a: (improve_extract(a), []),
     "improve audit": improve_audit,
+    "improve start": lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
     "env lock": env_lock,
     "env unlock": env_unlock,
     "env heartbeat": env_heartbeat,
@@ -672,6 +674,11 @@ def build_parser() -> Parser:
     audit_cmd.add_argument("--installed", action="store_true",
                            help="check the skills installed in this repository (drifted, customized, "
                                 "missing, unknown) and list their rule lines")
+    start_cmd = command(improve_cmds, "start", "improve start", "start /factory-improve in the main checkout")
+    start_cmd.add_argument("--since", metavar="DATE|COMMIT",
+                           help="analyze from a date or commit on (UTC unless an offset is given)")
+    start_cmd.add_argument("--all", action="store_true", help="analyze all recorded sessions")
+    start_cmd.add_argument("--agent", choices=config.AGENT_NAMES, help="provider to run the analyst")
 
     env_group = groups.add_parser("env", help="exclusive locks on shared declared environments")
     env_cmds = env_group.add_subparsers(dest="action", required=True, metavar="<action>")

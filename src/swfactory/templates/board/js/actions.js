@@ -271,4 +271,50 @@ function groupDialog(change) {
 const sendToDo = (task, remove) => act("todo:" + task.id, "api/tasks/todo", { task: task.id, remove: Boolean(remove) },
   () => toast(remove ? `${shortId(task.id)} moved back to Planning` : `${shortId(task.id)} added to To do`));
 const focusTerminal = (body, key) => act(key, "api/terminal", body, (d) => toast(d.message || "Terminal brought to the front"));
+function analyzeDialog() {
+  const daysAgo = (n) => new Date(Date.now() - n * 86400e3).toISOString().slice(0, 10);
+  const lastAt = data && data.analysis && data.analysis.last_at;
+  const values = { period: lastAt ? "last" : "7d", date: daysAgo(14) };
+  const dateInput = h("input", { class: "field", type: "date", value: values.date, hidden: true,
+    oninput: (e) => { values.date = e.target.value; sync(); } });
+  const hint = h("div", { class: "faint", style: "font-size:12px" });
+  const scopeOf = () => values.period === "all" ? { all: true }
+    : { since: values.period === "last" ? lastAt : values.period === "7d" ? daysAgo(7) : values.period === "30d" ? daysAgo(30) : values.date };
+  const sync = () => {
+    dateInput.hidden = values.period !== "date";
+    const s = scopeOf();
+    const n = (data.tasks || []).filter((t) => s.all || ((t.started_at || t.created_at || "") >= (s.since || ""))).length;
+    hint.textContent = n < 8
+      ? `${n} task${n === 1 ? "" : "s"} in this period — under ~8 tasks it is hard to tell a pattern from one bad task.`
+      : `${n} tasks in this period.`;
+  };
+  const choices = [lastAt ? ["last", "Since last analysis"] : null, ["7d", "Last 7 days"], ["30d", "Last 30 days"],
+    ["date", "Since a date"], ["all", "All sessions"]].filter(Boolean);
+  const pick = h("select", { class: "field", id: "analyze-period", onchange: (e) => { values.period = e.target.value; sync(); } },
+    choices.map(([v, label]) => h("option", { value: v, selected: values.period === v ? true : null }, label)));
+  sync();
+  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
+      const s = scopeOf(); if (!s.all && !s.since) return; close();
+      act("improve:start", "api/improve/start", { ...s, agent: values.agent },
+        (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : "Analysis started")); } },
+    h("h2", {}, "Analyze usage"),
+    h("label", { for: "analyze-period" }, "Period"), pick, dateInput, hint,
+    providerForm(values, false),
+    h("div", { class: "faint", style: "font-size:12px" },
+      "Opens /factory-improve in the main checkout; findings and questions appear in its terminal."),
+    h("div", { class: "actions" }, cancelButton(close),
+      h("button", { class: "btn primary", type: "submit" }, "Start analysis"))));
+}
+function analyzeStatusDialog(analysis) {
+  const a = analysis.agent;
+  openDialog((close) => h("div", { class: "dlg" },
+    h("h2", {}, "Usage analysis"),
+    h("div", { class: "st blue" }, avatar(a.provider), agentName(a.provider), " · Analyzing… ", a.last_activity ? when(a.last_activity) : null),
+    a.detail ? h("div", { class: "dim", style: "font-size:13px" }, a.detail) : null,
+    h("div", { class: "actions" }, cancelButton(close),
+      button("Stop", { cls: "danger", key: "stop:" + a.run, onclick: () => { close();
+        act("stop:" + a.run, "api/runs/stop", { run: a.run }, () => toast("Analysis stopped")); } }),
+      button("Open terminal", { cls: "primary", icon: ICON.terminal(), key: "term:" + a.run, onclick: () => { close();
+        focusTerminal({ run: a.run }, "term:" + a.run); } }))));
+}
 

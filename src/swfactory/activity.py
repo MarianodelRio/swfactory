@@ -196,6 +196,12 @@ def designer(index: dict[tuple[str, str], list[run_records.Run]], idea_id: str |
     return None
 
 
+def analyst(index: dict[tuple[str, str], list[run_records.Run]]) -> dict[str, Any] | None:
+    """The latest analyst run for the repository, or None."""
+    mine = [r for r in index.get(("improve", "repo"), []) if r["role"] == "analyst"]
+    return _agent(mine[-1]) if mine else None
+
+
 def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The first live agent that waits for the person (a permission, a question), hit a usage limit or
     failed; its `state` and `detail` say which."""

@@ -18,6 +18,7 @@
     "/api/ideas/edit",
     "/api/ideas/drop",
     "/api/ideas/design",
+    "/api/improve/start",
     "/api/tasks/dismiss-start",
     "/api/tasks/dismiss-merge-warnings",
     "/api/tasks/unblock",

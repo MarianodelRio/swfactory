@@ -105,6 +105,8 @@
                 font-size: 12px; font-weight: 500; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--n4); color: var(--n12); }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.blue { background: var(--blue); } .dot.amber { background: var(--amber); }
+  .analyze-attn { color: var(--amber); border-color: var(--amber-line); }
   .err { color: var(--red); font-size: 12px; }
   .empty { padding: 20px 16px; color: var(--n10); font-size: 13px; text-align: center; }
   .tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px;

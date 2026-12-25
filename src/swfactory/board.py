@@ -43,6 +43,7 @@ from swfactory import (
     design,
     design_model,
     git,
+    improve_run,
     launcher,
     limit_text,
     limits,
@@ -116,6 +117,7 @@ ADD_IDEA = "/api/ideas/add"
 EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
+IMPROVE_START = "/api/improve/start"
 DISMISS_START = "/api/tasks/dismiss-start"
 DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
 UNBLOCK_TASK = "/api/tasks/unblock"
@@ -124,6 +126,7 @@ CLEANUP_TASK = "/api/tasks/cleanup"
 ACTIONS = (APPROVE_DESIGN, REJECT_DESIGN, REQUEST_CHANGES, SET_GROUP, TODO_TASK, LAUNCH_TASK, REWORK_TASK,
            RESUME_TASK, APPROVE_CATEGORY,
            FOCUS_TERMINAL, STOP_RUN, OPEN_RUN, CHECK_MERGE, PUBLISH_TASK, ADD_IDEA, EDIT_IDEA, DROP_IDEA, DESIGN_IDEA,
+           IMPROVE_START,
            DISMISS_START, DISMISS_MERGE_WARNINGS, UNBLOCK_TASK, RECOVER_TASK, CLEANUP_TASK)
 MAX_BODY = 16 * 1024
 SUMMARY_CHARS = 280
@@ -299,6 +302,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                                 for name, category in categories.items()],
         "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
+        "analysis": improve_run.board_state(run_index),
     }
 
 
@@ -1291,6 +1295,8 @@ def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, An
         return planning.drop_idea(ctx.store.root, _text(body, "idea"))
     if route == DESIGN_IDEA:
         return planning.design_idea(_text(body, "idea"), _agent(body, "agent"), ctx)
+    if route == IMPROVE_START:
+        return improve_run.start(_optional(body, "since"), _flag(body, "all"), _agent(body, "agent"), ctx)
     raise FactoryError("action_unknown", f"no board action {route}", EXIT_USAGE)
 
 

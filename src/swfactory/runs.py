@@ -30,7 +30,7 @@ from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_s
 Run = dict[str, Any]
 
 SCHEMA_VERSION = 1
-ROLES = ("lead", "reviewer", "designer")
+ROLES = ("lead", "reviewer", "designer", "analyst")
 CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed launch
 MANUAL_GRACE_SECONDS = 24 * 3600  # a manual run waits for the person to run its command
 MESSAGE_LIMIT = 300
@@ -263,7 +263,8 @@ EVENT_STATES: dict[str, str] = {
 }
 NEEDS_PERSON = ("waiting", "asking", "limited", "error")
 QUESTION_TOOLS = ("askuserquestion", "request_user_input")  # tools that put a question to the person
-QUESTION_ROLES = ("lead", "designer")  # a reviewer's turn that ends with a question is not one for the person
+# A reviewer's turn that ends with a question is not one for the person.
+QUESTION_ROLES = ("lead", "designer", "analyst")
 WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")
 WORKING_NOTIFICATIONS = ("quota_auto_resume_fired",)  # Claude went on by itself after a usage limit
 

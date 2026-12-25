@@ -467,6 +467,18 @@
     "code": "usage_error",
     "message": "'idea' is required"
   },
+  "improve-start: missing scope": {
+    "route": "/api/improve/start",
+    "status": 400,
+    "code": "usage_error",
+    "message": "improve start needs --since or --all"
+  },
+  "improve-start: bad agent": {
+    "route": "/api/improve/start",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
+  },
   "http: non-json content-type": {
     "route": "/api/tasks/launch",
     "status": 400,
