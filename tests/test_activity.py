@@ -9,13 +9,15 @@ from launcher_support import set_liveness
 from test_improve_extract import write
 
 from swfactory import activity, runs
+from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.adapters.agents import codex as codex_adapter
 
 WORKSPACE = Path("/work/repo-CHG-0012-01")
 
 
 def test_missing_sources_are_empty_not_errors(tmp_path):
-    assert activity.claude_subagents(tmp_path, WORKSPACE) == []
-    assert activity.codex_sessions(tmp_path, WORKSPACE) == []
+    assert claude_adapter.Claude().subagents(tmp_path, WORKSPACE) == []
+    assert codex_adapter.sessions(tmp_path, WORKSPACE) == []
 
 
 def claude_subagent(home, agent, finished, description="Find the helpers"):
@@ -27,10 +29,10 @@ def claude_subagent(home, agent, finished, description="Find the helpers"):
 
 def test_claude_subagents_of_the_workspace(tmp_path):
     claude_subagent(tmp_path, "b2", finished=False)
-    [sub] = activity.claude_subagents(tmp_path, WORKSPACE)
+    [sub] = claude_adapter.Claude().subagents(tmp_path, WORKSPACE)
     assert (sub["id"], sub["type"], sub["label"], sub["running"]) == ("b2", "Explore", "Find the helpers", True)
     assert sub["started"] == "2026-10-18T09:08:26Z"
-    assert activity.claude_subagents(tmp_path, Path("/elsewhere")) == []
+    assert claude_adapter.Claude().subagents(tmp_path, Path("/elsewhere")) == []
 
 
 def test_codex_sessions_of_the_workspace(tmp_path):
@@ -45,7 +47,7 @@ def test_codex_sessions_of_the_workspace(tmp_path):
     rollout("other", "/elsewhere", "cli")
     old = rollout("old", str(WORKSPACE), "cli")
     os.utime(old, (time.time() - 10 * 86400,) * 2)
-    found = {s["id"]: s["subagent"] for s in activity.codex_sessions(tmp_path, WORKSPACE)}
+    found = {s["id"]: s["subagent"] for s in codex_adapter.sessions(tmp_path, WORKSPACE)}
     assert found == {"main": False, "sub": True}
 
 
@@ -154,5 +156,5 @@ def test_claude_roots_dedupes_symlinked_projects_dir(tmp_path):
         (account_home / "projects").symlink_to(target, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks not supported on this platform")
-    roots = activity.claude_roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
+    roots = claude_adapter.roots(home, {"claude": {"accounts": [{"home": str(account_home)}]}})
     assert roots == [target]

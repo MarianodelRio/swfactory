@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import runs, tokens
+from swfactory.adapters import agents as agent_providers
 
 SUBJECT = {"kind": "task", "id": "CHG-1.1"}
 
@@ -115,8 +116,9 @@ def test_a_task_without_runs_has_no_tokens(tmp_path: Path) -> None:
 def test_an_unchanged_file_is_not_read_again(tmp_path: Path, monkeypatch) -> None:
     path = claude_session(tmp_path / "s.jsonl", 1, 2, 3, 4)
     reads = []
-    real = tokens.PARSERS["claude"]
-    monkeypatch.setitem(tokens.PARSERS, "claude", lambda p: reads.append(p) or real(p))
+    claude = agent_providers.get("claude")
+    real = claude.tokens
+    monkeypatch.setattr(claude, "tokens", lambda p: reads.append(p) or real(p))
 
     assert tokens.file_tokens("claude", path) == tokens.file_tokens("claude", path)
     assert len(reads) == 1

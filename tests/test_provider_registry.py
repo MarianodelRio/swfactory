@@ -128,3 +128,34 @@ def test_handle_event_base_and_antigravity(tmp_path: Path) -> None:
     }
     assert agy.handle_event("SessionStart", {"conversationId": "c-1"}, tmp_path, run["id"]) is None
     assert (runs.read(tmp_path, run["id"]) or {})["session_id"] == "c-1"
+
+
+def test_base_conversation_and_tokens_defaults_are_empty(tmp_path: Path) -> None:
+    base = AgentProvider()
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text('{"type": "assistant"}\n', encoding="utf-8")
+    assert base.transcript_entries(transcript) == []
+    assert base.session_files(tmp_path, tmp_path, [], []) == ([], [])
+    assert base.subagents(tmp_path, tmp_path) == []
+    assert base.tokens(transcript) == {}
+    assert base.helper_files({}, transcript) == ([], [])
+
+
+def test_provider_transcript_entries_and_helper_files(tmp_path: Path) -> None:
+    transcript = tmp_path / "lead.jsonl"
+    transcript.write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+    sub = tmp_path / "lead" / "subagents" / "agent-a1.jsonl"
+    sub.parent.mkdir(parents=True)
+    sub.write_text('{"a": 3}\n', encoding="utf-8")
+
+    for name in ("claude", "codex", "antigravity"):
+        provider = get(name)
+        assert provider.transcript_entries(transcript) == [{"a": 1}, {"b": 2}]
+        assert provider.transcript_entries(tmp_path / "missing.jsonl") == []
+
+    assert get("claude").helper_files({"subagents": [{"id": "a1"}, {"id": "missing"}]}, transcript) == (
+        [sub],
+        ["a helper's session was not found"],
+    )
+    assert get("codex").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])
+    assert get("antigravity").helper_files({"subagents": [{"id": "a1"}]}, transcript) == ([], [])

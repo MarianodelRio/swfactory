@@ -3,17 +3,100 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
-from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings
+from swfactory import orca, runs, system
+from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings, clean_text, jsonl_entries
+from swfactory.clock import iso
+from swfactory.telemetry import jsonl
 
 # The events whose hooks we install (what `runs.record_event` understands). PreToolUse is left out on
 # purpose: it would cost a process per tool call, and PostToolUse already says "working again".
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "PermissionRequest", "Stop",
                  "StopFailure", "SubagentStart", "SubagentStop", "Interrupt", "SessionEnd")
+CLAUDE_USAGE = (("input_tokens", "input"), ("output_tokens", "output"),
+                ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_creation"))
+_subagent_cache: dict[Path, tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def project_dir(home: Path, workspace: Path) -> Path:
+    """Where Claude Code keeps every session run in `workspace`."""
+    return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
+
+
+def roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
+    """Every folder Claude Code may keep transcripts in: the default one, each Orca-managed
+    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `orca.accounts()` if already read."""
+    listed = (orca.accounts() if accounts is None else accounts).get("claude") or {}
+    bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    deduped: dict[str, Path] = {}
+    for base in bases:
+        root = base / "projects"
+        deduped.setdefault(system.resolved_key(root), root)
+    return list(deduped.values())
+
+
+def project_dirs(root_dirs: list[Path], workspace: Path) -> list[Path]:
+    name = project_dir(Path(), workspace).name
+    return [root / name for root in root_dirs]
+
+
+def _first_timestamp(path: Path) -> str | None:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                stamp = json.loads(line).get("timestamp")
+                if isinstance(stamp, str):
+                    return stamp[:19] + "Z"
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _subagent(meta_path: Path) -> dict[str, Any] | None:
+    """One subagent from its `.meta.json` and transcript, cached while neither changes."""
+    transcript = meta_path.with_name(meta_path.name.removesuffix(".meta.json") + ".jsonl")
+    try:
+        meta_time = meta_path.stat().st_mtime
+        last = transcript.stat().st_mtime if transcript.exists() else meta_time
+    except OSError:
+        return None
+    cached = _subagent_cache.get(meta_path)
+    if cached and cached[:2] == (meta_time, last):
+        return cached[2]
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = None
+    sub = None
+    if isinstance(meta, dict):
+        finished = bool(meta.get("finished", False))
+        sub = {"id": meta_path.name.removesuffix(".meta.json").removeprefix("agent-"),
+               "provider": "claude", "type": meta.get("agentType"),
+               "label": clean_text(meta.get("description")), "running": not finished,
+               "finished": finished, "started": _first_timestamp(transcript), "last_activity": iso(last)}
+    if len(_subagent_cache) > system.CACHED_PATHS:
+        _subagent_cache.clear()
+    _subagent_cache[meta_path] = (meta_time, last, sub)
+    return sub
+
+
+def add_message_usage(usage: dict[str, Any], previous: dict[str, float], into: dict[str, float]) -> None:
+    """Add what a Claude message's `usage` says to `into`. A message is written more than once while it
+    streams, each time with the totals so far: `previous` (one per message id) keeps what was added, so
+    only the growth is."""
+    for key, target in CLAUDE_USAGE:
+        value = usage.get(key)
+        if isinstance(value, int | float):
+            delta = max(0, value - previous.get(target, 0))
+            into[target] = into.get(target, 0) + delta
+            previous[target] = max(value, previous.get(target, 0))
 
 
 def mcp_config(mcp: Mcp, cwd: str | Path | None = None) -> tuple[str | None, list[str]]:
@@ -87,3 +170,69 @@ class Claude(AgentProvider):
 
     def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
         return mcp_config(mcp, cwd)[1] if isinstance(mcp, list) else []
+
+    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
+        return jsonl_entries(path, size, tail=tail)
+
+    def session_files(self, home: Path, workspace: Path, registered: list[dict[str, Any]],
+                      gaps: list[str], *, folders: list[Path] | None = None,
+                      index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
+        folders = roots(home) if folders is None else folders
+        projects = project_dirs(folders, workspace)
+        found_roots: dict[str, Path] = {}
+        children: dict[str, Path] = {}
+        for project in projects:
+            for p in project.glob("*.jsonl"):
+                found_roots.setdefault(system.resolved_key(p), p)
+            for p in project.glob("*/subagents/*.jsonl"):
+                children.setdefault(system.resolved_key(p), p)
+        explicit = {s["id"] for s in registered if s["provider"] == "claude"}
+        if explicit:
+            for path in (p for folder in folders for p in folder.glob("*/*.jsonl")):
+                if path.stem in explicit:
+                    found_roots.setdefault(system.resolved_key(path), path)
+            for path in (p for folder in folders for p in folder.glob("*/*/subagents/*.jsonl")):
+                if {path.stem, path.stem.removeprefix("agent-")} & explicit:
+                    children.setdefault(system.resolved_key(path), path)
+            found = {p.stem for p in (*found_roots.values(), *children.values())} | {
+                p.stem.removeprefix("agent-") for p in children.values()}
+            for missing in sorted(explicit - found):
+                gaps.append(f"registered Claude session {missing} is missing")
+        for path in found_roots.values():
+            for child in path.parent.glob(f"{path.stem}/subagents/*.jsonl"):
+                children.setdefault(system.resolved_key(child), child)
+        return sorted(found_roots.values()), sorted(children.values())
+
+    def subagents(self, home: Path, workspace: Path, *, roots: list[Path] | None = None) -> list[dict[str, Any]]:
+        """Subagents Claude Code recorded for sessions run in `workspace`."""
+        projects = project_dirs(globals()["roots"](home) if roots is None else roots, workspace)
+        found = []
+        for meta_path in sorted(p for project in projects for session in system.listing(project)[0]
+                                for p in system.listing(session / "subagents")[1] if p.name.endswith(".meta.json")):
+            sub = _subagent(meta_path)
+            if sub:
+                found.append(sub)
+        return found
+
+    def tokens(self, path: Path) -> dict[str, float]:
+        found: dict[str, float] = {}
+        seen: dict[str, dict[str, float]] = {}
+        for event in jsonl(path):
+            message = event.get("message") if isinstance(event, dict) and event.get("type") == "assistant" else None
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if isinstance(event, dict) and isinstance(message, dict) and isinstance(usage, dict):
+                message_id = message.get("id") or event.get("uuid")
+                add_message_usage(usage, seen.setdefault(str(message_id), {}) if message_id else {}, found)
+        return {"new": found.get("input", 0), "cached": found.get("cache_read", 0),
+                "written": found.get("cache_creation", 0), "output": found.get("output", 0)} if found else {}
+
+    def helper_files(self, run: runs.Run, path: Path) -> tuple[list[Path], list[str]]:
+        """A Claude run's subagent session files, and the reasons for the recorded subagents without one."""
+        folder = path.parent / path.stem / "subagents"
+        files = sorted(folder.glob("*.jsonl")) if folder.is_dir() else []
+        have = {p.stem.removeprefix("agent-") for p in files}
+        found = run.get("subagents")
+        recorded = found if isinstance(found, list) else []
+        ids = [str(e["id"]).removeprefix("agent-") for e in recorded if isinstance(e, dict) and e.get("id")]
+        lost = [i for i in ids if i not in have]
+        return files, ["a helper's session was not found"] * len(lost)
