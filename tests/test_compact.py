@@ -98,7 +98,7 @@ def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():
 def test_payload_lists_and_strings_are_kept_whole():
     data = {"findings": [{"id": 1, "problem": LONG}, {"id": 2}]}
     assert compact(COMPACT["task review"], data) == data
-    assert compact(COMPACT["models"], GENERIC) == GENERIC
+    assert compact(swfactory_cli.COMMANDS["models"].compact, GENERIC) == GENERIC
 
 
 def test_review_drops_what_the_lead_never_reads_unless_full():
@@ -114,8 +114,9 @@ def test_review_drops_what_the_lead_never_reads_unless_full():
 def test_a_plan_has_no_diffs_and_keeps_its_id():
     plan = {"plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}],
             "modify": [{"path": "c", "reason": "r", "diff": "-x"}]}
-    assert compact(COMPACT["init"], plan) == {"plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}],
-                                     "modify": [{"path": "c", "reason": "r"}]}
+    assert compact(swfactory_cli.COMMANDS["init"].compact, plan) == {
+        "plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}], "modify": [{"path": "c", "reason": "r"}],
+    }
 
 
 def test_errors_carry_next_and_capped_details():

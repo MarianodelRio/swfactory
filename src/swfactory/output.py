@@ -114,13 +114,6 @@ def _task_list(data: dict[str, Any]) -> dict[str, Any]:
     return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
 
 
-def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
-    """`init`: the plan without the diffs. The plan id was computed from the full plan."""
-    return {key: [{k: v for k, v in item.items() if k != "diff"} if isinstance(item, dict) else item
-                  for item in value] if isinstance(value, list) else value
-            for key, value in data.items()}
-
-
 def _wait(data: dict[str, Any]) -> dict[str, Any]:
     """`task wait` without `--full`."""
     if "sensitive" in data:  # `--approval`
@@ -247,14 +240,9 @@ class Compact(NamedTuple):
     payload: tuple[str, ...] = ()  # keys whose lists and strings are what the command is for; ALL: everything
 
 
-_PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr_location", "agent_settings",
-               "customized", "config", "obsolete", "orca", "workspaces", "warnings")
-
 COMPACT: dict[str, Compact] = {
     "task list": Compact(_task_list, ("tasks",)),
     "task show": Compact(payload=("rework",)),  # `task_show.brief_task` already built the compact shape
-    "doctor": Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
-    "init": Compact(_without_diffs, _PLAN_LISTS),
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes", "open_findings")),
     "task verify": Compact(_verify, ("failed",)),
@@ -262,8 +250,6 @@ COMPACT: dict[str, Compact] = {
     "task review-complete": Compact(_review_completed, ("findings",)),
     "task wait": Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
-    "models": Compact(payload=(ALL,)),
-    "report": Compact(payload=(ALL,)),
 }
 
 
