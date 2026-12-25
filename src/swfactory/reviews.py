@@ -249,11 +249,8 @@ def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] 
         parts.append("Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
                      + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
                                  f"{' '.join(f['problem'].split())}" for f in open_findings))
-    if run.get("agent") == "antigravity":
-        parts.append(
-            "Antigravity: run `swfactory` commands with `BypassSandbox: true`; "
-            "read diffs one file at a time (`agy` cuts long output)."
-        )
+    if (agent_name := run.get("agent")) and (provider_note := agents.prompt_note(str(agent_name), "reviewer")):
+        parts.append(provider_note)
     where = report_file(ctx.store.root, run["id"]).resolve()
     parts.append(
         f"Report: save this JSON as {where}\n(or outside the repository if you cannot), then run\n"
@@ -428,8 +425,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise
     subject = {"kind": "task", "id": task_id}
     mcp = cfg["agents"]["mcp"]
-    if str(agent) == "claude" and isinstance(mcp, list):
-        warnings += agents.mcp_config(mcp, cwd)[1]
+    warnings += agents.warnings(str(agent), mcp, cwd)
     try:
         started = spawn.start(ctx.store.root, subject, "reviewer", str(agent), prompt, str(cwd),
                               f"{task_context.short_id(task_id)} · review", model, effort,

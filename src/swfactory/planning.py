@@ -205,8 +205,7 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
         mcp = task_context.task_config(ctx)["agents"]["mcp"]
-        if lead == "claude" and isinstance(mcp, list):
-            warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
+        warnings += agents.warnings(lead, mcp, ctx.main_checkout)
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
                                design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
                                chosen["model"], chosen["effort"], where, mcp=mcp)
@@ -376,8 +375,7 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
     lead = chosen["agent"]
     assert lead is not None
     mcp = task_context.task_config(ctx)["agents"]["mcp"]
-    if lead == "claude" and isinstance(mcp, list):
-        warnings += agents.mcp_config(mcp, ctx.main_checkout)[1]
+    warnings += agents.warnings(lead, mcp, ctx.main_checkout)
     brief = f"/factory-design revise {change}: requested by {task_id}: {text}"
     started = spawn.start(root, {"kind": "change", "id": change}, "designer", lead, brief,
                           str(ctx.main_checkout), f"{change} · design",

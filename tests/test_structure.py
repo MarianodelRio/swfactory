@@ -27,8 +27,8 @@ PROCESS_ALLOWLIST: dict[str, str] = {
 }
 
 FORMAT_ONLY: dict[str, str] = {
-    "agents": "imports subprocess only for subprocess.list2cmdline",
-    "antigravity": "imports subprocess only for subprocess.list2cmdline",
+    "adapters.agents.antigravity": "imports subprocess only for subprocess.list2cmdline",
+    "adapters.agents.codex": "imports subprocess only for subprocess.list2cmdline",
 }
 
 FORBIDDEN_PROCESS_IMPORTS = {"subprocess", "pty", "multiprocessing"}
@@ -75,21 +75,16 @@ SIZE_LIMITS: dict[str, int] = {
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'activity.py': 5,
-    'agents.py': 7,
-    'antigravity.py': 1,
     'board.py': 8,
     'improve.py': 17,
     'init_detect.py': 3,
     'init_plan.py': 5,
     'init_warnings.py': 5,
-    'launcher.py': 3,
+    'launcher.py': 1,
     'limits.py': 7,
     'models.py': 6,
     'orca.py': 3,
-    'planning.py': 2,
-    'reviews.py': 2,
     'sessions.py': 2,
-    'tasks.py': 2,
     'tokens.py': 4,
     'trust.py': 7,
 }

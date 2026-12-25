@@ -43,7 +43,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from swfactory import agents, antigravity, runs, system, workspaces
+from swfactory import agents, runs, system, workspaces
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
@@ -76,9 +77,9 @@ if sys.platform != "win32":
 
 
 def _hook_settings(provider: str, root: Path, cwd: str) -> agents.Settings:
-    if provider == "antigravity":
-        antigravity.write_hooks(root, agents.swfactory_program(), system.WINDOWS)
-    return agents.hook_settings(provider, state=root, cwd=cwd)
+    program = agents.swfactory_program()
+    agent_providers.get(provider).prepare_launch(root, program, system.WINDOWS)
+    return agents.hook_settings(provider, program, state=root, cwd=cwd)
 
 
 def grace_seconds() -> float:
@@ -622,7 +623,7 @@ def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Ru
     supervisor = Supervisor(root, run, grace_seconds(), supervise_review)
     if run.get("resume_session"):  # a run that goes on with an earlier session
         supervisor.session = str(run["resume_session"])
-    elif run["provider"] == "claude":  # Claude takes the session id we choose; Codex tells its own later
+    elif agent_providers.get(run["provider"]).chooses_session_id:
         supervisor.session = str(uuid.uuid4())
 
     def first_argv() -> list[str]:

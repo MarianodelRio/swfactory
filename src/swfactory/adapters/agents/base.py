@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from swfactory import system
 
+# Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
+# command-line arguments. None adds nothing.
+Settings = str | list[str] | None
+Mcp = str | list[str] | None
+
+HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small file
+
 
 class AgentProvider:
-    """Identity of one coding agent provider (defaults = 'nothing')."""
+    """Identity and behavior of one coding agent provider (defaults = 'nothing')."""
 
     name: str = ""
     label: str = ""
     program: str = ""
     env_var: str = ""
+    chooses_session_id: bool = False
+    supports_mcp: bool = False
 
     def command(self) -> list[str]:
         """The command prefix for running this provider, honoring its env override."""
@@ -22,3 +32,29 @@ class AgentProvider:
     def probe_version(self, timeout: float = 3.0) -> dict[str, Any]:
         """Whether the provider program is installed and its `--version`."""
         return system.probe_version(self.program, self.env_var, timeout)
+
+    def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
+                    settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+        """Command-line arguments after `command()` for a new interactive session."""
+        return [prompt]
+
+    def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
+                    cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
+        """Command-line arguments after `command()` to resume an existing session."""
+        return [prompt]
+
+    def prompt_note(self, role: str) -> str | None:
+        """Extra provider-specific instruction appended to a prompt for `role`, or None."""
+        return None
+
+    def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,
+                      cwd: str | None = None, home: Path | None = None) -> Settings:
+        """Hook settings to pass on the command line for one launch."""
+        return None
+
+    def prepare_launch(self, state: Path, program: list[str], windows: bool) -> None:
+        """Prepare provider state on disk before launching an agent."""
+
+    def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
+        """Warnings about launch configuration (e.g. missing MCP servers)."""
+        return []

@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import re
-import shlex
-import subprocess
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system, transcripts
+from swfactory import runs, transcripts
+from swfactory.adapters.agents.antigravity import (
+    HOOK_EVENTS,
+    SETTINGS_SUBPATH,
+    hooks_dir,
+    hooks_file,
+    hooks_payload,
+    launch_settings,
+    title_command,
+    user_title_command,
+    write_hooks,
+)
+from swfactory.adapters.agents.base import HOOK_TIMEOUT
 
-HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
-HOOK_TIMEOUT = 10
-SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
 IDLE_FROM_STATES = ("starting", "working", "waiting")
 NON_ACTIVE_STATES = ("authenticating", "idle", "error", "ended")
 FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit permission."
@@ -21,77 +27,28 @@ FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit 
 DESIGN_DECISION = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
 TRANSCRIPT_TAIL_BYTES = 64 * 1024
 
-
-def hooks_dir(state: Path) -> Path:
-    return state / "antigravity"
-
-
-def hooks_file(state: Path) -> Path:
-    return hooks_dir(state) / ".agents" / "hooks.json"
-
-
-def _command(argv: list[str], windows: bool) -> str:
-    return subprocess.list2cmdline(argv) if windows else shlex.join(argv)
-
-
-def hooks_payload(program: list[str], windows: bool) -> dict[str, Any]:
-    return {
-        "swfactory": {
-            event: [{
-                "type": "command",
-                "command": _command([*program, "agent-event", f"antigravity.{event}"], windows),
-                "timeout": HOOK_TIMEOUT,
-            }]
-            for event in HOOK_EVENTS
-        }
-    }
-
-
-def write_hooks(state: Path, program: list[str], windows: bool) -> Path:
-    """Write `<state>/antigravity/.agents/hooks.json` atomically and return `<state>/antigravity`."""
-    path = hooks_file(state)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    system.write_atomic(path, json.dumps(hooks_payload(program, windows), indent=2, ensure_ascii=False) + "\n")
-    return hooks_dir(state)
-
-
-def user_title_command(home: Path | None = None) -> str | None:
-    """Read the person's own `title.command` from `~/.gemini/antigravity-cli/settings.json`, defensively."""
-    path = (home or Path.home()) / SETTINGS_SUBPATH
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    title = data.get("title")
-    if not isinstance(title, dict):
-        return None
-    command = title.get("command")
-    return command if isinstance(command, str) and command.strip() else None
-
-
-def title_command(program: list[str], windows: bool, home: Path | None = None) -> str | None:
-    """The `title.command` for `--settings`, or None on Windows when the person already has one."""
-    theirs = user_title_command(home)
-    if windows:
-        if theirs is not None:
-            return None
-        return _command([*program, "agent-event", "antigravity.Title"], windows=True)
-    ours = _command([*program, "agent-event", "antigravity.Title"], windows=False)
-    if theirs is None:
-        return ours
-    return f'payload=$(cat); printf %s "$payload" | {ours}; printf %s "$payload" | {{ {theirs}\n}}'
-
-
-def launch_settings(program: list[str], windows: bool, hooks_folder: Path, cwd: str | None = None,
-                    home: Path | None = None) -> list[str]:
-    """The `--add-dir` and `--settings` arguments for launching or resuming `agy`."""
-    trusted = [c for c in dict.fromkeys((cwd, str(hooks_folder))) if c]
-    settings: dict[str, Any] = {"trustedWorkspaces": trusted}
-    if cmd := title_command(program, windows, home):
-        settings["title"] = {"type": "command", "command": cmd}
-    return ["--add-dir", str(hooks_folder), "--settings", json.dumps(settings, ensure_ascii=False)]
+__all__ = [
+    "DESIGN_DECISION",
+    "FORCE_ASK_REASON",
+    "HOOK_EVENTS",
+    "HOOK_TIMEOUT",
+    "IDLE_FROM_STATES",
+    "NON_ACTIVE_STATES",
+    "SETTINGS_SUBPATH",
+    "TRANSCRIPT_TAIL_BYTES",
+    "hooks_dir",
+    "hooks_file",
+    "hooks_payload",
+    "is_usage_limit",
+    "launch_settings",
+    "pre_tool_use",
+    "record_event",
+    "title_command",
+    "translate",
+    "usage_windows",
+    "user_title_command",
+    "write_hooks",
+]
 
 
 def is_usage_limit(text: str) -> bool:
