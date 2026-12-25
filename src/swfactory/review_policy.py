@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from swfactory import task_states
 from swfactory.proof import invalid, nonempty
+from swfactory.records import ReviewDiagnosis, ReviewReport, TrackedFinding
 from swfactory.state import State
 
 CAUSES = ("omitted_requirement", "incomplete_fix", "regression", "insufficient_evidence",
@@ -18,17 +20,20 @@ def limit(cfg: dict[str, Any]) -> int:
     return int(cfg["review"].get("max_failed_rounds", cfg["review"].get("max_rounds", 2)))
 
 
-def findings(record: State, kind: str | None = None) -> dict[str, dict[str, Any]]:
-    result: dict[str, dict[str, Any]] = {}
-    for report_index, report in enumerate(record.get("reviews", []), start=1):
+def findings(record: State, kind: str | None = None) -> dict[str, TrackedFinding]:
+    result: dict[str, TrackedFinding] = {}
+    reports: list[ReviewReport] = record.get("reviews", [])
+    for report_index, report in enumerate(reports, start=1):
         if report.get("historical") or (kind and report["type"] != kind):
             continue
         for key, assessment in report.get("finding_status", {}).items():
             if key in result:
-                result[key] = {**result[key], "status": assessment["status"], "reason": assessment["reason"]}
+                result[key] = cast(
+                    TrackedFinding, {**result[key], "status": assessment["status"], "reason": assessment["reason"]}
+                )
         for number, finding in enumerate(report["findings"], start=1):
             key = finding.get("id", f"history-{report['type']}-{report_index}.F{number}")
-            result[key] = {**finding, "id": key, "type": report["type"], "status": "unresolved"}
+            result[key] = cast(TrackedFinding, {**finding, "id": key, "type": report["type"], "status": "unresolved"})
     return result
 
 
@@ -38,13 +43,13 @@ def open_findings(record: State) -> list[dict[str, Any]]:
             for finding in findings(record).values() if finding["status"] != "resolved"]
 
 
-def where(finding: dict[str, Any]) -> str:
+def where(finding: Mapping[str, Any]) -> str:
     """`file:line` of a finding, as much of it as it has."""
     return f"{finding.get('file') or ''}:{finding.get('line') or ''}".strip(":")
 
 
 def prepare(report: dict[str, Any], run_id: str, state: State,
-            known_findings: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+            known_findings: dict[str, TrackedFinding] | None = None) -> dict[str, Any]:
     """Assign finding ids without guessing that similar prose describes the same defect."""
     known = findings(state, REVIEW) if known_findings is None else known_findings
     assessments = report.get("finding_status", {})
@@ -74,23 +79,24 @@ def prepare(report: dict[str, Any], run_id: str, state: State,
     return report
 
 
-def _diagnosis(value: Any) -> dict[str, Any]:
+def _diagnosis(value: Any) -> ReviewDiagnosis:
     """Free text; a table may add the `cause`."""
     value = value or "No diagnosis supplied"
     result = {"cause": "undetermined", **(value if isinstance(value, dict) else {"explanation": value})}
     if result["cause"] not in CAUSES or not nonempty(result.get("explanation")):
         raise invalid("diagnosis must be a text; cause, when given, must be a recognized one")
-    return result
+    return cast(ReviewDiagnosis, result)
 
 
-def append(state: State, saved: dict[str, Any], cfg: dict[str, Any]) -> State:
-    state["reviews"].append(saved)
+def append(state: State, saved: ReviewReport, cfg: dict[str, Any]) -> State:
+    reviews: list[ReviewReport] = state["reviews"]
+    reviews.append(saved)
     if not saved.get("historical") and saved["verdict"] == "pass":
         state["review_diagnosis"] = None
     if not saved.get("historical") and saved["verdict"] == "fail":
         period = state.get("review_period", 0)
         count = sum(r["type"] == REVIEW and r["verdict"] == "fail" and not r.get("historical")
-                    and r.get("period", 0) == period for r in state["reviews"])
+                    and r.get("period", 0) == period for r in reviews)
         state["review_diagnosis"] = {"failed_rounds": count, "limit": limit(cfg), "period": period,
                                      **saved["diagnosis"]}
         if count >= limit(cfg):

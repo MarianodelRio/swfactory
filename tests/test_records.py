@@ -12,14 +12,18 @@ from pathlib import Path
 import pytest
 from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
+from review_support import commit_work, prove
 
-from swfactory import board, critiques, planning, quick_records, runs
+from swfactory import board, critiques, planning, pr_body, quick_records, review_policy, review_status, runs
 from swfactory.records import (
     CritiqueRecord,
     PlanningDocument,
     QuickDocument,
+    ReviewReport,
+    ReviewRun,
     RunRecord,
 )
+from swfactory.state import TaskStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "records"
 
@@ -191,3 +195,135 @@ def test_legacy_run_fixture_loads_and_renders(tmp_path: Path) -> None:
     assert loaded is not None
     check(loaded, RunRecord, require_all=True)
     assert runs.liveness(loaded) == "finished"
+
+
+def test_full_review_flow_matches_schema(project, capsys, tmp_path: Path) -> None:
+    cfg = project.root / ".factory" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(f'schema_version = 1\n[checks]\ntest = {json.dumps(_py_cmd("print(1)"))}\n', encoding="utf-8")
+
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")
+    assert code == 0, out
+    store = TaskStore(project.root / ".factory" / "state")
+    record = store.read_task(TASK)
+    assert record is not None
+    wt = Path(record["workspace"]["path"])
+
+    commit_work(project, TASK)
+    prove(TASK)
+    record = store.read_task(TASK)
+    assert record is not None
+    commit1 = git("rev-parse", "HEAD", cwd=wt)
+    capsys.readouterr()
+
+    code, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
+    assert code == 0, out
+    run1_id = out["data"]["review_id"]
+    run1 = (store.read_task(TASK) or {})["review_runs"][-1]
+    report1 = {
+        "commit": commit1,
+        "verdict": "fail",
+        "findings": [
+            {
+                "severity": "major",
+                "kind": "quality",
+                "problem": "Missing edge-case guard",
+                "file": "src/bookings/model.py",
+                "line": 2,
+                "fix": "Check input before returning",
+            }
+        ],
+        "coverage": {
+            key: {
+                "status": "satisfied" if key.startswith("AC-") else "not_applicable",
+                "evidence": [run1["acceptance_evidence"][key]] if key.startswith("AC-") else [],
+                "note": "Checked.",
+            }
+            for key in run1["requirements"]
+        },
+        "diagnosis": {"cause": "incomplete_fix", "explanation": "Needs edge-case guard."},
+    }
+    report1_path = tmp_path / "r1.json"
+    report1_path.write_text(json.dumps(report1), encoding="utf-8")
+    code, out = cli(capsys, "task", "review-complete", TASK, "--review", run1_id, "--file", str(report1_path))
+    assert code == 0, out
+    finding_id = out["data"]["review"]["findings"][0]["id"]
+
+    commit2 = project.commit(
+        "src/bookings/model.py", "WEEKLY = 4\n\ndef rule(x=1):\n    return x\n", "fix guard", cwd=wt
+    )
+    prove(TASK)
+    capsys.readouterr()
+
+    code, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
+    assert code == 0, out
+    run2_id = out["data"]["review_id"]
+    run2 = (store.read_task(TASK) or {})["review_runs"][-1]
+    report2 = {
+        "commit": commit2,
+        "verdict": "pass",
+        "findings": [],
+        "finding_status": {finding_id: {"status": "resolved", "reason": "Guard added."}},
+        "coverage": {
+            key: {
+                "status": "satisfied" if key.startswith("AC-") else "not_applicable",
+                "evidence": [run2["acceptance_evidence"][key]] if key.startswith("AC-") else [],
+                "note": "Verified.",
+            }
+            for key in run2["requirements"]
+        },
+        "diagnosis": "All good.",
+    }
+    report2_path = tmp_path / "r2.json"
+    report2_path.write_text(json.dumps(report2), encoding="utf-8")
+    code, out = cli(capsys, "task", "review-complete", TASK, "--review", run2_id, "--file", str(report2_path))
+    assert code == 0, out
+
+    final = store.read_task(TASK)
+    assert final is not None
+    check(final["review_runs"], list[ReviewRun], require_all=True)
+    check(final["reviews"], list[ReviewReport], require_all=True)
+
+
+def test_legacy_review_records_load_and_render() -> None:
+    legacy_run = {
+        "id": "rev1",
+        "type": "quality",
+        "agent": "codex",
+        "attempt": 1,
+        "commit": "abcdef1",
+        "base_commit": "0000000",
+        "design_digest": "sha256:abc",
+        "status": "completed",
+        "requested_at": "2026-01-01T00:00:00Z",
+        "requirements": {"AC-01": "Do thing"},
+        "task_definition": {"id": TASK},
+        "verification_digest": "sha256:v",
+        "policy_digest": "sha256:p",
+        "evidence": ["git:abcdef1"],
+        "acceptance_evidence": {"AC-01": "git:abcdef1"},
+        "acceptance_status": {"AC-01": "verified"},
+        "previous_findings": {},
+        "period": 0,
+        "model": None,
+        "effort": None,
+    }
+    legacy_report = {
+        "commit": "abcdef1",
+        "verdict": "fail",
+        "findings": [{"severity": "minor", "kind": "quality", "problem": "Old style finding"}],
+        "finding_status": {},
+        "diagnosis": {"cause": "undetermined", "explanation": "Legacy"},
+        "type": "quality",
+        "reviewer": "codex",
+        "round": 1,
+    }
+    check(legacy_run, ReviewRun, require_all=True)
+    check(legacy_report, ReviewReport, require_all=True)
+    state = {"task": TASK, "review_runs": [legacy_run], "reviews": [legacy_report], "acceptance": {}, "checks": None}
+    assert review_status.review_runs_of(state) == []
+    assert len(review_policy.findings(state)) == 1
+    body = pr_body.build({"id": TASK, "change": CHANGE, "design": "design.md", "acceptance": {}}, state)
+    assert "Reviewed by codex: fail" in body

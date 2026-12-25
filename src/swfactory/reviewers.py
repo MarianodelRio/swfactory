@@ -8,6 +8,7 @@ from typing import Any
 from swfactory import config, models, task_context
 from swfactory.names import NAMES
 from swfactory.output import EXIT_USAGE, FactoryError
+from swfactory.records import ReviewRun
 from swfactory.state import State
 from swfactory.task_context import Context
 
@@ -64,7 +65,7 @@ def review_agent(record: State | None, cfg: dict[str, Any]) -> dict[str, Any]:
     attempts = record.get("attempts") or []
     attempt = attempts[-1] if attempts else {}
     attempt_id = attempt.get("id")
-    runs_for_attempt = [r for r in record.get("review_runs") or [] if r.get("attempt") == attempt_id]
+    runs_for_attempt: list[ReviewRun] = [r for r in record.get("review_runs") or [] if r.get("attempt") == attempt_id]
     latest_run = runs_for_attempt[-1] if runs_for_attempt else None
 
     if latest_run and latest_run.get("agent"):

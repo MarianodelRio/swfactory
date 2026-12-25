@@ -165,6 +165,7 @@ def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
     real_quick_write = swquick_records._write
     real_planning_write = swplanning._write
     real_runs_write = swruns._write
+    real_task_write = TaskStore._write_json
 
     def checked_critique_write(root: Path, record: swrecords.CritiqueRecord) -> None:
         check_record(record, swrecords.CritiqueRecord, require_all=False)
@@ -182,10 +183,18 @@ def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         check_record(run, swrecords.RunRecord, require_all=False)
         real_runs_write(root, run)
 
+    def checked_task_write(self: TaskStore, task_id: str, state: dict[str, Any]) -> None:
+        if "reviews" in state:
+            check_record(state["reviews"], list[swrecords.ReviewReport], require_all=False)
+        if "review_runs" in state:
+            check_record(state["review_runs"], list[swrecords.ReviewRun], require_all=False)
+        real_task_write(self, task_id, state)
+
     monkeypatch.setattr(swcritiques, "_write", checked_critique_write)
     monkeypatch.setattr(swquick_records, "_write", checked_quick_write)
     monkeypatch.setattr(swplanning, "_write", checked_planning_write)
     monkeypatch.setattr(swruns, "_write", checked_runs_write)
+    monkeypatch.setattr(TaskStore, "_write_json", checked_task_write)
 
 
 def load_fake(name: str) -> ModuleType:

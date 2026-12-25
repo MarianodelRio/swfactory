@@ -15,7 +15,7 @@ from collections.abc import Callable
 from importlib import resources
 from itertools import takewhile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     agents,
@@ -44,7 +44,7 @@ from swfactory import (
     verification,
 )
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.records import RunSubject
+from swfactory.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, TaskStore, now
 from swfactory.task_context import Context
@@ -74,10 +74,11 @@ def report_file(root: Path, run_id: str) -> Path:
     return antigravity.hooks_dir(root) / "reports" / f"{run_id}.json"
 
 
-def _find(state: State, run_id: str) -> dict[str, Any]:
-    for run in state.get("review_runs", []):
+def _find(state: State, run_id: str) -> ReviewRun:
+    runs_list: list[ReviewRun] = state.get("review_runs", [])
+    for run in runs_list:
         if run["id"] == run_id:
-            return dict(run)
+            return cast(ReviewRun, dict(run))
     open_run = next((r["id"] for r in reversed(review_status.review_runs_of(state))
                      if r["status"] in task_states.UNFINISHED_RUNS), None)
     raise FactoryError("review_not_found", f"review {run_id} is not recorded for this task", EXIT_PRECONDITION,
@@ -85,8 +86,8 @@ def _find(state: State, run_id: str) -> dict[str, Any]:
                        if open_run else None)
 
 
-def _delta(run: dict[str, Any], record: State, cwd: Path,
-           judge: Callable[[str], freshness.Decision] | None = None) -> dict[str, Any] | None:
+def _delta(run: ReviewRun, record: State, cwd: Path,
+           judge: Callable[[str], freshness.Decision] | None = None) -> ReviewRunDelta | None:
     """What `run` can limit itself to: the change since the last completed review of the same design
     and base, or, when the base moved with code the task depends on (`freshness`), of the same design: the
     reviewer gets what came in. None means the whole diff."""
@@ -110,7 +111,7 @@ def _delta(run: dict[str, Any], record: State, cwd: Path,
         incoming = decision.incoming
     if git.has_binary(previous["commit"], run["commit"], cwd):
         return None
-    delta = {"from_run": previous["id"], "from_commit": previous["commit"]}
+    delta: ReviewRunDelta = {"from_run": previous["id"], "from_commit": previous["commit"]}
     return {**delta, "incoming": incoming} if incoming else delta
 
 
@@ -135,7 +136,7 @@ def _snapshot(task_id: str, text: str, ctx: Context) -> str:
     return path.relative_to(ctx.store.root).as_posix()
 
 
-def _launch_prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None,
+def _launch_prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None,
                    cwd: Path, ctx: Context) -> str:
     """The prompt to launch; one over PROMPT_LIMIT goes to a file and a pointer is launched."""
     prompt = mask_secrets(_prompt(task, run, previous, cwd, ctx))
@@ -148,7 +149,7 @@ def _launch_prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str
             "and follow it exactly: it holds your role, what to review and how to deliver your report.")
 
 
-def _change(run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path) -> str:
+def _change(run: ReviewRun, previous: ReviewReport | None, cwd: Path) -> str:
     commit, base = run["commit"], run["base_commit"]
     if run.get("empty_diff"):
         return ("The diff against the base is empty (the work is already on the base branch, or nothing was "
@@ -173,7 +174,7 @@ def _change(run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path) -> 
     return text
 
 
-def _requirements(run: dict[str, Any]) -> str:
+def _requirements(run: ReviewRun) -> str:
     lines = []
     for key, text in run["requirements"].items():
         line = f"- {key}: {' '.join(text.split())}"
@@ -184,7 +185,7 @@ def _requirements(run: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _integration_brief(task: dict[str, Any], run: dict[str, Any], cwd: Path, ctx: Context) -> str:
+def _integration_brief(task: dict[str, Any], run: ReviewRun, cwd: Path, ctx: Context) -> str:
     """Whole-change scope and instructions, added to the prompt only for an integration review."""
     others = review_status.other_tasks(task, ctx)
     task_lines = []
@@ -220,7 +221,7 @@ def _integration_brief(task: dict[str, Any], run: dict[str, Any], cwd: Path, ctx
     return "\n".join(lines)
 
 
-def _prompt(task: dict[str, Any], run: dict[str, Any], previous: dict[str, Any] | None, cwd: Path,
+def _prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None, cwd: Path,
             ctx: Context) -> str:
 
     role = resources.files("swfactory").joinpath("templates/roles/reviewer.md").read_text(encoding="utf-8")
@@ -346,19 +347,21 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                            "use --allow-empty-diff", EXIT_PRECONDITION)
     snapshot = _snapshot(task_id, text, ctx)
     # A short id: the reviewer copies it into a command and a file name, and models mistype long ones.
-    run = {"id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent, "agent_source": agent_source,
-           "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
-           "base_commit": base_commit, "design_digest": design_model.digest(text),
-           "status": "reserved", "requested_at": now(), "agent_run": None,
-           "design_snapshot": snapshot, "requirements": required,
-           "task_definition": definition,
-           "verification_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
-           "evidence": sorted(evidence),
-           "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
-           "acceptance_status": {
-               key: value.get("status") if task_evidence.covers_behavior(value, last_behavior, cwd, judge) else "stale"
-               for key, value in record["acceptance"].items()},
-           "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0)}
+    run: ReviewRun = {
+        "id": uuid.uuid4().hex[:8], "type": REVIEW, "agent": agent, "agent_source": agent_source,
+        "model": model, "effort": effort, "attempt": attempt["id"], "commit": commit,
+        "base_commit": base_commit, "design_digest": design_model.digest(text),
+        "status": "reserved", "requested_at": now(), "agent_run": None,
+        "design_snapshot": snapshot, "requirements": required,
+        "task_definition": cast(dict[str, Any], definition),
+        "verification_digest": plan_digest, "policy_digest": file_policy.digest(cfg),
+        "evidence": sorted(evidence),
+        "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
+        "acceptance_status": {
+            key: value.get("status") if task_evidence.covers_behavior(value, last_behavior, cwd, judge) else "stale"
+            for key, value in record["acceptance"].items()},
+        "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0),
+    }
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
@@ -367,7 +370,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     delta = None if whole else _delta(run, record, cwd, judge)
     if delta:
         run["delta"] = delta
-    selected: dict[str, Any] = {}
+    selected: ReviewRun = cast(ReviewRun, {})
 
     def reserve(state: State) -> State:
         if state["state"] not in ("in_progress", "in_review"):
@@ -409,7 +412,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     since = selected.get("delta")
     prompt = _launch_prompt(task, selected,
                             review_status.review_report(reserved, since["from_run"]) if since else None, cwd, ctx)
-    data = {"task": task_id, "agent": selected["agent"], "model": selected["model"],
+    data: dict[str, Any] = {
+        "task": task_id, "agent": selected["agent"], "model": selected["model"],
             "review_id": selected["id"], "prompt": prompt, "launched": False, "run": selected,
             "notes": delivered, "paused": False,
             "next_step": f"swfactory task wait {task_id} --review {selected['id']} --timeout 1800 --json"}
@@ -553,7 +557,7 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
                      period=run.get("period", 0), submitted_report=submitted)
         if active["status"] != "cancelled":
             active.update(status="completed", completed_at=now())
-        return review_policy.append(state, saved, task_context.task_config(ctx))
+        return review_policy.append(state, cast(ReviewReport, saved), task_context.task_config(ctx))
 
     updated = ctx.store.update_task(task_id, apply, "review")
     return {"task": task_id, "state": updated["state"], "review": saved}, task_cards.card(task, updated, ctx)
@@ -598,7 +602,7 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
-def _stalled_next(task_id: str, run: dict[str, Any], ctx: Context) -> str:
+def _stalled_next(task_id: str, run: ReviewRun, ctx: Context) -> str:
     """Cancel the stalled review and request another, with the repository's other agent when there is one."""
     attempt = (ctx.store.read_task(task_id) or {}).get("attempts", [{}])[-1]
     other = attempt.get("agent") if attempt.get("agent") not in (None, run["agent"]) else None
