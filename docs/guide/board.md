@@ -131,7 +131,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   cannot be read shows as unknown, never as zero), the task's brief (or, without one, its change's goal) with
   the paths it touches and the tasks it depends on, every criterion and how it is verified, review findings, the **History**
   timeline (grouped by round — relaunch or changes requested — with launches, folded checkpoints, verify durations,
-  reviews, PR and merge, read from the task's events only when you open it) and technical details. The address with `#CHG-1.1`
+  reviews, PR and merge, read from the task's events only when you open it; steps you triggered with a click
+  say *from board*, and each board action also leaves a line in `.factory/state/board.log`) and technical details. The address with `#CHG-1.1`
   opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
   the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it
   shows the command to run again), to answer it there.

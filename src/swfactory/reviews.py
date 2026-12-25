@@ -619,7 +619,7 @@ def deliver(root: Path, agent: runs.Run) -> str:
     task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
     if agent.get("role") != "reviewer" or not task_id or not run_id:
         return "none"
-    store = TaskStore(root)
+    store = TaskStore(root, {"via": "launcher"})
     run = next((r for r in (store.read_task(task_id) or {}).get("review_runs", []) if r["id"] == run_id), None)
     if run is None or run["status"] in ("completed", "cancelled"):
         return "over"
