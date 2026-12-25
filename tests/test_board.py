@@ -543,7 +543,7 @@ def waiting_for_merge(working):
 
 
 def test_a_task_ready_to_merge_shows_that_it_waits_for_github(working, home, monkeypatch):
-    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: None)
+    monkeypatch.setattr(board.task_remote_checks, "ci_status", lambda record, ctx: None)
     assert task_in(collect(working, home))["merge_wait"] is None  # not ready to merge: nothing to wait for
     waiting_for_merge(working)
     assert task_in(collect(working, home))["merge_wait"] == {"checked_at": None, "error": None}
@@ -605,7 +605,7 @@ def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
         raise FactoryError("gh_unavailable", "gh is not installed", 69)
 
     monkeypatch.setattr(board.git, "pr_state", missing)
-    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: None)
+    monkeypatch.setattr(board.task_remote_checks, "ci_status", lambda record, ctx: None)
     store, ctx = waiting_for_merge(working)
     board_merges.watch_merges(ctx)  # the automatic check never raises
     task = task_in(collect(working, home))
@@ -1651,7 +1651,7 @@ def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypa
         "pull_request": {"number": 7, "url": "https://example.test/pr/7"},
     }, "x")
     ci_reply = {"status": "pending", "failed": [], "pending": ["test"]}
-    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: ci_reply)
+    monkeypatch.setattr(board.task_remote_checks, "ci_status", lambda record, ctx: ci_reply)
     board._ci_cache.clear()
     data = collect(working, home)
     task = task_in(data)
@@ -2244,8 +2244,9 @@ def _to_merge(working, home, monkeypatch, view):
         **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
         "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
     calls = []
-    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: {"status": "passed", "failed": [], "pending": []})
-    monkeypatch.setattr(board.tasks, "code_scanning_status", lambda record, ctx: calls.append(1) or view)
+    monkeypatch.setattr(board.task_remote_checks, "ci_status",
+                        lambda record, ctx: {"status": "passed", "failed": [], "pending": []})
+    monkeypatch.setattr(board.task_remote_checks, "code_scanning_status", lambda record, ctx: calls.append(1) or view)
     board._ci_cache.clear()
     board._scan_cache.clear()
     return calls
@@ -2268,7 +2269,7 @@ def test_block_makes_the_card_say_auto_merge_stopped(working, home, monkeypatch)
 def test_a_failed_ci_comes_before_blocked_scanning(working, home, monkeypatch):
     _to_merge(working, home, monkeypatch, _scanning_view("block", 1))
     failed = {"status": "failed", "failed": ["t"], "pending": []}
-    monkeypatch.setattr(board.tasks, "ci_status", lambda record, ctx: failed)
+    monkeypatch.setattr(board.task_remote_checks, "ci_status", lambda record, ctx: failed)
     board._ci_cache.clear()
     assert task_in(collect(working, home))["attention"]["kind"] == "ci_failed"
 

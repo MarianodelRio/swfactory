@@ -132,3 +132,28 @@ def _wait(process: subprocess.Popen[str], reader: threading.Thread, deadline: fl
 def _not_run(log: Path, header: str, reason: str) -> Run:
     log.write_text(mask_secrets(f"{header}not run: {reason}\n"), encoding="utf-8")
     return Run("not_run", mask_secrets(reason))
+
+
+def run_capture(command: list[str] | str, cwd: Path, timeout: float) -> tuple[int, str] | None:
+    """Run `command` in `cwd` with `timeout` seconds, capturing stdout; None on error or timeout."""
+    try:
+        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return None
+    return done.returncode, done.stdout
+
+
+def run_ready(command: str, cwd: Path, timeout: float) -> tuple[int | None, str]:
+    """Run a readiness `command` in `cwd` with `timeout` seconds; `(returncode, outcome_or_reason)`."""
+    try:
+        done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout:g} s"
+    except (ValueError, OSError) as exc:
+        return None, str(exc)
+    if done.returncode == 0:
+        return 0, ""
+    return (done.returncode,
+            f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}")

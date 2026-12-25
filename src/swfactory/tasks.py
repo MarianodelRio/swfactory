@@ -40,17 +40,13 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import datetime
 import fnmatch
 import json
-import os
 import shutil
 import statistics
-import subprocess
-import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +83,10 @@ from swfactory import (
     task_catalog,
     task_context,
     task_evidence,
+    task_execution,
+    task_remote_checks,
     task_states,
+    task_views,
     verification,
     workspaces,
 )
@@ -102,50 +101,13 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
-from swfactory.state import State, iso, now, parse
+from swfactory.state import State, iso, now
 from swfactory.task_context import Context
 
 _review_status = review_status
 
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
-
-
-def _base_name(ctx: Context, ask: bool) -> str:
-    """The base branch for a message; without `ask`, only if Orca was already asked."""
-    return (ctx.base() if ask else ctx.known_base()) or "the base branch"
-
-
-def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]:
-    """The task with its state and the reason it is not ready. Without `ask`, Orca is not asked
-    for the base branch's name."""
-    record = ctx.store.read_task(task["id"])
-    state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
-    workspace = (record or {}).get("workspace") or {}
-    return {
-        "id": task["id"],
-        "title": task["title"],
-        "change": task["change"],
-        "state": state,
-        "reason": reason,
-        "depends_on": task.get("depends_on", []),
-        "workspace": str(workspaces.path_of(workspace)) if workspace else None,
-        "branch": workspace.get("branch"),
-    }
-
-
-def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str, str | None]:
-    """`pending` or `ready` for a task without a state file: approval valid and every dependency
-    `done` (merged into the base branch)."""
-    if not task["approved"]:
-        return "pending", f"{task['change']} is awaiting approval"
-    for dep in task.get("depends_on", []):
-        record = ctx.store.read_task(dep)
-        if record is not None and record["state"] == "to_merge":
-            return "pending", f"waiting for {dep} to be merged into {_base_name(ctx, ask)}"
-        if record is None or record["state"] != "done":
-            return "pending", f"waiting for {dep} to be done"
-    return "ready", None
 
 
 def _merged(record: State, base: str, cwd: Path) -> str | None:
@@ -163,19 +125,8 @@ def _merged(record: State, base: str, cwd: Path) -> str | None:
     return (git.merged_at(tip, found, cwd) if record.get("commits") else None) or now()
 
 
-def _pr_call(record: State, call: Callable[[int], dict[str, Any]]) -> dict[str, Any] | None:
-    """What GitHub says of the task's pull request; None without one or without a usable `gh`."""
-    pull_request = record.get("pull_request")
-    if not pull_request:
-        return None
-    try:
-        return call(int(pull_request["number"]))
-    except FactoryError:
-        return None
-
-
 def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
-    return _pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
+    return task_remote_checks.pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
 
 
 def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
@@ -262,138 +213,6 @@ def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, close
     if merged and state == "to_merge":
         warnings += _after_merge(task_id, record, ctx)
     return warnings
-
-
-DEPLOY_STATUSES = ("succeeded", "pending", "failed", "rolled_back")
-DEPLOY_SETTLED = ("succeeded", "failed", "rolled_back")
-DEPLOY_CHECK_SECONDS = 60
-
-
-def record_deploys(ctx: Context) -> list[str]:
-    """Observe, for each merged (`done`) task, every environment's `deploy_check` and record its
-    result under `deploy`. swfactory never deploys anything: the repo's own read-only command
-    reports. Only environments without a settled fact for the task are checked here (`task
-    check-deploy` always checks again). Returns warnings (never raises, never blocks)."""
-    environments = [env for env in task_context.task_config(ctx)["environments"] if env.get("deploy_check")]
-    if not environments or not ctx.store.root.is_dir():
-        return []
-    warnings: list[str] = []
-    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
-        task_id = path.name.removesuffix(".events.jsonl")
-        record = ctx.store.read_task(task_id)
-        if record is None or record["state"] != "done":
-            continue
-        warnings += _check_deploys(task_id, record, environments, False, ctx)[1]
-    return warnings
-
-
-def _check_deploys(task_id: str, record: State, environments: list[dict[str, Any]], recheck: bool,
-                   ctx: Context) -> tuple[list[str], list[str]]:
-    """Run the deploy checks of `environments` for one merged task; (environments recorded,
-    warnings). A check that cannot run or prints no usable JSON is a gap: nothing is written."""
-    checked: list[str] = []
-    warnings: list[str] = []
-    head: str | None = None
-    for env in environments:
-        name = env["name"]
-        previous = (record.get("deploy") or {}).get(name) or {}
-        if not recheck and previous.get("status") in DEPLOY_SETTLED:
-            continue
-        # No merged SHA is stored (a squash merge makes a new one): the base branch's head when first
-        # checked stands for it, and is kept so later checks ask about the same commit.
-        sha = previous.get("checked_sha") or head or _base_head(ctx)
-        if not sha:
-            return checked, warnings + [f"cannot check the deploys of {task_id}: {ctx.base_error() or 'no base'}"]
-        head = head or sha
-        fact = _run_deploy_check(env, sha, ctx.main_checkout)
-        if fact is None:
-            warnings.append(f"the deploy check of {name} gave no usable result for {task_id}: not recorded")
-            continue
-        checked.append(name)
-        if {k: v for k, v in fact.items() if k != "checked_at"} == \
-                {k: v for k, v in previous.items() if k != "checked_at"}:
-            continue  # the same fact again: nothing to write
-
-        def apply(current: State, name: str = name, fact: dict[str, Any] = fact) -> State:
-            if current["state"] != "done":
-                return current  # something else changed it meanwhile
-            current["deploy"] = {**(current.get("deploy") or {}), name: fact}
-            return current
-
-        ctx.store.update_task(task_id, apply, "deploy_observed")
-    return checked, warnings
-
-
-def _base_head(ctx: Context) -> str | None:
-    base = ctx.base()
-    for ref in (f"origin/{base}", base) if base else ():
-        if git.ref_exists(ref, ctx.main_checkout):
-            return git.run(["rev-parse", ref], ctx.main_checkout)
-    return None
-
-
-def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any] | None:
-    """Run one environment's `deploy_check` with `{sha}` and `{environment}` filled in. It must
-    exit 0 and print `{"status", "sha", "checked_at"}`; anything else is None (no fact)."""
-    if system.shell_only(env["deploy_check"]):
-        return None  # `a && b` would run `a` with literal arguments
-    try:
-        command = system.command_line(env["deploy_check"])
-        if isinstance(command, list):
-            command = [arg.replace("{sha}", sha).replace("{environment}", env["name"]) for arg in command]
-        else:
-            command = command.replace("{sha}", sha).replace("{environment}", env["name"])
-        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=DEPLOY_CHECK_SECONDS)
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        return None
-    if done.returncode != 0:
-        return None
-    try:
-        output = json.loads(done.stdout)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(output, dict) or output.get("status") not in DEPLOY_STATUSES:
-        return None
-    reported_sha, checked_at = output.get("sha"), output.get("checked_at")
-    return {"status": output["status"], "sha": reported_sha if isinstance(reported_sha, str) else None,
-            "checked_at": checked_at if isinstance(checked_at, str) else now(), "checked_sha": sha,
-            "source": f"environments.{env['name']}.deploy_check"}
-
-
-def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`task check-deploy`: run every environment's deploy check for one merged task now, and
-    report each environment's `deploy_command` (never run) for the commit checked."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    if record["state"] != "done":
-        raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
-                           EXIT_PRECONDITION)
-    declared = task_context.task_config(ctx)["environments"]
-    environments = [env for env in declared if env.get("deploy_check")]
-    checked: list[str] = []
-    warnings: list[str] = []
-    if environments:
-        checked, warnings = _check_deploys(task_id, record, environments, True, ctx)
-        record = ctx.store.read_task(task_id) or record
-    else:
-        warnings.append("no environment in .factory/config.toml has a deploy_check")
-    data = {"task": task_id, "checked": checked, "deploy": record.get("deploy") or {}}
-    commands = _deploy_commands(record, declared, ctx)
-    if commands:
-        data["deploy_commands"] = commands
-    return data, warnings
-
-
-def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Context) -> dict[str, str]:
-    """Each environment's `deploy_command` for a merged task: `{sha}` is the commit its deploy was
-    checked for (or the base head), `{ref}` the base branch. Unknown values stay as written."""
-    declared = [env for env in environments if env.get("deploy_command")]
-    if not declared:
-        return {}
-    head, ref = _base_head(ctx), ctx.base()
-    return {env["name"]: config.fill_deploy_command(
-        env["deploy_command"], ((record.get("deploy") or {}).get(env["name"]) or {}).get("checked_sha") or head, ref)
-        for env in declared}
 
 
 def _record_merge_warnings(task_id: str, warnings: list[str], ctx: Context) -> None:
@@ -629,9 +448,9 @@ def list_tasks(ctx: Context, observe: bool = True) -> dict[str, Any]:
     """Without `observe`, only what is on disk: no git, `gh` or Orca."""
     if observe:
         record_merges(ctx)
-        record_deploys(ctx)
+        task_remote_checks.record_deploys(ctx)
     all_tasks = task_catalog.catalog(ctx)
-    return {"tasks": [view(task, ctx, ask=observe) for task in all_tasks.values()]}
+    return {"tasks": [task_views.view(task, ctx, ask=observe) for task in all_tasks.values()]}
 
 
 def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
@@ -648,10 +467,10 @@ def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
 
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record_merges(ctx)
-    record_deploys(ctx)
+    task_remote_checks.record_deploys(ctx)
     task = task_catalog.find_task(task_id, ctx)
     limits.refresh(task_id, ctx)
-    shown = view(task, ctx)
+    shown = task_views.view(task, ctx)
     shown.update(_verify_lock(task_id, ctx))
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
@@ -671,17 +490,19 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "review_agent": reviewers.review_agent(record, cfg),
             "review_status": review_status.gates(task, record, cfg, ctx) if record else {},
             "review_integration": review_status.covers_whole_change(task, record, ctx),
-            "freshness": task_freshness(task, record, cfg, ctx) if record and record["state"] in ACTIVE else None,
+            "freshness": (task_freshness(task, record, cfg, ctx)
+                          if record and record["state"] in task_views.ACTIVE else None),
             "adr": project_memory.adr_settings(cfg["docs"]["adr"]), "language": cfg["language"]["artifacts"],
             "ci_checks": mode, **({"ci_checks_reason": why} if why else {}),
             **({"ci_owed": {"checks": owed_checks, "acceptance": owed_acceptance,
                             "summary": _named_deferred(owed_checks, owed_acceptance)}}
                if owed_checks or owed_acceptance else {}),
             "sensitive": _sensitive_shown(task_id, record, ctx),
-            "unpublished": _unpublished(task, record, cfg),
-            **({"ci": ci_status(record, ctx)} if record and record.get("published_at") else {}),
+            "unpublished": task_views.unpublished(task, record, cfg),
+            **({"ci": task_remote_checks.ci_status(record, ctx)} if record and record.get("published_at") else {}),
             **({"code_scanning": scanning}
-               if record and record.get("published_at") and (scanning := code_scanning_status(record, ctx)) else {})}
+               if record and record.get("published_at")
+               and (scanning := task_remote_checks.code_scanning_status(record, ctx)) else {})}
 
 
 def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
@@ -692,11 +513,11 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     record = ctx.store.read_task(task_id)
     stored: State = record or {}
     cfg = task_context.task_config(ctx)
-    row = view(task, ctx, ask=False)
+    row = task_views.view(task, ctx, ask=False)
     state = row["state"]
-    unfinished = state in ACTIVE
+    unfinished = state in task_views.ACTIVE
     statuses = review_status.gates(task, stored, cfg, ctx) if record and unfinished else {}
-    pending = _unverified(task, stored)
+    pending = task_views.unverified(task, stored)
     workspace = stored.get("workspace")
     pull_request = stored.get("pull_request")
     data: dict[str, Any] = {
@@ -714,7 +535,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "last_checkpoint": stored.get("last_checkpoint"),
         **_brief_parts(task),
     }
-    if _unpublished(task, record, cfg):
+    if task_views.unpublished(task, record, cfg):
         data["unpublished"] = True
     if record and unfinished:
         data["sensitive"] = _sensitive_shown(task_id, record, ctx)
@@ -733,11 +554,6 @@ def _verify_lock(task_id: str, ctx: Context) -> dict[str, Any]:
     """`verify_lock` of a task whose verify runs or waits its turn; nothing otherwise."""
     place = locks.verify_places(ctx.store.root).get(task_id)
     return {"verify_lock": place} if place else {}
-
-
-def _unverified(task: dict[str, Any], record: State) -> list[str]:
-    acceptance = record.get("acceptance") or {}
-    return [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
 
 
 def _brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context,
@@ -824,51 +640,6 @@ def deferred_quick_passed(record: State) -> bool:
 
 def _named_deferred(checks: list[str], acceptance: list[str]) -> str:
     return f"checks {', '.join(checks)}" + (f"; {', '.join(acceptance)}" if acceptance else "")
-
-
-CI_TIMEOUT_SHOW = 10.0
-
-
-def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
-    """The CI of a published task's PR, read live; None without a PR or a usable `gh`."""
-    return _pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
-
-
-def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: dict[str, Any]) -> dict[str, Any]:
-    """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
-    `alerts` (new ones), `ok` (none), `pending` (head not analysed yet) or `unavailable` (with `why`);
-    `blocked` when `block` stops the merge."""
-    if scan["status"] == "pending":
-        return {"mode": mode, "status": "pending", "count": 0, "new": [], "blocked": False}
-    if scan["status"] != "ok":
-        return {"mode": mode, "status": "unavailable", "why": scan["why"], "count": 0, "new": [], "blocked": False}
-    number, count = pull_request["number"], scan["count"]
-    url = str(pull_request.get("url") or "").rsplit("/pull/", 1)[0]
-    return {"mode": mode, "status": "alerts" if count else "ok", "count": count, "new": scan["new"],
-            "blocked": mode == "block" and count > 0,
-            "url": f"{url}/security/code-scanning?query=pr%3A{number}" if url.startswith("https://") else None}
-
-
-def scanning_line(scan: dict[str, Any], number: int) -> str:
-    """`PR #n adds N new code scanning alerts (rule path:line URL; ...)`, with what `block` did."""
-    count = scan["count"]
-    noun = f"new code scanning alert{'s' if count != 1 else ''}"
-    line = f"PR #{number} adds {count} {noun} ({landing.alert_places(scan)})"
-    return line + ("; automatic merge is stopped" if scan["blocked"] else "")
-
-
-def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
-    """The new code scanning alerts of a published task's PR, read live (never raises); None when
-    `[git] code_scanning` is `off`, or without a PR or a base."""
-    mode = str(task_context.task_config(ctx)["git"]["code_scanning"])
-    pull_request, base = record.get("pull_request"), ctx.base()
-    if mode == "off" or not pull_request or base is None:
-        return None
-    branch = record.get("branch")
-    head = (git.commit_of(f"refs/heads/{branch}", ctx.main_checkout) if branch else None) or (
-        record.get("commits") or [None])[-1]
-    scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
-    return code_scanning_view(mode, scan, pull_request)
 
 
 def _behind(record: State | None, ctx: Context) -> int | None:
@@ -969,7 +740,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                            next=f"swfactory task show {task_id}")
     base = ctx.base_or_raise()
     synced = sync_repo(ctx)
-    shown = view(task, ctx)
+    shown = task_views.view(task, ctx)
     if shown["state"] != "ready":
         raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
                            next=f"swfactory task show {task_id}")
@@ -1077,7 +848,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     names the opener of an earlier run to reuse while it is usable."""
     task = task_catalog.find_task(task_id, ctx)
     if ctx.store.read_task(task_id) is None:
-        task_states.reject({"task": task_id}, "launch", f"it is {view(task, ctx)['state']}; claim it first")
+        task_states.reject({"task": task_id}, "launch", f"it is {task_views.view(task, ctx)['state']}; claim it first")
     attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
     chosen, warnings = reviewers.launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
@@ -1350,7 +1121,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     light_run = [(n, e, c) for n, e, c in to_run if e.get("slot") is False]
     slot_run = [(n, e, c) for n, e, c in to_run if e.get("slot") is not False]
     if light is None and to_run:
-        _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+        task_execution.require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
     executions: list[dict[str, Any]] = list(light["executions"]) if light is not None else []
     failures: list[dict[str, Any]] = list(light["failures"]) if light is not None else []
     folder = (light["folder"] if light is not None
@@ -1358,8 +1129,8 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     keep = bool(failures)
     handover = False
     try:
-        with _changed_env(ctx.base(), cwd) as changed_env:
-            env = {**_jobs_env(cfg), **changed_env}
+        with task_execution.changed_env(ctx.base(), cwd) as changed_env:
+            env = {**task_execution.jobs_env(cfg), **changed_env}
 
             def run_items(items: list[tuple[int, dict[str, Any], str]]) -> None:
                 nonlocal keep
@@ -1367,9 +1138,10 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                     assert folder is not None
                     log = folder / f"quick-{number}.txt"
                     locks.verify_step(ctx.store.root, task_id, entry["id"])
-                    _announce(f"verify --quick: running {entry['id']} (output: {log})")
+                    task_execution.announce(f"verify --quick: running {entry['id']} (output: {log})")
                     began = time.monotonic()
-                    done = runner.run(cmd, cwd, entry.get("cwd", ""), log, _timeout_minutes(entry, cfg), env)
+                    done = runner.run(cmd, cwd, entry.get("cwd", ""), log,
+                                      task_execution.timeout_minutes(entry, cfg), env)
                     secs = round(time.monotonic() - began, 1)
                     item: dict[str, Any] = {
                         "id": entry["id"], "command": cmd, "status": done.status,
@@ -1382,7 +1154,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                         item["log"] = str(log)
                         failures.append({"id": entry["id"], "evidence": str(log), "reason": reason})
                         tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-                        _announce(f"verify --quick: {entry['id']} {reason}, last lines:\n{tail}")
+                        task_execution.announce(f"verify --quick: {entry['id']} {reason}, last lines:\n{tail}")
                     executions.append(item)
 
             if light is None:
@@ -1464,7 +1236,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     plan_digest = verification.digest(entries)
 
     def evidence_of_ready(report: str) -> list[str]:
-        output = _evidence_dir(task_id, ctx) / "ready.txt"
+        output = task_execution.evidence_dir(task_id, ctx) / "ready.txt"
         output.write_text(mask_secrets(report), encoding="utf-8")
         return [f"evidence: {output}"]
 
@@ -1531,14 +1303,14 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     usual_light = _usual_seconds([e for _, e in light_execute], record, ctx) if light_execute and light is None else []
     usual_slot = _usual_seconds([e for _, e in slot_execute], record, ctx) if slot_execute else []
     if light is None and to_execute:
-        _require_ready(cfg, cwd, evidence_of_ready)
+        task_execution.require_ready(cfg, cwd, evidence_of_ready)
     reasons: dict[str, str] = dict(light["reasons"]) if light is not None else {}  # why each execution run did not pass
     ran: dict[str, dict[str, Any]] = dict(light["ran"]) if light is not None else {}
     deferred: dict[str, dict[str, Any]] = dict(light["deferred"]) if light is not None else {}
     evidence_dir = (light["evidence_dir"] if light is not None
-                    else (_evidence_dir(task_id, ctx) if to_execute or to_defer else None))
-    with _changed_env(base, cwd) as changed_env:
-        env = {**_jobs_env(cfg), **changed_env}
+                    else (task_execution.evidence_dir(task_id, ctx) if to_execute or to_defer else None))
+    with task_execution.changed_env(base, cwd) as changed_env:
+        env = {**task_execution.jobs_env(cfg), **changed_env}
 
         def run_batch(batch_run: list[tuple[int, dict[str, Any]]],
                       batch_quick: list[tuple[int, dict[str, Any]]],
@@ -1548,10 +1320,10 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                 output = evidence_dir / f"execution-{number}.txt"
                 rest = _total([*batch_usual[position + 1:], *([rest_after] if rest_after is not None else [])])
                 locks.verify_step(ctx.store.root, task_id, entry["id"], batch_usual[position], rest)
-                _announce(f"verify: running {entry['id']} (output: {output})")
+                task_execution.announce(f"verify: running {entry['id']} (output: {output})")
                 began = time.monotonic()
                 done = runner.run(entry["command"], cwd, entry.get("cwd", ""), output,
-                                  _timeout_minutes(entry, cfg), env)
+                                  task_execution.timeout_minutes(entry, cfg), env)
                 base_entry = {k: v for k, v in entry.items() if k != "quick"}
                 ran[entry["id"]] = {**base_entry, "status": done.status, "commit": commit,
                                     "evidence": output.relative_to(ctx.store.root).as_posix(),
@@ -1561,7 +1333,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                     reasons[entry["id"]] = ("not run" if done.status == "not_run" else
                                             "timed out" if done.timed_out else f"exit {done.exit_code}")
                     tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-                    _announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
+                    task_execution.announce(f"verify: {entry['id']} {reasons[entry['id']]}, last lines:\n{tail}")
             offset = len(batch_run)
             for index, (number, entry) in enumerate(batch_quick):
                 assert evidence_dir is not None
@@ -1569,9 +1341,10 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                 output = evidence_dir / f"execution-{number}.txt"
                 rest = _total([*batch_usual[pos + 1:], *([rest_after] if rest_after is not None else [])])
                 locks.verify_step(ctx.store.root, task_id, entry["id"], batch_usual[pos], rest)
-                _announce(f"verify: running {entry['id']} (quick, output: {output})")
+                task_execution.announce(f"verify: running {entry['id']} (quick, output: {output})")
                 began = time.monotonic()
-                done = runner.run(entry["quick"], cwd, entry.get("cwd", ""), output, _timeout_minutes(entry, cfg), env)
+                done = runner.run(entry["quick"], cwd, entry.get("cwd", ""), output,
+                                  task_execution.timeout_minutes(entry, cfg), env)
                 secs = round(time.monotonic() - began, 1)
                 evidence_rel = output.relative_to(ctx.store.root).as_posix()
                 quick_meta = {"status": done.status, "seconds": secs, "evidence": evidence_rel}
@@ -1585,7 +1358,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                     reasons[entry["id"]] = ("not run" if done.status == "not_run" else
                                             "timed out" if done.timed_out else f"exit {done.exit_code}")
                     tail = "\n".join(done.output.splitlines()[-FAILURE_LINES:])
-                    _announce(f"verify: {entry['id']} (quick) {reasons[entry['id']]}, last lines:\n{tail}")
+                    task_execution.announce(
+                        f"verify: {entry['id']} (quick) {reasons[entry['id']]}, last lines:\n{tail}")
 
         def skip_slot_checks() -> None:
             for number, entry in slot_run:
@@ -1676,8 +1450,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         return state
 
     updated = ctx.store.update_task(task_id, apply, "verify")
-    warnings = [UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
-    warnings += _untracked_warning(untracked)
+    warnings = [task_execution.UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
+    warnings += task_execution.untracked_warning(untracked)
     by_id = {execution["id"]: execution for execution in executions}
     passed = {key for key, run in by_id.items() if run["status"] in ("passed", "ci") and current(run)}
     if partial:
@@ -1729,9 +1503,6 @@ def _total(seconds: list[float | None]) -> float | None:
     return sum(known) if len(known) == len(seconds) else None
 
 
-READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
-
-
 def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
     """The execution ids `--only` names; a check may be named without its `check:` prefix."""
     valid = [entry["id"] for entry in entries]
@@ -1781,172 +1552,6 @@ def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, 
     return warnings
 
 
-def _timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
-    """A project check may set its own limit; AC commands use `verify.timeout_minutes`."""
-    own = [cfg["checks"][name].get("timeout_minutes") for name in entry["checks"]]
-    return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))
-
-
-@contextlib.contextmanager
-def _changed_env(base: str | None, cwd: Path) -> Iterator[dict[str, str]]:
-    """`SWFACTORY_BASE` (the merge-base commit) and `SWFACTORY_CHANGED` (path of a temp file with one
-    changed path per line, committed since base plus uncommitted working-tree changes)."""
-    if not base:
-        yield {}
-        return
-    try:
-        merge_base = git.merge_base(base, cwd)
-        committed = git.changed_files(base, cwd)
-        changed, untracked = git.uncommitted(cwd)
-    except FactoryError:
-        yield {}
-        return
-    paths = sorted(set(committed) | set(changed) | set(untracked))
-    with tempfile.TemporaryDirectory(prefix="swfactory-changed-") as folder:
-        file = Path(folder) / "changed.txt"
-        file.write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
-        yield {"SWFACTORY_BASE": merge_base, "SWFACTORY_CHANGED": str(file)}
-
-
-def _jobs_env(cfg: dict[str, Any]) -> dict[str, str]:
-    """What tells a check how many processes to use when verifies are limited: the cores divided
-    by the slots, also as pytest-xdist's `-n auto` unless the person set that."""
-    slots = config.verify_slots(cfg)
-    if slots is None:
-        return {}
-    jobs = str(max(1, (os.cpu_count() or 1) // slots))
-    env = {"SWFACTORY_JOBS": jobs}
-    if "PYTEST_XDIST_AUTO_NUM_WORKERS" not in os.environ:
-        env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = jobs
-    return env
-
-
-def _announce(line: str) -> None:
-    """Tell whoever is waiting where to follow the output; stdout is left to the result."""
-    print(mask_secrets(line), file=sys.stderr, flush=True)
-
-
-UNCOMMITTED_VERIFY = "the workspace has uncommitted changes: commit them and verify again before finishing"
-
-
-def _untracked_warning(untracked: list[str]) -> list[str]:
-    """Untracked files are not part of the branch: a new module left out would break it."""
-    if not untracked:
-        return []
-    listed = ", ".join(untracked[:5]) + (", ..." if len(untracked) > 5 else "")
-    return [f"untracked files are not part of the branch ({listed}): commit them if they belong to the work"]
-
-
-def _evidence_dir(task_id: str, ctx: Context) -> Path:
-    """A new folder for one run's evidence, `evidence/<task>/<UTC time>`, so a later run never
-    overwrites the output an earlier event points to."""
-    base = ctx.store.root / "evidence" / task_id
-    base.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-    folder, number = base / stamp, 1
-    while True:
-        try:
-            folder.mkdir()
-            return folder
-        except FileExistsError:
-            number += 1
-            folder = base / f"{stamp}-{number}"
-
-
-def _require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
-    """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
-    what `details` makes of its output."""
-    ready = cfg["verify"].get("ready")
-    if not ready:
-        return
-    command, subdir = ready["command"], ready["cwd"]
-    reason = system.shell_only(command)  # why it cannot run, as text
-    if reason is None and subdir and not (root / subdir).is_dir():
-        reason = f"cwd `{subdir}` is not a folder in {root}"
-    if reason is None:
-        try:
-            done = subprocess.run(system.command_line(command), cwd=root / subdir, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=READY_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            reason = f"timed out after {READY_TIMEOUT_SECONDS:g} s"
-        except (ValueError, OSError) as exc:
-            reason = str(exc)
-        else:
-            if done.returncode == 0:
-                return
-            outcome = f"exit code: {done.returncode}\n\n--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}"
-    if reason is not None:
-        outcome = f"not run: {reason}"
-    message = f"the environment is not ready (`{command}` failed): start it, then verify again"
-    raise FactoryError("environment_not_ready", mask_secrets(message), EXIT_PRECONDITION,
-                       details(f"command: {command}\n{outcome}\n"),
-                       next="tell the person, with this output; never start shared services from the task's worktree")
-
-
-def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`swfactory check`: run the project checks in `cwd`, for a quick change outside any task.
-    `ci = true` checks are skipped unless `[verify] ci_checks = "local"`. Nothing is recorded: the
-    output can be followed in a temporary file, kept only for a check that did not pass, whose
-    output (its end) is also returned."""
-    cfg = task_context.task_config(ctx)
-    checks = cfg["checks"]
-    if not checks:
-        raise FactoryError("checks_missing", "no checks are configured in .factory/config.toml", EXIT_PRECONDITION,
-                           next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
-    # Nothing is recorded here, so the end of the output goes in the error itself.
-    results: dict[str, dict[str, Any]] = {}
-    env = _jobs_env(cfg)
-    defer = cfg["verify"]["ci_checks"] == "defer"
-    skipped = [name for name, check in checks.items() if defer and check.get("ci")]
-    to_run = [(number, name, check) for number, (name, check) in enumerate(checks.items(), start=1)
-              if name not in skipped]
-    light = [(n, name, check) for n, name, check in to_run if check.get("slot") is False]
-    heavy = [(n, name, check) for n, name, check in to_run if check.get("slot") is not False]
-    slots = config.verify_slots(cfg)
-    if to_run:
-        _require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
-    folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
-    keep = False
-    try:
-        with _changed_env(ctx.base(), cwd) as changed_env:
-            full_env = {**env, **changed_env}
-
-            def run_group(group: list[tuple[int, str, Any]]) -> None:
-                nonlocal keep
-                for number, name, check in group:
-                    log = folder / f"check-{number}.txt"
-                    _announce(f"check: running {name} (output: {log})")
-                    started = time.monotonic()
-                    done = runner.run(check["command"], cwd, check["cwd"], log,
-                                      _timeout_minutes({"checks": [name]}, cfg), full_env)
-                    kept = {"passed": "", "failed": done.output[-3000:], "not_run": done.output}[done.status]
-                    results[name] = {"command": check["command"], "status": done.status, "output": kept,
-                                     "seconds": round(time.monotonic() - started, 1)}
-                    if done.status != "passed":
-                        results[name]["log"], keep = str(log), True
-
-            run_group(light)
-            if any(r["status"] != "passed" for r in results.values()):
-                for number, name, check in heavy:
-                    log = folder / f"check-{number}.txt"
-                    note = "not run: skipped because a light check failed"
-                    log.write_text(mask_secrets(f"command: {check['command']}\n{note}\n"), encoding="utf-8")
-                    results[name] = {"command": check["command"], "status": "not_run", "output": note,
-                                     "seconds": 0.0, "log": str(log)}
-                    keep = True
-            elif heavy:
-                lock = (locks.shared_verify(ctx.store.root, "swfactory check", slots=slots)
-                        if slots else contextlib.nullcontext())
-                with lock:
-                    run_group(heavy)
-    finally:
-        if not keep:
-            shutil.rmtree(folder, ignore_errors=True)
-    warnings = [f"left to the PR's CI, not run: {', '.join(skipped)}"] if skipped else []
-    data = {"passed": all(r["status"] == "passed" for r in results.values()), "checks": results, "skipped": skipped}
-    return data, warnings
-
-
 def _manual_ac(task_id: str, ac: str, ctx: Context) -> State:
     """The record of a started task whose `ac` is a `manual` one that can be recorded now."""
     task, record = _verifiable(task_id, ctx)
@@ -1969,7 +1574,7 @@ def verify_manual(task_id: str, ac: str, evidence: Path, ctx: Context,
     if is_secret_file(str(evidence)):
         message = f"{evidence.name} looks like a secret (key or .env file) and cannot be evidence"
         raise FactoryError("secret_file_refused", message, EXIT_PRECONDITION)
-    target = _evidence_dir(task_id, ctx) / f"{ac}{suffix}"
+    target = task_execution.evidence_dir(task_id, ctx) / f"{ac}{suffix}"
     cwd = task_context.workspace_path(record)
     commit = git.run(["rev-parse", "HEAD"], cwd)
     if suffix.lower() in TEXT_EVIDENCE:
@@ -2014,7 +1619,7 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
 
     ctx.store.update_task(task_id, apply, "refresh_manual")
     data = {"task": task_id, "acceptance": {ac: json.loads(mask_secrets(json.dumps(refreshed)))}}
-    return data, [UNCOMMITTED_VERIFY] if dirty else []
+    return data, [task_execution.UNCOMMITTED_VERIFY] if dirty else []
 
 
 def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
@@ -2107,7 +1712,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
         else:
             warnings.append(f"proven by the PR's CI, not run here ({_named_deferred(owed_checks, owed_acceptance)}): "
                             "do not merge on red")
-    warnings += _untracked_warning(untracked)
+    warnings += task_execution.untracked_warning(untracked)
     unfixed = review_policy.open_findings(updated)
     for finding in unfixed:
         at = review_policy.where(finding)
@@ -2119,7 +1724,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
     if cfg["review"]["mode"] != "never" and review_status.missing_whole_change_review(task, updated, ctx):
         warnings.append("no review covered the whole change")
     pr_on_done = str(cfg["git"]["pr_on_done"])
-    integrate = _integrate_mode(task, cfg)
+    integrate = task_views.integrate_mode(task, cfg)
     warnings += task_cards.card(task, updated, ctx)
     published: dict[str, Any] | None = None
     next_step: str | None = None
@@ -2311,7 +1916,7 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
 
     def apply(state: State) -> State:
         nonlocal replaced
-        task_states.require(state, ACTIVE, "approve a category for")
+        task_states.require(state, task_views.ACTIVE, "approve a category for")
         others = [e for e in state.get("category_approvals") or [] if e.get("category") != category]
         replaced = len(others) != len(state.get("category_approvals") or [])
         state["category_approvals"] = [*others, entry]
@@ -2393,21 +1998,6 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
 _SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
 
 
-def _integrate_mode(task: dict[str, Any], cfg: dict[str, Any]) -> str:
-    """Effective integration mode for a task: its own `integrate` or `git.integrate`."""
-    return str(task.get("integrate") or cfg["git"]["integrate"])
-
-
-def _unpublished(task: dict[str, Any], record: State | None, cfg: dict[str, Any]) -> bool:
-    """Whether a finished task integrates by PR and has not opened one yet."""
-    return (
-        record is not None
-        and record["state"] == "to_merge"
-        and _integrate_mode(task, cfg) == "pr"
-        and not record.get("pull_request")
-    )
-
-
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "to_merge":
@@ -2436,7 +2026,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = _integrate_mode(task, task_context.task_config(ctx))  # `pr` (the person merges) or `merge`
+    mode = task_views.integrate_mode(task, task_context.task_config(ctx))  # `pr` (the person merges) or `merge`
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
@@ -2471,7 +2061,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                 branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
-                checks=lambda folder: run_checks(folder, ctx)[0], code_scanning=scan_mode)
+                checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode)
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
             scan = landed.code_scanning
             if landed.updated:
@@ -2481,7 +2071,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                 warnings.append(blocker)
         if scan is None and scan_mode != "off" and not merged:
             head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
-            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
+            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout,
+                                            task_remote_checks.CI_TIMEOUT_SHOW, head=head)
         if merged:
             try:
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
@@ -2496,10 +2087,10 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     if scan is not None and pull_request:
-        shown = code_scanning_view(scan_mode, scan, pull_request)
+        shown = task_remote_checks.code_scanning_view(scan_mode, scan, pull_request)
         data["code_scanning"] = shown
         if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
-            warnings.append(scanning_line(shown, pull_request["number"]))
+            warnings.append(task_remote_checks.scanning_line(shown, pull_request["number"]))
         elif shown["status"] == "pending" and not (blocker and "code scanning" in blocker):
             warnings.append(f"code scanning has not analysed PR #{pull_request['number']}'s head commit yet (pending)")
         elif shown["status"] == "unavailable" and scan_mode == "block":
@@ -2541,48 +2132,13 @@ def _proven_words(record: State) -> str:
 
 
 STALE_MINUTES = 10
-ACTIVE = ("in_progress", "in_review", "blocked", "interrupted")
-
-
-def _liveness_and_interrupt(task: dict[str, Any], ctx: Context,
-                            persist: bool = True) -> tuple[str | None, State | None]:
-    """Ask Orca about the lead agent of an `in_progress` or `in_review` task; a session that
-    finished before `finish` moves the task to `interrupted` now (not with `persist` false: a
-    preview changes nothing)."""
-    record = ctx.store.read_task(task["id"])
-    if record is None or record["state"] not in task_states.WORKING:
-        return None, record
-    attempt = record["attempts"][-1]["id"]
-    liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    if liveness == "finished" and persist:
-        def interrupt(state: State) -> State:
-            if state["state"] not in task_states.WORKING or state["attempts"][-1]["id"] != attempt:
-                return state  # something else changed the task meanwhile
-            return task_states.transition(state, "interrupt")
-
-        record = ctx.store.update_task(task["id"], interrupt, "interrupted")
-        task_cards.card(task, record, ctx)
-    return liveness, record
-
-
-def _broken_link(record: State | None) -> bool | None:
-    """True if the task's workspace folder no longer exists."""
-    if record is None or record["state"] not in ACTIVE or not record.get("workspace"):
-        return False
-    return not workspaces.exists(task_context.workspace_path(record))
-
-
-def _minutes_since(timestamp: str | None) -> int | None:
-    if not timestamp:
-        return None
-    return int((datetime.datetime.now(datetime.UTC) - parse(timestamp)).total_seconds() // 60)
 
 
 def sync_repo(ctx: Context, force: bool = True) -> list[str]:
     """Fetch origin, bring the local base branch up to date (see swfactory.sync) and record the
     tasks whose work is now merged."""
     warnings = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force)
-    return warnings + record_merges(ctx) + record_deploys(ctx)
+    return warnings + record_merges(ctx) + task_remote_checks.record_deploys(ctx)
 
 
 def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -2603,7 +2159,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
     observe = sync.observation_due(ctx.store.root) or full
     if observe:
-        synced += record_merges(ctx) + record_deploys(ctx)
+        synced += record_merges(ctx) + task_remote_checks.record_deploys(ctx)
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
@@ -2614,19 +2170,20 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
 
     places = locks.verify_places(ctx.store.root)
     for task in all_tasks.values():
-        liveness, record = _liveness_and_interrupt(task, ctx)
+        liveness, record = task_views.liveness_and_interrupt(task, ctx)
         if observe:
             record = limits.refresh(task["id"], ctx)
-        row = task_row(task, record, liveness, _broken_link(record), cfg, ctx)
+        row = task_row(task, record, liveness, task_views.broken_link(record), cfg, ctx)
         reviewing = record is not None and row["state"] == "in_review" and (
             row["review_status"].get("review") in ("running", "pending"))
         needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
-                   if record and record["state"] in ACTIVE else None)
+                   if record and record["state"] in task_views.ACTIVE else None)
         if record and row["state"] == "to_merge" and record.get("published_at") and (
-                scanning := code_scanning_status(record, ctx)):
+                scanning := task_remote_checks.code_scanning_status(record, ctx)):
             row["code_scanning"] = scanning
             if scanning["count"]:
-                attention.append(f"{task['id']}: {scanning_line(scanning, record['pull_request']['number'])}")
+                line = task_remote_checks.scanning_line(scanning, record["pull_request"]["number"])
+                attention.append(f"{task['id']}: {line}")
         if place := places.get(task["id"]):
             row["verify_lock"] = place
         row["needs_you"] = needing is not None
@@ -2667,7 +2224,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
              cfg: dict[str, Any], ctx: Context, review_status: bool = True) -> dict[str, Any]:
     """One task as `status` shows it, from its record and what Orca said about it. `review_status`
     False skips the review gates (git calls) for a task whose reviews no longer matter."""
-    row = view(task, ctx)
+    row = task_views.view(task, ctx)
     statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
     attempt = task_cards.last_attempt(record)
     checkpoint = (record or {}).get("last_checkpoint")
@@ -2679,7 +2236,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         review_agent=reviewers.review_agent(record, cfg),
         liveness=liveness,
         last_checkpoint=checkpoint,
-        minutes_since_checkpoint=_minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
+        minutes_since_checkpoint=task_views.minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
         acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
         reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
         review_status=statuses or {},
@@ -2691,7 +2248,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         rework=(record or {}).get("rework") or [],
         broken_link=broken,
         limit=(record or {}).get("limit"),
-        unpublished=_unpublished(task, record, cfg),
+        unpublished=task_views.unpublished(task, record, cfg),
         next_step=_next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
     return row
@@ -2767,13 +2324,13 @@ def _next_step(
             if cfg["git"]["cleanup"] == "always":
                 return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
-        return f"nothing: merged into {_base_name(ctx, ask)}"
+        return f"nothing: merged into {task_views.base_name(ctx, ask)}"
     return "nothing"
 
 
 def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
     """Next step of a finished task: publish it, then the person merges it (or its PR)."""
-    base = _base_name(ctx, ask)
+    base = task_views.base_name(ctx, ask)
     branch = record["workspace"]["branch"]
     pull_request = record.get("pull_request")
     if pull_request and pull_request.get("closed"):
@@ -2850,7 +2407,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     its terminal is still open (an agent out of quota, for example). Files are never touched and
     nothing is launched."""
     task, _ = task_catalog.started_task(task_id, ctx)
-    liveness, current = _liveness_and_interrupt(task, ctx)
+    liveness, current = task_views.liveness_and_interrupt(task, ctx)
     assert current is not None
     record = current
     task_states.require(record, RECOVERABLE, "recover")
@@ -2858,7 +2415,7 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
         task_states.reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    broken = _broken_link(record)
+    broken = task_views.broken_link(record)
 
     if not confirm:
         return _recovery_report(task, record, liveness, broken, ctx), []
@@ -2903,7 +2460,7 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
     recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
     confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
     task, _ = task_catalog.started_task(task_id, ctx)
-    liveness, current = _liveness_and_interrupt(task, ctx, persist=False)
+    liveness, current = task_views.liveness_and_interrupt(task, ctx, persist=False)
     assert current is not None
     record = current
     task_states.require(record, RECOVERABLE, "recover")
@@ -2911,7 +2468,7 @@ def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dic
         task_states.reject(record, "recover", "it is blocked by a design change: approve the design again first")
     if record["state"] in ("interrupted", "blocked"):
         liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    broken = _broken_link(record)
+    broken = task_views.broken_link(record)
     report = _recovery_report(task, record, liveness, broken, ctx)
     refusal: dict[str, str] | None = None
     if broken:
@@ -2972,7 +2529,7 @@ def _recovery_report(
         "branch": record["workspace"]["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
-        "missing_acceptance": _unverified(task, record),
+        "missing_acceptance": task_views.unverified(task, record),
         "reviews": [{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in record.get("reviews", [])],
         "git_status": None,
         "commits": None,

@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, planning, quick_records, runner, tasks
+from swfactory import config, git, planning, quick_records, runner, task_execution, tasks
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.records import (
     QuickChecks,
@@ -209,7 +209,7 @@ def check(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[
     """Run project checks, record the result with the current commit, and report `suggest_review`."""
     current = _find(quick_records.read(ctx.store.root), quick_id)
     content = _content(_start(current, cwd, ctx), cwd)
-    result, warnings = tasks.run_checks(cwd, ctx)
+    result, warnings = task_execution.run_checks(cwd, ctx)
     statuses = [c["status"] for c in result["checks"].values()]
     overall: QuickCheckStatus = "passed" if result["passed"] else ("failed" if "failed" in statuses else "not_run")
     recorded: QuickChecks = {

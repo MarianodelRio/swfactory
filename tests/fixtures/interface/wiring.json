@@ -865,7 +865,7 @@
   ],
   "task check-deploy": [
     {
-      "fn": "tasks.check_deploy",
+      "fn": "task_remote_checks.check_deploy",
       "args": [
         "CHG-0012-01",
         {
@@ -1148,7 +1148,7 @@
   ],
   "check": [
     {
-      "fn": "tasks.run_checks",
+      "fn": "task_execution.run_checks",
       "args": [
         "<REPO>",
         {

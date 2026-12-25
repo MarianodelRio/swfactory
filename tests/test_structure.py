@@ -49,7 +49,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('board', 'design._task_block'),
-    ('board', 'tasks._minutes_since'),
     ('planning', 'design._refuse_rejected'),
     ('quick', 'tasks._touched_categories'),
     ('trial', 'facts._read_meminfo'),
@@ -65,7 +64,7 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
-    'src/swfactory/tasks.py': 3000,
+    'src/swfactory/tasks.py': 2600,
     'tests/test_board.py': 3050,
 }
 
