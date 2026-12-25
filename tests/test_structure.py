@@ -59,7 +59,7 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
-    'src/swfactory/board.py': 1950,
+    'src/swfactory/board.py': 1700,
     'src/swfactory/cli.py': 850,
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,

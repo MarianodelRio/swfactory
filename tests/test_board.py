@@ -32,6 +32,7 @@ from swfactory import (
     runs,
     spawn,
     task_context,
+    task_resume,
     task_states,
     tasks,
 )
@@ -1370,7 +1371,7 @@ def test_usage_cache_never_blocks_snapshot_and_backs_off_on_failure():
 @pytest.mark.parametrize("relaunch", [False, True])
 def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
     seen = []
-    monkeypatch.setattr(board.task_resume, "resume",
+    monkeypatch.setattr(task_resume, "resume",
                         lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
     ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     data, _ = board.act(board.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)
@@ -1601,7 +1602,7 @@ def test_open_terminal_takes_the_run_whose_terminal_it_is(live, monkeypatch):
     for n, run in enumerate(made):
         runs.update(state, run["id"], lambda r, n=n: r.update(terminal={"opener": "orca", "ref": f"term-{n}"}))
     shown = []
-    monkeypatch.setattr(board.spawn, "focus", lambda run, handle: (shown.append((run["id"], handle)) or True, "ok"))
+    monkeypatch.setattr(spawn, "focus", lambda run, handle: (shown.append((run["id"], handle)) or True, "ok"))
     assert post(url + "api/terminal", {"run": made[1]["id"]}, token)[0] == 200
     assert shown == [(made[1]["id"], "term-1")]
     assert post(url + "api/terminal", {"run": "CHG-9-lead-1"}, token)[0] == 409

@@ -85,6 +85,8 @@ published to PyPI via GitHub Actions trusted publishing.
   recent start failures.
 - `board_merges.py` — merge checks and `MERGE_WAIT_SECONDS` polling cache for ready-to-merge tasks on
   the board.
+- `board_actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`,
+  `task.py`, `run.py`, `idea.py`), and registry/dispatcher (`registry.py`) used by `board.py`.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.

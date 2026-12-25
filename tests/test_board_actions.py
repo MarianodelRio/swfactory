@@ -1,0 +1,76 @@
+"""Tests for the board action registry (`swfactory.board_actions`)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from swfactory import board, board_page, design, improve_run, planning, tasks
+from swfactory.board_actions import registry, spec
+from swfactory.output import FactoryError
+from swfactory.state import TaskStore
+from swfactory.task_context import Context
+
+
+def test_every_action_has_examples_and_passes_through_act(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every registered action has at least one example, and posting each example through
+    `registry.act` never fails with KeyError (undeclared field) or action_unknown."""
+    assert registry.ACTIONS
+    ctx = Context(tmp_path, TaskStore(tmp_path / ".factory" / "state"))
+
+    # Stub domain functions that could touch git/subprocess/network if an example happens to pass validation.
+    monkeypatch.setattr(design, "approve", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(design, "reject", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "refuse_if_revising", lambda *_a, **_k: None)
+    monkeypatch.setattr(planning, "request_changes", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "set_group", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "set_todo", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "add_idea", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "edit_idea", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "drop_idea", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(planning, "design_idea", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "claim", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "launch", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "rework", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "unblock_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(tasks, "unblock", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "cleanup_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(tasks, "cleanup", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "recover_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(tasks, "recover", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "approve_category", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "open_run", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(tasks, "publish", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(improve_run, "start", lambda *_a, **_k: ({}, []))
+
+    for route, action in registry.ACTIONS.items():
+        assert isinstance(action, spec.Action)
+        assert action.route == route
+        assert action.examples, f"{route} has no examples"
+        for example in action.examples:
+            try:
+                registry.act(route, dict(example), ctx)
+            except FactoryError as exc:
+                assert exc.code != "action_unknown", f"{route} returned action_unknown"
+
+
+def test_params_rejects_undeclared_field() -> None:
+    params = spec.Params((spec.text("task"),), {"task": "CHG-1.1", "extra": "val"})
+    assert params["task"] == "CHG-1.1"
+    with pytest.raises(KeyError):
+        _ = params["extra"]
+
+
+def test_js_only_posts_to_registered_routes_and_board_actions_match() -> None:
+    """Every `api/...` route referenced in `templates/board/js/*.js` is either a GET route or in
+    the registry, and every registry route is in `board.ACTIONS`."""
+    js_dir = Path(board_page.__file__).parent / "templates" / "board" / "js"
+    js_text = "".join(path.read_text(encoding="utf-8") for path in sorted(js_dir.glob("*.js")))
+    called = set(re.findall(r'"api/([a-z/-]+)', js_text))
+    get_routes = {"board", "design", "tokens", "timeline"}
+    registered = {route.removeprefix("/api/") for route in registry.ACTIONS}
+    assert called == registered | get_routes
+    assert set(registry.ACTIONS) == set(board.ACTIONS)
+    assert list(registry.ACTIONS) == list(board.ACTIONS)
