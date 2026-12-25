@@ -67,6 +67,7 @@ from swfactory import (
     trust,
     verification,
 )
+from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.board_actions import registry as board_actions_registry
 from swfactory.board_actions import spec as board_actions_spec
 from swfactory.output import (
@@ -196,7 +197,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     agy_found = accounts.get("antigravity") or {}
     if not (agy_found.get("session") or agy_found.get("weekly")) and antigravity_usage is None and fetch_antigravity:
         antigravity_usage = _fetch_antigravity_usage()
-    transcripts = activity.claude_roots(home, accounts)
+    transcripts = claude_adapter.roots(home, accounts)
     rows = []
     catalog = task_catalog.catalog(ctx, sync=False)
     stamps, records = {}, {}

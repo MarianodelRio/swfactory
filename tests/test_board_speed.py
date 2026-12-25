@@ -11,7 +11,7 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import activity, board, config, design_model, file_policy, sync, task_catalog, tasks, verification
+from swfactory import board, config, design_model, file_policy, sync, task_catalog, tasks, verification
 from swfactory import git as swgit
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, empty_state
@@ -243,22 +243,25 @@ def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(li
 
 
 def test_a_folder_is_listed_again_only_when_it_changes(tmp_path, monkeypatch):
+    from swfactory import system
+    from swfactory.adapters.agents import codex as codex_adapter
+
     day = tmp_path / "2026" / "10" / "01"
     day.mkdir(parents=True)
     first = day / "rollout-a.jsonl"
     first.write_text('{"payload": {"cwd": "/w"}}\n')
     scans = []
-    scandir = activity.os.scandir
-    monkeypatch.setattr(activity.os, "scandir", lambda path: scans.append(path) or scandir(path))
-    assert activity.codex_rollouts(tmp_path) == [first] and len(scans) == 4
-    assert activity.codex_rollouts(tmp_path) == [first] and len(scans) == 4
-    assert activity.codex_meta(first) == {"cwd": "/w"}
+    scandir = system.os.scandir
+    monkeypatch.setattr(system.os, "scandir", lambda path: scans.append(path) or scandir(path))
+    assert codex_adapter.rollouts(tmp_path) == [first] and len(scans) == 4
+    assert codex_adapter.rollouts(tmp_path) == [first] and len(scans) == 4
+    assert codex_adapter.meta(first) == {"cwd": "/w"}
     time.sleep(0.05)  # past the file system's timestamp granularity
     second = day / "rollout-b.jsonl"
     second.write_text("not json\n")
-    assert sorted(activity.codex_rollouts(tmp_path)) == [first, second] and len(scans) == 5
-    assert activity.codex_meta(second) is None
-    assert activity.codex_rollouts(tmp_path / "missing") == []
+    assert sorted(codex_adapter.rollouts(tmp_path)) == [first, second] and len(scans) == 5
+    assert codex_adapter.meta(second) is None
+    assert codex_adapter.rollouts(tmp_path / "missing") == []
 
 
 def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):

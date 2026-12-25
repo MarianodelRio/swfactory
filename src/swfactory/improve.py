@@ -29,8 +29,10 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, clock, config, git, init_skills, runs, sessions, system, task_context, telemetry
-from swfactory import tokens as tokens_of
+from swfactory import clock, config, git, init_skills, runs, system, task_context, telemetry
+from swfactory.adapters.agents import antigravity as antigravity_adapter
+from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.adapters.agents import codex as codex_adapter
 from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.telemetry import BAD, jsonl
@@ -147,8 +149,8 @@ def extract(task_ids: list[str], store: TaskStore, home: Path, since: datetime |
     with no resolvable state or session. With `since`, also the tasks that started in the window and
     a `repo` block with the sessions of the main checkout `main` in it. Without `since`, that block
     covers the span of the requested tasks' events."""
-    index = sessions.codex_index(home)
-    folders = activity.claude_roots(home)
+    index = codex_adapter.index(home)
+    folders = claude_adapter.roots(home)
     if all_tasks:
         task_ids = sorted(p.stem for p in store.root.glob("CHG-*.json") if "task" in (store.read_task(p.stem) or {}))
     elif since is not None:
@@ -185,7 +187,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
     else:
         registered = record.get("sessions", [])
         claude = _claude_evidence(home, workspace, gaps, registered, folders)
-        selected = sessions.select_codex(index, workspace, registered, gaps)
+        selected = codex_adapter.select(index, workspace, registered, gaps)
         codex = telemetry.codex(selected, home, gaps)
         antigravity = _antigravity_evidence(task_runs, gaps)
         has_antigravity = (
@@ -221,9 +223,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
         coverage = "partial" if gaps else "full"
 
     return {
-        "task": task_id,
-        "coverage": coverage,
-        "coverage_gaps": gaps,
+        "task": task_id, "coverage": coverage, "coverage_gaps": gaps,
         "lifecycle": lifecycle,
         "session_membership": "registered_and_discovered" if record.get("sessions") else "inferred",
         "verifies": verifies,
@@ -416,7 +416,7 @@ def _parse_antigravity_run(run: runs.Run, path: Path, tally: _Tally, tokens: dic
         if kind != "PLANNER_RESPONSE":
             continue
         cut = cut or bool(row.get("truncated_fields"))
-        had_tokens = tokens_of.antigravity_usage(row, tokens) or had_tokens
+        had_tokens = antigravity_adapter.usage(row, tokens) or had_tokens
         if isinstance(row.get("model"), str):
             models[row["model"]] += 1
         for call in (c for c in (row["tool_calls"] if isinstance(row.get("tool_calls"), list) else [])
@@ -493,7 +493,7 @@ class _Tally:
 
 def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
                      registered: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
-    roots, subagent_files = sessions.claude_files(home, workspace, registered, gaps, folders)
+    roots, subagent_files = claude_adapter.Claude().session_files(home, workspace, registered, gaps, folders=folders)
 
     tally = _Tally(damaged=[])
     tool_calls, command_counts, command_failures = tally.tool_calls, tally.command_counts, tally.command_failures
@@ -658,7 +658,7 @@ def _accumulate_assistant(event: dict[str, Any], tally: _Tally, fallback: dict[s
         message_id = message.get("id") or event.get("uuid")
         usage_key = (family, str(message_id)) if message_id else None
         previous = tally.seen_usage.setdefault(usage_key, {}) if usage_key else {}
-        tokens_of.add_message_usage(usage, previous, fallback)
+        claude_adapter.add_message_usage(usage, previous, fallback)
     content = message.get("content")
     if not isinstance(content, list):
         return
@@ -838,12 +838,11 @@ def _max_chain_costs(entries: dict[Path, float], origin: dict[Path, Path],
 
 
 def _repo_sessions(main: Path, home: Path, index: list[dict[str, Any]], folders: list[Path],
-                   since: datetime, until: datetime | None,
-                   all_runs: Sequence[runs.Run] = ()) -> dict[str, Any]:
+                   since: datetime, until: datetime | None, all_runs: Sequence[runs.Run] = ()) -> dict[str, Any]:
     """The Claude, Codex and Antigravity sessions of the main checkout that started in the window."""
     gaps: list[str] = []
     deduped: dict[str, Path] = {}
-    for p in (p for d in activity.claude_project_dirs(folders, main) for p in d.glob("*.jsonl")
+    for p in (p for d in claude_adapter.project_dirs(folders, main) for p in d.glob("*.jsonl")
               if _written_since(p, since)):
         deduped.setdefault(system.resolved_key(p), p)
     found = sorted(deduped.values())

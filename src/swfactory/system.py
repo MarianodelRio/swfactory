@@ -442,3 +442,29 @@ def exit_on_termination() -> Iterator[None]:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+
+
+LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
+CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
+_listings: dict[Path, tuple[int, float, list[Path], list[Path]]] = {}
+
+
+def listing(folder: Path) -> tuple[list[Path], list[Path]]:
+    """(folders, files) in `folder`; empty when it cannot be read."""
+    try:
+        changed = folder.stat().st_mtime_ns
+        cached = _listings.get(folder)
+        if cached and cached[0] == changed and time.monotonic() - cached[1] < LIST_SECONDS:
+            return cached[2], cached[3]
+        folders: list[Path] = []
+        files: list[Path] = []
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                (folders if entry.is_dir() else files).append(folder / entry.name)
+    except OSError:
+        _listings.pop(folder, None)
+        return [], []
+    if len(_listings) > CACHED_PATHS:
+        _listings.clear()
+    _listings[folder] = (changed, time.monotonic(), folders, files)
+    return folders, files

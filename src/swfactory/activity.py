@@ -5,90 +5,21 @@ internal formats of those tools, so every field is read defensively. Nothing her
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import time
 from pathlib import Path
 from typing import Any
 
-from swfactory import launcher, orca, system, workspaces
+from swfactory import launcher, workspaces
 from swfactory import runs as run_records
+from swfactory.adapters import agents as agent_providers
+from swfactory.adapters.agents.base import clean_text as _text
 from swfactory.names import NAMES
-from swfactory.output import mask_secrets
-from swfactory.state import State, iso
+from swfactory.state import State
 
-ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
-TEXT_LIMIT = 160
-CODEX_DAYS = 3  # Codex sessions older than this are not scanned
-INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one board refresh
-LIST_SECONDS = 5.0  # how long a folder's listing is reused while its mtime does not change
-CACHED_PATHS = 4096  # a cache of folders or files that grows past this starts over
 NEEDS_YOU = ("unstarted", "waiting", "asking", "limited", "error", "setup_failed")  # live, and waiting for the person
 # by the run's end reason; else "ended"
 ENDED_STATES = {"stopped": "stopped", "launch_failed": "launch_failed", "setup_failed": "setup_failed"}
 ENDED_LIKE = ("ended", *ENDED_STATES.values())  # a run in one of these states is not live
 REVIEW_RUNS = 4  # review runs of past attempts are not listed; the current ones and live ones are
-
-
-def _text(value: Any) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = " ".join(mask_secrets(value).split())
-    return text if len(text) <= TEXT_LIMIT else text[: TEXT_LIMIT - 1] + "…"
-
-
-# --- The agents' folders, listed once while they do not change ------------------------------------
-
-_listings: dict[Path, tuple[int, float, list[Path], list[Path]]] = {}
-_metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
-
-
-def listing(folder: Path) -> tuple[list[Path], list[Path]]:
-    """(folders, files) in `folder`; empty when it cannot be read."""
-    try:
-        changed = folder.stat().st_mtime_ns
-        cached = _listings.get(folder)
-        if cached and cached[0] == changed and time.monotonic() - cached[1] < LIST_SECONDS:
-            return cached[2], cached[3]
-        folders: list[Path] = []
-        files: list[Path] = []
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                (folders if entry.is_dir() else files).append(folder / entry.name)
-    except OSError:
-        _listings.pop(folder, None)
-        return [], []
-    if len(_listings) > CACHED_PATHS:
-        _listings.clear()
-    _listings[folder] = (changed, time.monotonic(), folders, files)
-    return folders, files
-
-
-def codex_rollouts(root: Path) -> list[Path]:
-    """Every `<year>/<month>/<day>/rollout-*.jsonl` under a Codex sessions folder."""
-    days = [root]
-    for _ in range(3):
-        days = [child for folder in days for child in listing(folder)[0]]
-    return [p for day in days for p in listing(day)[1]
-            if p.name.startswith("rollout-") and p.name.endswith(".jsonl")]
-
-
-def codex_meta(path: Path) -> dict[str, Any] | None:
-    """The `payload` of a Codex rollout's first line, read again only when the file changes."""
-    try:
-        stat = path.stat()
-        cached = _metas.get(path)
-        if cached and cached[:2] == (stat.st_mtime_ns, stat.st_size):
-            return cached[2]
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            meta = json.loads(handle.readline()).get("payload", {})
-    except (OSError, ValueError, AttributeError):
-        return None
-    if len(_metas) > CACHED_PATHS:
-        _metas.clear()
-    _metas[path] = (stat.st_mtime_ns, stat.st_size, meta if isinstance(meta, dict) else None)
-    return _metas[path][2]
 
 
 # --- The task and its agents (swfactory's run records) ------------------------------------------
@@ -229,132 +160,13 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     return f"{who} failed: {agent.get('detail') or 'unknown error'}"
 
 
-# --- Agents' own session folders (internal formats) -----------------------------------------------
-
-
-_claude_cache: dict[Path, tuple[float, float, dict[str, Any] | None]] = {}
-
-
-def claude_project_dir(home: Path, workspace: Path) -> Path:
-    """Where Claude Code keeps every session run in `workspace`."""
-    return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-
-
-def claude_roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
-    """Every folder Claude Code may keep transcripts in: the default one, each Orca-managed
-    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `orca.accounts()` if already read."""
-    listed = (orca.accounts() if accounts is None else accounts).get("claude") or {}
-    bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
-    deduped: dict[str, Path] = {}
-    for base in bases:
-        root = base / "projects"
-        deduped.setdefault(system.resolved_key(root), root)
-    return list(deduped.values())
-
-
-def claude_project_dirs(roots: list[Path], workspace: Path) -> list[Path]:
-    name = claude_project_dir(Path(), workspace).name
-    return [root / name for root in roots]
-
-
-def claude_subagents(home: Path, workspace: Path, roots: list[Path] | None = None) -> list[dict[str, Any]]:
-    """Subagents Claude Code recorded for sessions run in `workspace`."""
-    projects = claude_project_dirs(claude_roots(home) if roots is None else roots, workspace)
-    found = []
-    for meta_path in sorted(p for project in projects for session in listing(project)[0]
-                            for p in listing(session / "subagents")[1] if p.name.endswith(".meta.json")):
-        sub = _claude_subagent(meta_path)
-        if sub:
-            found.append(sub)
-    return found
-
-
-def _claude_subagent(meta_path: Path) -> dict[str, Any] | None:
-    """One subagent from its `.meta.json` and transcript, cached while neither changes."""
-    transcript = meta_path.with_name(meta_path.name.removesuffix(".meta.json") + ".jsonl")
-    try:
-        meta_time = meta_path.stat().st_mtime
-        last = transcript.stat().st_mtime if transcript.exists() else meta_time
-    except OSError:
-        return None
-    cached = _claude_cache.get(meta_path)
-    if cached and cached[:2] == (meta_time, last):
-        return cached[2]
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        meta = None
-    sub = None
-    if isinstance(meta, dict):
-        sub = {"id": meta_path.name.removesuffix(".meta.json").removeprefix("agent-"),
-               "provider": "claude", "type": meta.get("agentType"),
-               "label": _text(meta.get("description")), "running": not meta.get("finished", False),
-               "started": _first_timestamp(transcript), "last_activity": iso(last)}
-    if len(_claude_cache) > CACHED_PATHS:
-        _claude_cache.clear()
-    _claude_cache[meta_path] = (meta_time, last, sub)
-    return sub
-
-
-def _first_timestamp(path: Path) -> str | None:
-    try:
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                stamp = json.loads(line).get("timestamp")
-                if isinstance(stamp, str):
-                    return stamp[:19] + "Z"
-    except (OSError, ValueError, AttributeError):
-        pass
-    return None
-
-
-_codex_index: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
-
-
-def codex_sessions(home: Path, workspace: Path) -> list[dict[str, Any]]:
-    """Recent Codex sessions run in `workspace`; those whose `source` names a subagent count as
-    subagents. Unreadable or unknown files are skipped."""
-    root = home / ".codex" / "sessions"
-    cached = _codex_index.get(root)
-    if cached is None or time.monotonic() - cached[0] > INDEX_SECONDS:
-        cached = (time.monotonic(), _scan_codex(root))
-        _codex_index[root] = cached
-    return cached[1].get(system.path_key(workspace), [])
-
-
-def _scan_codex(root: Path) -> dict[str, list[dict[str, Any]]]:
-    if not root.is_dir():
-        return {}
-    since = time.time() - CODEX_DAYS * 86400
-    by_cwd: dict[str, list[dict[str, Any]]] = {}
-    for path in sorted(codex_rollouts(root)):
-        try:
-            modified = path.stat().st_mtime
-        except OSError:
-            continue
-        if modified < since:
-            continue
-        meta = codex_meta(path)
-        if meta is None or not isinstance(meta.get("cwd"), str):
-            continue
-        by_cwd.setdefault(system.path_key(meta["cwd"]), []).append({
-            "id": meta.get("id") or path.stem, "provider": "codex",
-            "subagent": "subagent" in json.dumps(meta.get("source", "")).lower(),
-            "label": _text(meta.get("agent_nickname") or meta.get("agent_role")),
-            "started": meta.get("timestamp"), "last_activity": iso(modified),
-            "running": time.time() - modified < 2 * ACTIVE_SECONDS})
-    return by_cwd
-
-
 # --- Everything that runs in one workspace --------------------------------------------------------
 
 
 def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[Path] | None = None,
          index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[dict[str, Any]]:
     """The task's agents (from their run records), then its subagents: the ones their hooks reported and
-    the ones Claude and Codex keep in their own session folders."""
+    the ones providers keep in their own session folders."""
     selected = task_runs(task_id, record, state_root, index)
     found = [_agent(run) for run in selected]
     workspace = workspace_path(record)
@@ -375,21 +187,20 @@ def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Pa
                 "last_activity": sub.get("ended") or sub.get("started"), "detail": _text(sub.get("last"))}
     if workspace is None:
         return sorted(merged.values(), key=lambda s: s["started"] or "")
-    for claude_sub in claude_subagents(home, workspace, roots):
-        item = merged.setdefault(claude_sub["id"], {"kind": "subagent", "provider": "claude",
-                                                    "type": claude_sub["type"],
-                                                    "label": None, "state": "running", "started": None,
-                                                    "last_activity": None, "detail": None})
-        item["label"] = claude_sub["label"] or item["label"]
-        item["started"] = item["started"] or claude_sub["started"]
-        item["last_activity"] = item["last_activity"] or claude_sub["last_activity"]
-        if not claude_sub["running"]:
-            item["state"] = "done"
-    for session in codex_sessions(home, workspace):
-        if session["subagent"]:
-            merged.setdefault(session["id"], {"kind": "subagent", "provider": "codex", "type": None,
-                                              "label": session["label"],
-                                              "state": "running" if session["running"] else "done",
-                                              "started": session["started"],
-                                              "last_activity": session["last_activity"], "detail": None})
+    for provider in agent_providers.PROVIDERS:
+        for found in provider.subagents(home, workspace, roots=roots):
+            sid = found["id"]
+            if sid not in merged:
+                merged[sid] = {
+                    "kind": "subagent", "provider": provider.name, "type": found.get("type"),
+                    "label": found.get("label"), "state": "running" if found["running"] else "done",
+                    "started": found.get("started"), "last_activity": found.get("last_activity"), "detail": None,
+                }
+            elif found.get("finished") is not None:
+                item = merged[sid]
+                item["label"] = found.get("label") or item["label"]
+                item["started"] = item["started"] or found.get("started")
+                item["last_activity"] = item["last_activity"] or found.get("last_activity")
+                if found["finished"]:
+                    item["state"] = "done"
     return sorted(merged.values(), key=lambda s: s["started"] or "")

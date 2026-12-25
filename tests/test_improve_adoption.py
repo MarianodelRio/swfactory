@@ -398,7 +398,7 @@ def test_symlinked_claude_root_not_double_counted(tmp_path):
 
     folders = [home / ".claude" / "projects", acct_projects]
     gaps: list[str] = []
-    roots, _ = sessions.claude_files(home, work, [], gaps, folders=folders)
+    roots, _ = sessions.session_files("claude", home, work, [], gaps, folders=folders)
     assert len(roots) == 1
 
     repo = improve._repo_sessions(main_checkout, home, [], folders, SINCE, UNTIL)

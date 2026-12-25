@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from swfactory import activity, limit_text, system, task_cards, task_catalog, task_context, task_states, transcripts
+from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.adapters.agents import codex as codex_adapter
 from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
@@ -168,10 +170,10 @@ def _codex_roots(home: Path, accounts: dict[str, Any]) -> list[Path]:
 
 
 def _codex_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
-    every = [p for root in _codex_roots(home, accounts) for p in activity.codex_rollouts(root)]
+    every = [p for root in _codex_roots(home, accounts) for p in codex_adapter.rollouts(root)]
     found: list[Path] = []
     for path in _recent(every, since):
-        meta = activity.codex_meta(path)
+        meta = codex_adapter.meta(path)
         if (meta is not None and system.same_path(meta.get("cwd"), workspace)
                 and "subagent" not in json.dumps(meta.get("source", "")).lower()):
             found.append(path)
@@ -206,8 +208,8 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     started = limit_text.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()
-    claude = [p for folder in activity.claude_project_dirs(activity.claude_roots(home, accounts), workspace)
-              for p in activity.listing(folder)[1] if p.name.endswith(".jsonl")]
+    claude = [p for folder in claude_adapter.project_dirs(claude_adapter.roots(home, accounts), workspace)
+              for p in system.listing(folder)[1] if p.name.endswith(".jsonl")]
     files = [("claude", p) for p in _recent(claude, since)[:NEWEST]]
     files += [("codex", p) for p in _codex_files(home, workspace, accounts, since)]
     runs = [r["id"] for r in record.get("review_runs", [])]

@@ -53,9 +53,9 @@ def cost_state(cost_usd=0.01, model="claude-x"):
 
 
 def claude_project_dir(home, workspace):
-    from swfactory import activity
+    from swfactory.adapters.agents import claude as claude_adapter
 
-    return activity.claude_project_dir(home, workspace)
+    return claude_adapter.project_dir(home, workspace)
 
 
 def test_missing_state_is_reported_not_dropped(tmp_path):

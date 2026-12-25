@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system
+from swfactory import runs, system, transcripts
+from swfactory.output import mask_secrets
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
 # command-line arguments. None adds nothing.
@@ -13,6 +14,28 @@ Settings = str | list[str] | None
 Mcp = str | list[str] | None
 
 HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small file
+TEXT_LIMIT = 160
+
+
+def clean_text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
+    """Mask secrets, collapse whitespace, and truncate to `limit`."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = " ".join(mask_secrets(value).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def jsonl_entries(path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
+    """Read dict entries from a JSONL transcript file, returning [] on OSError."""
+    try:
+        return transcripts.read_jsonl(path, size, tail=tail)[0]
+    except OSError:
+        return []
+
+
+def is_number(value: Any) -> bool:
+    """Whether `value` is a usable token count."""
+    return type(value) in (int, float) and value >= 0
 
 
 class AgentProvider:
@@ -67,3 +90,25 @@ class AgentProvider:
         if root is not None and run_id:
             runs.record_event(root, run_id, event, payload)
         return None
+
+    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
+        """Read transcript entries from `path` (up to `size` bytes from start or `tail`, or all if None)."""
+        return []
+
+    def session_files(self, home: Path, workspace: Path, registered: list[dict[str, Any]],
+                      gaps: list[str], *, folders: list[Path] | None = None,
+                      index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
+        """Root and child session files for `workspace`, recording any missing registered sessions in `gaps`."""
+        return [], []
+
+    def subagents(self, home: Path, workspace: Path, *, roots: list[Path] | None = None) -> list[dict[str, Any]]:
+        """Subagent sessions this provider keeps on disk for `workspace`."""
+        return []
+
+    def tokens(self, path: Path) -> dict[str, float]:
+        """Token counts in `path` by kind (`new`, `cached`, `written`, `output`), or empty when none."""
+        return {}
+
+    def helper_files(self, run: runs.Run, path: Path) -> tuple[list[Path], list[str]]:
+        """Subagent session files beside `path` for `run`, and reasons for any missing recorded ones."""
+        return [], []

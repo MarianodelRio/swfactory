@@ -9,8 +9,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system, transcripts
-from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings
+from swfactory import runs, system
+from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings, is_number, jsonl_entries
+from swfactory.telemetry import BAD, jsonl
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
 SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
@@ -20,6 +21,17 @@ FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit 
 # Anywhere in the command (a path, `bash -c "..."`, after `&&`): asking once too often is harmless.
 DESIGN_DECISION = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
 TRANSCRIPT_TAIL_BYTES = 64 * 1024
+ANTIGRAVITY_TOKENS = ("input_tokens", "cache_read_tokens", "output_tokens")
+
+
+def usage(row: dict[str, Any], into: dict[str, float]) -> bool:
+    """Add the tokens of one `PLANNER_RESPONSE` row to `into`; whether it had any."""
+    had = False
+    for key in ANTIGRAVITY_TOKENS:
+        if is_number(row.get(key)):
+            into[key] = into.get(key, 0) + row[key]
+            had = True
+    return had
 
 
 def hooks_dir(state: Path) -> Path:
@@ -117,11 +129,7 @@ def _quota_limit_message(quota: Any) -> str | None:
 
 
 def _last_planner_response(transcript_path: str) -> str | None:
-    try:
-        entries, _ = transcripts.read_jsonl(Path(transcript_path), TRANSCRIPT_TAIL_BYTES, tail=True)
-    except OSError:
-        return None
-    for entry in reversed(entries):
+    for entry in reversed(jsonl_entries(Path(transcript_path), TRANSCRIPT_TAIL_BYTES, tail=True)):
         if entry.get("type") == "PLANNER_RESPONSE":
             content = entry.get("content")
             if isinstance(content, str) and content.strip():
@@ -281,3 +289,14 @@ class Antigravity(AgentProvider):
         if root is not None and run_id:
             record_event(root, run_id, event, payload)
         return None
+
+    def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
+        return jsonl_entries(path, size, tail=tail)
+
+    def tokens(self, path: Path) -> dict[str, float]:
+        found: dict[str, float] = {}
+        for row in jsonl(path):
+            if row is not BAD and isinstance(row, dict) and row.get("type") == "PLANNER_RESPONSE":
+                usage(row, found)
+        return {"new": found.get("input_tokens", 0), "cached": found.get("cache_read_tokens", 0),
+                "written": 0, "output": found.get("output_tokens", 0)} if found else {}
