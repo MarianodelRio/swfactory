@@ -11,6 +11,7 @@ import pytest
 from launcher_support import fake_environment, make_run
 
 from swfactory import antigravity, runs
+from swfactory.adapters.agents import antigravity as antigravity_adapter
 
 
 def test_write_hooks_writes_atomically_for_posix_and_windows(tmp_path: Path) -> None:
@@ -77,17 +78,17 @@ def test_launch_settings_combines_user_title_with_quotes_on_posix_and_defers_on_
 
 
 def test_subagent_events_never_change_session_or_transcript() -> None:
-    start = antigravity.translate("SessionStart", {
+    start = antigravity_adapter.translate("SessionStart", {
         "conversationId": "sub-1", "rootConversationId": "root-1", "transcriptPath": "/sub.jsonl",
     })
     assert start == ("SubagentStart", {"agent_id": "sub-1", "agent_type": "subagent"})
 
-    stop = antigravity.translate("Stop", {
+    stop = antigravity_adapter.translate("Stop", {
         "conversationId": "sub-1", "rootConversationId": "root-1", "transcriptPath": "/sub.jsonl",
     })
     assert stop == ("SubagentStop", {"agent_id": "sub-1", "agent_type": "subagent"})
 
-    assert antigravity.translate("PreInvocation", {
+    assert antigravity_adapter.translate("PreInvocation", {
         "conversationId": "sub-1", "rootConversationId": "root-1",
     }) is None
 
@@ -101,25 +102,25 @@ def test_stop_variants_and_last_planner_response(tmp_path: Path) -> None:
         json.dumps({"type": "PLANNER_RESPONSE", "content": "   "}),
     ]) + "\n", encoding="utf-8")
 
-    assert antigravity.translate("Stop", {
+    assert antigravity_adapter.translate("Stop", {
         "conversationId": "c1", "transcriptPath": str(transcript), "terminationReason": "NO_TOOL_CALL",
     }) == ("Stop", {"session_id": "c1", "transcript_path": str(transcript), "last_assistant_message": "final answer"})
 
-    assert antigravity.translate("Stop", {
+    assert antigravity_adapter.translate("Stop", {
         "conversationId": "c1", "terminationReason": "USER_CANCELED",
     }) == ("Interrupt", {"session_id": "c1"})
 
-    assert antigravity.translate("Stop", {
+    assert antigravity_adapter.translate("Stop", {
         "conversationId": "c1", "terminationReason": "NO_TOOL_CALL", "fullyIdle": False,
     }) == ("PreToolUse", {"session_id": "c1"})
 
     quota_err = ("Individual quota reached. Please upgrade your subscription to increase your limits. "
                  "Resets in 143h57m55s.")
-    assert antigravity.translate("Stop", {
+    assert antigravity_adapter.translate("Stop", {
         "conversationId": "c1", "terminationReason": "ERROR", "error": quota_err,
     }) == ("StopFailure", {"session_id": "c1", "error": "rate_limit", "last_assistant_message": quota_err})
 
-    assert antigravity.translate("Stop", {
+    assert antigravity_adapter.translate("Stop", {
         "conversationId": "c1", "terminationReason": "ERROR", "error": "RESOURCE_EXHAUSTED: try later",
     }) == ("StopFailure", {"session_id": "c1", "error": "rate_limit",
                            "last_assistant_message": "RESOURCE_EXHAUSTED: try later"})
@@ -127,21 +128,21 @@ def test_stop_variants_and_last_planner_response(tmp_path: Path) -> None:
 
 def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
     run = make_run(tmp_path, tmp_path, provider="antigravity")
-    antigravity.record_event(tmp_path, run["id"], "SessionStart", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "SessionStart", {
         "conversationId": "conv-1", "transcriptPath": "/real/transcript.jsonl",
     })
     started = runs.read(tmp_path, run["id"])
     assert started is not None and started["agent_state"] == "starting"
 
     # Authenticating is ignored
-    antigravity.record_event(tmp_path, run["id"], "Title", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "authenticating",
         "transcript_path": "/wrong/title.jsonl", "email": "person@example.com",
     })
     assert runs.read(tmp_path, run["id"]) == started
 
     # Working updates state, ignores Title transcript_path and email
-    antigravity.record_event(tmp_path, run["id"], "Title", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "tool_use",
         "transcript_path": "/wrong/title.jsonl", "email": "person@example.com",
     })
@@ -152,21 +153,21 @@ def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
 
     # Same state ("working") writes nothing (not even last_event_at)
     runs.update(tmp_path, run["id"], lambda r: r.update(last_event_at="2020-01-01T00:00:00Z"))
-    antigravity.record_event(tmp_path, run["id"], "Title", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "working",
     })
     unchanged = runs.read(tmp_path, run["id"])
     assert unchanged is not None and unchanged["last_event_at"] == "2020-01-01T00:00:00Z"
 
     # Permission confirmation -> waiting
-    antigravity.record_event(tmp_path, run["id"], "Title", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "working", "tool_confirmation_pending": True,
     })
     waiting = runs.read(tmp_path, run["id"])
     assert waiting is not None and waiting["agent_state"] == "waiting"
 
     # Idle with exhausted gemini quota -> limited with reset time
-    antigravity.record_event(tmp_path, run["id"], "Title", {
+    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1",
         "agent_state": "idle",
         "quota": {
@@ -191,9 +192,9 @@ def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
 ])
 def test_pre_tool_use_guards_design_approve_and_reject(tmp_path: Path, command: str) -> None:
     payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
-    assert antigravity.pre_tool_use(payload) == {
+    assert antigravity_adapter.pre_tool_use(payload) == {
         "decision": "force_ask",
-        "reason": antigravity.FORCE_ASK_REASON,
+        "reason": antigravity_adapter.FORCE_ASK_REASON,
     }
     proc = subprocess.run(
         [sys.executable, "-m", "swfactory", "agent-event", "antigravity.PreToolUse"],
@@ -204,7 +205,7 @@ def test_pre_tool_use_guards_design_approve_and_reject(tmp_path: Path, command: 
         encoding="utf-8",
     )
     assert proc.returncode == 0 and proc.stderr == ""
-    assert json.loads(proc.stdout) == {"decision": "force_ask", "reason": antigravity.FORCE_ASK_REASON}
+    assert json.loads(proc.stdout) == {"decision": "force_ask", "reason": antigravity_adapter.FORCE_ASK_REASON}
 
 
 @pytest.mark.parametrize("payload", [
@@ -234,7 +235,7 @@ def test_pre_tool_use_allows_other_commands_outside_a_run(tmp_path: Path, payloa
     ({"agent_state": "idle", "conversation_id": "c", "task_count": 1}, "working", None),  # a background command
 ])
 def test_an_idle_title_is_not_always_an_idle_agent(title: dict[str, object], state: str, expected: str | None) -> None:
-    found = antigravity.translate("Title", title, state)
+    found = antigravity_adapter.translate("Title", title, state)
     assert (found[0] if found else None) == expected
 
 

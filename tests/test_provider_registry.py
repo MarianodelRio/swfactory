@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from launcher_support import make_run
 
-from swfactory import agents, config, names
+from swfactory import agents, config, names, runs
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider, find, get
 from swfactory.adapters.agents.antigravity import Antigravity
@@ -110,3 +111,20 @@ def test_provider_launch_flags_notes_and_warnings(tmp_path: Path) -> None:
     ]
     assert agents.warnings("codex", ["missing"], tmp_path) == []
     assert agents.warnings("antigravity", ["missing"], tmp_path) == []
+
+
+def test_handle_event_base_and_antigravity(tmp_path: Path) -> None:
+    run = make_run(tmp_path, tmp_path)
+    base = AgentProvider()
+    assert base.handle_event("Stop", {"last_assistant_message": "done"}, tmp_path, run["id"]) is None
+    assert (runs.read(tmp_path, run["id"]) or {})["last_message"] == "done"
+
+    agy = get("antigravity")
+    assert agy.handle_event("PreToolUse", {
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design approve CHG-1"}},
+    }) == {
+        "decision": "force_ask",
+        "reason": "Approving or rejecting a design needs the person's explicit permission.",
+    }
+    assert agy.handle_event("SessionStart", {"conversationId": "c-1"}, tmp_path, run["id"]) is None
+    assert (runs.read(tmp_path, run["id"]) or {})["session_id"] == "c-1"

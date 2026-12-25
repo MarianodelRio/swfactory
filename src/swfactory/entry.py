@@ -29,26 +29,27 @@ def _read_payload() -> dict[str, Any]:
 def agent_event(event: str) -> None:
     """Record a hook event in the run named by SWFACTORY_RUN. Silent and never failing: a hook that
     prints reaches the agent's context, and one that fails disturbs the agent.
-    `antigravity.PreToolUse` is the one exception: it always answers `{...}` on stdout."""
+    A provider's `handle_event` may return a dict to write as JSON on stdout."""
     try:
-        if event == "antigravity.PreToolUse":
-            from swfactory import antigravity
-
-            sys.stdout.write(json.dumps(antigravity.pre_tool_use(_read_payload())) + "\n")
-            sys.stdout.flush()
-            return
         from swfactory import runs
+        from swfactory.adapters import agents as agent_providers
+        from swfactory.adapters.agents.base import AgentProvider
+
+        prefix, sep, rest = event.partition(".")
+        provider = agent_providers.find(prefix) if sep else None
+        if provider is not None:
+            event_name = rest
+        else:
+            provider = AgentProvider()
+            event_name = event
 
         run_id, root = os.environ.get(runs.RUN_VARIABLE, "").strip(), runs.root_from_env()
-        if not run_id or root is None:
-            return
-        payload = _read_payload()
-        if event.startswith("antigravity."):
-            from swfactory import antigravity
-
-            antigravity.record_event(root, run_id, event.removeprefix("antigravity."), payload)
-            return
-        runs.record_event(root, run_id, event, payload)
+        if (not run_id or root is None) and event_name not in provider.answers_without_run:
+            return  # nothing to record: the payload is not even read
+        response = provider.handle_event(event_name, _read_payload(), root, run_id)
+        if response is not None:
+            sys.stdout.write(json.dumps(response) + "\n")
+            sys.stdout.flush()
     except BaseException:  # noqa: BLE001, S110 - nothing may escape, not even a bad pipe
         pass
 
