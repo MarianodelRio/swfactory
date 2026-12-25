@@ -351,7 +351,8 @@ function timeline(task) {
         const dur = s.seconds != null ? formatSeconds(s.seconds) : "";
         return h("div", { class: cls },
           h("i", { class: "dot", style: `background:${dotColor(s)}` }),
-          h("div", {}, h("div", { class: "what" }, s.what)),
+          h("div", {}, h("div", { class: "what" }, s.what,
+            s.via === "board" ? h("span", { class: "faint" }, " · from board") : null)),
           h("time", { datetime: s.when || "", title: s.when ? new Date(s.when).toLocaleString() : "" },
             dur, dur && s.when ? " · " : "", s.when ? when(s.when) : null));
       })))));

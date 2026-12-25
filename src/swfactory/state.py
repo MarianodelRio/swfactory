@@ -3,8 +3,8 @@
 Everything written goes through `mask_secrets`.
 Per task: `<task>.json` (current state, replaced atomically), `<task>.events.jsonl` (append-only
 history; each event carries the resulting state, so a corrupted JSON is rebuilt from the last
-readable event), `<task>.lock` (the claim) and `.<task>.mutex`, the file writers lock to take
-turns (an exclusive lock that works on Linux, macOS and Windows).
+readable event, and `by`, who triggered it), `<task>.lock` (the claim) and `.<task>.mutex`, the file
+writers lock to take turns (an exclusive lock that works on Linux, macOS and Windows).
 
 Raises FactoryError with these codes:
 - task_claimed (EXIT_CONFLICT): the claim file already exists.
@@ -74,8 +74,11 @@ def empty_state(task_id: str) -> State:
 
 
 class TaskStore:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, actor: dict[str, str] | None = None) -> None:
+        """`actor` is written as `by` on every event: by default the agent run in SWFACTORY_RUN, else the CLI."""
         self.root = root
+        run = os.environ.get("SWFACTORY_RUN")
+        self.actor = actor or ({"via": "agent", "run": run} if run else {"via": "cli"})
 
     def _json(self, task_id: str) -> Path:
         return self.root / f"{task_id}.json"
@@ -110,7 +113,8 @@ class TaskStore:
             updated = fn(copy.deepcopy(current))
             if not self._ends_with_newline(self._events(task_id)):
                 log.write("\n")  # a crash left half a line: keep it apart from this event
-            log.write(mask_secrets(json.dumps({"at": now(), "event": event, "state": updated})) + "\n")
+            line = {"at": now(), "event": event, "by": self.actor, "state": updated}
+            log.write(mask_secrets(json.dumps(line)) + "\n")
             log.flush()
             os.fsync(log.fileno())
             self._write_json(task_id, updated)

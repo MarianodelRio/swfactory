@@ -35,6 +35,7 @@ from typing import Any
 from swfactory import (
     activity,
     antigravity,
+    board_audit,
     board_merges,
     board_page,
     board_starts,
@@ -1095,6 +1096,7 @@ def _build_rounds(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         step, is_routine, prev_verify_passed = _timeline_step(event_name, at, state, prev_verify_passed)
         if step is None:
             continue
+        board_audit.attribute(step, entry.get("by"), _last_attempt_provider(state)[0])
         if event_name == "rework":
             start_round("changes asked for")
         elif event_name == "launch" and has_launch:
@@ -1604,7 +1606,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
-        ctx = Context(main_checkout, TaskStore(state_dir))  # fresh: Orca may have recovered
+        ctx = Context(main_checkout, TaskStore(state_dir, {"via": "board_sync"}))  # fresh: Orca may have recovered
         if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
             # Recording a merge is a fact, not a decision: the one change the board makes on its
             # own (the person's clicks go through `act`).
@@ -1726,19 +1728,20 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             last_seen[0] = time.monotonic()
             starting: str | None = None
             failure: FactoryError | None = None
+            body: dict[str, Any] = {}
+            store = TaskStore(state_dir, {"via": "board"})  # a person's click
             try:
                 body = self._json_body()
                 if self.path == LAUNCH_TASK:  # the card moves now, and a second Start is refused
                     task_id = design.full_id(_text(body, "task"))
                     agent = _agent(body, "agent")
                     _agent(body, "reviewer")
-                    starting = board_starts.begin_start(
-                        state_dir, task_id, agent, Context(main_checkout, TaskStore(state_dir)))
+                    starting = board_starts.begin_start(state_dir, task_id, agent, Context(main_checkout, store))
                     snapshot_cache.invalidate()
                 # One action at a time: each reads state, then changes it. Requesting changes waits for the
                 # launcher (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
                 with contextlib.nullcontext() if self.path == REQUEST_CHANGES else acting:
-                    data, warnings = act(self.path, body, Context(main_checkout, TaskStore(state_dir)))
+                    data, warnings = act(self.path, body, Context(main_checkout, store))
                 status, envelope = 200, ok_envelope(data, warnings)
             except FactoryError as exc:
                 status, envelope, failure = _http_status(exc), error_envelope(exc), exc
@@ -1748,6 +1751,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if starting:
                 board_starts.end_start(state_dir, starting, failure)
             snapshot_cache.invalidate()  # the next poll shows what the action changed
+            board_audit.log_action(state_dir / LOG_FILE, self.path, body, status, failure.code if failure else None)
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
 
         def _json_body(self) -> dict[str, Any]:
