@@ -127,15 +127,6 @@ def _task_list(data: dict[str, Any]) -> dict[str, Any]:
     return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
 
 
-def _design(data: dict[str, Any]) -> dict[str, Any]:
-    """`design show` and `design register`; reserving an id (no tasks yet) is left as it is."""
-    if "tasks" not in data:
-        return data
-    kept: dict[str, Any] = {key: data[key] for key in ("change", "digest", "state", "problems") if key in data}
-    kept["tasks"] = [{key: task[key] for key in ("id", "title", "state") if key in task} for task in data["tasks"]]
-    return kept
-
-
 def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
     """`init`: the plan without the diffs. The plan id was computed from the full plan."""
     return {key: [{k: v for k, v in item.items() if k != "diff"} if isinstance(item, dict) else item
@@ -299,10 +290,6 @@ COMPACT: dict[str, Compact] = {
     "task show": Compact(payload=("rework",)),  # `tasks.brief_task` already built the compact shape
     "doctor": Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
     "init": Compact(_without_diffs, _PLAN_LISTS),
-    "design register": Compact(_design, ("tasks", "problems")),
-    "design show": Compact(_design, ("tasks", "problems")),
-    "design approve": Compact(payload=("tasks",)),
-    "design reject": Compact(payload=("tasks",)),
     "check": Compact(compact_checks, ("checks",)),
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes", "open_findings")),

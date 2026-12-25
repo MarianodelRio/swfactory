@@ -1,0 +1,180 @@
+"""CLI commands for registering, showing, critiquing, approving and rejecting designs."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Any
+
+from swfactory import design, paths, planning
+from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir, task_context
+from swfactory.output import EXIT_PRECONDITION, Compact, FactoryError
+from swfactory.state import TaskStore
+
+CHANGE = arg("change", type=change_id)
+CHANGE_ID = "CHG-1"
+
+
+def stdin_is_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def _design(data: dict[str, Any]) -> dict[str, Any]:
+    """`design show` and `design register`; reserving an id (no tasks yet) is left as it is."""
+    if "tasks" not in data:
+        return data
+    kept: dict[str, Any] = {key: data[key] for key in ("change", "digest", "state", "problems") if key in data}
+    kept["tasks"] = [{key: task[key] for key in ("id", "title", "state") if key in task} for task in data["tasks"]]
+    return kept
+
+
+def design_register(args: argparse.Namespace) -> Result:
+    if args.change is None:
+        reserved = design.reserve_change(paths.changes_dir(), args.slug)
+        warnings = planning.retire_idea(state_dir(), args.idea, reserved["change"]) if args.idea else []
+        return reserved, warnings
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "register")
+    return design.register(args.change, changes)
+
+
+def design_show(args: argparse.Namespace) -> Result:
+    store = TaskStore(state_dir())
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "show")
+    return design.show(args.change, changes, store, main / ".factory" / "changes"), []
+
+
+def design_critique_start(args: argparse.Namespace) -> Result:
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique start")
+    return design.start_critique(args.change, changes, state_dir(), args.agent), []
+
+
+def design_critique_result(args: argparse.Namespace) -> Result:
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique result")
+    return design.record_critique(args.change, changes, state_dir(), args.round, args.verdict,
+                                  args.blocker, args.notes), []
+
+
+def design_approve(args: argparse.Namespace) -> Result:
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
+    if args.message is None:
+        if not stdin_is_terminal():
+            message = "without --message, approve asks the person to type the id in a terminal"
+            raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
+        for line in design.approval_warnings(args.change, changes, state_dir()):
+            print(line, file=sys.stderr)
+        print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
+        message, method = input(), "terminal"
+    else:
+        message, method = args.message, "chat"
+    store = TaskStore(state_dir())
+    planning.refuse_if_revising(store.root, args.change)  # its designer is still editing it
+    return design.approve(args.change, changes, message, method, main, store, args.confirm_critique)
+
+
+def design_reject(args: argparse.Namespace) -> Result:
+    main = paths.main_checkout()
+    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "reject", fallback_to_main=False)
+    return design.reject(args.change, changes, args.reason, main, state_dir())
+
+
+DESIGN = Group(
+    name="design",
+    help="register, show, approve or reject a change",
+    commands=(
+        Command(
+            name="design register",
+            help="reserve an id, or validate a design",
+            args=(
+                arg("change", nargs="?", type=change_id, help="omit to reserve the next id"),
+                arg("--slug", help="when reserving: 2-4 kebab-case words for the folder name"),
+                arg("--idea", help="when reserving: the board idea (I-N) this change comes from; it is retired"),
+            ),
+            rules=(
+                Rule(lambda a: a.idea and a.change,
+                     "design register --idea only goes with reserving a new change (no id)"),
+            ),
+            handler=design_register,
+            compact=Compact(_design, ("tasks", "problems")),
+            examples=((), (CHANGE_ID,)),
+        ),
+        Command(
+            name="design show",
+            help="show a change",
+            args=(CHANGE,),
+            handler=design_show,
+            compact=Compact(_design, ("tasks", "problems")),
+            examples=((CHANGE_ID,),),
+        ),
+        Command(
+            name="design approve",
+            help="approve a change (base branch only)",
+            args=(
+                CHANGE,
+                arg("--message", help="the person's literal approval message"),
+                arg("--confirm-critique", action="store_true",
+                    help="approve although the critical review is running, has blockers or saw another version"),
+            ),
+            handler=design_approve,
+            compact=Compact(payload=("tasks",)),
+            examples=((CHANGE_ID,),),
+        ),
+        Group(
+            name="design critique",
+            help="record the critical review of a design",
+            common_flags=True,
+            commands=(
+                Command(
+                    name="design critique start",
+                    help="the critical review of the design begins",
+                    args=(
+                        CHANGE,
+                        arg("--agent", help="who reviews (claude, codex, antigravity)"),
+                    ),
+                    handler=design_critique_start,
+                    examples=((CHANGE_ID,),),
+                ),
+                Command(
+                    name="design critique result",
+                    help="what the critical review found",
+                    args=(
+                        CHANGE,
+                        arg("--round", help="default: the latest round (C1, C2...)"),
+                        arg("--verdict", required=True, choices=("pass", "blockers")),
+                        arg("--blocker", action="append", default=[], help="an open blocker; repeat it"),
+                        arg("--notes"),
+                    ),
+                    handler=design_critique_result,
+                    examples=((CHANGE_ID, "--verdict", "pass"),),
+                ),
+            ),
+        ),
+        Command(
+            name="design reject",
+            help="reject a change",
+            args=(
+                CHANGE,
+                arg("--reason", required=True),
+            ),
+            handler=design_reject,
+            compact=Compact(payload=("tasks",)),
+            examples=((CHANGE_ID, "--reason", "r"),),
+        ),
+        Command(
+            name="design group",
+            help="name the group a change belongs to on the board",
+            args=(
+                CHANGE,
+                arg("name", nargs="?", help="group name (1-60 characters)"),
+                arg("--clear", action="store_true", help="remove the group"),
+            ),
+            rules=(
+                Rule(lambda a: (a.name is None) == (not a.clear),
+                     "swfactory design group: give a name or --clear"),
+            ),
+            handler=lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
+            examples=((CHANGE_ID, "g"), (CHANGE_ID, "--clear")),
+        ),
+    ),
+)
