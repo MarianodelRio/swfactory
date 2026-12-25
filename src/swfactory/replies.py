@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from swfactory import launcher, runs, spawn, task_context
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.records import RunReplyBy, RunReplyKind
 
 if TYPE_CHECKING:
     from swfactory.task_context import Context
@@ -27,7 +28,8 @@ def resume_in_new_run(ctx: Context, run: runs.Run, prompt: str) -> runs.Run:
     if not run.get("session_id"):
         why = "never started" if run["status"] == "created" else "ended without telling its session"
         raise FactoryError("session_unknown", f"{run['id']} {why}, so it cannot be resumed", EXIT_PRECONDITION)
-    where = task_context.opener(ctx, (run.get("terminal") or {}).get("opener"))
+    terminal = run.get("terminal")
+    where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
     return spawn.start(ctx.store.root, run["subject"], run["role"], run["provider"], prompt, run["cwd"],
                        run["title"], run.get("model"), run.get("effort"), where,
                        review_id=run.get("review_id"), attempt=run.get("attempt"),
@@ -64,7 +66,13 @@ def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kin
     started = resume_in_new_run(context(), run, launcher.frame_reply(kind, run_id, text))
     # The new record keeps a masked excerpt of what was said, as the old one does: not the text.
     excerpt = launcher.frame_reply(kind, run_id, runs.short(text, runs.REPLY_EXCERPT))
-    runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
-    runs.add_reply(root, run_id, kind, by, text, "new_run")
+
+    def set_prompt(current: runs.Run) -> None:
+        current["prompt"] = excerpt
+
+    runs.update(root, started["id"], set_prompt)
+    reply_kind = cast(RunReplyKind, kind)
+    reply_by = cast(RunReplyBy, by)
+    runs.add_reply(root, run_id, reply_kind, reply_by, text, "new_run")
     shown = runs.read(root, started["id"]) or started
     return {"run": run_id, "mode": "new_run", "new_run": started["id"], **spawn.receipt(shown)}

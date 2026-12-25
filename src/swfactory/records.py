@@ -157,3 +157,107 @@ class PlanningDocument(TypedDict):
     groups: dict[str, str]
     todo: list[str]
     designers: NotRequired[dict[str, DesignerRecord]]
+
+
+# ---------------------------------------------------------------------------
+# Agent runs (`<state>/runs/<run_id>.json`)
+# ---------------------------------------------------------------------------
+
+RunSubjectKind = Literal["task", "idea", "change", "improve"]
+RunRole = Literal["lead", "reviewer", "designer", "analyst"]
+RunStatus = Literal["created", "starting", "running", "finished"]
+RunEndReason = Literal[
+    "exited", "stopped", "wrapper_terminated", "terminal_closed", "launch_failed", "setup_failed"
+]
+RunAgentState = Literal["starting", "working", "waiting", "asking", "idle", "limited", "error", "ended"]
+RunReplyKind = Literal["answer", "changes", "note"]
+RunReplyBy = Literal["board", "cli"]
+RunReplyOutcome = Literal["resumed", "new_run", "launch_failed"]
+
+
+class RunSubject(TypedDict):
+    kind: RunSubjectKind
+    id: str
+
+
+class RunProcess(TypedDict):
+    pid: int
+    start: str | None
+
+
+class RunControl(TypedDict):
+    port: int
+    token: NotRequired[str]
+
+
+class RunTerminal(TypedDict):
+    opener: str
+    ref: str | None
+
+
+class RunSetup(TypedDict):
+    command: str
+    env: dict[str, str]
+    exit_code: int | None
+    at: str | None
+
+
+class RunSubagent(TypedDict):
+    id: str
+    type: str
+    started: str | None
+    ended: str | None
+    last: str | None
+
+
+class RunReply(TypedDict):
+    at: str
+    kind: RunReplyKind
+    by: RunReplyBy
+    chars: int
+    excerpt: str
+    outcome: RunReplyOutcome
+
+
+class RunRecord(TypedDict):
+    schema_version: int
+    id: str
+    subject: RunSubject
+    role: RunRole
+    review_id: str | None
+    attempt: int | None
+    provider: str
+    model: str | None
+    effort: str | None
+    mcp: NotRequired[str | list[str]]
+    prompt: str
+    cwd: str
+    title: str
+    created_at: str
+    status: RunStatus
+    wrapper: RunProcess | None
+    child: RunProcess | None
+    restarts: int
+    started_at: str | None
+    ended_at: str | None
+    exit_code: int | None
+    signal: int | None
+    end_reason: RunEndReason | None
+    control: RunControl | None
+    session_id: str | None
+    transcript_path: str | None
+    agent_state: RunAgentState | None
+    last_event: str | None
+    last_event_at: str | None
+    last_message: str | None
+    question: str | None
+    notification: str | None
+    error: str | None
+    terminal: RunTerminal | None
+    resume_session: str | None
+    setup: RunSetup | None
+    subagents: list[RunSubagent]
+    replies: NotRequired[list[RunReply]]
+    error_kind: NotRequired[Literal["account"]]
+    opened_at: NotRequired[str | None]
+    last_reply_at: NotRequired[str]

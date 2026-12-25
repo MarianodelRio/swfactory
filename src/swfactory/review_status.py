@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     design_model,
@@ -157,7 +157,7 @@ def age(stamp: str | None) -> float:
 
 
 def agent_record(root: Path, run: dict[str, Any]) -> runs.Run:
-    return runs.read(root, str(run["agent_run"])) or {}
+    return cast(runs.Run, runs.read(root, str(run["agent_run"])) or {})
 
 
 def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | None:

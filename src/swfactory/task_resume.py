@@ -145,7 +145,8 @@ def _continue(ctx: Context, run_id: str, prompt: str) -> str:
 def _manual_command(ctx: Context, run_id: str) -> list[str]:
     """A resumed agent of a manual run waits for the person: the warning carries the command to run."""
     run = runs.read(ctx.store.root, run_id)
-    if run is None or (run.get("terminal") or {}).get("opener") != "manual" or runs.liveness(run) == "alive":
+    terminal = run.get("terminal") if run else None
+    if run is None or (terminal.get("opener") if terminal else None) != "manual" or runs.liveness(run) == "alive":
         return []
     return [f"{run_id} was not opened: {spawn.message(run)}"]
 
@@ -260,7 +261,9 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
     stopped = limit_text.clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
-    prefer = ((runs.read(ctx.store.root, previous["run"]) or {}).get("terminal") or {}).get("opener")
+    agent_run = runs.read(ctx.store.root, previous["run"])
+    terminal = agent_run.get("terminal") if agent_run else None
+    prefer = terminal.get("opener") if terminal else None
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:
         data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note, terminal=prefer)

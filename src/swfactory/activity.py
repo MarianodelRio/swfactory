@@ -118,7 +118,8 @@ def run_state(run: run_records.Run) -> str:
     """What the run's agent is doing: the state its hooks last reported while it lives, else how it ended."""
     if run["status"] == "finished" or run_records.liveness(run) == "finished":
         return ENDED_STATES.get(str(run.get("end_reason")), "ended")
-    if run["status"] == "created" and (run.get("terminal") or {}).get("opener") == "manual":
+    terminal = run.get("terminal")
+    if run["status"] == "created" and (terminal.get("opener") if terminal else None) == "manual":
         return "unstarted"  # no terminal was opened: the person has its command
     return str(run.get("agent_state") or "starting")
 
@@ -374,14 +375,15 @@ def _subagents(selected: list[run_records.Run], workspace: Path | None, home: Pa
                 "last_activity": sub.get("ended") or sub.get("started"), "detail": _text(sub.get("last"))}
     if workspace is None:
         return sorted(merged.values(), key=lambda s: s["started"] or "")
-    for sub in claude_subagents(home, workspace, roots):
-        item = merged.setdefault(sub["id"], {"kind": "subagent", "provider": "claude", "type": sub["type"],
-                                             "label": None, "state": "running", "started": None,
-                                             "last_activity": None, "detail": None})
-        item["label"] = sub["label"] or item["label"]
-        item["started"] = item["started"] or sub["started"]
-        item["last_activity"] = item["last_activity"] or sub["last_activity"]
-        if not sub["running"]:
+    for claude_sub in claude_subagents(home, workspace, roots):
+        item = merged.setdefault(claude_sub["id"], {"kind": "subagent", "provider": "claude",
+                                                    "type": claude_sub["type"],
+                                                    "label": None, "state": "running", "started": None,
+                                                    "last_activity": None, "detail": None})
+        item["label"] = claude_sub["label"] or item["label"]
+        item["started"] = item["started"] or claude_sub["started"]
+        item["last_activity"] = item["last_activity"] or claude_sub["last_activity"]
+        if not claude_sub["running"]:
             item["state"] = "done"
     for session in codex_sessions(home, workspace):
         if session["subagent"]:

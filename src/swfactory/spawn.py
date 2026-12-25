@@ -17,6 +17,7 @@ from typing import Any
 
 from swfactory import agents, hosts, orca, runs, terminals
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.records import RunRole, RunSetup, RunSubject, RunTerminal
 
 
 def launcher_argv(run_id: str) -> list[str]:
@@ -79,7 +80,8 @@ def command_for(run: runs.Run) -> str:
 def message(run: runs.Run, conversation: bool = False) -> str:
     """Where the person finds the agent, named by the opener the run really used. With `conversation`,
     where they answer its questions (a design)."""
-    opener_name = (run.get("terminal") or {}).get("opener")
+    terminal = run.get("terminal")
+    opener_name = terminal.get("opener") if terminal else None
     if opener_name == "manual":
         return f"run this in any terminal{' to answer its questions' if conversation else ''}: {command_for(run)}"
     found = hosts.opener(str(opener_name or hosts.LEGACY_OPENER))
@@ -92,9 +94,10 @@ def message(run: runs.Run, conversation: bool = False) -> str:
 def receipt(run: runs.Run) -> dict[str, Any]:
     """What a command tells about where its agent runs: `terminal` (the opener's reference), `opener`
     and, for a manual run, the `command` to run."""
-    terminal = run.get("terminal") or {}
-    shown: dict[str, Any] = {"terminal": terminal.get("ref"), "opener": terminal.get("opener")}
-    if terminal.get("opener") == "manual":
+    terminal = run.get("terminal")
+    opener = terminal.get("opener") if terminal else None
+    shown: dict[str, Any] = {"terminal": terminal.get("ref") if terminal else None, "opener": opener}
+    if opener == "manual":
         shown["command"] = command_for(run)
     return shown
 
@@ -102,8 +105,9 @@ def receipt(run: runs.Run) -> dict[str, Any]:
 def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
     """Bring the terminal of `run` to the front with the opener that opened it: whether it worked, and what to
     tell the person. `handle` is an Orca terminal from a record that predates runs."""
-    terminal = (run or {}).get("terminal") or {}
-    opener_name, ref = str(terminal.get("opener") or hosts.LEGACY_OPENER), terminal.get("ref") or handle
+    terminal = run.get("terminal") if run else None
+    opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
+    ref = (terminal.get("ref") if terminal else None) or handle
     registered = hosts.opener(opener_name)
     label = registered.label if registered is not None else opener_name
     if opener_name == "manual":
@@ -119,18 +123,19 @@ def focus(run: runs.Run | None, handle: str | None = None) -> tuple[bool, str]:
 def close(run: runs.Run | None, handle: str | None = None) -> bool:
     """Close the terminal of `run` if its opener supports it. Terminals opened outside Orca are left to
     the person: a terminal window may hold other tabs. Never raises: returns whether it was closed."""
-    terminal = (run or {}).get("terminal") or {}
-    opener_name, ref = str(terminal.get("opener") or hosts.LEGACY_OPENER), terminal.get("ref") or handle
+    terminal = run.get("terminal") if run else None
+    opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
+    ref = (terminal.get("ref") if terminal else None) or handle
     if not ref:
         return False
     found = hosts.opener(opener_name)
     return found.close(str(ref)) if found is not None else False
 
 
-def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
+def start(root: Path, subject: RunSubject, role: RunRole, provider: str, prompt: str, cwd: str, title: str,
           model: str | None, effort: str | None, opener: terminals.Opener, review_id: str | None = None,
           attempt: int | None = None, resume_session: str | None = None,
-          setup: dict[str, Any] | None = None, mcp: str | list[str] = "all") -> runs.Run:
+          setup: RunSetup | None = None, mcp: str | list[str] = "all") -> runs.Run:
     """Create the run and open its terminal in the folder `cwd` with `opener` (nothing for a manual one);
     with `setup` the launcher runs that hook before the agent. The run, with the opener and the terminal's
     reference stored in it."""
@@ -154,12 +159,18 @@ def start(root: Path, subject: dict[str, str], role: str, provider: str, prompt:
 
             def failed(current: runs.Run) -> None:
                 if current["status"] == "created":  # a launcher that already started it owns the record
-                    current.update(status="finished", ended_at=runs.now(), end_reason="launch_failed",
-                                   error=runs.short(message, 300))
+                    current["status"] = "finished"
+                    current["ended_at"] = runs.now()
+                    current["end_reason"] = "launch_failed"
+                    current["error"] = runs.short(message, 300)
 
             runs.update(root, run_id, failed)
         raise
-    return runs.update(root, run_id, lambda current: current.update(terminal={"opener": opener.name, "ref": handle}))
+
+    def set_terminal(current: runs.Run) -> None:
+        current["terminal"] = {"opener": opener.name, "ref": handle}
+
+    return runs.update(root, run_id, set_terminal)
 
 
 def reopen(root: Path, run_id: str, opener: terminals.Opener) -> runs.Run:
@@ -171,30 +182,39 @@ def reopen(root: Path, run_id: str, opener: terminals.Opener) -> runs.Run:
     if run["status"] != "created":
         raise FactoryError("run_started", f"{run_id} is {run['status']}: only a run nobody has started can be "
                            "opened again", EXIT_PRECONDITION, next=f"swfactory agent status {run_id}")
-    before: dict[str, Any] = {}
+    before_terminal: RunTerminal | None = None
+    before_opened_at: str | None = None
 
     def claim(current: runs.Run) -> None:
+        nonlocal before_terminal, before_opened_at
         if current["status"] != "created" or current.get("wrapper"):  # a launcher got there first
             raise FactoryError("run_started", f"{run_id} is {current['status']}: only a run nobody has started "
                                "can be opened again", EXIT_PRECONDITION, next=f"swfactory agent status {run_id}")
-        before.update(terminal=current.get("terminal"), opened_at=current.get("opened_at"))
-        current.update(terminal={"opener": opener.name, "ref": None}, opened_at=runs.now())
+        before_terminal = current.get("terminal")
+        before_opened_at = current.get("opened_at")
+        current["terminal"] = {"opener": opener.name, "ref": None}
+        current["opened_at"] = runs.now()
 
     runs.update(root, run_id, claim)  # holds the record for us: a launcher that starts meanwhile only claims it
     try:
         handle = opener.open(run["title"], Path(run["cwd"]), launcher_argv(run_id), run_id)
     except FactoryError:
-        runs.update(root, run_id, lambda current: current.update(**before))
+        def restore(current: runs.Run) -> None:
+            current["terminal"] = before_terminal
+            current["opened_at"] = before_opened_at
+
+        runs.update(root, run_id, restore)
         raise
 
     def keep(current: runs.Run) -> None:
-        if (current.get("terminal") or {}).get("opener") == opener.name:
+        terminal = current.get("terminal")
+        if terminal and terminal.get("opener") == opener.name:
             current["terminal"] = {"opener": opener.name, "ref": handle}
 
     return runs.update(root, run_id, keep)
 
 
-def find(root: Path, subject: dict[str, str], role: str, attempt: int | None = None,
+def find(root: Path, subject: RunSubject, role: RunRole, attempt: int | None = None,
          review_id: str | None = None) -> runs.Run | None:
     """The newest run of that subject, role and attempt (or review): one whose opening was not
     confirmed, to which the caller never got a receipt."""

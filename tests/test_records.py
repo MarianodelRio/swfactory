@@ -13,11 +13,12 @@ import pytest
 from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 
-from swfactory import board, critiques, planning, quick_records
+from swfactory import board, critiques, planning, quick_records, runs
 from swfactory.records import (
     CritiqueRecord,
     PlanningDocument,
     QuickDocument,
+    RunRecord,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "records"
@@ -141,3 +142,52 @@ def test_legacy_quick_fixture_loads_and_renders(tmp_path: Path) -> None:
     check(loaded, QuickDocument, require_all=True)
     items = board._quick_items(state)
     assert [i["id"] for i in items] == ["Q-1"]
+
+
+def test_full_run_flow_matches_schema(tmp_path: Path) -> None:
+    created = runs.create(
+        tmp_path,
+        {"kind": "task", "id": TASK},
+        "lead",
+        "claude",
+        "Do the work",
+        str(tmp_path),
+        "0012-01 · lead",
+        model="sonnet",
+        effort="medium",
+        attempt=1,
+        setup={"command": "echo ok", "env": {"FOO": "bar"}, "exit_code": None, "at": None},
+    )
+    check(created, RunRecord, require_all=True)
+
+    runs.record_event(
+        tmp_path,
+        created["id"],
+        "SessionStart",
+        {"session_id": "sess-1", "transcript_path": "/tmp/t.jsonl"},
+    )
+    runs.record_event(tmp_path, created["id"], "SubagentStart", {"agent_id": "sub-1", "agent_type": "Explore"})
+    runs.record_event(tmp_path, created["id"], "SubagentStop", {
+        "agent_id": "sub-1",
+        "agent_type": "Explore",
+        "last_assistant_message": "Found it.",
+    })
+    runs.record_event(tmp_path, created["id"], "Stop", {"last_assistant_message": "Should I proceed?"})
+    runs.add_reply(tmp_path, created["id"], "answer", "cli", "Yes, proceed.", "new_run")
+
+    loaded = runs.read(tmp_path, created["id"])
+    assert loaded is not None
+    check(loaded, RunRecord, require_all=True)
+
+
+def test_legacy_run_fixture_loads_and_renders(tmp_path: Path) -> None:
+    raw = json.loads((FIXTURES / "run_legacy.json").read_text(encoding="utf-8"))
+    check(raw, RunRecord, require_all=True)
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / f"{raw['id']}.json").write_text(json.dumps(raw), encoding="utf-8")
+    loaded = runs.read(tmp_path, raw["id"])
+    assert loaded is not None
+    check(loaded, RunRecord, require_all=True)
+    assert runs.liveness(loaded) == "finished"
