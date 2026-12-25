@@ -16,6 +16,7 @@ from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     AgentProvider,
     Mcp,
+    RepoPlan,
     Settings,
     is_number,
     jsonl_entries,
@@ -411,3 +412,27 @@ class Antigravity(AgentProvider):
             if any(wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}" for m in models for e in m["efforts"]):
                 return wanted_id
         return None
+
+    supports_effort = False
+
+    def plan_install(self, read: Callable[[str], str | None],
+                     missing_settings: Mapping[str, Any]) -> RepoPlan:
+        hooks_path = ".agents/hooks.json"
+        hook_name = "swfactory-approvals"
+        hook_entry: dict[str, Any] = {"PreToolUse": [{"matcher": "run_command", "hooks": [
+            {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": 10}]}]}
+        current = read(hooks_path)
+        try:
+            hooks = json.loads(current) if current and current.strip() else {}
+            if not isinstance(hooks, dict):
+                raise TypeError("the file is not an object")
+        except (json.JSONDecodeError, TypeError) as exc:
+            return RepoPlan(
+                respect=((hooks_path, "not valid hooks JSON"),),
+                warnings=(f"{hooks_path} could not be merged ({exc}): add the {hook_name} hook by hand",),
+            )
+        if hooks.get(hook_name) == hook_entry:
+            return RepoPlan()
+        hooks[hook_name] = hook_entry
+        return RepoPlan(writes=((hooks_path, json.dumps(hooks, indent=2, ensure_ascii=False) + "\n",
+                                 "Antigravity asks before approve/reject"),))

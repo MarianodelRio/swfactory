@@ -27,6 +27,7 @@ from swfactory import (
     orca,
     trust,
 )
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 
@@ -92,7 +93,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
         warnings += models.unlisted_models(configured, Path.home(), config.MODEL_ROLES)
     warnings += init_warnings.old_review_key_warnings(configured)
     warnings += init_warnings.agents_mcp_warning(configured)
-    warnings += init_warnings.antigravity_effort_warnings(configured)
+    warnings += init_warnings.effort_warnings(configured)
     warnings += init_warnings.permission_warnings(root)
     warnings += init_warnings.stale_references(root)
     warnings += init_warnings.shared_test_environment_warning(root)
@@ -127,13 +128,14 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
     plan.terminal = report["terminal"]
     plan.trust = init_plan.trust_items(report)
     plan.warnings = [w for w in report["warnings"] if not (plan.trust and f" {init_detect.NOT_TRUSTED} " in w)] + [
-        f"Codex asks before approve/reject through {init_plan.CODEX_RULES} (a prompt rule): "
-        "it loads only if this project is trusted in Codex"
+        w for provider in agent_providers.PROVIDERS for w in provider.init_warnings
     ]
 
     installed = {f"{base}/{rel}": content
                  for rel, content in init_skills.skill_files().items() for base in init_skills.SKILL_BASES}
-    installed[init_plan.CODEX_RULES] = init_skills.read_template("codex/factory.rules")
+    for provider in agent_providers.PROVIDERS:
+        for path, template in provider.init_templates.items():
+            installed[path] = init_skills.read_template(template)
     for path, content in installed.items():
         current = init_files.read(root, path)
         if current is None or current == content or recorded.get(path) == init_files.sha(current):
@@ -144,8 +146,7 @@ def build_plan(root: Path, main_checkout: Path, deletes: list[tuple[str, str]], 
 
     init_docs.docs(root, plan)
     init_plan.deletions(root, plan, deletes)
-    init_plan.merge_settings(root, plan, init_plan.missing_agent_settings(plan) if use_agent_settings else {})
-    init_plan.antigravity_hooks(root, plan)
+    init_plan.provider_configs(root, plan, init_plan.missing_agent_settings(plan) if use_agent_settings else {})
     gitignore = init_files.read(root, ".gitignore")
     if gitignore is None or GITIGNORE_LINE not in gitignore.splitlines():
         text = (gitignore or "") + ("" if not gitignore or gitignore.endswith("\n") else "\n") + GITIGNORE_LINE + "\n"

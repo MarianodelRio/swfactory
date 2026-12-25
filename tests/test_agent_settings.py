@@ -7,10 +7,13 @@ import pytest
 from conftest import cli
 from test_init import apply, plan, project  # noqa: F401
 
-from swfactory.init_detect import AGENT_SETTINGS, quiet_command
+from swfactory.adapters import agents as agent_providers
+from swfactory.init_detect import quiet_command
 
-CLAUDE, CLAUDE_ENV = AGENT_SETTINGS["claude"]
-CODEX, CODEX_KEYS = AGENT_SETTINGS["codex"]
+CLAUDE = agent_providers.get("claude").repo_settings_file
+CLAUDE_ENV = agent_providers.get("claude").repo_settings_defaults
+CODEX = agent_providers.get("codex").repo_settings_file
+CODEX_KEYS = agent_providers.get("codex").repo_settings_defaults
 
 
 def put(root, path, text):
@@ -56,7 +59,7 @@ def test_settings_are_merged_with_a_diff_and_backed_up(project, capsys):  # noqa
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_only_the_configured_providers_are_proposed(project, capsys, agent):  # noqa: F811
     put(project.root, ".factory/config.toml", f'schema_version = 1\n[agents]\nlead = "{agent}"\n')
-    assert plan(capsys)["agent_settings"][0]["files"] == [AGENT_SETTINGS[agent][0]]
+    assert plan(capsys)["agent_settings"][0]["files"] == [agent_providers.get(agent).repo_settings_file]
 
 
 def test_a_declined_proposal_is_not_asked_again(project, capsys):  # noqa: F811

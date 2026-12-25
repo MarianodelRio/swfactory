@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from swfactory import clock, runs, system, transcripts
@@ -103,6 +105,15 @@ class TrustError(Exception):
     """A file that cannot be read or edited safely; the message is shown to the person."""
 
 
+@dataclass(frozen=True)
+class RepoPlan:
+    """Repository file edits, respected files, and warnings from one provider's `init` step."""
+
+    writes: tuple[tuple[str, str, str], ...] = ()  # (path, content, reason)
+    respect: tuple[tuple[str, str], ...] = ()  # (path, reason)
+    warnings: tuple[str, ...] = ()
+
+
 def env_dir(variable: str) -> Path | None:
     """Return an expanded directory path from environment `variable`, or None when unset/blank."""
     value = os.environ.get(variable, "").strip()
@@ -118,6 +129,12 @@ class AgentProvider:
     env_var: str = ""
     chooses_session_id: bool = False
     supports_mcp: bool = False
+    supports_effort: bool = True
+    repo_settings_file: str | None = None
+    repo_settings_defaults: Mapping[str, Any] = MappingProxyType({})
+    init_templates: Mapping[str, str] = MappingProxyType({})
+    init_warnings: tuple[str, ...] = ()
+    installs_first = False  # `init` plans its repository files before the others' (Codex's settings, as before)
 
     def command(self) -> list[str]:
         """The command prefix for running this provider, honoring its env override."""
@@ -245,3 +262,16 @@ class AgentProvider:
                                models: list[dict[str, Any]]) -> str | None:
         """Resolve `wanted` when it is not in Orca's `models` list for this provider, or None."""
         return None
+
+    def permission_warnings(self, root: Path, home: Path) -> list[str]:
+        """Warnings about provider settings that skip permission prompts."""
+        return []
+
+    def read_repo_settings(self, text: str) -> dict[str, Any]:
+        """Parse this provider's repository settings file for `repo_settings_defaults` keys."""
+        return {}
+
+    def plan_install(self, read: Callable[[str], str | None],
+                     missing_settings: Mapping[str, Any]) -> RepoPlan:
+        """Repository config writes, respected files, and warnings for `init`."""
+        return RepoPlan()

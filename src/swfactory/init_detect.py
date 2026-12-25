@@ -10,26 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import config, facts, init_files, init_skills, orca, spawn, trust, workspaces
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import FactoryError
 
 NOT_TRUSTED = "does not trust"
 CHECK_KINDS = ("test", "lint", "typecheck", "build")
 OTHER_INSTRUCTIONS = (".cursorrules", ".cursor/rules", ".windsurfrules", "GEMINI.md", ".github/copilot-instructions.md")
-# Quieter, cheaper sessions: provider -> (file in the repo, the values init proposes there). Claude's go in `env`.
-AGENT_SETTINGS: dict[str, tuple[str, dict[str, Any]]] = {
-    "claude": (".claude/settings.json", {
-        "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false",
-        "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "0",
-        "CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1",
-        "CLAUDE_CODE_GOAL_CHECKIN_MINUTES": "0",
-        "BASH_MAX_OUTPUT_LENGTH": "12000",
-    }),
-    "codex": (".codex/config.toml", {
-        "tool_output_token_limit": 12000,
-        "model_reasoning_summary": "none",
-        "model_verbosity": "low",
-    }),
-}
 # Tool as it appears in a check command -> the arguments that make its output shorter. Suggestions only.
 QUIET_FLAGS: dict[str, tuple[str, ...]] = {
     "pytest": ("-q", "--no-header", "-rN", "--tb=short"),
@@ -196,18 +182,19 @@ def agent_settings(root: Path, configured: dict[str, Any] | None, installed: dic
     of the proposed values its settings file has, lacks or sets differently."""
     cfg = configured or config.DEFAULTS
     used = {cfg["agents"]["lead"], cfg["agents"]["reviewer"], *cfg["models"]}
-    providers = [a for a in config.AGENT_NAMES if a in used] or [a for a in config.AGENT_NAMES if installed.get(a)]
-    providers = [a for a in providers if a in AGENT_SETTINGS]  # Antigravity has no settings file per repository
+    providers = [p for p in agent_providers.PROVIDERS if p.name in used] or [
+        p for p in agent_providers.PROVIDERS if installed.get(p.name)
+    ]
+    providers = [p for p in providers if p.repo_settings_file is not None]
     found: dict[str, Any] = {}
-    for agent in providers:
-        path, wanted = AGENT_SETTINGS[agent]
+    for provider in providers:
+        path = str(provider.repo_settings_file)
+        wanted = provider.repo_settings_defaults
         state: dict[str, Any] = {"file": path, "present": [], "missing": [], "different": {}}
-        found[agent] = state
+        found[provider.name] = state
         try:
             text = init_files.read(root, path) or ""
-            current = json.loads(text or "{}").get("env", {}) if agent == "claude" else tomllib.loads(text)
-            if not isinstance(current, dict):
-                raise TypeError("env is not an object")
+            current = provider.read_repo_settings(text)
         except (ValueError, AttributeError, TypeError) as exc:
             state["invalid"] = str(exc)
             continue

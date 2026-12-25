@@ -11,21 +11,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from swfactory import config, facts, init_skills, system
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import mask_secrets
 
 
 def permission_warnings(root: Path) -> list[str]:
-    """Claude Code settings that skip permission prompts (then approval rests on the skills' rules)."""
-    warnings = []
-    for path in (root / ".claude/settings.json", root / ".claude/settings.local.json",
-                 Path.home() / ".claude/settings.json"):
-        try:
-            mode = json.loads(path.read_text(encoding="utf-8")).get("permissions", {}).get("defaultMode")
-        except (OSError, json.JSONDecodeError, AttributeError):
-            continue
-        if mode == "bypassPermissions":
-            warnings.append(f"{path} skips permission prompts: approving then rests only on the skills' rules")
-    return warnings
+    """Agent settings that skip permission prompts (then approval rests on the skills' rules)."""
+    home = Path.home()
+    return [w for p in agent_providers.PROVIDERS for w in p.permission_warnings(root, home)]
 
 
 # Names that older versions wrote into a repository's instructions, and what replaced them.
@@ -55,20 +48,30 @@ def agents_mcp_warning(configured: dict[str, Any] | None) -> list[str]:
         return []
     lead = configured["agents"].get("lead", "")
     reviewer = configured["agents"].get("reviewer", "")
-    other_models = any(p in configured.get("models", {}) for p in ("codex", "antigravity"))
-    if lead == "claude" and reviewer in ("", "claude") and not other_models:
+    other_models = any(p.name in configured.get("models", {})
+                       for p in agent_providers.PROVIDERS if not p.supports_mcp)
+    lead_p = agent_providers.find(lead)
+    reviewer_p = agent_providers.find(reviewer) if reviewer else None
+    if (lead_p is not None and lead_p.supports_mcp
+            and (not reviewer or (reviewer_p is not None and reviewer_p.supports_mcp))
+            and not other_models):
         return []
     return ["agents.mcp only applies to Claude Code; Codex and Antigravity ignore it"]
 
 
-def antigravity_effort_warnings(configured: dict[str, Any] | None) -> list[str]:
+def effort_warnings(configured: dict[str, Any] | None) -> list[str]:
     if configured is None:
         return []
-    table = configured.get("models", {}).get("antigravity", {})
-    if not isinstance(table, dict):
-        return []
-    return [f"{role}: Antigravity ignores effort; the model's default is used"
-            for role in config.MODEL_ROLES if str(table.get(f"{role}_effort") or "").strip()]
+    warnings = []
+    for provider in agent_providers.PROVIDERS:
+        if provider.supports_effort:
+            continue
+        table = configured.get("models", {}).get(provider.name, {})
+        if not isinstance(table, dict):
+            continue
+        warnings += [f"{role}: {provider.label} ignores effort; the model's default is used"
+                     for role in config.MODEL_ROLES if str(table.get(f"{role}_effort") or "").strip()]
+    return warnings
 
 
 def stale_references(root: Path) -> list[str]:

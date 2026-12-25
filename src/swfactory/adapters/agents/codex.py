@@ -21,6 +21,7 @@ from swfactory.adapters.agents.base import (
     LIMIT_NEWEST,
     AgentProvider,
     Mcp,
+    RepoPlan,
     Settings,
     TrustError,
     clean_text,
@@ -416,3 +417,31 @@ class Codex(AgentProvider):
 
     def complete_model(self, wanted: str) -> str | None:
         return _gpt_id(wanted)
+
+    repo_settings_file = ".codex/config.toml"
+    repo_settings_defaults = {
+        "tool_output_token_limit": 12000,
+        "model_reasoning_summary": "none",
+        "model_verbosity": "low",
+    }
+    init_templates = {".codex/rules/factory.rules": "codex/factory.rules"}
+    installs_first = True
+    init_warnings = (
+        "Codex asks before approve/reject through .codex/rules/factory.rules (a prompt rule): "
+        "it loads only if this project is trusted in Codex",
+    )
+
+    def read_repo_settings(self, text: str) -> dict[str, Any]:
+        return tomllib.loads(text)
+
+    def plan_install(self, read: Callable[[str], str | None],
+                     missing_settings: Mapping[str, Any]) -> RepoPlan:
+        if not missing_settings:
+            return RepoPlan()
+        path = self.repo_settings_file
+        lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in missing_settings.items())
+        # Top-level keys go before any table.
+        return RepoPlan(
+            writes=((path, lines + (read(path) or ""), "quieter, cheaper agent sessions"),),
+            warnings=(f"{path} loads only if this project is trusted in Codex",),
+        )

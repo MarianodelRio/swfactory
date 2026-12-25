@@ -292,3 +292,64 @@ def test_provider_usage_and_model_methods() -> None:
     assert agy.resolve_unlisted_model(
         "gemini-4-neon-medium", "low", [{"id": "gemini-4-neon", "efforts": ["medium"]}]
     ) is None
+
+
+def test_base_init_defaults_are_nothing(tmp_path: Path) -> None:
+    base = AgentProvider()
+    assert base.supports_effort is True
+    assert base.permission_warnings(tmp_path, tmp_path) == []
+    assert base.repo_settings_file is None
+    assert base.repo_settings_defaults == {}
+    assert base.read_repo_settings("{}") == {}
+    assert base.init_templates == {}
+    assert base.init_warnings == ()
+    plan = base.plan_install(lambda _: None, {})
+    assert plan.writes == ()
+    assert plan.respect == ()
+    assert plan.warnings == ()
+
+
+def test_provider_init_and_warning_methods(tmp_path: Path) -> None:
+    claude = get("claude")
+    codex = get("codex")
+    agy = get("antigravity")
+
+    assert (claude.supports_effort, codex.supports_effort, agy.supports_effort) == (True, True, False)
+
+    root = tmp_path / "repo"
+    home = tmp_path / "home"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}), encoding="utf-8",
+    )
+    assert len(claude.permission_warnings(root, home)) == 1
+    assert codex.permission_warnings(root, home) == []
+    assert agy.permission_warnings(root, home) == []
+
+    assert claude.repo_settings_file == ".claude/settings.json"
+    assert claude.read_repo_settings('{"env": {"A": "1"}}') == {"A": "1"}
+    assert codex.repo_settings_file == ".codex/config.toml"
+    assert codex.read_repo_settings('model_verbosity = "low"\n') == {"model_verbosity": "low"}
+    assert agy.repo_settings_file is None
+
+    assert codex.init_templates == {".codex/rules/factory.rules": "codex/factory.rules"}
+    assert any(".codex/rules/factory.rules" in w for w in codex.init_warnings)
+    assert claude.init_templates == {}
+    assert agy.init_templates == {}
+
+    c_plan = claude.plan_install(lambda _: None, {"BASH_MAX_OUTPUT_LENGTH": "12000"})
+    assert len(c_plan.writes) == 1
+    assert c_plan.writes[0][0] == ".claude/settings.json"
+    assert "Bash(swfactory design approve:*)" in c_plan.writes[0][1]
+    assert "BASH_MAX_OUTPUT_LENGTH" in c_plan.writes[0][1]
+
+    x_plan = codex.plan_install(lambda _: "model = 'x'\n", {"model_verbosity": "low"})
+    assert x_plan.writes == ((".codex/config.toml", 'model_verbosity = "low"\nmodel = \'x\'\n',
+                              "quieter, cheaper agent sessions"),)
+    assert x_plan.warnings == (".codex/config.toml loads only if this project is trusted in Codex",)
+    assert codex.plan_install(lambda _: None, {}).writes == ()
+
+    a_plan = agy.plan_install(lambda _: None, {})
+    assert len(a_plan.writes) == 1
+    assert a_plan.writes[0][0] == ".agents/hooks.json"
+    assert "swfactory-approvals" in a_plan.writes[0][1]
