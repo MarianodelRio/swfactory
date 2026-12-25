@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from swfactory import init_skills, trust
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 
 def snapshot(root: Path) -> dict[str, str]:

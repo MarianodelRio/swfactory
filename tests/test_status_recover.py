@@ -7,7 +7,7 @@ from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
 from swfactory import runs
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 from swfactory.task_states import transition
 

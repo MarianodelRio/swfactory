@@ -1224,7 +1224,7 @@
       "fn": "replies.send",
       "args": [
         "<STATE>",
-        "<fn:swfactory.cli.task_context>",
+        "<fn:swfactory.cli.spec.task_context>",
         "r1",
         "stdin-payload",
         "changes",
@@ -1236,7 +1236,7 @@
   ],
   "agent-event": [
     {
-      "fn": "entry.agent_event",
+      "fn": "agent_events.agent_event",
       "args": [
         "Stop"
       ],

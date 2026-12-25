@@ -4,7 +4,7 @@ import pytest
 from conftest import set_home
 
 from swfactory import improve
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, empty_state
 
 TASK = "CHG-0020-01"

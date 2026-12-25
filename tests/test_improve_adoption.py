@@ -19,8 +19,8 @@ from test_improve_extract import (
 )
 
 from swfactory import improve
-from swfactory.cli import main
-from swfactory.output import FactoryError, compact
+from swfactory.cli.dispatch import main
+from swfactory.output import COMPACT, FactoryError, compact
 from swfactory.state import TaskStore
 
 SINCE = datetime(2026, 12, 1, tzinfo=UTC)
@@ -266,7 +266,7 @@ def test_compact_extract_keeps_the_summary_without_paths_or_raw_counts(tmp_path)
     session(home, workspace, "lead-1", user("build", at(3, 10)), tool_use_assistant("t", "Bash", "pytest"),
             cost_state(1))
     data = improve.extract([TASK], store, home, since=SINCE, until=UNTIL, main=tmp_path / "main")
-    short = compact("improve extract", data)
+    short = compact(COMPACT["improve extract"], data)
     text = json.dumps(short)
     assert str(tmp_path) not in text.replace(str(tmp_path / "main"), "")  # no transcript paths
     for dropped in ("raw_tool_calls", "modelUsage", "sources\": [{\"path", "usage_by_session"):

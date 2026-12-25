@@ -3,7 +3,7 @@ import json
 import yaml
 from conftest import CHANGE, FOLDER
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.task_states import DESIGN_CHANGED, PAUSED, transition
 
 NEW_TASK = """- id: CHG-0012-03

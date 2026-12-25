@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from swfactory import locks, state
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 
 

@@ -8,7 +8,9 @@ published to PyPI via GitHub Actions trusted publishing.
 
 ## Modules
 
-- `cli.py` — argparse subcommands, output and exit codes; no logic lives here.
+- `cli/` — command-line package (`spec.py` for command/group specs and helpers, `registry.py` for the
+  explicit command tuple, `dispatch.py` for parser construction, dispatch and output, `legacy.py` for
+  unmigrated slots); no logic lives here.
 - `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
 - `landing.py` — merging one pull request safely: one at a time per repository, the base merged
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
@@ -151,7 +153,9 @@ published to PyPI via GitHub Actions trusted publishing.
   (state from the hooks, `needs_you`) and the subagents (the runs' own plus Claude's and Codex's session
   folders). Never asks Orca.
 - `entry.py` — the `swfactory` entry point: `swfactory agent-event <event>` (the agents' hook sink,
-  silent and fast) is handled here before the CLI is imported; everything else goes to `cli.py`.
+  silent and fast, implemented in `agent_events.py`) is handled here before the CLI is imported;
+  everything else goes to `cli.dispatch`.
+- `agent_events.py` — hook event sink for `swfactory agent-event <event>`.
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
   data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.

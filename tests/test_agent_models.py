@@ -13,7 +13,7 @@ from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
 from swfactory import board, board_page, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.config import load_config
 from swfactory.state import TaskStore
 

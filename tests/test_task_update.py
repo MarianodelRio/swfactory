@@ -11,7 +11,7 @@ from review_support import deliver_review
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
 
 from swfactory import git, task_catalog, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 
 def advance_remote(repo, files, name="other"):

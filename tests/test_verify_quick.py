@@ -16,7 +16,7 @@ from test_shared_verification import command
 from test_verify import DESIGN
 
 from swfactory import board, git, locks, task_context, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
 LINT = f'"{sys.executable}" -c "print(1)"'

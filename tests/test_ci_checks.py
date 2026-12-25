@@ -11,7 +11,7 @@ from test_shared_verification import command
 from test_verify import DESIGN
 
 from swfactory import board, landing, proof, reviews, task_context, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
 LINT = 'python -c "print(1)"'

@@ -12,7 +12,7 @@ from conftest import TASK, cli, set_home
 from test_claim_launch import launched_run
 
 from swfactory import models, orca
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 

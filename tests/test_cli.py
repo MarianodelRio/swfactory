@@ -2,8 +2,9 @@ import json
 
 import pytest
 
-from swfactory import __version__, cli
-from swfactory.cli import main
+from swfactory import __version__
+from swfactory.cli import dispatch, spec
+from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 
 # Every command path.
@@ -98,7 +99,7 @@ def test_usage_errors_point_to_the_commands_help(capsys, argv, command):
 
 @pytest.mark.parametrize("option", ["--agent", "--reviewer"])
 def test_task_review_takes_reviewer_as_an_alias_of_agent(option):
-    args = cli.build_parser().parse_args(["task", "review", "CHG-1.1", option, "codex"])
+    args = dispatch.build_parser().parse_args(["task", "review", "CHG-1.1", option, "codex"])
     assert args.agent == "codex"
 
 
@@ -113,7 +114,7 @@ def test_error_without_json_goes_to_stderr(capsys, monkeypatch):
     def fail(args):
         raise FactoryError("some_error", "it failed")
 
-    monkeypatch.setitem(cli.HANDLERS, "doctor", fail)
+    monkeypatch.setitem(dispatch.HANDLERS, "doctor", fail)
     code, out, err = run(capsys, ["doctor"])
     assert code == 1
     assert out == ""
@@ -134,5 +135,5 @@ def test_error_without_json_goes_to_stderr(capsys, monkeypatch):
 def test_removed_cli_options_and_commands_are_gone(argv):
     # a removed model flag is refused itself, while the command around it still exists
     model_flag = any(a in ("--model", "--effort", "--reviewer-model", "--reviewer-effort") for a in argv)
-    with pytest.raises(cli.UsageError, match="unrecognized arguments" if model_flag else None):
-        cli.build_parser().parse_args(argv)
+    with pytest.raises(spec.UsageError, match="unrecognized arguments" if model_flag else None):
+        dispatch.build_parser().parse_args(argv)

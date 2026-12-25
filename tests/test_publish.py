@@ -5,7 +5,7 @@ from conftest import TASK, git, restore_snapshot, save_snapshot
 from test_claim_launch import BRANCH, orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 MINOR = {"severity": "minor", "kind": "quality", "file": "src/bookings/model.py", "line": 1, "problem": "name is vague",
          "fix": "rename RULE"}

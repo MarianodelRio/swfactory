@@ -40,10 +40,7 @@ NON_ARGV_CONSTANTS = {("init_config", "RECONCILED_TABLES"), ("init_config", "UNW
 
 # Directed import edges (importer, imported) that lie inside today's import cycles.
 # Shrink-only: never add new edges; remove entries as cycles are broken.
-ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {
-    ('cli', 'entry'),
-    ('entry', 'cli'),
-}
+ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
@@ -60,7 +57,6 @@ DEFAULT_TEST_MAX_LINES = 1000
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/board.py': 1700,
-    'src/swfactory/cli.py': 850,
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'src/swfactory/launcher.py': 900,
