@@ -10,7 +10,6 @@ from typing import Any
 
 from swfactory import (
     config,
-    paths,
     planning,
     reviews,
     sessions,
@@ -39,50 +38,6 @@ BuildFn = Callable[[Any, str, str, str], Parser]
 
 def _ids(text: str) -> list[str]:
     return [name.strip() for name in text.split(",") if name.strip()]
-
-
-def install_skill_command(args: argparse.Namespace) -> Result:
-    from swfactory import init
-
-    return init.install_skill(Path.home()), []
-
-
-def doctor_command(args: argparse.Namespace) -> Result:
-    from swfactory import init
-
-    return init.doctor(paths.repo_root(), paths.main_checkout()), []
-
-
-def report_command(args: argparse.Namespace) -> Result:
-    from swfactory import report
-
-    return report.build(Path.cwd()), []
-
-
-def report_markdown(data: dict[str, Any]) -> str:
-    from swfactory import report
-
-    return report.markdown(data)
-
-
-def models_command(args: argparse.Namespace) -> Result:
-    from swfactory import models
-
-    return models.list_models(Path.home(), args.agent)
-
-
-def init_command(args: argparse.Namespace) -> Result:
-    from swfactory import init, trial
-
-    if args.restore:
-        return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
-    if args.trial:
-        return trial.run_trial(paths.repo_root(), paths.main_checkout(), args.timeout_minutes)
-    deletes = list(zip(args.delete, args.reason, strict=True))
-    if args.plan:
-        return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
-    return init.apply_init(paths.repo_root(), paths.main_checkout(), paths.state_dir(), args.apply, deletes,
-                           args.exclude)
 
 
 def task_show(args: argparse.Namespace) -> Result:
@@ -116,40 +71,6 @@ def review_complete(args: argparse.Namespace) -> Result:
 def session_attach(args: argparse.Namespace) -> Result:
     return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
                            TaskStore(state_dir())), []
-
-
-def _build_install_skill(groups: Any, command: BuildFn) -> None:
-    command(groups, "install-skill", "install-skill", "install /factory-init for this user (once per machine)")
-
-
-def _build_doctor(groups: Any, command: BuildFn) -> None:
-    command(groups, "doctor", "doctor", "analyze the repository without changing it")
-
-
-def _build_report(groups: Any, command: BuildFn) -> None:
-    command(groups, "report", "report", "a redacted block to paste into a bug report (not doctor)")
-
-
-def _build_models(groups: Any, command: BuildFn) -> None:
-    command(groups, "models", "models", "the models in Orca's catalog, per agent").add_argument(
-        "--agent", choices=config.AGENT_NAMES)
-
-
-def _build_init(groups: Any, command: BuildFn) -> None:
-    init_cmd = command(groups, "init", "init", "prepare the repository for the Factory")
-    mode = init_cmd.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--plan", action="store_true", help="show the plan without applying it")
-    mode.add_argument("--apply", metavar="PLAN_ID", help="apply exactly the confirmed plan")
-    mode.add_argument("--restore", metavar="BACKUP", help="restore a backup")
-    mode.add_argument("--trial", action="store_true",
-                      help="try the setup and the checks in a throwaway workspace")
-    init_cmd.add_argument("--timeout-minutes", type=int, metavar="N",
-                          help="with --trial: the limit of each check, instead of the configured one")
-    init_cmd.add_argument("--delete", action="append", default=[], metavar="PATH", help="also delete this file")
-    init_cmd.add_argument("--reason", action="append", default=[], help="reason for each --delete")
-    init_cmd.add_argument("--exclude", action="append", default=[], metavar="PATH", help="leave this item out")
-
-
 
 
 def _build_task(groups: Any, command: BuildFn) -> None:
@@ -291,21 +212,6 @@ def _build_task(groups: Any, command: BuildFn) -> None:
     rework.add_argument("--feedback", required=True, help="what the person wants changed, in their words")
 
 
-INSTALL_SKILL = Legacy(build=_build_install_skill, handlers={"install-skill": install_skill_command})
-DOCTOR = Legacy(build=_build_doctor, handlers={"doctor": doctor_command})
-REPORT = Legacy(build=_build_report, handlers={"report": report_command}, markdown={"report": report_markdown})
-MODELS = Legacy(build=_build_models, handlers={"models": models_command})
-INIT = Legacy(
-    build=_build_init,
-    handlers={"init": init_command},
-    rules=(
-        ("init", lambda a: len(a.delete) != len(a.reason), "swfactory init: each --delete needs its --reason"),
-        ("init", lambda a: a.timeout_minutes is not None and not a.trial,
-         "swfactory init: --timeout-minutes only goes with --trial"),
-        ("init", lambda a: a.timeout_minutes is not None and a.timeout_minutes < 1,
-         "swfactory init: --timeout-minutes must be a positive integer"),
-    ),
-)
 TASK = Legacy(
     build=_build_task,
     handlers={

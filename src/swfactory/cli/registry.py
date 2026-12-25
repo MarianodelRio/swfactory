@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from swfactory.cli import agent, board, design, env, idea, legacy, quick, repo
+from swfactory.cli import agent, board, design, env, idea, legacy, quick, repo, setup
 from swfactory.cli.spec import Command, Group, Legacy
 
 REGISTRY: tuple[Command | Group | Legacy, ...] = (
-    legacy.INSTALL_SKILL,
-    legacy.DOCTOR,
-    legacy.REPORT,
-    legacy.MODELS,
-    legacy.INIT,
+    setup.INSTALL_SKILL,
+    setup.DOCTOR,
+    setup.REPORT,
+    setup.MODELS,
+    setup.INIT,
     design.DESIGN,
     idea.IDEA,
     quick.QUICK,
