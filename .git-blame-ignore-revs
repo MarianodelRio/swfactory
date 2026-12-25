@@ -23,3 +23,21 @@ b94137d77a5b9714fdd974b8051441ea070f6861
 013e14893363da702d814e3a70bc5cf05688c6ce
 # refactor(reviews): move evidence checks into task_evidence and review status into review_status (#331)
 1b17822ecca57890bc97dad5e92c38237b070214
+# refactor(tasks): move task cards into task_cards and the review report check into reviews (#335)
+6fc5bb5815fdd25984b32dc58f872a9c39a1cd32
+# refactor(board): move start markers into board_starts and the merge watcher into board_merges (#336)
+9ba417f641f35bb4a5c4cf9cda24cce4de20e7a1
+# refactor(tasks): move checks, remote checks and task views out of tasks.py (#341)
+9f27d18bb7f8ec13c6a1d90dc034559713c65f91
+# refactor(tasks): move approvals into task_approvals and the rest of evidence into task_evidence (#346)
+ca97348cf1ee00070efe8609b716cacbbd32f4a3
+# refactor(tasks): move verification out of tasks.py into task_verify (#348)
+f3bae39ffcec4f74a7a6c6d068778169dd9be2bf
+# refactor(tasks): move cleanup, merges and branch helpers out of tasks.py (#352)
+fbd691cc10eb7f1f23db3341b70bc4ddc85f92ba
+# refactor(tasks): move publish and finish out of tasks.py (#355)
+2ab0b82c4e4c86bf95aedbcc71dd38bedf6f744e
+# refactor(tasks): move claim, launch, blocks and recover out of tasks.py (#359)
+7bbb1da24c30208a1d3e708f0b98ee73a61a6f2d
+# refactor(tasks): move show and status into their own modules and delete tasks.py (#364)
+64e264bdfd3b8845dc1137b5ffcbb3ce239010f9
