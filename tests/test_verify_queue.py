@@ -11,7 +11,7 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
-from swfactory import board, locks, system, tasks
+from swfactory import board, locks, runner, system, tasks
 from swfactory.config import load_config, verify_slots
 from swfactory.state import TaskStore, iso
 
@@ -228,13 +228,13 @@ def test_a_queued_verify_knows_the_work_ahead(tmp_path):
 def test_verify_records_the_step_and_what_it_took_before(claimed, store, capsys, monkeypatch):  # noqa: F811
     configure(claimed, {"test": 'python -c "print(1)"'})
     seen = []
-    real = tasks.runner.run
+    real = runner.run
 
     def spy(command, *args, **kwargs):
         seen.append(locks.verify_places(store.root).get(TASK))
         return real(command, *args, **kwargs)
 
-    monkeypatch.setattr(tasks.runner, "run", spy)
+    monkeypatch.setattr(runner, "run", spy)
     assert cli(capsys, "task", "verify", TASK)[0] == 0
     assert seen[0]["state"] == "running" and seen[0]["step"] == "test" and "expected_seconds" not in seen[0]
 
@@ -373,14 +373,14 @@ def test_checks_are_told_how_many_jobs_to_use(claimed, store, capsys, monkeypatc
     run = next(r for r in store.read_task(TASK)["verification_runs"] if "test" in r["checks"])
     assert shown in (store.root / run["evidence"]).read_text()
     seen = []
-    real = tasks.runner.run
+    real = runner.run
 
     def spy(*args, **kwargs):
         done = real(*args, **kwargs)
         seen.append(done.output.strip())
         return done
 
-    monkeypatch.setattr(tasks.runner, "run", spy)
+    monkeypatch.setattr(runner, "run", spy)
     assert cli(capsys, "check")[0] == 0
     assert seen == [shown]
 
@@ -414,13 +414,13 @@ def test_verify_runs_light_checks_outside_slot_then_queues_for_slot_checks(claim
         "test": {"command": 'python -c "print(2)"'},
     })
     seen = []
-    real = tasks.runner.run
+    real = runner.run
 
     def spy(command, *args, **kwargs):
         seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
         return real(command, *args, **kwargs)
 
-    monkeypatch.setattr(tasks.runner, "run", spy)
+    monkeypatch.setattr(runner, "run", spy)
     code, out = cli(capsys, "task", "verify", TASK)
     assert code == 0, out
     assert out["data"]["status"] == "pass"
@@ -475,13 +475,13 @@ def test_check_runs_light_checks_outside_slot_then_queues_for_slot_checks(claime
         "test": {"command": 'python -c "print(2)"'},
     })
     seen = []
-    real = tasks.runner.run
+    real = runner.run
 
     def spy(command, *args, **kwargs):
         seen.append((command, locks.verify_queue(store.root)["holder"] is not None))
         return real(command, *args, **kwargs)
 
-    monkeypatch.setattr(tasks.runner, "run", spy)
+    monkeypatch.setattr(runner, "run", spy)
     code, out = cli(capsys, "check")
     assert code == 0, out
     assert out["data"]["passed"] is True

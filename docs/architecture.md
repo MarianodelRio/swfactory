@@ -37,6 +37,8 @@ published to PyPI via GitHub Actions trusted publishing.
   `verified_count`) and Orca card updates.
 - `task_execution.py` — running checks and verify environments: readiness, environment variables,
   and evidence folders.
+- `task_verify.py` — task verification (`task verify`, `--quick`, `--manual`, `--refresh`) and
+  evidence recording.
 - `task_remote_checks.py` — remote checks for tasks: GitHub PR CI, code scanning alerts, and
   environment deploy checks.
 - `task_views.py` — read-only task views and state/liveness projections.

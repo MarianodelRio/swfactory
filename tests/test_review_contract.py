@@ -10,7 +10,18 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import board, improve, proof, review_status, reviews, task_catalog, task_context, task_states, tasks
+from swfactory import (
+    board,
+    improve,
+    proof,
+    review_status,
+    reviews,
+    task_catalog,
+    task_context,
+    task_states,
+    task_verify,
+    tasks,
+)
 from swfactory.output import FactoryError
 
 
@@ -171,7 +182,7 @@ def test_manual_evidence_must_cover_current_behavior(ctx, tmp_path, working):
     reviews.cancel(TASK, old["review_id"], "correct behavior before review", ctx)
     cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     working.commit("src/change.py", "print('changed')", "change after manual observation", cwd=cwd)
-    tasks.verify(TASK, ctx)  # refreshes automatic evidence, not the manual observation
+    task_verify.verify(TASK, ctx)  # refreshes automatic evidence, not the manual observation
     with pytest.raises(FactoryError, match="stale or missing for AC-02"):
         reserve(ctx)
     stale = {**old["run"], "acceptance_status": {**old["run"]["acceptance_status"], "AC-02": "stale"}}
