@@ -6,7 +6,7 @@ import re
 import pytest
 from conftest import TASK
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.memory import ADR_FILE
 
 

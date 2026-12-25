@@ -7,7 +7,7 @@ from test_claim_launch import launched_run, orca_calls
 from test_verify import configure
 
 from swfactory import review_status, task_context
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 

@@ -12,7 +12,7 @@ import pytest
 from conftest import TASK, cli
 
 from swfactory import orca, planning, runs, spawn, tasks, terminals
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 

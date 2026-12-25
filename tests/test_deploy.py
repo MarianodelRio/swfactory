@@ -8,7 +8,7 @@ from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 CHECK = """import json, pathlib, sys
 sha, env = sys.argv[1], sys.argv[2]

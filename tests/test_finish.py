@@ -8,7 +8,7 @@ from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
 
 from swfactory import task_catalog, task_context
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
 

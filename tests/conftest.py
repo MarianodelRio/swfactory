@@ -34,7 +34,7 @@ from swfactory import planning as swplanning
 from swfactory import quick_records as swquick_records
 from swfactory import records as swrecords
 from swfactory import spawn as swspawn
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, now
 
 CHANGE = "CHG-0012"

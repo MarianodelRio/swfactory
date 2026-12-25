@@ -11,7 +11,7 @@ from conftest import TASK, cli
 from test_verify import claimed, store  # noqa: F401 - fixtures
 
 from swfactory import locks, task_execution, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 OTHER = "CHG-0012-02"
 PASSES = 'python -c "pass"'

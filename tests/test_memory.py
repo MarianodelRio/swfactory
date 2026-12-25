@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 
 @pytest.fixture

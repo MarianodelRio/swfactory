@@ -214,7 +214,7 @@ def test_the_launcher_delivers_and_then_closes_a_reviewer_that_went_idle(ctx, tm
 
 def test_agent_run_hands_the_review_delivery_to_the_launcher(ctx, monkeypatch):
     """Forgetting it would stop review delivery without any error."""
-    from swfactory.cli import main
+    from swfactory.cli.dispatch import main
 
     seen = []
     monkeypatch.setattr(launcher, "run_agent", lambda *args: seen.append(args) or 0)
@@ -252,7 +252,7 @@ def sandboxed(repo, monkeypatch):
 
 
 def test_a_sandboxed_worktree_says_state_unreachable(repo, monkeypatch, capsys):
-    from swfactory.cli import main
+    from swfactory.cli.dispatch import main
 
     sandboxed(repo, monkeypatch)
     with pytest.raises(FactoryError) as error:
@@ -285,7 +285,7 @@ def test_nothing_is_unreachable_in_the_main_checkout_nor_without_swfactory_nor_w
 
 
 def test_the_antigravity_lead_is_told_to_run_outside_the_sandbox_and_others_are_not(project, capsys):
-    from swfactory.cli import main
+    from swfactory.cli.dispatch import main
 
     assert main(["task", "claim", TASK]) == 0
     assert main(["task", "launch", TASK, "--agent", "antigravity", "--reviewer", "claude"]) == 0

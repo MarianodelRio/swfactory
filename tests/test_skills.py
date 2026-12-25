@@ -103,7 +103,7 @@ def parsers(parser):
 
 
 def test_every_command_and_flag_a_skill_names_exists():
-    from swfactory.cli import build_parser
+    from swfactory.cli.dispatch import build_parser
 
     root = build_parser()
     every_flag = {flag for parser in parsers(root) for flag in parser._option_string_actions}

@@ -6,7 +6,7 @@ import pytest
 import yaml
 from conftest import CHANGE, DESIGN, FOLDER, cli, git
 
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 
 @pytest.fixture
@@ -162,7 +162,7 @@ def test_failing_pre_commit_hook_leaves_nothing_approved(project, capsys):
 
 
 def test_interactive_approval(project, capsys, monkeypatch):
-    monkeypatch.setattr("swfactory.cli.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("swfactory.cli.legacy.stdin_is_terminal", lambda: True)
     monkeypatch.setattr("builtins.input", lambda: "CHG-0012")
     code = main(["design", "approve", CHANGE])
     assert code == 0
@@ -172,7 +172,7 @@ def test_interactive_approval(project, capsys, monkeypatch):
 
 
 def test_interactive_wrong_id_is_refused(project, capsys, monkeypatch):
-    monkeypatch.setattr("swfactory.cli.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("swfactory.cli.legacy.stdin_is_terminal", lambda: True)
     monkeypatch.setattr("builtins.input", lambda: "CHG-0021")
     assert main(["design", "approve", CHANGE]) == 3
     assert "approval_not_confirmed" in capsys.readouterr().err
@@ -234,7 +234,7 @@ def test_reapproval_after_edit_replaces_files(project, capsys):
 
 
 def test_interactive_needs_a_terminal(project, capsys, monkeypatch):
-    monkeypatch.setattr("swfactory.cli.stdin_is_terminal", lambda: False)
+    monkeypatch.setattr("swfactory.cli.legacy.stdin_is_terminal", lambda: False)
     code = main(["design", "approve", CHANGE, "--json"])
     assert code == 3
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "approval_not_confirmed"
@@ -361,7 +361,7 @@ def test_approving_a_too_fast_critique_asks_to_confirm(project, capsys):
 
 def test_terminal_approval_prints_the_warnings_before_asking(project, capsys, monkeypatch):
     start_critique(capsys, "blockers", "no rollback path")
-    monkeypatch.setattr("swfactory.cli.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("swfactory.cli.legacy.stdin_is_terminal", lambda: True)
     monkeypatch.setattr("builtins.input", lambda: CHANGE)
     code, out = cli(capsys, "design", "approve", CHANGE)
     assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")

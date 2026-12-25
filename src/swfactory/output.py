@@ -323,10 +323,9 @@ COMPACT: dict[str, Compact] = {
 }
 
 
-def compact(command: str, data: Mapping[str, Any]) -> Mapping[str, Any]:
-    """`data` of `command` as an agent needs it: the command's own projection (`COMPACT`), then a
+def compact(rule: Compact, data: Mapping[str, Any]) -> Mapping[str, Any]:
+    """`data` as an agent needs it: the command's own projection (`rule`), then a
     long list of objects as `{count, latest}` and a long string as its first line."""
-    rule = COMPACT.get(command, Compact())
     if ALL in rule.payload:
         return data
     if callable(rule.keep):

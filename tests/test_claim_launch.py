@@ -5,7 +5,7 @@ import pytest
 from conftest import TASK, cli, git, load_fixture, worktree_paths
 
 from swfactory import planning, runs
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 BRANCH = "chg-0012-01-add-recurrence-model-validation"  # the task and its title
 

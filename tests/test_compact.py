@@ -5,9 +5,9 @@ import json
 import pytest
 from conftest import CHANGE, TASK, cli
 
-from swfactory import cli as swfactory_cli
 from swfactory import git, limits, orca, tasks
-from swfactory.output import FactoryError, compact, error_envelope, render
+from swfactory.cli import dispatch as swfactory_cli
+from swfactory.output import COMPACT, Compact, FactoryError, compact, error_envelope, render
 
 LONG = "first line\n" + "x" * 3000
 
@@ -88,7 +88,7 @@ def test_full_returns_the_handler_data_and_compact_is_a_part_of_it(command, monk
 
 
 def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():
-    data = compact("task claim", {"runs": [{"n": 1}, {"n": 2, "log": LONG}], "one": [{"n": 1}],
+    data = compact(Compact(), {"runs": [{"n": 1}, {"n": 2, "log": LONG}], "one": [{"n": 1}],
                                   "names": ["a", "b"], "text": LONG, "evidence": "evidence/e.txt"})
     short = f"first line… ({len(LONG)} chars, use --full)"
     assert data == {"runs": {"count": 2, "latest": {"n": 2, "log": short}}, "one": [{"n": 1}],
@@ -97,24 +97,24 @@ def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():
 
 def test_payload_lists_and_strings_are_kept_whole():
     data = {"findings": [{"id": 1, "problem": LONG}, {"id": 2}]}
-    assert compact("task review", data) == data
-    assert compact("models", GENERIC) == GENERIC
+    assert compact(COMPACT["task review"], data) == data
+    assert compact(COMPACT["models"], GENERIC) == GENERIC
 
 
 def test_review_drops_what_the_lead_never_reads_unless_full():
     started = {"review_id": "r", "prompt": LONG, "run": {"id": "r"}, "notes": [], "next_step": "wait"}
-    assert compact("task review", started) == {"review_id": "r", "notes": [], "next_step": "wait"}
+    assert compact(COMPACT["task review"], started) == {"review_id": "r", "notes": [], "next_step": "wait"}
     done = {"task": "T", "state": "in_review", "review": {
         "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "submitted_report": {"verdict": "fail"},
         "diagnosis": {"cause": "x"}, "design_digest": "sha256:a", "run_id": "r"}}
-    assert compact("task review-complete", done) == {"task": "T", "state": "in_review", "review": {
+    assert compact(COMPACT["task review-complete"], done) == {"task": "T", "state": "in_review", "review": {
         "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "run_id": "r"}}
 
 
 def test_a_plan_has_no_diffs_and_keeps_its_id():
     plan = {"plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}],
             "modify": [{"path": "c", "reason": "r", "diff": "-x"}]}
-    assert compact("init", plan) == {"plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}],
+    assert compact(COMPACT["init"], plan) == {"plan_id": "abc", "create": [{"path": "a"}, {"path": "b"}],
                                      "modify": [{"path": "c", "reason": "r"}]}
 
 

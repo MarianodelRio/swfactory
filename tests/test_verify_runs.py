@@ -20,7 +20,7 @@ from test_verify import configure
 from test_verify import store as store  # noqa: F401
 
 from swfactory import runner, task_context
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 # A check that starts a child which keeps appending to the file given, then hangs.
 HANG = """\
@@ -139,8 +139,9 @@ def test_verify_timeout_of_swfactory_check(claimed, capsys, tmp_path, fast_minut
 def test_verify_timeout_runner_stops_its_tree_when_terminated(claimed, tmp_path):
     beat = tmp_path / "beat"
     configure(claimed, {"test": script(tmp_path, "hang.py", HANG, beat)})
-    process = subprocess.Popen([sys.executable, "-c", "import sys; from swfactory.cli import main; sys.exit(main())",
-                                "check"], cwd=claimed.root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    code = "import sys; from swfactory.cli.dispatch import main; sys.exit(main())"
+    process = subprocess.Popen([sys.executable, "-c", code, "check"], cwd=claimed.root,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 30
         while not beat.exists() and time.monotonic() < deadline:

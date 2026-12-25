@@ -1,0 +1,57 @@
+"""Explicit ordered registry of all CLI commands and groups."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from swfactory.cli import legacy
+from swfactory.cli.spec import Command, Group, Legacy
+
+REGISTRY: tuple[Command | Group | Legacy, ...] = (
+    legacy.INSTALL_SKILL,
+    legacy.DOCTOR,
+    legacy.REPORT,
+    legacy.MODELS,
+    legacy.INIT,
+    legacy.DESIGN,
+    legacy.IDEA,
+    legacy.QUICK,
+    legacy.TASK,
+    legacy.MEMORY,
+    legacy.IMPROVE,
+    legacy.ENV,
+    legacy.STATUS,
+    legacy.SYNC,
+    legacy.CHECK,
+    legacy.AGENT,
+    legacy.AGENT_EVENT,
+    legacy.BOARD,
+)
+
+
+def walk(nodes: tuple[Command | Group | Legacy, ...]) -> Iterator[Command]:
+    """Yield every `Command` in `nodes`, rejecting duplicate command names."""
+    seen: set[str] = set()
+
+    def _claim(name: str) -> None:
+        if name in seen:
+            raise ValueError(f"duplicate CLI command {name!r}")
+        seen.add(name)
+
+    def _visit(node: Command | Group | Legacy) -> Iterator[Command]:
+        if isinstance(node, Legacy):
+            for name in node.handlers:
+                _claim(name)
+            return
+        if isinstance(node, Group):
+            for child in node.commands:
+                yield from _visit(child)
+            return
+        _claim(node.name)
+        yield node
+
+    for entry in nodes:
+        yield from _visit(entry)
+
+
+COMMANDS: dict[str, Command] = {c.name: c for c in walk(REGISTRY)}

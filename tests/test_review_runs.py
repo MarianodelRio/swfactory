@@ -10,7 +10,7 @@ from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
 from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, tasks
-from swfactory.cli import build_parser, main
+from swfactory.cli.dispatch import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore

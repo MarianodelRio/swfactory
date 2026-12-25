@@ -11,7 +11,7 @@ import pytest
 from conftest import set_home
 
 from swfactory import init_warnings, report, trust
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
 

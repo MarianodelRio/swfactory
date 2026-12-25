@@ -10,7 +10,7 @@ from conftest import cli, git
 
 from swfactory import board, planning, quick, quick_records, tasks
 from swfactory import git as swgit
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 

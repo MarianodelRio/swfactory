@@ -13,7 +13,7 @@ from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
 from swfactory import activity, board, config, design_model, file_policy, sync, task_catalog, tasks, verification
 from swfactory import git as swgit
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, empty_state
 
 STATES = ["in_progress"] * 6 + ["in_review"] * 4 + ["to_merge"] * 4 + ["done"] * 4 + [None] * 2

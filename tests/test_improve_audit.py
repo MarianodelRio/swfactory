@@ -3,7 +3,7 @@ import json
 import pytest
 
 from swfactory import improve
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 
 
 def skill(base, name, skill_md, references=None):

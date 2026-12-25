@@ -6,7 +6,7 @@ from test_board import get, home, live, post, run_page  # noqa: F401
 from test_claim_launch import orca_calls
 
 from swfactory import board, runs
-from swfactory import cli as swcli
+from swfactory.cli import spec as swcli
 
 DOM_HARNESS = """
 const _els = {};

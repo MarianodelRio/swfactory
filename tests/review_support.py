@@ -9,7 +9,7 @@ from pathlib import Path
 from conftest import git
 
 from swfactory import review_status, reviews, task_catalog, task_context, tasks
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
 CHECKS = "\n[checks]\ntest = 'python -c \"print(1)\"'\n"

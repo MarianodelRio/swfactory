@@ -20,11 +20,10 @@ import pytest
 from test_compact import GENERIC, LONG, SHAPED
 
 from swfactory import (
+    agent_events,
     board,
-    cli,
     config,
     design,
-    entry,
     improve,
     improve_run,
     init,
@@ -47,6 +46,7 @@ from swfactory import (
     tasks,
     trial,
 )
+from swfactory.cli import dispatch as cli
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 
@@ -495,7 +495,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (locks, "locks", {"acquire": True, "release": True, "heartbeat": True, "status": {}}),
             (launcher, "launcher", {"run_agent": 0, "status": {}, "command": {}}),
             (replies, "replies", {"send": {}}),
-            (entry, "entry", {"agent_event": None}),
+            (agent_events, "agent_events", {"agent_event": None}),
             (board, "board", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {},
                               "snapshot": {}, "serve": None}),
         ]

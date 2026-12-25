@@ -7,7 +7,7 @@ import time
 
 from launcher_support import fake_environment, make_run
 
-from swfactory import entry, runs
+from swfactory import agent_events, runs
 
 
 def hook(state, event, payload, run_id=None, stdin=None, **env):
@@ -51,7 +51,7 @@ def test_the_payload_is_read_up_to_one_mebibyte(tmp_path):
     done = hook(tmp_path, "PreToolUse", {}, run["id"], stdin=big)
     assert done.returncode == 0 and done.stdout == ""  # cut JSON is bad JSON: the event still counts
     assert runs.read(tmp_path, run["id"])["last_event"] == "PreToolUse"
-    assert entry.MAX_PAYLOAD == 1 << 20
+    assert agent_events.MAX_PAYLOAD == 1 << 20
 
 
 def test_it_starts_fast(tmp_path):
@@ -80,9 +80,9 @@ def test_outside_a_run_the_payload_is_not_read(tmp_path, monkeypatch):
     only an event a provider answers outside a run (Antigravity's PreToolUse guard) reads it."""
     monkeypatch.delenv("SWFACTORY_RUN", raising=False)
     read = []
-    monkeypatch.setattr(entry, "_read_payload", lambda: read.append(True) or {})
-    entry.agent_event("Stop")
-    entry.agent_event("antigravity.Title")
+    monkeypatch.setattr(agent_events, "_read_payload", lambda: read.append(True) or {})
+    agent_events.agent_event("Stop")
+    agent_events.agent_event("antigravity.Title")
     assert read == []
-    entry.agent_event("antigravity.PreToolUse")
+    agent_events.agent_event("antigravity.PreToolUse")
     assert read == [True]

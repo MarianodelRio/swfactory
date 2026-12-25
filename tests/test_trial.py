@@ -7,7 +7,7 @@ import pytest
 from conftest import git, worktree_paths
 
 from swfactory import runner, trial, workspaces
-from swfactory.cli import main
+from swfactory.cli.dispatch import main
 from swfactory.output import (
     EXIT_ERROR,
     EXIT_OK,

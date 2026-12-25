@@ -1,17 +1,16 @@
-"""`swfactory` command line: argparse subcommands, output and exit codes. No logic lives here."""
+"""Legacy top-level CLI slots pending migration to declarative specs."""
 
 from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 from swfactory import (
     config,
     design,
-    design_model,
     improve_run,
     locks,
     paths,
@@ -25,76 +24,25 @@ from swfactory import (
     task_resume,
     tasks,
 )
-from swfactory.output import (
-    EXIT_CONFLICT,
-    EXIT_ERROR,
-    EXIT_OK,
-    EXIT_PRECONDITION,
-    EXIT_USAGE,
-    FactoryError,
-    compact,
-    error_envelope,
-    mask_secrets,
-    ok_envelope,
-    render,
-    verify_line,
-    wait_line,
-)
+from swfactory.cli.spec import Legacy, Parser, Result, change_id, state_dir, task_context, task_id, task_ids
+from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, wait_line
 from swfactory.state import TaskStore
-from swfactory.task_context import Context
 
-Result = tuple[Mapping[str, Any], list[str]]
-Handler = Callable[[argparse.Namespace], Result]
+BuildFn = Callable[[Any, str, str, str], Parser]
 
 
-class UsageError(Exception):
-    def __init__(self, message: str, next: str | None = None) -> None:
-        super().__init__(message)
-        self.next = next
+def _ids(text: str) -> list[str]:
+    return [name.strip() for name in text.split(",") if name.strip()]
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        raise UsageError(f"{self.prog}: {message}", f"{self.prog} --help")
+def stdin_is_terminal() -> bool:
+    return sys.stdin.isatty()
 
 
-def change_id(value: str) -> str:
-    value = design.full_id(value)
-    if not design_model.CHANGE_ID.match(value):
-        raise argparse.ArgumentTypeError(f"'{value}' is not a change id (CHG-N)")
-    return value
+def install_skill_command(args: argparse.Namespace) -> Result:
+    from swfactory import init
 
-
-def task_id(value: str) -> str:
-    return design.full_id(value)
-
-
-def task_ids(value: str) -> list[str]:
-    return [task_id(part) for part in value.split(",") if part.strip()]
-
-
-def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
-    if args.all and (args.tasks is not None or args.since is not None or args.until is not None):
-        raise FactoryError("usage_error", "--all cannot be combined with --tasks, --since or --until", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    if not args.all and args.tasks is None and args.since is None:
-        raise FactoryError("usage_error", "improve extract needs --tasks, --since or --all", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    if args.until is not None and args.since is None:
-        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    from swfactory import improve
-
-    main = paths.main_checkout()
-    since, until = improve.window(args.since, args.until, main)
-    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main,
-                           all_tasks=args.all)
-
-
-def improve_audit(args: argparse.Namespace) -> Result:
-    from swfactory import improve
-
-    return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
+    return init.install_skill(Path.home()), []
 
 
 def doctor_command(args: argparse.Namespace) -> Result:
@@ -109,16 +57,30 @@ def report_command(args: argparse.Namespace) -> Result:
     return report.build(Path.cwd()), []
 
 
+def report_markdown(data: dict[str, Any]) -> str:
+    from swfactory import report
+
+    return report.markdown(data)
+
+
 def models_command(args: argparse.Namespace) -> Result:
     from swfactory import models
 
     return models.list_models(Path.home(), args.agent)
 
 
-def install_skill_command(args: argparse.Namespace) -> Result:
-    from swfactory import init
+def init_command(args: argparse.Namespace) -> Result:
+    from swfactory import init, trial
 
-    return init.install_skill(Path.home()), []
+    if args.restore:
+        return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
+    if args.trial:
+        return trial.run_trial(paths.repo_root(), paths.main_checkout(), args.timeout_minutes)
+    deletes = list(zip(args.delete, args.reason, strict=True))
+    if args.plan:
+        return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
+    return init.apply_init(paths.repo_root(), paths.main_checkout(), paths.state_dir(), args.apply, deletes,
+                           args.exclude)
 
 
 def design_register(args: argparse.Namespace) -> Result:
@@ -148,10 +110,6 @@ def design_critique_result(args: argparse.Namespace) -> Result:
                                   args.blocker, args.notes), []
 
 
-def stdin_is_terminal() -> bool:
-    return sys.stdin.isatty()
-
-
 def design_approve(args: argparse.Namespace) -> Result:
     main = paths.main_checkout()
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
@@ -176,19 +134,21 @@ def design_reject(args: argparse.Namespace) -> Result:
     return design.reject(args.change, changes, args.reason, main, state_dir())
 
 
-def state_dir() -> Path:
-    """The shared state folder, after checking that this process can reach it (see `paths.require_state`)."""
-    paths.require_state()
-    return paths.state_dir()
-
-
-def task_context() -> Context:
-    return Context(paths.main_checkout(), TaskStore(state_dir()))
-
-
 def task_show(args: argparse.Namespace) -> Result:
     show = tasks.show_task if args.full else tasks.brief_task
     return show(args.task, task_context()), []
+
+
+def task_verify(args: argparse.Namespace) -> Result:
+    if args.refresh:
+        return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
+    if args.manual:
+        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
+                                   args.by or "agent")
+    only = None if args.only is None else _ids(args.only)
+    if args.quick:
+        return tasks.verify_quick(args.task, task_context(), only)
+    return tasks.verify(args.task, task_context(), only, args.force, args.dirty)
 
 
 def review_complete(args: argparse.Namespace) -> Result:
@@ -207,18 +167,60 @@ def session_attach(args: argparse.Namespace) -> Result:
                            TaskStore(state_dir())), []
 
 
-def init_command(args: argparse.Namespace) -> Result:
-    from swfactory import init, trial
+def memory_check(args: argparse.Namespace) -> Result:
+    from swfactory import memory
 
-    if args.restore:
-        return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []
-    if args.trial:
-        return trial.run_trial(paths.repo_root(), paths.main_checkout(), args.timeout_minutes)
-    deletes = list(zip(args.delete, args.reason, strict=True))
-    if args.plan:
-        return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
-    return init.apply_init(paths.repo_root(), paths.main_checkout(), paths.state_dir(), args.apply, deletes,
-                           args.exclude)
+    root = paths.repo_root()
+    return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
+
+
+def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
+    if args.all and (args.tasks is not None or args.since is not None or args.until is not None):
+        raise FactoryError("usage_error", "--all cannot be combined with --tasks, --since or --until", EXIT_USAGE,
+                           next="swfactory improve extract --help")
+    if not args.all and args.tasks is None and args.since is None:
+        raise FactoryError("usage_error", "improve extract needs --tasks, --since or --all", EXIT_USAGE,
+                           next="swfactory improve extract --help")
+    if args.until is not None and args.since is None:
+        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
+                           next="swfactory improve extract --help")
+    from swfactory import improve
+
+    main = paths.main_checkout()
+    since, until = improve.window(args.since, args.until, main)
+    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main,
+                           all_tasks=args.all)
+
+
+def improve_audit(args: argparse.Namespace) -> Result:
+    from swfactory import improve
+
+    return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
+
+
+def env_lock(args: argparse.Namespace) -> Result:
+    root = state_dir()
+    if not locks.acquire(root, args.environment, args.task, args.ttl):
+        held = locks.status(root, args.environment) or {}
+        message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
+        raise FactoryError("environment_locked", message, EXIT_CONFLICT,
+                           next=f"retry later with growing waits for up to 30 minutes (swfactory env status "
+                                f"{args.environment} says who holds it), then block the task")
+    return {"environment": args.environment, "acquired": True, "lock": locks.status(root, args.environment)}, []
+
+
+def env_unlock(args: argparse.Namespace) -> Result:
+    released = locks.release(state_dir(), args.environment, args.task)
+    warnings = [] if released else [f"{args.task} does not hold {args.environment}; nothing released"]
+    return {"environment": args.environment, "released": released}, warnings
+
+
+def env_heartbeat(args: argparse.Namespace) -> Result:
+    root = state_dir()
+    if not locks.heartbeat(root, args.environment, args.task):
+        message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
+        raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
+    return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
 
 
 def agent_root() -> Path:
@@ -248,195 +250,51 @@ def agent_command(args: argparse.Namespace) -> Result:
 
 
 def agent_event_command(args: argparse.Namespace) -> Result:
-    from swfactory import entry
+    from swfactory import agent_events
 
-    entry.agent_event(args.event)
+    agent_events.agent_event(args.event)
     return {}, []
 
 
 def board_command(args: argparse.Namespace) -> Result:
     from swfactory import board
 
-    main_checkout, state_dir = paths.main_checkout(), paths.state_dir()
+    main_checkout, state = paths.main_checkout(), paths.state_dir()
     action = args.command.removeprefix("board ")
     if action == "start":
-        return board.start(main_checkout, state_dir, args.port), []
+        return board.start(main_checkout, state, args.port), []
     if action == "open":
-        return board.open_board(main_checkout, state_dir, args.port)
+        return board.open_board(main_checkout, state, args.port)
     if action == "status":
-        return board.status(main_checkout, state_dir), []
+        return board.status(main_checkout, state), []
     if action == "stop":
-        return board.stop(main_checkout, state_dir), []
+        return board.stop(main_checkout, state), []
     if action == "snapshot":
         return board.snapshot(task_context(), Path.home(), Path(args.file).resolve()), []
     cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    board.serve(main_checkout, state_dir, args.port or cfg["board"]["port"], cfg["board"]["idle_minutes"],
+    board.serve(main_checkout, state, args.port or cfg["board"]["port"], cfg["board"]["idle_minutes"],
                 Path.home())
     return {"stopped": True}, []
 
 
-def memory_check(args: argparse.Namespace) -> Result:
-    from swfactory import memory
-
-    root = paths.repo_root()
-    return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
-
-
-def env_lock(args: argparse.Namespace) -> Result:
-    root = state_dir()
-    if not locks.acquire(root, args.environment, args.task, args.ttl):
-        held = locks.status(root, args.environment) or {}
-        message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
-        raise FactoryError("environment_locked", message, EXIT_CONFLICT,
-                           next=f"retry later with growing waits for up to 30 minutes (swfactory env status "
-                                f"{args.environment} says who holds it), then block the task")
-    return {"environment": args.environment, "acquired": True, "lock": locks.status(root, args.environment)}, []
-
-
-def env_unlock(args: argparse.Namespace) -> Result:
-    released = locks.release(state_dir(), args.environment, args.task)
-    warnings = [] if released else [f"{args.task} does not hold {args.environment}; nothing released"]
-    return {"environment": args.environment, "released": released}, warnings
-
-
-def env_heartbeat(args: argparse.Namespace) -> Result:
-    root = state_dir()
-    if not locks.heartbeat(root, args.environment, args.task):
-        message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
-        raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
-    return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
-
-
-def task_verify(args: argparse.Namespace) -> Result:
-    if args.refresh:
-        return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
-    if args.manual:
-        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
-                                   args.by or "agent")
-    only = None if args.only is None else _ids(args.only)
-    if args.quick:
-        return tasks.verify_quick(args.task, task_context(), only)
-    return tasks.verify(args.task, task_context(), only, args.force, args.dirty)
-
-
-# Command name ("task launch") -> handler.
-HANDLERS: dict[str, Handler] = {
-    "design register": design_register,
-    "design show": design_show,
-    "design approve": design_approve,
-    "design critique start": design_critique_start,
-    "design critique result": design_critique_result,
-    "design reject": design_reject,
-    "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
-    "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file),
-    "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
-    "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
-    "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
-    "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
-    "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
-                              else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())),
-    "quick check": lambda a: quick.check(a.id, paths.repo_root(), task_context()),
-    "quick finish": lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr,
-                                           paths.repo_root(), task_context()),
-    "quick drop": lambda a: quick.drop(a.id, task_context()),
-    "quick list": lambda a: quick.list_entries(state_dir(), full=a.full),
-    "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
-    "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
-    "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
-    "task show": task_show,
-    "task update": lambda a: tasks.update(a.task, task_context()),
-    "task claim": lambda a: tasks.claim(a.task, task_context()),
-    "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
-    "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
-    "task note": lambda a: task_catalog.note(a.task, a.text, a.pause, task_context()),
-    "task block": lambda a: tasks.block(a.task, a.reason, task_context(), suggest=a.suggest),
-    "task unblock": lambda a: tasks.unblock(a.task, task_context()),
-    "task redesign": lambda a: tasks.redesign(a.task, a.reason, task_context()),
-    "task verify": task_verify,
-    "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
-    "task review-complete": review_complete,
-    "task wait": lambda a: (tasks.wait_approval(a.task, a.timeout, task_context()) if a.approval
-                            else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
-    "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
-    "task session-attach": session_attach,
-    "task finish": lambda a: tasks.finish(a.task, a.memory, task_context(), summary=a.summary),
-    "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
-    "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
-    "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
-    "task approve-category": lambda a: tasks.approve_category(a.task, a.category, a.note, task_context()),
-    "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
-    "task setup": lambda a: tasks.setup(a.task, task_context()),
-    "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
-    "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
-    "task resume": lambda a: task_resume.resume(a.task, task_context(), a.relaunch),
-    "status": lambda a: tasks.status(task_context(), full=a.full),
-    "sync": lambda _: tasks.sync_command(task_context()),
-    "check": lambda _: task_execution.run_checks(paths.repo_root(), task_context()),
-    "memory check": memory_check,
-    "improve extract": lambda a: (improve_extract(a), []),
-    "improve audit": improve_audit,
-    "improve start": lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
-    "env lock": env_lock,
-    "env unlock": env_unlock,
-    "env heartbeat": env_heartbeat,
-    "env status": lambda a: ({"environment": a.environment,
-                              "lock": locks.status(state_dir(), a.environment)}, []),
-    "doctor": doctor_command,
-    "report": report_command,
-    "models": models_command,
-    "init": init_command,
-    "install-skill": install_skill_command,
-    **{f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open", "reply")},
-    "agent-event": agent_event_command,
-    **{f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
-}
-
-
-# Commands whose human output is not the generic key/value one.
-class _Version(argparse.Action):
-    """`--version` reading the installed version only when asked: looking it up costs about 50 ms."""
-
-    def __call__(self, parser: argparse.ArgumentParser, *args: Any, **kwargs: Any) -> None:
-        from swfactory import __version__
-
-        print(f"swfactory {__version__}")
-        parser.exit()
-
-
-def report_markdown(data: dict[str, Any]) -> str:
-    from swfactory import report
-
-    return report.markdown(data)
-
-
-MARKDOWN: dict[str, Callable[[dict[str, Any]], str]] = {"report": report_markdown, "task wait": wait_line}
-
-
-def build_parser() -> Parser:
-    json_flag = Parser(add_help=False)
-    json_flag.add_argument(
-        "--json", action="store_true", default=argparse.SUPPRESS, help="print one JSON object"
-    )
-    json_flag.add_argument(
-        "--full", action="store_true", default=argparse.SUPPRESS,
-        help="print everything, not the compact output")
-
-    description = "swfactory: a local software factory for coding agents (Claude Code, Codex, Antigravity)."
-    parser = Parser(prog="swfactory", description=description, parents=[json_flag])
-    parser.add_argument("--version", action=_Version, nargs=0, help="show the version and exit")
-    groups = parser.add_subparsers(dest="group", required=True, metavar="<command>")
-
-    def command(subparsers: Any, name: str, full_name: str, help_text: str) -> Parser:
-        sub: Parser = subparsers.add_parser(name, help=help_text, parents=[json_flag])
-        sub.set_defaults(command=full_name)
-        return sub
-
+def _build_install_skill(groups: Any, command: BuildFn) -> None:
     command(groups, "install-skill", "install-skill", "install /factory-init for this user (once per machine)")
+
+
+def _build_doctor(groups: Any, command: BuildFn) -> None:
     command(groups, "doctor", "doctor", "analyze the repository without changing it")
+
+
+def _build_report(groups: Any, command: BuildFn) -> None:
     command(groups, "report", "report", "a redacted block to paste into a bug report (not doctor)")
+
+
+def _build_models(groups: Any, command: BuildFn) -> None:
     command(groups, "models", "models", "the models in Orca's catalog, per agent").add_argument(
         "--agent", choices=config.AGENT_NAMES)
 
+
+def _build_init(groups: Any, command: BuildFn) -> None:
     init_cmd = command(groups, "init", "init", "prepare the repository for the Factory")
     mode = init_cmd.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="show the plan without applying it")
@@ -450,8 +308,10 @@ def build_parser() -> Parser:
     init_cmd.add_argument("--reason", action="append", default=[], help="reason for each --delete")
     init_cmd.add_argument("--exclude", action="append", default=[], metavar="PATH", help="leave this item out")
 
-    design = groups.add_parser("design", help="register, show, approve or reject a change")
-    design_cmds = design.add_subparsers(dest="action", required=True, metavar="<action>")
+
+def _build_design(groups: Any, command: BuildFn) -> None:
+    design_group = groups.add_parser("design", help="register, show, approve or reject a change")
+    design_cmds = design_group.add_subparsers(dest="action", required=True, metavar="<action>")
     register = command(design_cmds, "register", "design register", "reserve an id, or validate a design")
     register.add_argument("change", nargs="?", type=change_id, help="omit to reserve the next id")
     register.add_argument("--slug", help="when reserving: 2-4 kebab-case words for the folder name")
@@ -483,6 +343,8 @@ def build_parser() -> Parser:
     group.add_argument("name", nargs="?", help="group name (1-60 characters)")
     group.add_argument("--clear", action="store_true", help="remove the group")
 
+
+def _build_idea(groups: Any, command: BuildFn) -> None:
     idea = groups.add_parser("idea", help="loose ideas to design later")
     idea_cmds = idea.add_subparsers(dest="action", required=True, metavar="<action>")
     command(idea_cmds, "list", "idea list", "list ideas")
@@ -500,6 +362,8 @@ def build_parser() -> Parser:
     idea_design.add_argument("idea")
     idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
 
+
+def _build_quick(groups: Any, command: BuildFn) -> None:
     quick_group = groups.add_parser("quick", help="short record for quick changes")
     quick_cmds = quick_group.add_subparsers(dest="action", required=True, metavar="<action>")
     q_start = command(quick_cmds, "start", "quick start", "start a quick change record")
@@ -519,6 +383,8 @@ def build_parser() -> Parser:
     command(quick_cmds, "drop", "quick drop", "drop a quick change").add_argument("id")
     command(quick_cmds, "list", "quick list", "list quick changes, newest first")
 
+
+def _build_task(groups: Any, command: BuildFn) -> None:
     task = groups.add_parser("task", help="task lifecycle")
     task_cmds = task.add_subparsers(dest="action", required=True, metavar="<action>")
     command(task_cmds, "list", "task list", "list tasks and their states")
@@ -656,10 +522,14 @@ def build_parser() -> Parser:
     rework.add_argument("task", type=task_id)
     rework.add_argument("--feedback", required=True, help="what the person wants changed, in their words")
 
+
+def _build_memory(groups: Any, command: BuildFn) -> None:
     memory = groups.add_parser("memory", help="project memory maintenance")
     memory_cmds = memory.add_subparsers(dest="action", required=True, metavar="<action>")
     command(memory_cmds, "check", "memory check", "check AGENTS.md, decisions and links")
 
+
+def _build_improve(groups: Any, command: BuildFn) -> None:
     improve_group = groups.add_parser("improve", help="evidence for improving swfactory itself")
     improve_cmds = improve_group.add_subparsers(dest="action", required=True, metavar="<action>")
     extract_cmd = command(improve_cmds, "extract", "improve extract",
@@ -682,6 +552,8 @@ def build_parser() -> Parser:
     start_cmd.add_argument("--all", action="store_true", help="analyze all recorded sessions")
     start_cmd.add_argument("--agent", choices=config.AGENT_NAMES, help="provider to run the analyst")
 
+
+def _build_env(groups: Any, command: BuildFn) -> None:
     env_group = groups.add_parser("env", help="exclusive locks on shared declared environments")
     env_cmds = env_group.add_subparsers(dest="action", required=True, metavar="<action>")
     for name, help_text in (
@@ -698,10 +570,20 @@ def build_parser() -> Parser:
             env_cmd.add_argument("--ttl", type=int, default=locks.DEFAULT_TTL_SECONDS, metavar="SECONDS",
                                  help="stale after this long without a heartbeat (default: %(default)s)")
 
+
+def _build_status(groups: Any, command: BuildFn) -> None:
     command(groups, "status", "status", "summary of changes and tasks")
+
+
+def _build_sync(groups: Any, command: BuildFn) -> None:
     command(groups, "sync", "sync", "fetch origin and bring the base branch up to date")
+
+
+def _build_check(groups: Any, command: BuildFn) -> None:
     command(groups, "check", "check", "run the project checks here (for a quick change; nothing is recorded)")
 
+
+def _build_agent(groups: Any, command: BuildFn) -> None:
     agent_group = groups.add_parser("agent", help="(internal) run and control the agents swfactory supervises")
     agent_cmds = agent_group.add_subparsers(dest="action", required=True, metavar="<action>")
     run = command(agent_cmds, "run", "agent run", "(internal) supervise the agent of a run in this terminal")
@@ -723,9 +605,14 @@ def build_parser() -> Parser:
             agent_cmd.add_argument("--kind", choices=("answer", "changes"), default="answer")
             agent_cmd.add_argument("--expect-event-at", metavar="TIME",
                                    help="the run's last_event_at you saw; refuse if the agent moved on since")
+
+
+def _build_agent_event(groups: Any, command: BuildFn) -> None:
     command(groups, "agent-event", "agent-event", "(internal) record an agent hook event; reads JSON on stdin"
             ).add_argument("event", help="the hook's event name, e.g. Stop")
 
+
+def _build_board(groups: Any, command: BuildFn) -> None:
     board_group = groups.add_parser("board", help="local kanban board of the tasks")
     board_cmds = board_group.add_subparsers(dest="action", required=True, metavar="<action>")
     for name, help_text in (
@@ -739,100 +626,149 @@ def build_parser() -> Parser:
     command(board_cmds, "stop", "board stop", "stop the board")
     command(board_cmds, "snapshot", "board snapshot", "write the board with its data to one HTML file").add_argument(
         "file")
-    return parser
 
 
-def _ids(text: str) -> list[str]:
-    return [name.strip() for name in text.split(",") if name.strip()]
-
-
-# (command, wrong when, usage error), checked in this order.
-FLAG_RULES: tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...] = (
-    ("init", lambda a: len(a.delete) != len(a.reason), "swfactory init: each --delete needs its --reason"),
-    ("init", lambda a: a.timeout_minutes is not None and not a.trial,
-     "swfactory init: --timeout-minutes only goes with --trial"),
-    ("init", lambda a: a.timeout_minutes is not None and a.timeout_minutes < 1,
-     "swfactory init: --timeout-minutes must be a positive integer"),
-    ("task wait", lambda a: not 0 <= a.timeout <= reviews.WAIT_MAX_SECONDS,
-     f"wait --timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds"),
-    ("env lock", lambda a: a.ttl <= 0, "env lock --ttl must be a positive number of seconds"),
-    ("design register", lambda a: a.idea and a.change,
-     "design register --idea only goes with reserving a new change (no id)"),
-    ("design group", lambda a: (a.name is None) == (not a.clear), "swfactory design group: give a name or --clear"),
-    ("task verify", lambda a: a.only is not None and a.force, "swfactory task verify: use --only or --force, not both"),
-    ("task verify", lambda a: a.quick and a.force, "swfactory task verify: use --quick or --force, not both"),
-    ("task verify", lambda a: (a.only is not None or a.force or a.dirty or a.quick) and a.manual is not None,
-     "swfactory task verify: --only, --force, --dirty and --quick cannot be combined with --manual"),
-    ("task verify", lambda a: a.only is not None and not _ids(a.only),
-     "swfactory task verify: --only needs at least one id"),
-    ("task verify", lambda a: a.refresh and (a.manual is None or not (a.reason or "").strip()),
-     "swfactory task verify: --refresh needs --manual and --reason"),
-    ("task verify", lambda a: a.refresh and (a.evidence is not None or a.by is not None),
-     "swfactory task verify: --refresh keeps the earlier evidence; it cannot be combined with --evidence or --by"),
-    ("task verify", lambda a: not a.refresh and a.reason is not None,
-     "swfactory task verify: --reason only goes with --refresh"),
-    ("task verify", lambda a: not a.refresh and (a.manual is None) != (a.evidence is None),
-     "swfactory task verify: --manual and --evidence go together"),
-    ("task verify", lambda a: not a.refresh and a.by is not None and a.manual is None,
-     "swfactory task verify: --by only goes with --manual"),
+INSTALL_SKILL = Legacy(build=_build_install_skill, handlers={"install-skill": install_skill_command})
+DOCTOR = Legacy(build=_build_doctor, handlers={"doctor": doctor_command})
+REPORT = Legacy(build=_build_report, handlers={"report": report_command}, markdown={"report": report_markdown})
+MODELS = Legacy(build=_build_models, handlers={"models": models_command})
+INIT = Legacy(
+    build=_build_init,
+    handlers={"init": init_command},
+    rules=(
+        ("init", lambda a: len(a.delete) != len(a.reason), "swfactory init: each --delete needs its --reason"),
+        ("init", lambda a: a.timeout_minutes is not None and not a.trial,
+         "swfactory init: --timeout-minutes only goes with --trial"),
+        ("init", lambda a: a.timeout_minutes is not None and a.timeout_minutes < 1,
+         "swfactory init: --timeout-minutes must be a positive integer"),
+    ),
 )
-
-
-def _validate(args: argparse.Namespace) -> None:
-    for command, wrong, message in FLAG_RULES:
-        if args.command == command and wrong(args):
-            raise UsageError(message, f"swfactory {command} --help")
-
-
-def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    as_json = "--json" in argv
-    try:
-        args = build_parser().parse_args(argv)
-        args.full = getattr(args, "full", False)
-        _validate(args)
-    except UsageError as exc:
-        error = FactoryError("usage_error", str(exc), EXIT_USAGE, next=exc.next)
-        return _emit(error_envelope(error), as_json, EXIT_USAGE)
-
-    handler = HANDLERS[args.command]
-    try:
-        data, warnings = handler(args)
-    except FactoryError as exc:
-        return _emit(error_envelope(exc, args.full), as_json, exc.exit_code)
-    except KeyboardInterrupt:
-        return 130
-    except Exception as exc:  # noqa: BLE001 - last resort: still answer with the contract
-        error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
-        return _emit(error_envelope(error), as_json, EXIT_ERROR)
-    if args.command == "agent run":  # the agent's own exit code; the banner was the output
-        return int(data["exit_code"])
-    if args.command == "agent-event":  # silent: whatever a hook prints reaches the agent
-        return EXIT_OK
-    # A renderer gets the whole data; `task wait --full` prints it as any other command.
-    markdown = None if as_json or (args.full and args.command == "task wait") else MARKDOWN.get(args.command)
-    handled = data
-    if not args.full and markdown is None:
-        data = compact(args.command, data)
-    envelope = ok_envelope(data, warnings)
-    if args.command == "task verify" and not as_json and not args.full and (line := verify_line(handled)):
-        markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
-    return _emit(envelope, as_json, EXIT_OK, markdown)
-
-
-def _emit(envelope: dict[str, Any], as_json: bool, code: int,
-          markdown: Callable[[dict[str, Any]], str] | None = None) -> int:
-    stream = sys.stdout if as_json or envelope["ok"] else sys.stderr
-    text = markdown(envelope["data"]) if markdown and envelope["ok"] else render(envelope, as_json)
-    try:
-        print(mask_secrets(text), file=stream)  # every error message too: git's stderr may carry a remote URL
-    except BrokenPipeError:  # `swfactory ... | head`: the reader left, nothing to report
-        pass
-    return code
-
-
-def run() -> None:
-    for stream in (sys.stdout, sys.stderr):  # Windows pipes default to the ANSI code page
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-    sys.exit(main())
+DESIGN = Legacy(
+    build=_build_design,
+    handlers={
+        "design register": design_register,
+        "design show": design_show,
+        "design approve": design_approve,
+        "design critique start": design_critique_start,
+        "design critique result": design_critique_result,
+        "design reject": design_reject,
+        "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
+    },
+    rules=(
+        ("design register", lambda a: a.idea and a.change,
+         "design register --idea only goes with reserving a new change (no id)"),
+        ("design group", lambda a: (a.name is None) == (not a.clear),
+         "swfactory design group: give a name or --clear"),
+    ),
+)
+IDEA = Legacy(
+    build=_build_idea,
+    handlers={
+        "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
+        "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file),
+        "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
+        "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
+        "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
+    },
+)
+QUICK = Legacy(
+    build=_build_quick,
+    handlers={
+        "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
+        "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
+                                  else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())),
+        "quick check": lambda a: quick.check(a.id, paths.repo_root(), task_context()),
+        "quick finish": lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr,
+                                               paths.repo_root(), task_context()),
+        "quick drop": lambda a: quick.drop(a.id, task_context()),
+        "quick list": lambda a: quick.list_entries(state_dir(), full=a.full),
+    },
+)
+TASK = Legacy(
+    build=_build_task,
+    handlers={
+        "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
+        "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
+        "task show": task_show,
+        "task update": lambda a: tasks.update(a.task, task_context()),
+        "task claim": lambda a: tasks.claim(a.task, task_context()),
+        "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
+        "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
+        "task note": lambda a: task_catalog.note(a.task, a.text, a.pause, task_context()),
+        "task block": lambda a: tasks.block(a.task, a.reason, task_context(), suggest=a.suggest),
+        "task unblock": lambda a: tasks.unblock(a.task, task_context()),
+        "task redesign": lambda a: tasks.redesign(a.task, a.reason, task_context()),
+        "task verify": task_verify,
+        "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
+        "task review-complete": review_complete,
+        "task wait": lambda a: (tasks.wait_approval(a.task, a.timeout, task_context()) if a.approval
+                                else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
+        "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
+        "task session-attach": session_attach,
+        "task finish": lambda a: tasks.finish(a.task, a.memory, task_context(), summary=a.summary),
+        "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
+        "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
+        "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
+        "task approve-category": lambda a: tasks.approve_category(a.task, a.category, a.note, task_context()),
+        "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
+        "task setup": lambda a: tasks.setup(a.task, task_context()),
+        "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
+        "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
+        "task resume": lambda a: task_resume.resume(a.task, task_context(), a.relaunch),
+    },
+    rules=(
+        ("task wait", lambda a: not 0 <= a.timeout <= reviews.WAIT_MAX_SECONDS,
+         f"wait --timeout must be between 0 and {reviews.WAIT_MAX_SECONDS} seconds"),
+        ("task verify", lambda a: a.only is not None and a.force,
+         "swfactory task verify: use --only or --force, not both"),
+        ("task verify", lambda a: a.quick and a.force, "swfactory task verify: use --quick or --force, not both"),
+        ("task verify", lambda a: (a.only is not None or a.force or a.dirty or a.quick) and a.manual is not None,
+         "swfactory task verify: --only, --force, --dirty and --quick cannot be combined with --manual"),
+        ("task verify", lambda a: a.only is not None and not _ids(a.only),
+         "swfactory task verify: --only needs at least one id"),
+        ("task verify", lambda a: a.refresh and (a.manual is None or not (a.reason or "").strip()),
+         "swfactory task verify: --refresh needs --manual and --reason"),
+        ("task verify", lambda a: a.refresh and (a.evidence is not None or a.by is not None),
+         "swfactory task verify: --refresh keeps the earlier evidence; it cannot be combined with --evidence or --by"),
+        ("task verify", lambda a: not a.refresh and a.reason is not None,
+         "swfactory task verify: --reason only goes with --refresh"),
+        ("task verify", lambda a: not a.refresh and (a.manual is None) != (a.evidence is None),
+         "swfactory task verify: --manual and --evidence go together"),
+        ("task verify", lambda a: not a.refresh and a.by is not None and a.manual is None,
+         "swfactory task verify: --by only goes with --manual"),
+    ),
+    markdown={"task wait": wait_line},
+)
+MEMORY = Legacy(build=_build_memory, handlers={"memory check": memory_check})
+IMPROVE = Legacy(
+    build=_build_improve,
+    handlers={
+        "improve extract": lambda a: (improve_extract(a), []),
+        "improve audit": improve_audit,
+        "improve start": lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
+    },
+)
+ENV = Legacy(
+    build=_build_env,
+    handlers={
+        "env lock": env_lock,
+        "env unlock": env_unlock,
+        "env heartbeat": env_heartbeat,
+        "env status": lambda a: ({"environment": a.environment,
+                                  "lock": locks.status(state_dir(), a.environment)}, []),
+    },
+    rules=(("env lock", lambda a: a.ttl <= 0, "env lock --ttl must be a positive number of seconds"),),
+)
+STATUS = Legacy(build=_build_status, handlers={"status": lambda a: tasks.status(task_context(), full=a.full)})
+SYNC = Legacy(build=_build_sync, handlers={"sync": lambda _: tasks.sync_command(task_context())})
+CHECK = Legacy(build=_build_check,
+               handlers={"check": lambda _: task_execution.run_checks(paths.repo_root(), task_context())})
+AGENT = Legacy(
+    build=_build_agent,
+    handlers={f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open", "reply")},
+)
+AGENT_EVENT = Legacy(build=_build_agent_event, handlers={"agent-event": agent_event_command})
+BOARD = Legacy(
+    build=_build_board,
+    handlers={f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
+)
