@@ -419,7 +419,7 @@
   ],
   "approve-category": [
     {
-      "fn": "tasks.approve_category",
+      "fn": "task_approvals.approve_category",
       "args": [
         "CHG-0012-01",
         "bookings",

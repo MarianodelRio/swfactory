@@ -53,7 +53,7 @@ from swfactory.task_context import Context
 PROMPT_LIMIT = 24 * 1024
 # This many re-reviews of only the new change before the whole diff is reviewed again.
 DELTA_MAX_CHAIN = 3
-WAIT_MAX_SECONDS = 3600
+WAIT_MAX_SECONDS = review_status.WAIT_MAX_SECONDS
 
 LIMIT_SECONDS = 5.0  # how often a waiting `task wait` looks for a usage limit
 DELIVERY_VARIABLE = "SWFACTORY_DELIVERY_GRACE"  # seconds its launcher waits before it delivers or closes

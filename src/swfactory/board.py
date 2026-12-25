@@ -54,9 +54,11 @@ from swfactory import (
     runs,
     sync,
     system,
+    task_approvals,
     task_cards,
     task_catalog,
     task_context,
+    task_evidence,
     task_remote_checks,
     task_states,
     task_views,
@@ -170,14 +172,8 @@ def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
                 "usage_status": "ok",
             })
         else:
-            entries.append({
-                "provider": provider,
-                "session": None,
-                "weekly": None,
-                "source": None,
-                "as_of": None,
-                "usage_status": "not_available",
-            })
+            entries.append({"provider": provider, "session": None, "weekly": None, "source": None, "as_of": None,
+                            "usage_status": "not_available"})
     return entries
 
 
@@ -414,7 +410,7 @@ def _approval_waiting(record: dict[str, Any] | None) -> bool:
 
 def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: Context,
                stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
-    """The sensitive categories an active task touches (see `tasks.sensitive_state`), reused while its
+    """The sensitive categories an active task touches (see `task_approvals.sensitive_state`), reused while its
     record, config, base, workspace commit and uncommitted paths stay the same."""
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
         return []
@@ -429,7 +425,7 @@ def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any],
         cached = _sensitive_cache.get(cache_key)
         if cached and cached[0] == key:
             return cached[1]
-        found = tasks.sensitive_state(record, base, cwd, cfg)
+        found = task_approvals.sensitive_state(record, base, cwd, cfg)
     except FactoryError:  # the board shows the task anyway
         return []
     _sensitive_cache[cache_key] = (key, found)
@@ -695,7 +691,7 @@ def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, A
                       "evidence": (stored.get(ac) or {}).get("evidence")}
                      for ac, how in task["acceptance"].items()],
         "checks": (record.get("checks") or {}).get("status"),
-        "checks_quick_ci": tasks.deferred_quick_passed(record),
+        "checks_quick_ci": task_evidence.deferred_quick_passed(record),
         "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
                           for run in record.get("verification_runs") or []
                           if run.get("status") in ("failed", "not_run")],
