@@ -33,6 +33,7 @@ from swfactory import orca as sworca
 from swfactory import planning as swplanning
 from swfactory import quick_records as swquick_records
 from swfactory import records as swrecords
+from swfactory import runs as swruns
 from swfactory import spawn as swspawn
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, now
@@ -163,6 +164,7 @@ def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
     real_critique_write = swcritiques._write
     real_quick_write = swquick_records._write
     real_planning_write = swplanning._write
+    real_runs_write = swruns._write
 
     def checked_critique_write(root: Path, record: swrecords.CritiqueRecord) -> None:
         check_record(record, swrecords.CritiqueRecord, require_all=False)
@@ -176,9 +178,14 @@ def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         check_record(data, swrecords.PlanningDocument, require_all=False)
         real_planning_write(state_dir, data)
 
+    def checked_runs_write(root: Path, run: swrecords.RunRecord) -> None:
+        check_record(run, swrecords.RunRecord, require_all=False)
+        real_runs_write(root, run)
+
     monkeypatch.setattr(swcritiques, "_write", checked_critique_write)
     monkeypatch.setattr(swquick_records, "_write", checked_quick_write)
     monkeypatch.setattr(swplanning, "_write", checked_planning_write)
+    monkeypatch.setattr(swruns, "_write", checked_runs_write)
 
 
 def load_fake(name: str) -> ModuleType:

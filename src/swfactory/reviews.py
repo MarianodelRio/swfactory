@@ -44,6 +44,7 @@ from swfactory import (
     verification,
 )
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.records import RunSubject
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, TaskStore, now
 from swfactory.task_context import Context
@@ -423,7 +424,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         update_run(task_id, run["id"], {"status": "launch_failed", "error": exc.message}, ctx)
         _keep_notes(exc, delivered)
         raise
-    subject = {"kind": "task", "id": task_id}
+    subject: RunSubject = {"kind": "task", "id": task_id}
     mcp = cfg["agents"]["mcp"]
     warnings += agents.warnings(str(agent), mcp, cwd)
     try:

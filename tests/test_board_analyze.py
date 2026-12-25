@@ -93,7 +93,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
 
     # 4. finished
     runs.update(store.root, run["id"], lambda r: r.update(
-        status="finished", end_reason="stopped", finished_at="2026-12-20T10:00:00Z",
+        status="finished", end_reason="stopped", ended_at="2026-12-20T10:00:00Z",
     ))
     collected = board.collect(ctx, home)
     assert collected["analysis"]["agent"]["active"] is False

@@ -673,7 +673,7 @@ def _change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -
     return None
 
 
-def _idea_agent(idea: Mapping[str, Any], run_index: dict[tuple[str, str], list[dict[str, Any]]]) -> dict[str, Any]:
+def _idea_agent(idea: Mapping[str, Any], run_index: dict[tuple[str, str], list[runs.Run]]) -> dict[str, Any]:
     """The agent designing an idea: its state (`agent`) and what it needs from the person (`attention`).
     A designer that ended is not shown as running: its `agent.active` is false."""
     agent = activity.designer(run_index, idea.get("id")) if idea.get("state") == "designing" else None

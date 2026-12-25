@@ -331,11 +331,16 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
                                                    f"to revise {change}")
     if fresh and not run.get("session_id"):
         brief = f"/factory-design revise {change}: the person asks for changes before approving: {text}"
-        where = task_context.opener(ctx, (run.get("terminal") or {}).get("opener"))
+        terminal = run.get("terminal")
+        where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
         started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
                               run.get("model"), run.get("effort"), where, mcp=run.get("mcp", "all"))
         excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
-        runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
+
+        def set_prompt(current: runs.Run) -> None:
+            current["prompt"] = excerpt
+
+        runs.update(root, started["id"], set_prompt)
         runs.add_reply(root, run["id"], "changes", "board", text, "new_run")
         sent = {"run": run["id"], "mode": "new_run", "new_run": started["id"], **spawn.receipt(started)}
     else:
@@ -381,7 +386,11 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
                           str(ctx.main_checkout), f"{change} · design",
                           chosen["model"], chosen["effort"], where, mcp=mcp)
     excerpt = f"/factory-design revise {change}: " + runs.short(text, runs.REPLY_EXCERPT)
-    runs.update(root, started["id"], lambda current: current.update(prompt=excerpt))
+
+    def set_prompt(current: runs.Run) -> None:
+        current["prompt"] = excerpt
+
+    runs.update(root, started["id"], set_prompt)
     _mark_revising(root, change, started["id"])
     return {"mode": "new_run", "new_run": started["id"], **spawn.receipt(started), "change": change}, warnings
 

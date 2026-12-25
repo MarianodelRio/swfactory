@@ -41,9 +41,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from swfactory import agents, runs, system, workspaces
+from swfactory import agents, records, runs, system, workspaces
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import (
     EXIT_CONFLICT,
@@ -96,9 +96,9 @@ def exit_fields(returncode: int) -> dict[str, int | None]:
 
 def shell_code(run: runs.Run) -> int:
     """The code `swfactory agent run` ends with: the agent's, or 128 + the signal that killed it."""
-    if run.get("exit_code") is not None:
-        return int(run["exit_code"])
-    return 128 + int(run["signal"]) if run.get("signal") else 0
+    if (exit_code := run.get("exit_code")) is not None:
+        return int(exit_code)
+    return 128 + int(sig) if (sig := run.get("signal")) else 0
 
 
 def banner(run: runs.Run) -> str:
@@ -114,9 +114,9 @@ def title_sequence(title: str) -> str:
 
 def public(run: runs.Run) -> runs.Run:
     """The run without the control token, safe to print."""
-    shown = dict(run)
-    if shown.get("control"):
-        shown["control"] = {key: value for key, value in shown["control"].items() if key != "token"}
+    shown = cast(runs.Run, dict(run))
+    if control := shown.get("control"):
+        shown["control"] = cast(records.RunControl, {key: value for key, value in control.items() if key != "token"})
     return shown
 
 
@@ -124,8 +124,8 @@ def public(run: runs.Run) -> runs.Run:
 class Request:
     command: str
     prompt: str | None = None
-    kind: str = "answer"  # of a `reply`: what the text is
-    by: str = "cli"  # of a `reply`: who sent it (`board` or `cli`)
+    kind: records.RunReplyKind = "answer"  # of a `reply`: what the text is
+    by: records.RunReplyBy = "cli"  # of a `reply`: who sent it (`board` or `cli`)
     expect: str | None = None  # of a `reply`: the `last_event_at` the sender saw; another one means it moved on
     done: threading.Event = field(default_factory=threading.Event)
     error: str | None = None
@@ -164,10 +164,7 @@ class Supervisor:
 
     # ---- record
     def patch(self, **fields: Any) -> runs.Run:
-        def apply(run: runs.Run) -> None:
-            run.update(fields)
-
-        return runs.update(self.root, self.run_id, apply)
+        return runs.update(self.root, self.run_id, lambda run: cast(dict[str, Any], run).update(fields))
 
     def out(self, text: str) -> None:
         try:
@@ -213,15 +210,16 @@ class Supervisor:
                 return {"ok": False, "error": "bad_token"}
             command = request.get("command")
             if command == "status":
-                return {"ok": True, "run": public(runs.read(self.root, self.run_id) or {})}
+                return {"ok": True, "run": public(cast(runs.Run, runs.read(self.root, self.run_id) or {}))}
             if command not in COMMANDS:
                 return {"ok": False, "error": f"unknown command '{command}'"}
             ask = Request(command, request.get("prompt") if isinstance(request.get("prompt"), str) else None)
             if command == "reply":
                 expect = request.get("expect")
                 event_at = expect.get("event_at") if isinstance(expect, dict) else None
-                ask.kind = request["kind"] if request.get("kind") in REPLY_KINDS else "answer"
-                ask.by = request["by"] if request.get("by") in ("board", "cli") else "cli"
+                raw_kind, raw_by = request.get("kind"), request.get("by")
+                ask.kind = cast(records.RunReplyKind, raw_kind) if raw_kind in REPLY_KINDS else "answer"
+                ask.by = cast(records.RunReplyBy, raw_by) if raw_by in ("board", "cli") else "cli"
                 ask.expect = event_at if isinstance(event_at, str) else None
                 if not ask.prompt or check_text(ask.prompt):
                     return {"ok": False, "error": "usage_error"}
@@ -232,7 +230,7 @@ class Supervisor:
                 self.drain()
             ask.done.wait(self.grace + 30)
             return {"ok": ask.done.is_set() and ask.error is None, "error": ask.error,
-                    "run": public(runs.read(self.root, self.run_id) or {})}
+                    "run": public(cast(runs.Run, runs.read(self.root, self.run_id) or {}))}
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -344,7 +342,7 @@ class Supervisor:
 
     def finish(self, reason: str) -> None:
         assert self.child is not None
-        run = runs.read(self.root, self.run_id) or {}
+        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
         state = run.get("agent_state")
         self.patch(status="finished", ended_at=runs.now(), end_reason=reason, **exit_fields(self.child.returncode),
                    agent_state=state if state in ("error", "limited") else "ended")
@@ -367,7 +365,7 @@ class Supervisor:
         the same stop-and-resume as `restart`, with the text framed as the person's answer. The record is read
         here, one request at a time, so of two replies only the first is delivered. Nothing is stopped when
         the answer is no, and the text is neither printed nor kept (the record gets a short masked excerpt)."""
-        run = runs.read(self.root, self.run_id) or {}
+        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
         refusal = reply_refusal(run, ask.expect)
         if refusal:
             ask.error = refusal
@@ -376,7 +374,7 @@ class Supervisor:
 
     def resume(self, ask: Request, prompt: str, reply: bool = False) -> None:
         """Stop the agent and start it again on the same session in the same terminal, with `prompt`."""
-        run = runs.read(self.root, self.run_id) or {}
+        run = cast(runs.Run, runs.read(self.root, self.run_id) or {})
         try:
             argv = agents.resume_argv(self.provider, run.get("session_id"), prompt,
                                       run.get("model"), run.get("effort"), self.cwd,
@@ -394,7 +392,8 @@ class Supervisor:
         self.after_child()
 
         def starting(current: runs.Run) -> None:
-            current.update(restarts=int(run.get("restarts") or 0) + 1, agent_state="starting", error=None)
+            cast(dict[str, Any], current).update(restarts=int(run.get("restarts") or 0) + 1,
+                                                 agent_state="starting", error=None)
             if reply:
                 runs.note_reply(current, ask.kind, ask.by, ask.prompt or "", "resumed")
 
@@ -424,7 +423,7 @@ class Supervisor:
             return False
         self.review_look = time.monotonic() + REVIEW_LOOK_SECONDS
         try:
-            return self.supervise_review(self.root, runs.read(self.root, self.run_id) or {}, ended)
+            return self.supervise_review(self.root, cast(runs.Run, runs.read(self.root, self.run_id) or {}), ended)
         except Exception:  # noqa: BLE001 - delivering is a courtesy: the agent's own result stands
             return False
 
@@ -496,7 +495,7 @@ class Supervisor:
             if self.review_over(ended=True, now=True):  # it delivered or its review was over: nothing to read
                 return self.reason
             if self.interactive:
-                code = shell_code(runs.read(self.root, self.run_id) or {})
+                code = shell_code(cast(runs.Run, runs.read(self.root, self.run_id) or {}))
                 self.out(f"\r\nagent ended (exit {code}) — press Enter to close\r\n")
 
     # ---- life of the wrapper
@@ -514,13 +513,15 @@ class Supervisor:
         launches that start together wait on a lock, and the ones that find the hook already done by another
         run of the task skip it. When it fails the agent is not started: the run ends as `setup_failed` and
         the terminal stays open to be read."""
+        hook = cast(records.RunSetup, run["setup"])
         with system.exclusive_lock(workspaces.setup_lock(Path(self.cwd))):
             for other in runs.list_runs(self.root, run["subject"]):
-                done = other.get("setup") or {}
+                done = cast(records.RunSetup, other.get("setup") or {})
                 if (other["id"] != run["id"] and done.get("exit_code") == 0
                         and workspaces.same_folder(Path(other["cwd"]), Path(self.cwd))):
                     self.out(f"[swfactory] setup already done by {other['id']}\n")
-                    self.patch(setup={**run["setup"], "exit_code": 0, "at": done.get("at") or runs.now()})
+                    patched: records.RunSetup = {**hook, "exit_code": 0, "at": done.get("at") or runs.now()}
+                    self.patch(setup=patched)
                     return True
             return self.run_setup(run)
 
@@ -532,7 +533,7 @@ class Supervisor:
                 self.out(line)
 
     def run_setup(self, run: runs.Run) -> bool:
-        hook = run["setup"]
+        hook = cast(records.RunSetup, run["setup"])
         self.out(f"[swfactory] setup: {mask_secrets(hook['command'])}\n")
         code: int | None = None
         try:
@@ -554,7 +555,7 @@ class Supervisor:
         except OSError as exc:
             self.out(f"[swfactory] the setup hook could not be started: {mask_secrets(str(exc))}\n")
             code = 127
-        done = {**hook, "exit_code": code, "at": runs.now()}
+        done: records.RunSetup = {**hook, "exit_code": code, "at": runs.now()}
         if code == 0:
             self.patch(setup=done)
             return True
@@ -570,19 +571,22 @@ class Supervisor:
     def run(self, first_argv: Callable[[], list[str]], run: runs.Run) -> int:
         self.install_signals()
         self.serve()
-        wrapper = {"pid": os.getpid(), "start": system.process_start(os.getpid())}
+        wrapper: records.RunProcess = {"pid": os.getpid(), "start": system.process_start(os.getpid())}
 
         def claim(current: runs.Run) -> None:
             if current["status"] == "finished" and not current.get("wrapper"):
                 # Abandoned before it started (a relaunch or a recover gave up on it): too late to claim it.
                 raise FactoryError("run_abandoned", f"{current['id']} was abandoned before it started",
                                    EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
-            if runs.liveness(current) == "alive" and (current["wrapper"] or {}).get("pid") != os.getpid():
+            current_wrapper = current.get("wrapper")
+            if (runs.liveness(current) == "alive"
+                    and (current_wrapper.get("pid") if current_wrapper else None) != os.getpid()):
                 raise FactoryError("run_busy", f"{current['id']} is already supervised by another launcher",
                                    EXIT_CONFLICT, next=f"swfactory agent status {current['id']}")
-            current.update(status="starting", wrapper=wrapper, child=None, control={"port": self.port,
-                           "token": self.token}, ended_at=None, end_reason=None, exit_code=None, signal=None,
-                           error=None, session_id=self.session)
+            cast(dict[str, Any], current).update(
+                status="starting", wrapper=wrapper, child=None, control={"port": self.port, "token": self.token},
+                ended_at=None, end_reason=None, exit_code=None, signal=None, error=None, session_id=self.session,
+            )
 
         runs.update(self.root, self.run_id, claim)
         if sys.stdout.isatty():
@@ -612,7 +616,7 @@ class Supervisor:
             # before this process exits and takes the daemon threads with it.
             with self.replies:
                 self.replies.wait_for(lambda: self.replying == 0, timeout=REPLY_SECONDS)
-        return shell_code(runs.read(self.root, self.run_id) or {})
+        return shell_code(cast(runs.Run, runs.read(self.root, self.run_id) or {}))
 
 
 def run_agent(root: Path, run_id: str, supervise_review: Callable[[Path, runs.Run, bool], bool]) -> int:
@@ -647,10 +651,11 @@ def control(run: runs.Run, command: str, prompt: str | None = None, timeout: flo
     """Send `command` ("status", "stop", "restart", "reply") to the launcher of `run` and return its answer
     ({"ok", "error", "run"}); `extra` are more keys of the request. The record must hold the control token
     (read it with `runs.read`)."""
-    info, wrapper = run.get("control") or {}, run.get("wrapper") or {}
+    info, wrapper = run.get("control"), run.get("wrapper")
     unreachable = FactoryError("run_unreachable", f"{run['id']} has no live launcher to talk to",
                                EXIT_UNAVAILABLE, next=f"swfactory agent status {run['id']}")
-    if not info.get("port") or (wrapper.get("pid") and not system.process_alive(wrapper["pid"], wrapper.get("start"))):
+    if (not info or not info.get("port")
+            or (wrapper and wrapper.get("pid") and not system.process_alive(wrapper["pid"], wrapper.get("start")))):
         raise unreachable
     request = json.dumps({"token": info.get("token", ""), "command": command, "prompt": prompt, **extra}) + "\n"
     try:

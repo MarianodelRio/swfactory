@@ -22,12 +22,24 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import system
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.records import (
+    RunAgentState,
+    RunRecord,
+    RunReply,
+    RunReplyBy,
+    RunReplyKind,
+    RunReplyOutcome,
+    RunRole,
+    RunSetup,
+    RunSubagent,
+    RunSubject,
+)
 
-Run = dict[str, Any]
+Run = RunRecord
 
 SCHEMA_VERSION = 1
 ROLES = ("lead", "reviewer", "designer", "analyst")
@@ -83,7 +95,8 @@ def _mask(value: Any) -> Any:
 
 def _write(root: Path, run: Run) -> None:
     """Mask and write atomically. The control token is ours (random hex), not content: left as is."""
-    token = (run.get("control") or {}).get("token")
+    control = run.get("control")
+    token = control.get("token") if control else None
     masked = _mask(run)
     if token is not None:
         masked["control"]["token"] = token
@@ -95,10 +108,10 @@ def _lock(root: Path, run_id: str) -> Any:
     return system.exclusive_lock(_dir(root) / f".{run_id}.mutex")
 
 
-def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt: str, cwd: str, title: str,
+def create(root: Path, subject: RunSubject, role: RunRole, provider: str, prompt: str, cwd: str, title: str,
            model: str | None = None, effort: str | None = None, review_id: str | None = None,
            attempt: int | None = None, resume_session: str | None = None,
-           setup: dict[str, Any] | None = None, mcp: str | list[str] = "all") -> Run:
+           setup: RunSetup | None = None, mcp: str | list[str] = "all") -> Run:
     """A new run in state `created`, with the next free id `<subject>-<role>-<n>`. With
     `resume_session` its launcher resumes that session at its first start instead of opening a new one.
     With `setup` (`{"command", "env", "exit_code": None, "at": None}`) its launcher runs that hook in `cwd`
@@ -110,7 +123,7 @@ def create(root: Path, subject: dict[str, str], role: str, provider: str, prompt
                  if (m := re.fullmatch(rf"{re.escape(stem)}-(\d+)\.json", p.name))}
         run_id = f"{stem}-{max(taken, default=0) + 1}"
         run: Run = {
-            "schema_version": SCHEMA_VERSION, "id": run_id, "subject": dict(subject), "role": role,
+            "schema_version": SCHEMA_VERSION, "id": run_id, "subject": cast(RunSubject, dict(subject)), "role": role,
             "review_id": review_id, "attempt": attempt, "provider": provider, "model": model, "effort": effort,
             "mcp": mcp, "prompt": prompt, "cwd": cwd, "title": title, "created_at": now(), "status": "created",
             "wrapper": None, "child": None, "restarts": 0, "started_at": None, "ended_at": None,
@@ -167,8 +180,10 @@ def abandon(root: Path, run_id: str) -> None:
 
     def apply(run: Run) -> None:
         if run["status"] == "created":
-            run.update(status="finished", ended_at=now(), end_reason="launch_failed",
-                       error="abandoned before it started")
+            run["status"] = "finished"
+            run["ended_at"] = now()
+            run["end_reason"] = "launch_failed"
+            run["error"] = "abandoned before it started"
 
     update(root, run_id, apply)
     drop_prompt(root, run_id)
@@ -203,7 +218,7 @@ def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
     return read(root, run_id) or updated
 
 
-def list_runs(root: Path, subject: dict[str, str] | None = None) -> list[Run]:
+def list_runs(root: Path, subject: RunSubject | None = None) -> list[Run]:
     """Every readable run, oldest first, optionally those of one subject ({"kind", "id"})."""
     found = [run for path in sorted(_dir(root).glob("*.json")) if (run := read(root, path.stem))]
     if subject is not None:
@@ -221,7 +236,7 @@ def by_subject(root: Path) -> dict[tuple[str, str], list[Run]]:
 
 def for_subject(root: Path, kind: str, subject_id: str) -> list[Run]:
     """The runs of one task or idea, oldest first (by creation)."""
-    return list_runs(root, {"kind": kind, "id": subject_id})
+    return list_runs(root, cast(RunSubject, {"kind": kind, "id": subject_id}))
 
 
 def liveness(run: Run, at: datetime | None = None) -> str:
@@ -229,13 +244,14 @@ def liveness(run: Run, at: datetime | None = None) -> str:
     started) or "unknown" (too early to tell). Read-only: a crashed wrapper's record stays as it is."""
     if run["status"] == "finished":
         return "finished"
-    wrapper = run.get("wrapper") or {}
-    if run["status"] in ("starting", "running") and wrapper.get("pid"):
+    wrapper = run.get("wrapper")
+    if run["status"] in ("starting", "running") and wrapper and wrapper.get("pid"):
         return "alive" if system.process_alive(wrapper["pid"], wrapper.get("start")) else "finished"
     if run["status"] == "created" and not wrapper:
         since = run.get("opened_at") or run["created_at"]  # a reopened run counts from its new terminal
         age = (at or datetime.now(UTC)) - datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-        manual = (run.get("terminal") or {}).get("opener") == "manual"
+        terminal = run.get("terminal")
+        manual = terminal is not None and terminal.get("opener") == "manual"
         if age.total_seconds() > (MANUAL_GRACE_SECONDS if manual else CREATED_GRACE_SECONDS):
             return "finished"
     return "unknown"
@@ -250,12 +266,13 @@ def liveness_of(root: Path, run_id: str | None) -> str:
 def terminal_ref(root: Path, run_id: str | None) -> str | None:
     """The handle of the terminal the run was opened in (its opener's own reference), if known."""
     run = read(root, run_id) if run_id else None
-    ref = ((run or {}).get("terminal") or {}).get("ref")
+    terminal = run.get("terminal") if run else None
+    ref = terminal.get("ref") if terminal else None
     return str(ref) if ref else None
 
 
 # What each hook event says about the agent: the state it puts the agent in.
-EVENT_STATES: dict[str, str] = {
+EVENT_STATES: dict[str, RunAgentState] = {
     "sessionstart": "starting", "userpromptsubmit": "working", "pretooluse": "working",
     "posttooluse": "working", "subagentstart": "working", "subagentstop": "working",
     "permissionrequest": "waiting", "stop": "idle", "interrupt": "idle", "stopfailure": "error",
@@ -312,6 +329,7 @@ def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -
             run["session_id"] = payload["session_id"]
         if isinstance(payload.get("transcript_path"), str):
             run["transcript_path"] = payload["transcript_path"]
+        state: RunAgentState | None
         if name == "notification":
             run["notification"] = short(payload.get("message", ""))
             state = ("waiting" if kind in WAITING_NOTIFICATIONS else "idle" if kind == "idle_prompt"
@@ -368,13 +386,14 @@ def _record_subagent(run: Run, name: str, payload: dict[str, Any]) -> None:
     if not isinstance(agent_id, str) or not agent_id or not isinstance(kind, str) or not kind:
         return
     found = run.get("subagents")
-    listed: list[dict[str, Any]] = found if isinstance(found, list) else []
+    listed: list[RunSubagent] = found if isinstance(found, list) else []
     entry = next((e for e in listed if e.get("id") == agent_id), None)
     if entry is None:
         entry = {"id": short(agent_id, 80), "type": short(kind, 80), "started": None, "ended": None, "last": None}
         listed.append(entry)
     if name == "subagentstart":
-        entry.update(started=now(), ended=None)
+        entry["started"] = now()
+        entry["ended"] = None
     else:
         entry["ended"] = now()
         if payload.get("last_assistant_message"):
@@ -382,11 +401,11 @@ def _record_subagent(run: Run, name: str, payload: dict[str, Any]) -> None:
     run["subagents"] = listed[-SUBAGENT_LIMIT:]
 
 
-def note_reply(run: Run, kind: str, by: str, text: str, outcome: str) -> None:
+def note_reply(run: Run, kind: RunReplyKind, by: RunReplyBy, text: str, outcome: RunReplyOutcome) -> None:
     """Keep that the person sent `text` to the run's agent: when, of what `kind`, by whom (`board` or `cli`), its
     length, how it went (`outcome`) and a short masked excerpt, never the text. The newest `REPLY_LIMIT`."""
     found = run.get("replies")
-    listed: list[dict[str, Any]] = found if isinstance(found, list) else []
+    listed: list[RunReply] = found if isinstance(found, list) else []
     stamp = now()
     listed.append({"at": stamp, "kind": kind, "by": by, "chars": len(text), "excerpt": short(text, REPLY_EXCERPT),
                    "outcome": outcome})
@@ -394,6 +413,7 @@ def note_reply(run: Run, kind: str, by: str, text: str, outcome: str) -> None:
     run["last_reply_at"] = stamp
 
 
-def add_reply(root: Path, run_id: str, kind: str, by: str, text: str, outcome: str) -> Run:
+def add_reply(root: Path, run_id: str, kind: RunReplyKind, by: RunReplyBy, text: str,
+              outcome: RunReplyOutcome) -> Run:
     """`note_reply` on the stored run."""
     return update(root, run_id, lambda run: note_reply(run, kind, by, text, outcome))

@@ -36,7 +36,8 @@ def _focus_terminal(p: Params, ctx: Context) -> Result:
         holder = task_cards.last_attempt(ctx.store.read_task(subject))
     run = runs.read(ctx.store.root, str(holder["run"])) if holder.get("run") else None
     handle = runs.terminal_ref(ctx.store.root, holder.get("run")) or holder.get("terminal")
-    opener = ((run or {}).get("terminal") or {}).get("opener")
+    terminal = run.get("terminal") if run else None
+    opener = terminal.get("opener") if terminal else None
     if not handle and opener != "manual":
         raise FactoryError("terminal_unknown", f"no agent terminal is known for {subject}", EXIT_PRECONDITION)
     focused, message = spawn.focus(run, str(handle) if handle else None)

@@ -326,8 +326,9 @@ def _windows(record: State) -> list[tuple[str, datetime | None, datetime | None]
 
 def _run_roles(task_runs: Sequence[runs.Run], provider: str) -> dict[str, str]:
     """The role of each session a run record of `provider` knows (`reviewer` is called `review`)."""
-    return {r["session_id"]: "review" if r.get("role") == "reviewer" else r["role"]
-            for r in task_runs if r.get("provider") == provider and r.get("session_id") and r.get("role")}
+    return {sid: "review" if role == "reviewer" else role
+            for r in task_runs
+            if r.get("provider") == provider and (sid := r.get("session_id")) and (role := r.get("role"))}
 
 
 def _label_sources(sources: list[dict[str, Any]], provider: str, record: State,

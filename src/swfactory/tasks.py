@@ -101,6 +101,7 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
+from swfactory.records import RunSubject
 from swfactory.state import State, iso, now
 from swfactory.task_context import Context
 
@@ -241,9 +242,9 @@ def _try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
     task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
     seen_terminals: set[tuple[str, str]] = set()
     for run in task_runs:
-        terminal = run.get("terminal") or {}
-        opener_name = str(terminal.get("opener") or "orca")
-        ref = terminal.get("ref")
+        terminal = run.get("terminal")
+        opener_name = str((terminal.get("opener") if terminal else None) or "orca")
+        ref = terminal.get("ref") if terminal else None
         if not ref or opener_name == "manual":
             continue
         key = (opener_name, str(ref))
@@ -806,9 +807,10 @@ def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
         return "done"
     latest = (record["workspace"].get("setup") or {}).get("exit_code")
     for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
-        if (run.get("setup") or {}).get("exit_code") is not None and workspaces.same_folder(
+        run_setup = run.get("setup")
+        if run_setup is not None and run_setup.get("exit_code") is not None and workspaces.same_folder(
                 Path(run["cwd"]), task_context.workspace_path(record)):
-            latest = run["setup"]["exit_code"]
+            latest = run_setup["exit_code"]
             break
     return "failed" if latest is not None else "pending"
 
@@ -883,7 +885,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         prompt += f"\n{provider_note}"
     if note:
         prompt += f"\n{note}"
-    subject = {"kind": "task", "id": task_id}
+    subject: RunSubject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
     mcp = task_context.task_config(ctx)["agents"]["mcp"]
     warnings += agents.warnings(agent, mcp, task_context.workspace_path(record))

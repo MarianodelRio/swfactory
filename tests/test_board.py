@@ -2916,7 +2916,7 @@ def test_collect_needs_you_and_agent_stopped(working, home):
     # Lead asking -> needs_you
     r_lead = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "go", str(working.root), "t")
     store.update_task(TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "run": r_lead["id"]}]}, "lead")
-    runs.update(state, r_lead["id"], lambda r: r.update(agent_state="asking", question="Which DB?", pid=os.getpid()))
+    runs.update(state, r_lead["id"], lambda r: r.update(agent_state="asking", question="Which DB?"))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
     assert row["attention"]["kind"] == "needs_you"
 
@@ -2936,7 +2936,7 @@ def test_collect_needs_you_and_agent_stopped(working, home):
 
     # Lead idle while reviewer working -> no attention
     r_rev = runs.create(state, {"kind": "task", "id": TASK}, "reviewer", "claude", "rev", str(working.root), "t")
-    runs.update(state, r_rev["id"], lambda r: r.update(agent_state="working", attempt=1, pid=os.getpid()))
+    runs.update(state, r_rev["id"], lambda r: r.update(agent_state="working", attempt=1))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
     assert row["attention"] is None
     runs.update(state, r_rev["id"], lambda r: r.update(status="finished", end_reason="stopped"))
@@ -2959,7 +2959,7 @@ def test_collect_needs_you_and_agent_stopped(working, home):
                      if planning_path.exists() else {"ideas": [], "groups": {}, "todo": []})
     r_idea = runs.create(state, {"kind": "idea", "id": "I-1"}, "designer", "claude", "design",
                          str(working.root), "I-1")
-    runs.update(state, r_idea["id"], lambda r: r.update(agent_state="idle", pid=os.getpid()))
+    runs.update(state, r_idea["id"], lambda r: r.update(agent_state="idle"))
     planning_data["ideas"] = [{"id": "I-1", "title": "Idea", "text": "Idea text",
                                "created_at": "2026-12-23T10:00:00Z", "state": "designing",
                                "designing": {"agent": "claude", "run": r_idea["id"],
@@ -2975,7 +2975,7 @@ def test_collect_needs_you_and_agent_stopped(working, home):
     chg_id = TASK.rsplit("-", 1)[0]
     r_chg = runs.create(state, {"kind": "change", "id": chg_id}, "designer", "claude", "revise",
                         str(working.root), chg_id)
-    runs.update(state, r_chg["id"], lambda r: r.update(agent_state="asking", question="Confirm edit?", pid=os.getpid()))
+    runs.update(state, r_chg["id"], lambda r: r.update(agent_state="asking", question="Confirm edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
     assert chg["attention"]["kind"] == "needs_you" and "Confirm edit?" in chg["attention"]["text"]
 

@@ -512,7 +512,7 @@ def test_antigravity_integer_tokens_stay_ints(tmp_path):
         "type": "PLANNER_RESPONSE", "created_at": at(3, 11), "model": "gemini-test",
         "input_tokens": 6000, "cache_read_tokens": 1000, "output_tokens": 500,
     }) + "\n", encoding="utf-8")
-    run = runs.create(store.root, {"kind": "task", "id": TASK}, "worker", "antigravity", "p", str(work), "build")
+    run = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "antigravity", "p", str(work), "build")
     runs.update(store.root, run["id"], lambda r: r.update(transcript_path=str(transcript)))
 
     [task] = improve.extract([TASK], store, home)["tasks"]

@@ -9,6 +9,7 @@ from typing import Any
 
 from swfactory import config, freshness, orca, runs, spawn, terminals, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import RunSetup, RunSubject
 from swfactory.state import State, TaskStore, now
 
 
@@ -127,16 +128,17 @@ def new_attempt(number: int) -> dict[str, Any]:
     }
 
 
-def setup_for(task_id: str, record: State, ctx: Context) -> dict[str, Any] | None:
+def setup_for(task_id: str, record: State, ctx: Context) -> RunSetup | None:
     """The setup hook the next agent run of this workspace must run before it starts, or None when there is
     no hook or it already succeeded (by a run, or by `task setup`)."""
     command = workspaces.hook(ctx.main_checkout, task_config(ctx), "setup")
     workspace = record.get("workspace")
     if not command or not workspace or (workspace.get("setup") or {}).get("exit_code") == 0:
         return None
-    subject = {"kind": "task", "id": task_id}
+    subject: RunSubject = {"kind": "task", "id": task_id}
     here = workspace_path(record)
-    if any((r.get("setup") or {}).get("exit_code") == 0 and workspaces.same_folder(Path(r["cwd"]), here)
+    if any((setup := r.get("setup")) is not None and setup.get("exit_code") == 0
+           and workspaces.same_folder(Path(r["cwd"]), here)
            for r in runs.list_runs(ctx.store.root, subject)):
         return None
     env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]))

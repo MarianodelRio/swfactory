@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, improve, reviewers, runs, spawn, system, task_context
+from swfactory import activity, improve, records, reviewers, runs, spawn, system, task_context
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.task_context import Context
 
-SUBJECT = {"kind": "improve", "id": "repo"}
-ROLE = "analyst"
+SUBJECT: records.RunSubject = {"kind": "improve", "id": "repo"}
+ROLE: records.RunRole = "analyst"
 TITLE = "Analyze usage"
 SHOWN_AGENT_KEYS = ("run", "role", "provider", "state", "status", "detail", "active", "last_activity",
                     "can_reply", "event_at")
@@ -37,7 +37,7 @@ def start(since: str | None, all_sessions: bool, agent: str | None,
         mcp = task_context.task_config(ctx)["agents"]["mcp"]
         scope = "all" if all_sessions else str(since)
         prompt = "/factory-improve --all" if all_sessions else f"/factory-improve --since {since}"
-        launched = spawn.start(ctx.store.root, dict(SUBJECT), ROLE, lead, prompt, str(ctx.main_checkout), TITLE,
+        launched = spawn.start(ctx.store.root, SUBJECT.copy(), ROLE, lead, prompt, str(ctx.main_checkout), TITLE,
                                chosen["model"], chosen["effort"], where, mcp=mcp)
         shown = {"agent": lead, "model": chosen["model"], "run": launched["id"], "scope": scope,
                  **spawn.receipt(launched),
@@ -59,7 +59,7 @@ def board_state(run_index: dict[tuple[str, str], list[runs.Run]]) -> dict[str, A
         attention = {"kind": "needs_you", "text": activity.needs_words(needs, "The analyst")}
     elif agent.get("active") and agent.get("state") == "idle":
         attention = {"kind": "agent_stopped", "text": "The analyst is waiting for you"}
-    last_at = latest.get("finished_at") or latest.get("started_at") or latest.get("created_at")
+    last_at = latest.get("ended_at") or latest.get("started_at") or latest.get("created_at")
     return {
         "agent": {k: agent[k] for k in SHOWN_AGENT_KEYS},
         "attention": attention,
