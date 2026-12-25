@@ -5,7 +5,7 @@ Python 3.11's `TypedDict.__required_keys__` and `get_type_hints(..., include_ext
 preserve `NotRequired[...]` metadata at runtime for schema drift tests.
 """
 
-from typing import Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 # ---------------------------------------------------------------------------
 # Critique (`<state>/critiques/CHG-N.json`)
@@ -261,3 +261,125 @@ class RunRecord(TypedDict):
     error_kind: NotRequired[Literal["account"]]
     opened_at: NotRequired[str | None]
     last_reply_at: NotRequired[str]
+
+
+# ---------------------------------------------------------------------------
+# Review findings, reports (`reviews[]`), and runs (`review_runs[]`)
+# ---------------------------------------------------------------------------
+
+FindingSeverity = Literal["blocker", "major", "minor"]
+FindingKind = Literal["quality", "conformance", "rule"]
+FindingAssessmentStatus = Literal["resolved", "unresolved", "partial", "disputed"]
+ReviewVerdict = Literal["pass", "fail"]
+ReviewCoverageStatus = Literal["satisfied", "violated", "unverified", "not_applicable"]
+ReviewDiagnosisCause = Literal[
+    "omitted_requirement",
+    "incomplete_fix",
+    "regression",
+    "insufficient_evidence",
+    "unclear_contract",
+    "review_workflow",
+    "undetermined",
+]
+ReviewRunStatus = Literal["reserved", "running", "launch_unknown", "launch_failed", "completed", "cancelled"]
+
+
+class _FindingBase(TypedDict):
+    severity: FindingSeverity
+    kind: FindingKind
+    problem: str
+    file: NotRequired[str | None]
+    line: NotRequired[int | str | None]
+    fix: NotRequired[str | None]
+
+
+class Finding(_FindingBase):
+    id: NotRequired[str]
+
+
+class TrackedFinding(_FindingBase):
+    id: str
+    type: str
+    status: FindingAssessmentStatus
+    reason: NotRequired[str]
+
+
+class FindingAssessment(TypedDict):
+    status: FindingAssessmentStatus
+    reason: str
+
+
+class ReviewCoverageEntry(TypedDict):
+    status: ReviewCoverageStatus
+    evidence: list[str]
+    note: str
+
+
+class ReviewDiagnosis(TypedDict):
+    cause: ReviewDiagnosisCause
+    explanation: str
+    evidence: NotRequired[Any]
+
+
+class ReviewReport(TypedDict):
+    commit: str
+    verdict: ReviewVerdict
+    findings: list[Finding]
+    finding_status: dict[str, FindingAssessment]
+    diagnosis: ReviewDiagnosis
+    type: str
+    reviewer: str
+    round: int
+    run_id: NotRequired[str]
+    design_digest: NotRequired[str]
+    historical: NotRequired[bool]
+    at: NotRequired[str]
+    period: NotRequired[int]
+    submitted_report: NotRequired[dict[str, Any]]
+    coverage: NotRequired[dict[str, ReviewCoverageEntry]]
+
+
+class ReviewRunDelta(TypedDict):
+    from_run: str
+    from_commit: str
+    incoming: NotRequired[list[str]]
+
+
+class ReviewRunDelivery(TypedDict):
+    file: int
+    error: str
+    at: str
+
+
+class ReviewRun(TypedDict):
+    id: str
+    type: str
+    agent: str
+    attempt: int
+    commit: str
+    base_commit: str
+    design_digest: str
+    status: ReviewRunStatus
+    requested_at: str
+    agent_run: NotRequired[str | None]
+    design_snapshot: NotRequired[str]
+    requirements: dict[str, str]
+    task_definition: dict[str, Any]
+    verification_digest: str
+    policy_digest: str
+    evidence: list[str]
+    acceptance_evidence: dict[str, str | None]
+    acceptance_status: dict[str, str]
+    previous_findings: dict[str, TrackedFinding]
+    period: int
+    model: str | None
+    effort: str | None
+    agent_source: NotRequired[str | None]
+    empty_diff: NotRequired[bool]
+    integration: NotRequired[bool]
+    delta: NotRequired[ReviewRunDelta]
+    error: NotRequired[str]
+    completed_at: NotRequired[str]
+    cancelled_at: NotRequired[str]
+    cancel_reason: NotRequired[str]
+    delivery: NotRequired[ReviewRunDelivery]

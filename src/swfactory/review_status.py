@@ -19,6 +19,7 @@ from swfactory import (
 )
 from swfactory.names import NAMES
 from swfactory.output import FactoryError
+from swfactory.records import ReviewReport, ReviewRun
 from swfactory.review_policy import REVIEW
 from swfactory.state import State, parse
 from swfactory.task_context import Context
@@ -31,7 +32,7 @@ def digest(task: dict[str, Any], ctx: Context) -> str:
     return design_model.digest((ctx.main_checkout / task["design"]).read_text(encoding="utf-8"))
 
 
-def context_matches(run: dict[str, Any], task: dict[str, Any], record: State,
+def context_matches(run: ReviewRun, task: dict[str, Any], record: State,
                     cfg: dict[str, Any], ctx: Context) -> bool:
     """Whether what the run was reserved against (task, checks, policy, project memory) still holds."""
     try:
@@ -86,9 +87,10 @@ def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Contex
     return not covers_whole_change(task, record, ctx)
 
 
-def review_runs_of(record: State) -> list[dict[str, Any]]:
+def review_runs_of(record: State) -> list[ReviewRun]:
     """The review runs that count: not cancelled, and not of the two types of 3.x (history)."""
-    return [r for r in record.get("review_runs", []) if r["type"] == REVIEW and r["status"] != "cancelled"]
+    review_runs: list[ReviewRun] = record.get("review_runs", [])
+    return [r for r in review_runs if r["type"] == REVIEW and r["status"] != "cancelled"]
 
 
 def needs_review(task: dict[str, Any], cfg: dict[str, Any], ctx: Context | None = None) -> bool:
@@ -141,8 +143,9 @@ def gates(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: Context
     return {REVIEW: status}
 
 
-def review_report(state: State, run_id: str) -> dict[str, Any] | None:
-    return next((r for r in state.get("reviews", []) if r.get("run_id") == run_id), None)
+def review_report(state: State, run_id: str) -> ReviewReport | None:
+    reports: list[ReviewReport] = state.get("reviews", [])
+    return next((r for r in reports if r.get("run_id") == run_id), None)
 
 
 def open_reviews(record: State) -> list[dict[str, Any]]:
@@ -157,11 +160,11 @@ def age(stamp: str | None) -> float:
     return (datetime.now(UTC) - parse(stamp)).total_seconds() if stamp else float("inf")
 
 
-def agent_record(root: Path, run: dict[str, Any]) -> runs.Run:
+def agent_record(root: Path, run: ReviewRun) -> runs.Run:
     return cast(runs.Run, runs.read(root, str(run["agent_run"])) or {})
 
 
-def reviewer_condition(root: Path, run: dict[str, Any]) -> tuple[str, str] | None:
+def reviewer_condition(root: Path, run: ReviewRun) -> tuple[str, str] | None:
     """What stops a review that has no report: ("stalled", why) when its reviewer's agent has been idle or
     ended for STALL_SECONDS (a late report may still come, but nobody is working on it), ("waiting", what)
     when the agent waits for the person (a permission, a question); None otherwise."""

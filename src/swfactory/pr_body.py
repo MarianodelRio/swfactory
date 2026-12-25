@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from swfactory import design_model, language, review_policy
+from swfactory.records import ReviewReport
 from swfactory.state import State
 
 _EMPTY_MEMORY = ("", "none", "ninguna")
@@ -34,7 +36,7 @@ def _read_design(task: dict[str, Any], design_text: str | None) -> str:
     return ""
 
 
-def _format_finding(finding: dict[str, Any]) -> str:
+def _format_finding(finding: Mapping[str, Any]) -> str:
     at = review_policy.where(finding)
     problem = " ".join(str(finding["problem"]).split())
     return f"- **{finding['severity']}**: {problem}" + (f" (`{at}`)" if at else "")
@@ -49,10 +51,10 @@ def _ac_status(status: str, how: Any, say: Any) -> str:
 
 
 def _review_lines(record: State, say: Any) -> list[str]:
-    reviews = record.get("reviews") or []
+    reviews: list[ReviewReport] = record.get("reviews") or []
     if not reviews:
         return [f"- {say('none required')}"]
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    groups: dict[tuple[str, str], list[ReviewReport]] = {}
     for review in reviews:
         key = (str(review["type"]), str(review["reviewer"]))
         groups.setdefault(key, []).append(review)
