@@ -1,0 +1,171 @@
+"""Task finishing: closing gates, scope checks, and optional auto-publish.
+
+Raises FactoryError with these codes:
+- gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from typing import Any
+
+from swfactory import (
+    file_policy,
+    git,
+    review_policy,
+    review_status,
+    task_approvals,
+    task_branch,
+    task_cards,
+    task_catalog,
+    task_context,
+    task_evidence,
+    task_execution,
+    task_publish,
+    task_states,
+    task_views,
+)
+from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.state import State
+from swfactory.task_context import Context
+
+
+def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[dict[str, Any], list[str]]:
+    """Move the task to `to_merge` only if every closing criterion holds; it becomes `done` once
+    its work is merged into the base branch."""
+    task, _ = task_catalog.started_task(task_id, ctx)
+    delivered: list[dict[str, Any]] = []
+
+    def read_notes(state: State) -> State:
+        """Like the first review, `finish` hands over unread notes first; a pause blocks the task."""
+        task_states.require(state, task_states.WORKING, "finish")
+        return task_states.deliver_notes(state, delivered)
+
+    record = ctx.store.update_task(task_id, read_notes, "finish_notes")
+    if record["state"] == "blocked":
+        data = {"task": task_id, "state": "blocked", "notes": delivered, "paused": True,
+                "message": "paused by the person before finishing: stop here"}
+        return data, task_cards.card(task, record, ctx)
+    base = ctx.base_or_raise()
+    cwd = task_context.workspace_path(record)
+    problems: list[str] = []
+    cfg = task_context.task_config(ctx)
+    code_commit = git.last_code_commit(base, cwd, cfg)
+    judge = task_context.freshness_judge(task, record, cfg, ctx)
+    mode, why = task_evidence.ci_mode(task, record, cfg, ctx)
+    left_checks, _ = task_evidence.deferred_to_ci(record)
+    if mode == "local" and left_checks:
+        problems.append(f"{', '.join(f'check:{name}' for name in left_checks)} was left to CI but must pass locally "
+                        f"({why}): run swfactory task verify {task_id} again")
+    ci_execs = task_evidence.ci_kept_executions(record)
+    for ac in task["acceptance"]:
+        entry = record["acceptance"].get(ac) or {}
+        status = entry.get("status", "pending")
+        if status != "verified" and not (status == "deferred" and mode == "defer"):
+            problems.append(f"{ac} is {status}, not verified")
+        elif not task_evidence.evidence_exists(entry.get("evidence"), ctx):
+            problems.append(f"the evidence of {ac} is missing: verify it again")
+        elif not task_evidence.covers_behavior(entry, code_commit, cwd, judge,
+                                               ci=entry.get("execution") in ci_execs):
+            if task["acceptance"][ac] == "manual":
+                problems.append(f"the manual evidence of {ac} is stale: it does not cover current committed "
+                                "behavior; renew it with task verify --manual (--refresh --reason, or new "
+                                "--evidence)")
+            else:
+                problems.append(f"the evidence of {ac} does not cover current committed behavior: verify it again")
+    changed, untracked = git.uncommitted(cwd)
+    if changed:
+        problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
+                        f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
+    problems += task_evidence.check_problems(task, record, code_commit, cwd, cfg, ctx)
+    status = review_status.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
+    if status == "stale":
+        problems.append("the review does not cover the last commit with code or current design"
+                        + (f" or what came in from the base ({task_evidence.why_repeat(decision)})"
+                           if (decision := task_evidence.review_decision(task, record, cfg, ctx)) else ""))
+    elif status != "passed":
+        problems.append(f"the review has no current pass verdict ({status})")
+    if not memory.strip():
+        problems.append("memory was not evaluated: pass --memory '<summary>' or --memory none")
+    if not task["approved"]:
+        problems.append(f"the approval of {task['change']} is no longer valid")
+    changed_files = git.changed_files(base, cwd)
+    problems += task_approvals.unapproved_categories(task_id, record, cwd, base, cfg)
+    if problems:
+        raise FactoryError("gates_not_met", f"{task_id} cannot be done yet", EXIT_PRECONDITION, problems,
+                           next=f"fix each item in details, then swfactory task finish {task_id} --memory <summary>")
+
+    out_of_scope = _outside_scope(task, changed_files, cfg)
+    commits = git.branch_commits(base, cwd)
+    behind = git.behind(base, cwd)
+    clean_summary = mask_secrets(summary.strip()) if summary and summary.strip() else ""
+
+    def apply(state: State) -> State:
+        state = task_states.transition(state, "finish")
+        state["memory"] = memory
+        if clean_summary:
+            state["summary"] = clean_summary
+        state["scope_warnings"] = out_of_scope
+        state["commits"] = commits
+        return state
+
+    updated = ctx.store.update_task(task_id, apply, "finish")
+    ctx.store.release_claim(task_id)
+    warnings = [f"changed outside the task scope: {path}" for path in out_of_scope]
+    owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge)
+    if owed_checks:
+        if task_evidence.deferred_quick_passed(updated):
+            warnings.append(f"related tests passed locally; full suite in CI "
+                            f"({task_evidence.named_deferred(owed_checks, owed_acceptance)}): do not merge on red")
+        else:
+            warnings.append(f"proven by the PR's CI, not run here "
+                            f"({task_evidence.named_deferred(owed_checks, owed_acceptance)}): do not merge on red")
+    warnings += task_execution.untracked_warning(untracked)
+    unfixed = review_policy.open_findings(updated)
+    for finding in unfixed:
+        at = review_policy.where(finding)
+        warnings.append(f"open finding {finding['id']} ({finding['severity']}{f', {at}' if at else ''}): "
+                        f"{' '.join(finding['problem'].split())}")
+    if behind:
+        warnings.append(f"the base moved {behind} commit{'s' if behind != 1 else ''} since this branch: "
+                        "run `swfactory task update` and verify again")
+    if cfg["review"]["mode"] != "never" and review_status.missing_whole_change_review(task, updated, ctx):
+        warnings.append("no review covered the whole change")
+    pr_on_done = str(cfg["git"]["pr_on_done"])
+    integrate = task_views.integrate_mode(task, cfg)
+    warnings += task_cards.card(task, updated, ctx)
+    published: dict[str, Any] | None = None
+    next_step: str | None = None
+    if pr_on_done == "always" and integrate == "pr":
+        try:
+            published, pub_warnings = task_publish.publish(task_id, ctx)
+            warnings += pub_warnings
+            next_step = published.get("next_step")
+        except FactoryError as exc:
+            warnings.append(f"finished, but publishing failed: {exc.message}")
+            next_step = f"swfactory task publish {task_id}"
+    else:
+        warnings += task_branch.push_quietly(updated["workspace"]["branch"], ctx)
+        if pr_on_done in ("offer", "always"):
+            next_step = f"swfactory task publish {task_id}"
+    data = {
+        "task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
+        "notes": delivered, "open_findings": unfixed, "published": published,
+    }
+    if clean_summary:
+        data["summary"] = clean_summary
+    if next_step:
+        data["next_step"] = next_step
+    return data, warnings
+
+
+def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:
+    """Files outside the task's `scope` globs, ignoring `docs/` and `.factory/`."""
+    scope = task.get("scope")
+    if not scope:
+        return []
+    return [
+        path for path in files
+        if not path.startswith(".factory/") and not file_policy.memory(path, cfg)
+        and not any(fnmatch.fnmatch(path, g) for g in scope)
+    ]

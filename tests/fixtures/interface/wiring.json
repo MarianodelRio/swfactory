@@ -571,7 +571,7 @@
   ],
   "task publish": [
     {
-      "fn": "tasks.publish",
+      "fn": "task_publish.publish",
       "args": [
         "CHG-0012-01",
         {
@@ -848,7 +848,7 @@
   ],
   "task finish": [
     {
-      "fn": "tasks.finish",
+      "fn": "task_finish.finish",
       "args": [
         "CHG-0012-01",
         "none",

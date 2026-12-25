@@ -74,7 +74,7 @@ def test_finish_happy_path(ready_to_finish, fake_orca, capsys):
 @pytest.mark.parametrize("key", ["paths", "behavior_paths"])
 @pytest.mark.parametrize("policy_changed", [False, True])
 def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_path, key, policy_changed):
-    from swfactory import review_status, reviews, tasks
+    from swfactory import review_status, reviews, task_finish, tasks
     from swfactory.output import FactoryError
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]
@@ -92,13 +92,13 @@ def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_p
         assert review_status.gates(
             task, store.read_task(TASK), task_context.task_config(ctx), ctx) == {"review": "stale"}
         with pytest.raises(FactoryError) as error:
-            tasks.finish(TASK, "none", ctx)
+            task_finish.finish(TASK, "none", ctx)
         assert error.value.code == "gates_not_met"
         assert "memory/freshness policy changed: verify again" in error.value.details
         assert "the review does not cover the last commit with code or current design" in error.value.details
         assert store.read_task(TASK)["state"] == "in_review"
     else:
-        assert tasks.finish(TASK, "none", ctx)[0]["state"] == "to_merge"
+        assert task_finish.finish(TASK, "none", ctx)[0]["state"] == "to_merge"
 
 
 def test_memory_none_is_accepted(ready_to_finish, capsys):
