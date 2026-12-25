@@ -10,7 +10,6 @@ from typing import Any
 
 from swfactory import (
     config,
-    design,
     improve_run,
     paths,
     planning,
@@ -29,8 +28,8 @@ from swfactory import (
     tasks,
 )
 from swfactory import task_verify as _task_verify
-from swfactory.cli.spec import Legacy, Parser, Result, change_id, state_dir, task_context, task_id, task_ids
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, wait_line
+from swfactory.cli.spec import Legacy, Parser, Result, state_dir, task_context, task_id, task_ids
+from swfactory.output import EXIT_USAGE, FactoryError, wait_line
 from swfactory.state import TaskStore
 
 BuildFn = Callable[[Any, str, str, str], Parser]
@@ -38,10 +37,6 @@ BuildFn = Callable[[Any, str, str, str], Parser]
 
 def _ids(text: str) -> list[str]:
     return [name.strip() for name in text.split(",") if name.strip()]
-
-
-def stdin_is_terminal() -> bool:
-    return sys.stdin.isatty()
 
 
 def install_skill_command(args: argparse.Namespace) -> Result:
@@ -86,57 +81,6 @@ def init_command(args: argparse.Namespace) -> Result:
         return init.build_plan(paths.repo_root(), paths.main_checkout(), deletes).data(), []
     return init.apply_init(paths.repo_root(), paths.main_checkout(), paths.state_dir(), args.apply, deletes,
                            args.exclude)
-
-
-def design_register(args: argparse.Namespace) -> Result:
-    if args.change is None:
-        reserved = design.reserve_change(paths.changes_dir(), args.slug)
-        warnings = planning.retire_idea(state_dir(), args.idea, reserved["change"]) if args.idea else []
-        return reserved, warnings
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "register")
-    return design.register(args.change, changes)
-
-
-def design_show(args: argparse.Namespace) -> Result:
-    store = TaskStore(state_dir())
-    main = paths.main_checkout()
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "show")
-    return design.show(args.change, changes, store, main / ".factory" / "changes"), []
-
-
-def design_critique_start(args: argparse.Namespace) -> Result:
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique start")
-    return design.start_critique(args.change, changes, state_dir(), args.agent), []
-
-
-def design_critique_result(args: argparse.Namespace) -> Result:
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), paths.main_checkout(), "critique result")
-    return design.record_critique(args.change, changes, state_dir(), args.round, args.verdict,
-                                  args.blocker, args.notes), []
-
-
-def design_approve(args: argparse.Namespace) -> Result:
-    main = paths.main_checkout()
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
-    if args.message is None:
-        if not stdin_is_terminal():
-            message = "without --message, approve asks the person to type the id in a terminal"
-            raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
-        for line in design.approval_warnings(args.change, changes, state_dir()):
-            print(line, file=sys.stderr)
-        print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
-        message, method = input(), "terminal"
-    else:
-        message, method = args.message, "chat"
-    store = TaskStore(state_dir())
-    planning.refuse_if_revising(store.root, args.change)  # its designer is still editing it
-    return design.approve(args.change, changes, message, method, main, store, args.confirm_critique)
-
-
-def design_reject(args: argparse.Namespace) -> Result:
-    main = paths.main_checkout()
-    changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "reject", fallback_to_main=False)
-    return design.reject(args.change, changes, args.reason, main, state_dir())
 
 
 def task_show(args: argparse.Namespace) -> Result:
@@ -288,40 +232,6 @@ def _build_init(groups: Any, command: BuildFn) -> None:
     init_cmd.add_argument("--reason", action="append", default=[], help="reason for each --delete")
     init_cmd.add_argument("--exclude", action="append", default=[], metavar="PATH", help="leave this item out")
 
-
-def _build_design(groups: Any, command: BuildFn) -> None:
-    design_group = groups.add_parser("design", help="register, show, approve or reject a change")
-    design_cmds = design_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    register = command(design_cmds, "register", "design register", "reserve an id, or validate a design")
-    register.add_argument("change", nargs="?", type=change_id, help="omit to reserve the next id")
-    register.add_argument("--slug", help="when reserving: 2-4 kebab-case words for the folder name")
-    register.add_argument("--idea", help="when reserving: the board idea (I-N) this change comes from; it is retired")
-    command(design_cmds, "show", "design show", "show a change").add_argument("change", type=change_id)
-    approve = command(design_cmds, "approve", "design approve", "approve a change (base branch only)")
-    approve.add_argument("change", type=change_id)
-    approve.add_argument("--message", help="the person's literal approval message")
-    approve.add_argument("--confirm-critique", action="store_true",
-                         help="approve although the critical review is running, has blockers or saw another version")
-    critique = command(design_cmds, "critique", "design critique", "record the critical review of a design")
-    critique_cmds = critique.add_subparsers(dest="step", required=True, metavar="<step>")
-    critique_start = command(critique_cmds, "start", "design critique start",
-                             "the critical review of the design begins")
-    critique_start.add_argument("change", type=change_id)
-    critique_start.add_argument("--agent", help="who reviews (claude, codex, antigravity)")
-    critique_result = command(critique_cmds, "result", "design critique result", "what the critical review found")
-    critique_result.add_argument("change", type=change_id)
-    critique_result.add_argument("--round", help="default: the latest round (C1, C2...)")
-    critique_result.add_argument("--verdict", required=True, choices=("pass", "blockers"))
-    critique_result.add_argument("--blocker", action="append", default=[], help="an open blocker; repeat it")
-    critique_result.add_argument("--notes")
-    reject = command(design_cmds, "reject", "design reject", "reject a change")
-    reject.add_argument("change", type=change_id)
-    reject.add_argument("--reason", required=True)
-
-    group = command(design_cmds, "group", "design group", "name the group a change belongs to on the board")
-    group.add_argument("change", type=change_id)
-    group.add_argument("name", nargs="?", help="group name (1-60 characters)")
-    group.add_argument("--clear", action="store_true", help="remove the group")
 
 
 
@@ -564,24 +474,6 @@ INIT = Legacy(
          "swfactory init: --timeout-minutes only goes with --trial"),
         ("init", lambda a: a.timeout_minutes is not None and a.timeout_minutes < 1,
          "swfactory init: --timeout-minutes must be a positive integer"),
-    ),
-)
-DESIGN = Legacy(
-    build=_build_design,
-    handlers={
-        "design register": design_register,
-        "design show": design_show,
-        "design approve": design_approve,
-        "design critique start": design_critique_start,
-        "design critique result": design_critique_result,
-        "design reject": design_reject,
-        "design group": lambda a: planning.set_group(a.change, None if a.clear else a.name, task_context()),
-    },
-    rules=(
-        ("design register", lambda a: a.idea and a.change,
-         "design register --idea only goes with reserving a new change (no id)"),
-        ("design group", lambda a: (a.name is None) == (not a.clear),
-         "swfactory design group: give a name or --clear"),
     ),
 )
 TASK = Legacy(
