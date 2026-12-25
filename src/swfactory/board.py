@@ -62,8 +62,8 @@ from swfactory import (
     task_merges,
     task_remote_checks,
     task_states,
+    task_status,
     task_views,
-    tasks,
     tokens,
     trust,
     verification,
@@ -376,7 +376,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
     merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
 
     def compute() -> dict[str, Any]:
-        row = tasks.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
+        row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
         row.update(_details(task, record))
         row.update(_intro(task, ctx))
         return row
@@ -730,7 +730,7 @@ def _changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
              cfg: dict[str, Any], designers: dict[str, Any]) -> list[dict[str, Any]]:
     """Every change as a feature: its phase, group, a summary of its goal and its tasks (those of
     a design not approved yet are only proposed)."""
-    awaiting = set(tasks.awaiting_approval(ctx))
+    awaiting = set(task_status.awaiting_approval(ctx))
     approved = {change_id: design_model.approved_task_ids(folder)
                 for change_id, folder in design_model.change_folders(ctx.changes_dir)}
     found = []

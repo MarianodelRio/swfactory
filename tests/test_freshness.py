@@ -14,7 +14,17 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
-from swfactory import config, freshness, landing, reviews, task_catalog, task_context, task_evidence, task_finish, tasks
+from swfactory import (
+    config,
+    freshness,
+    landing,
+    reviews,
+    task_catalog,
+    task_context,
+    task_evidence,
+    task_finish,
+    task_show,
+)
 from swfactory import git as gitmod
 
 KEEP = ("keep", "keep")
@@ -142,7 +152,7 @@ def _proof(ctx, cwd):
     judge = task_context.freshness_judge(task, record, cfg, ctx)
     checks = not task_evidence.check_problems(task, record, code, cwd, cfg, ctx)
     covers = all(task_evidence.covers_behavior(e, code, cwd, judge) for e in record["acceptance"].values())
-    return checks, covers, status(ctx)["review"], tasks._brief_checks(task, record, cfg, ctx, True)
+    return checks, covers, status(ctx)["review"], task_show.brief_checks(task, record, cfg, ctx, True)
 
 
 def _merge_main(cwd):
@@ -217,7 +227,7 @@ def test_the_brief_task_show_has_freshness_too(ctx, tmp_path, working):
     cwd = _reviewed(ctx, tmp_path)
     working.commit("docs/guide.md", "g\n", "docs on the base")
     _merge_main(cwd)
-    brief = tasks.brief_task(TASK, ctx)
+    brief = task_show.brief_task(TASK, ctx)
     assert brief["freshness"]["kind"] == "records" and brief["freshness"]["verify"] == "keep"
 
 

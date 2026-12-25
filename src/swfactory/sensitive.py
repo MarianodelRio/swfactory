@@ -1,5 +1,5 @@
 """Sensitive approval categories: which categories a change touches and because of which files, and
-whether the person's approval of a category still covers them. Pure: it runs no `git`; `tasks.py`
+whether the person's approval of a category still covers them. Pure: it runs no `git`; `task_approvals.py`
 reads the files and the blob ids through `git.py` and passes them in."""
 from __future__ import annotations
 

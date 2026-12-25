@@ -11,7 +11,7 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import amend_design, report
 from test_review_runs import ctx as ctx  # noqa: F401
 
-from swfactory import review_status, reviews, task_catalog, task_context, tasks
+from swfactory import review_status, reviews, task_catalog, task_context
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
 
@@ -70,7 +70,7 @@ def verified(ready, tmp_path, ctx):
 
 
 def finished_context(ready):
-    return tasks.Context(ready["repo"].root, ready["store"])
+    return task_context.Context(ready["repo"].root, ready["store"])
 
 
 def test_delta_review_has_no_line_limit(ctx, working, tmp_path):
@@ -130,7 +130,7 @@ def test_delta_review_full_when_the_previous_result_is_historical(ctx, working, 
 
 def test_delta_review_full_after_an_empty_diff_review(working, capsys, tmp_path):
     prove()
-    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory/state"))
     run = reviews.start(TASK, None, ctx, allow_empty_diff=True)[0]
     path = report(tmp_path, run, "fail")
     data = json.loads(path.read_text())

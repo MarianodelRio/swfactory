@@ -53,8 +53,9 @@ from swfactory import (
     task_recover,
     task_remote_checks,
     task_resume,
+    task_show,
+    task_status,
     task_verify,
-    tasks,
     trial,
 )
 from swfactory.cli import dispatch as cli
@@ -481,8 +482,10 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
                 "start": ({}, []), "proof_passes": ({}, []), "proof_fails": ({}, []),
                 "check": ({}, []), "finish": ({}, []), "drop": ({}, []), "list_entries": ({}, []),
             }),
-            (tasks, "tasks", {
+            (task_show, "task_show", {
                 "list_tasks": {}, "show_task": {}, "brief_task": {},
+            }),
+            (task_status, "task_status", {
                 "status": ({}, []),
             }),
             (task_claim, "task_claim", {"claim": ({}, [])}),

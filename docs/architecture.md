@@ -11,7 +11,6 @@ published to PyPI via GitHub Actions trusted publishing.
 - `cli/` — command-line package (`spec.py` for command/group specs and helpers, `registry.py` for the
   explicit command tuple, `dispatch.py` for parser construction, dispatch and output, `legacy.py` for
   unmigrated slots); no logic lives here.
-- `tasks.py` — task lifecycle (claim, verify, finish, publish, recover).
 - `landing.py` — merging one pull request safely: one at a time per repository, the base merged
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: validation, approval/rejection, critiques and the task block of `design.md`.
@@ -51,6 +50,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `task_recover.py` — task rework and recovery from interrupted or blocked states.
 - `task_publish.py` — task publishing: branch push, PR creation/merge, CI wait, and proven status.
 - `task_finish.py` — task finishing: closing gates, scope warnings, and optional auto-publish.
+- `task_show.py` — task listing and show/brief views (`list_tasks`, `show_task`, `brief_task`).
+- `task_status.py` — task status, attention notes, and next-step projections.
 - `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
@@ -69,10 +70,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `file_policy.py` — shared scope/freshness policy for project memory.
 - `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
   classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
-  verify and review are kept or repeated; `tasks.py` and `task_evidence.py` (verify, checks, finish, `task show`/`update`), `reviews.py`
+  verify and review are kept or repeated; `task_show.py` and `task_evidence.py` (verify, checks, finish, `task show`/`update`), `reviews.py`
   (the delta) and `review_status.py` (`gates`, through `task_context`) use it and keep no classifier of their own. Runs no `git` itself.
 - `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
-  (commit + digest of those files) still covers them; `tasks.py` feeds it through `git.py`.
+  (commit + digest of those files) still covers them; `task_approvals.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.

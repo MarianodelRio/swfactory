@@ -11,7 +11,7 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import board, config, design_model, file_policy, sync, task_catalog, tasks, verification
+from swfactory import board, config, design_model, file_policy, sync, task_catalog, task_context, verification
 from swfactory import git as swgit
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, empty_state
@@ -33,7 +33,7 @@ def twenty_tasks_design():
 def completed_review(repo, store, task_id, commit):
     """A completed, passing run of the review for `commit`, and its report, as `task review` and
     `review-complete` record them."""
-    ctx = tasks.Context(repo.root, store)
+    ctx = task_context.Context(repo.root, store)
     task = task_catalog.catalog(ctx)[task_id]
     cfg = config.load_config(repo.root / ".factory" / "config.toml")
     digest = design_model.digest((repo.root / task["design"]).read_text(encoding="utf-8"))

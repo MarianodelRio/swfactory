@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conftest import git
 
-from swfactory import review_status, reviews, task_catalog, task_context, tasks
+from swfactory import review_status, reviews, task_catalog, task_context
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
@@ -28,7 +28,7 @@ def commit_work(project, task_id="CHG-0012-01"):
 
 
 def context():
-    return tasks.Context(Path.cwd(), TaskStore(Path.cwd() / ".factory/state"))
+    return task_context.Context(Path.cwd(), TaskStore(Path.cwd() / ".factory/state"))
 
 
 def prove(task_id="CHG-0012-01", manual=True):

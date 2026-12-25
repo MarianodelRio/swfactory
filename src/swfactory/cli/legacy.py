@@ -27,8 +27,8 @@ from swfactory import (
     task_recover,
     task_remote_checks,
     task_resume,
-    tasks,
 )
+from swfactory import task_show as _task_show
 from swfactory import task_verify as _task_verify
 from swfactory.cli.spec import Legacy, Parser, Result, state_dir, task_context, task_id
 from swfactory.output import wait_line
@@ -86,7 +86,7 @@ def init_command(args: argparse.Namespace) -> Result:
 
 
 def task_show(args: argparse.Namespace) -> Result:
-    show = tasks.show_task if args.full else tasks.brief_task
+    show = _task_show.show_task if args.full else _task_show.brief_task
     return show(args.task, task_context()), []
 
 
@@ -310,7 +310,7 @@ TASK = Legacy(
     build=_build_task,
     handlers={
         "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
-        "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
+        "task list": lambda a: (_task_show.list_tasks(task_context(), observe=a.full), []),
         "task show": task_show,
         "task update": lambda a: task_branch.update(a.task, task_context()),
         "task claim": lambda a: task_claim.claim(a.task, task_context()),

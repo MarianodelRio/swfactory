@@ -16,7 +16,7 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 
-from swfactory import launcher, paths, review_status, reviews, runs, task_catalog, task_context, tasks
+from swfactory import launcher, paths, review_status, reviews, runs, task_catalog, task_context, task_status
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
@@ -145,7 +145,7 @@ def test_wait_returns_early_when_the_reviewer_went_idle_without_a_report(ctx):
     task = task_catalog.catalog(ctx)[TASK]
     status = review_status.gates(task, ctx.store.read_task(TASK), task_context.task_config(ctx), ctx)
     assert status == {"review": "reviewer_ended"}
-    assert "ended without a result" in tasks._next_step(
+    assert "ended without a result" in task_status.next_step(
         {"state": "in_review", "reason": None, "id": TASK}, ctx.store.read_task(TASK), task,
         task_context.task_config(ctx), ctx)
 
@@ -229,7 +229,7 @@ def test_status_lists_agents_alive_whose_task_is_done(ctx, working):
     ctx.store.update_task(TASK, lambda s: {**s, "state": "done", "merged_at": iso(0)}, "test")
     lead_id = ctx.store.read_task(TASK)["attempts"][-1]["run"]
     set_liveness(ctx.store.root, lead_id, "alive")
-    data, _ = tasks.status(ctx)
+    data, _ = task_status.status(ctx)
     assert [a["run"] for a in data["lingering_agents"]] == [lead_id]
     assert [n for n in data["attention"] if "still open" in n] == [
         f"1 agent of finished tasks is still open ({TASK}): close its terminal when you no longer need it"]

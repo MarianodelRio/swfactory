@@ -12,6 +12,7 @@ from test_review_runs import working as working  # noqa: F401
 
 from swfactory import (
     board,
+    git,
     improve,
     proof,
     review_status,
@@ -20,8 +21,8 @@ from swfactory import (
     task_catalog,
     task_context,
     task_states,
+    task_status,
     task_verify,
-    tasks,
 )
 from swfactory.output import FactoryError
 
@@ -210,7 +211,7 @@ def test_a_violated_requirement_or_serious_finding_forces_a_fail(ctx, tmp_path):
 @pytest.mark.allow_unknown_record_keys
 def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     record = ctx.store.read_task(TASK)
-    commit = tasks.git.run(["rev-parse", "HEAD"], task_context.workspace_path(record))
+    commit = git.run(["rev-parse", "HEAD"], task_context.workspace_path(record))
     old = {"type": "conformance", "id": "old", "status": "completed", "commit": commit, "agent": "codex",
            "design_text": "x", "report_version": 2}
     report = {"type": "conformance", "run_id": "old", "commit": commit, "verdict": "pass", "findings": [],
@@ -222,7 +223,7 @@ def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     row = next(t for t in board.collect(ctx, ctx.main_checkout.parent / "home")["tasks"] if t["id"] == TASK)
     assert row["review_status"] == {"review": "missing"}
     assert [r["type"] for r in row["review_details"]] == ["conformance"]
-    listed = next(t for t in tasks.status(ctx)[0]["tasks"] if t["id"] == TASK)
+    listed = next(t for t in task_status.status(ctx)[0]["tasks"] if t["id"] == TASK)
     assert listed["review_status"] == {"review": "missing"}
     assert improve._lifecycle(ctx.store.read_task(TASK), ctx.store)["reviews"] == {
         "conformance": {"rounds": 1, "verdicts": ["pass"]}}

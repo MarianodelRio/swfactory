@@ -24,7 +24,6 @@ from swfactory import (
     task_context,
     task_resume,
     task_states,
-    tasks,
 )
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -65,7 +64,7 @@ def store_of(repo):
 
 
 def context(repo):
-    return tasks.Context(repo.root, store_of(repo))
+    return task_context.Context(repo.root, store_of(repo))
 
 
 def workspace(repo):

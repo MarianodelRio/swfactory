@@ -36,7 +36,6 @@ from swfactory import (
     task_merges,
     task_resume,
     task_states,
-    tasks,
 )
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
@@ -72,7 +71,7 @@ def lead_run(repo):
 
 
 def collect(repo, home):
-    ctx = tasks.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
+    ctx = task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
     return board.collect(ctx, home)
 
 
@@ -542,7 +541,7 @@ def waiting_for_merge(working):
     store.update_task(TASK, lambda s: {**s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
                                        "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
     board_merges._merge_checks.clear()
-    return store, tasks.Context(working.root, store)
+    return store, task_context.Context(working.root, store)
 
 
 def test_a_task_ready_to_merge_shows_that_it_waits_for_github(working, home, monkeypatch):
@@ -555,7 +554,7 @@ def test_a_task_ready_to_merge_shows_that_it_waits_for_github(working, home, mon
 def test_only_tasks_ready_to_merge_are_asked_at_the_fast_pace(working, monkeypatch):
     asked = []
     monkeypatch.setattr(board.git, "pr_state", lambda number, cwd: asked.append(number) or {"state": "OPEN"})
-    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     board_merges._merge_checks.clear()
     board_merges.watch_merges(ctx)  # in progress: GitHub is not asked
     assert asked == []
@@ -598,7 +597,7 @@ def test_check_now_records_a_merge(working, monkeypatch):
 
 
 def test_check_now_needs_a_task_ready_to_merge(working):
-    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     with pytest.raises(FactoryError):
         board.act(board.CHECK_MERGE, {"task": TASK}, ctx)  # still in progress
 
@@ -636,7 +635,7 @@ def test_unpublished_task_shows_not_published_and_publish_button_works(working, 
     page = board.page(token="t")
     assert board.PUBLISH_TASK in board.ACTIONS and "api/tasks/publish" in page
 
-    ctx = tasks.Context(working.root, store)
+    ctx = task_context.Context(working.root, store)
     data, _ = board.act(board.PUBLISH_TASK, {"task": TASK}, ctx)
     assert data["pull_request"]["number"] == 1
     assert store.read_task(TASK)["pull_request"]["number"] == 1
@@ -1116,7 +1115,7 @@ def test_a_design_summary_without_some_sections_and_with_secrets():
 
 def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
     store = finished["store"]
-    ctx = tasks.Context(finished["repo"].root, store)
+    ctx = task_context.Context(finished["repo"].root, store)
     store.update_task(TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "agent": "codex", "model": None}]}, "x")
     with pytest.raises(board.FactoryError) as empty:
         board.act(board.REWORK_TASK, {"task": TASK, "feedback": " "}, ctx)
@@ -1136,7 +1135,7 @@ def test_an_unreadable_planning_file_does_not_take_the_board_down(working, home)
 
 def test_a_bad_launch_choice_does_not_move_a_finished_task(finished, fake_orca):  # noqa: F811
     store = finished["store"]
-    ctx = tasks.Context(finished["repo"].root, store)
+    ctx = task_context.Context(finished["repo"].root, store)
     with pytest.raises(board.FactoryError) as refused:
         board.act(board.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "gemini"}, ctx)
     assert refused.value.code == "usage_error"
@@ -1375,7 +1374,7 @@ def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
     seen = []
     monkeypatch.setattr(task_resume, "resume",
                         lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
-    ctx = tasks.Context(working.root, TaskStore(working.root / ".factory" / "state"))
+    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
     data, _ = board.act(board.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)
     assert (data, seen) == ({"task": TASK}, [(TASK, relaunch)])
     assert board.RESUME_TASK in board.ACTIONS and "api/tasks/resume" in board.page()
@@ -2310,7 +2309,7 @@ def test_pending_scanning_keeps_card_ready_and_carries_pending_status(working, h
 
 
 def board_ctx(repo):
-    return tasks.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
+    return task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
 
 
 def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(working):
@@ -2479,7 +2478,7 @@ def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, pro
 def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypatch):  # noqa: F811
     url, _, state, run = awaiting_designer(live, project)
     monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    planning.request_changes("CHG-0012", "x", False, task_context.Context(project.root, TaskStore(state)))
     runs.update(state, run, lambda r: r.update(agent_state="working"))
     assert planning.revising(state, "CHG-0012")
     runs.update(state, run, lambda r: r.update(agent_state="asking", last_event="stop",
@@ -2552,7 +2551,7 @@ def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project
 def test_the_cli_approve_waits_for_a_revising_designer_too(live, project, capsys, monkeypatch):  # noqa: F811
     _, _, state, run = awaiting_designer(live, project)
     monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    planning.request_changes("CHG-0012", "x", False, tasks.Context(project.root, TaskStore(state)))
+    planning.request_changes("CHG-0012", "x", False, task_context.Context(project.root, TaskStore(state)))
     runs.update(state, run, lambda r: r.update(agent_state="working"))
     code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
     assert code == 3 and out["error"]["code"] == "design_revising"
@@ -2711,7 +2710,7 @@ def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys): 
     branch = TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]
     subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge", branch],
                    check=True)
-    ctx = tasks.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
+    ctx = task_context.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
     task_merges.record_merges(ctx)
     row = task_in(collect(finished["repo"], home))
     assert any("was kept" in w for w in row["merge_warnings"])
