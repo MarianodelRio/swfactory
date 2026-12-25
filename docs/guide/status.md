@@ -173,7 +173,9 @@ proposal becomes a `design_<slug>.md` only after you confirm it.
 It scopes with `swfactory improve extract --since DATE|COMMIT [--until …]` (every task that started in
 the window; naive timestamps are UTC unless an offset is given, and `--json` echoes the resolved UTC
 `window`), `--tasks CHG-N.M,…` (then the `repo` block covers from the tasks' first to their last
-event), or `--all` (every recorded task and its full event span). Besides each task's lifecycle,
+event), or `--all` (every recorded task and its full event span). You can also launch `/factory-improve`
+directly from the board's **Analyze** button or with `swfactory improve start --since DATE|COMMIT`
+(or `--all`). Besides each task's lifecycle,
 extract gives the `repo` block (the Claude, Codex and Antigravity sessions of the main checkout: first
 prompt, skills used, Factory files edited), the Claude, Codex and
 Antigravity sessions of each task with their `role` and `attribution` (`registered`, `run_record`,

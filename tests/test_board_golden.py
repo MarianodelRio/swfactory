@@ -30,6 +30,7 @@ from swfactory import (
     board_page,
     board_starts,
     design,
+    improve_run,
     launcher,
     planning,
     reviewers,
@@ -142,6 +143,8 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("design-idea: missing idea", board.DESIGN_IDEA, {}),
     ("design-idea: bad agent", board.DESIGN_IDEA, {"idea": "I-1", "agent": "gpt"}),
     ("design-idea: idea wins over agent", board.DESIGN_IDEA, {"idea": "", "agent": "gpt"}),
+    ("improve-start: missing scope", board.IMPROVE_START, {}),
+    ("improve-start: bad agent", board.IMPROVE_START, {"all": True, "agent": "gpt"}),
 ]
 
 
@@ -216,6 +219,7 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("edit-idea", board.EDIT_IDEA, {"idea": "I-1", "title": "t", "text": "x"}),
     ("drop-idea", board.DROP_IDEA, {"idea": "I-1"}),
     ("design-idea", board.DESIGN_IDEA, {"idea": "I-1", "agent": "claude"}),
+    ("improve-start", board.IMPROVE_START, {"all": True, "agent": "claude"}),
 ]
 
 
@@ -266,6 +270,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
 
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
             (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
+            (improve_run, "improve_run", {"start": ({}, [])}),
             (planning, "planning", {
                 "refuse_if_revising": None, "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),

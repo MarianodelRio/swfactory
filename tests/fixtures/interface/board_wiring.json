@@ -668,5 +668,21 @@
       ],
       "kwargs": {}
     }
+  ],
+  "improve-start": [
+    {
+      "fn": "improve_run.start",
+      "args": [
+        null,
+        true,
+        "claude",
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {}
+    }
   ]
 }

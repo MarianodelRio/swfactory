@@ -151,7 +151,7 @@ needs you shows "Answer it in its terminal on your computer").
 ## Running, closing and snapshots
 
 The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 3 seconds while an agent works or a review
-runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. Open sections, folded groups, and filters are remembered per repository. The
+runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden, so the board also stays open. It is light or dark like your

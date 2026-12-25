@@ -51,9 +51,35 @@ function renderNow() {
     $("count-" + view).className = "count attn";
   }
   updateTitle();
+  renderAnalyze();
   keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView()));
   if (ui.drawer) renderDrawer();
   tick();
+}
+function renderAnalyze() {
+  const btn = $("analyze");
+  if (!btn) return;
+  if (!canAct()) { btn.hidden = true; return; }
+  btn.hidden = false;
+  const a = data && data.analysis;
+  const active = Boolean(a && a.agent && a.agent.active);
+  const attn = a && a.attention;
+  if (active && attn) {
+    btn.className = "btn sm desk analyze-attn";
+    btn.title = attn.text || "Analysis needs you";
+    btn.replaceChildren(h("i", { class: "dot amber" }), " Analysis needs you");
+    btn.onclick = () => focusTerminal({ run: a.agent.run }, "term:" + a.agent.run);
+  } else if (active) {
+    btn.className = "btn sm ghost desk";
+    btn.title = "Usage analysis is running";
+    btn.replaceChildren(h("i", { class: "dot blue" }), " Analyzing…");
+    btn.onclick = () => analyzeStatusDialog(a);
+  } else {
+    btn.className = "btn sm ghost desk";
+    btn.title = a && a.last_at ? `Analyze past sessions (last: ${a.last_at})` : "Analyze past sessions (/factory-improve)";
+    btn.replaceChildren("Analyze");
+    btn.onclick = () => analyzeDialog();
+  }
 }
 let usageKey = "", usageOpen = false;
 function setUsageOpen(open) {
@@ -140,7 +166,9 @@ function alertItems(d) {
     ...(d.changes || []).map((c) => ({ key: "change:" + c.id, id: c.id, title: c.title, attention: c.attention, planning: true,
       words: () => designerWords(c), open: () => openChange(c.id) })),
     ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
-      words: () => designerWords(i), open: () => {} }))];
+      words: () => designerWords(i), open: () => {} })),
+    ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: "Usage analysis",
+      attention: d.analysis.attention, planning: true, words: () => d.analysis.attention.text, open: () => {} }] : [])];
 }
 function notifyNeeded(prevAlerts) {
   if (!notifyActive()) return;
@@ -208,7 +236,9 @@ async function fetchBoard() {
     clearTimeout(timer);
   }
 }
-const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing") || data.tasks.some((t) =>
+const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing")
+  || Boolean(data.analysis && data.analysis.agent && data.analysis.agent.active)
+  || data.tasks.some((t) =>
   waitsForMerge(t)  // a merge on GitHub shows within seconds
   || (t.liveness === "alive" && (t.state === "in_progress" || t.state === "in_review"))
   || Object.values(t.review_status || {}).some((s) => s === "running" || s === "pending")));
