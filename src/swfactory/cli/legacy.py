@@ -118,60 +118,6 @@ def session_attach(args: argparse.Namespace) -> Result:
                            TaskStore(state_dir())), []
 
 
-def agent_root() -> Path:
-    """Where the runs live: the folder an agent's launcher passed on, else the repository's state."""
-    from swfactory import runs
-
-    return runs.root_from_env() or state_dir()
-
-
-def agent_command(args: argparse.Namespace) -> Result:
-    from swfactory import launcher
-
-    action = args.command.removeprefix("agent ")
-    if action == "run":
-        root = paths.state_dir(args.repo) if args.repo else agent_root()
-        return {"exit_code": launcher.run_agent(root, args.run, reviews.supervise)}, []
-    if action == "status":
-        return launcher.status(agent_root(), args.run_id), []
-    if action == "open":
-        return task_launch.open_run(args.run_id, task_context())
-    if action == "reply":
-        from swfactory import replies
-
-        return replies.send(agent_root(), task_context, args.run_id, sys.stdin.read(), args.kind, "cli",
-                            args.expect_event_at), []
-    return launcher.command(agent_root(), args.run_id, action, getattr(args, "prompt", None)), []
-
-
-def agent_event_command(args: argparse.Namespace) -> Result:
-    from swfactory import agent_events
-
-    agent_events.agent_event(args.event)
-    return {}, []
-
-
-def board_command(args: argparse.Namespace) -> Result:
-    from swfactory import board
-
-    main_checkout, state = paths.main_checkout(), paths.state_dir()
-    action = args.command.removeprefix("board ")
-    if action == "start":
-        return board.start(main_checkout, state, args.port), []
-    if action == "open":
-        return board.open_board(main_checkout, state, args.port)
-    if action == "status":
-        return board.status(main_checkout, state), []
-    if action == "stop":
-        return board.stop(main_checkout, state), []
-    if action == "snapshot":
-        return board.snapshot(task_context(), Path.home(), Path(args.file).resolve()), []
-    cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    board.serve(main_checkout, state, args.port or cfg["board"]["port"], cfg["board"]["idle_minutes"],
-                Path.home())
-    return {"stopped": True}, []
-
-
 def _build_install_skill(groups: Any, command: BuildFn) -> None:
     command(groups, "install-skill", "install-skill", "install /factory-init for this user (once per machine)")
 
@@ -345,51 +291,6 @@ def _build_task(groups: Any, command: BuildFn) -> None:
     rework.add_argument("--feedback", required=True, help="what the person wants changed, in their words")
 
 
-def _build_agent(groups: Any, command: BuildFn) -> None:
-    agent_group = groups.add_parser("agent", help="(internal) run and control the agents swfactory supervises")
-    agent_cmds = agent_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    run = command(agent_cmds, "run", "agent run", "(internal) supervise the agent of a run in this terminal")
-    run.add_argument("--run", required=True, help="run id")
-    run.add_argument("--repo", type=Path, help="a folder of its repository (default: the current one)")
-    for name, help_text in (("status", "a run's record and whether it is alive"),
-                            ("stop", "stop the agent of a run"),
-                            ("open", "open a terminal again for a run nobody has started"),
-                            ("restart", "resume the agent of a run in its terminal"),
-                            ("reply", "give the person's text (read from stdin) to a lead or designer that asks "
-                                      "or is idle")):
-        agent_cmd = command(agent_cmds, name, f"agent {name}", f"(internal) {help_text}")
-        agent_cmd.add_argument("run_id", metavar="run", help="run id")
-        if name == "restart":
-            agent_cmd.add_argument("--prompt", help="what to tell the agent when it resumes")
-        if name == "reply":
-            agent_cmd.add_argument("--stdin", action="store_true", required=True,
-                                   help="read the text from stdin (never from an argument, so it stays out of ps)")
-            agent_cmd.add_argument("--kind", choices=("answer", "changes"), default="answer")
-            agent_cmd.add_argument("--expect-event-at", metavar="TIME",
-                                   help="the run's last_event_at you saw; refuse if the agent moved on since")
-
-
-def _build_agent_event(groups: Any, command: BuildFn) -> None:
-    command(groups, "agent-event", "agent-event", "(internal) record an agent hook event; reads JSON on stdin"
-            ).add_argument("event", help="the hook's event name, e.g. Stop")
-
-
-def _build_board(groups: Any, command: BuildFn) -> None:
-    board_group = groups.add_parser("board", help="local kanban board of the tasks")
-    board_cmds = board_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    for name, help_text in (
-        ("start", "start the board in the background"),
-        ("open", "start it if needed and open it in an Orca tab (or the browser)"),
-        ("serve", "serve the board in the foreground"),
-    ):
-        command(board_cmds, name, f"board {name}", help_text).add_argument(
-            "--port", type=int, help="default: board.port in .factory/config.toml")
-    command(board_cmds, "status", "board status", "is the board running, and where")
-    command(board_cmds, "stop", "board stop", "stop the board")
-    command(board_cmds, "snapshot", "board snapshot", "write the board with its data to one HTML file").add_argument(
-        "file")
-
-
 INSTALL_SKILL = Legacy(build=_build_install_skill, handlers={"install-skill": install_skill_command})
 DOCTOR = Legacy(build=_build_doctor, handlers={"doctor": doctor_command})
 REPORT = Legacy(build=_build_report, handlers={"report": report_command}, markdown={"report": report_markdown})
@@ -459,13 +360,4 @@ TASK = Legacy(
          "swfactory task verify: --by only goes with --manual"),
     ),
     markdown={"task wait": wait_line},
-)
-AGENT = Legacy(
-    build=_build_agent,
-    handlers={f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open", "reply")},
-)
-AGENT_EVENT = Legacy(build=_build_agent_event, handlers={"agent-event": agent_event_command})
-BOARD = Legacy(
-    build=_build_board,
-    handlers={f"board {action}": board_command for action in ("start", "open", "status", "stop", "serve", "snapshot")},
 )
