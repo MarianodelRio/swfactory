@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from swfactory.cli import design, env, idea, legacy, quick
+from swfactory.cli import design, env, idea, legacy, quick, repo
 from swfactory.cli.spec import Command, Group, Legacy
 
 REGISTRY: tuple[Command | Group | Legacy, ...] = (
@@ -17,12 +17,12 @@ REGISTRY: tuple[Command | Group | Legacy, ...] = (
     idea.IDEA,
     quick.QUICK,
     legacy.TASK,
-    legacy.MEMORY,
-    legacy.IMPROVE,
+    repo.MEMORY,
+    repo.IMPROVE,
     env.ENV,
-    legacy.STATUS,
-    legacy.SYNC,
-    legacy.CHECK,
+    repo.STATUS,
+    repo.SYNC,
+    repo.CHECK,
     legacy.AGENT,
     legacy.AGENT_EVENT,
     legacy.BOARD,

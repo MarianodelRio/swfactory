@@ -110,19 +110,6 @@ LINE_KEPT = 200
 FAILURE_LINES = 20
 
 
-def _status(data: dict[str, Any]) -> dict[str, Any]:
-    rows = []
-    for row in data["tasks"]:
-        kept = {key: row[key] for key in ("id", "state", "next_step")}
-        notes = [n for n in data["attention"] if n.startswith((f"{row['id']} ", f"{row['id']}:"))]
-        if "verify_lock" in row:
-            kept["verify_lock"] = row["verify_lock"]
-        if row.get("unpublished"):
-            kept["unpublished"] = True
-        rows.append({**kept, "attention": notes} if notes else kept)
-    return {"summary": data["summary"], "tasks": rows}
-
-
 def _task_list(data: dict[str, Any]) -> dict[str, Any]:
     return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
 
@@ -243,27 +230,6 @@ def verify_line(data: Mapping[str, Any]) -> str | None:
 ALL = "*"
 
 
-_EXTRACT_EVIDENCE = ("sessions", "subagents", "tool_calls", "repeated_failing_commands", "command_outcomes", "tokens")
-_EXTRACT_TOKEN_DROP = ("models", "subagent_cost_states", "scope")
-_EXTRACT_SOURCE = ("id", "role", "attribution", "continues", "start", "end")
-
-
-def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
-    """`improve extract` for the skill's summary: per task its lifecycle, verifies, error codes and
-    sessions with their roles; no file paths, raw counts or per-model cost states."""
-    def provider(entry: dict[str, Any]) -> dict[str, Any]:
-        kept = {key: entry[key] for key in _EXTRACT_EVIDENCE if key in entry}
-        if isinstance(kept.get("tokens"), dict):
-            kept["tokens"] = {k: v for k, v in kept["tokens"].items() if k not in _EXTRACT_TOKEN_DROP}
-        return {**kept, "sources": [{k: s[k] for k in _EXTRACT_SOURCE if k in s} for s in entry.get("sources", [])]}
-
-    tasks = [{**{k: v for k, v in task.items() if k != "evidence"},
-              **({"evidence": {name: provider(entry) for name, entry in task["evidence"].items()}}
-                 if "evidence" in task else {})}
-             for task in data.get("tasks", [])]
-    return {**data, "tasks": tasks} if "tasks" in data else data
-
-
 def _review_started(data: dict[str, Any]) -> dict[str, Any]:
     """`task review` without the reviewer's prompt and the reserved run: the lead never relays them."""
     return {k: v for k, v in data.items() if k not in ("prompt", "run")}
@@ -285,12 +251,10 @@ _PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr
                "customized", "config", "obsolete", "orca", "workspaces", "warnings")
 
 COMPACT: dict[str, Compact] = {
-    "status": Compact(_status, ("tasks",)),
     "task list": Compact(_task_list, ("tasks",)),
     "task show": Compact(payload=("rework",)),  # `tasks.brief_task` already built the compact shape
     "doctor": Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
     "init": Compact(_without_diffs, _PLAN_LISTS),
-    "check": Compact(compact_checks, ("checks",)),
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes", "open_findings")),
     "task verify": Compact(_verify, ("failed",)),
@@ -298,9 +262,6 @@ COMPACT: dict[str, Compact] = {
     "task review-complete": Compact(_review_completed, ("findings",)),
     "task wait": Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
     "task recover": Compact(payload=("reviews", "commits", "git_status")),
-    "memory check": Compact(payload=("findings",)),
-    "improve extract": Compact(_improve_extract, ("tasks", "repo", "coverage_summary", "window")),
-    "improve audit": Compact(payload=("findings", "installed", "rules")),
     "models": Compact(payload=(ALL,)),
     "report": Compact(payload=(ALL,)),
 }

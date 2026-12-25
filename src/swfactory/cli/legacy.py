@@ -10,7 +10,6 @@ from typing import Any
 
 from swfactory import (
     config,
-    improve_run,
     paths,
     planning,
     reviews,
@@ -21,7 +20,6 @@ from swfactory import (
     task_catalog,
     task_claim,
     task_cleanup,
-    task_execution,
     task_finish,
     task_launch,
     task_merges,
@@ -32,8 +30,8 @@ from swfactory import (
     tasks,
 )
 from swfactory import task_verify as _task_verify
-from swfactory.cli.spec import Legacy, Parser, Result, state_dir, task_context, task_id, task_ids
-from swfactory.output import EXIT_USAGE, FactoryError, wait_line
+from swfactory.cli.spec import Legacy, Parser, Result, state_dir, task_context, task_id
+from swfactory.output import wait_line
 from swfactory.state import TaskStore
 
 BuildFn = Callable[[Any, str, str, str], Parser]
@@ -118,37 +116,6 @@ def review_complete(args: argparse.Namespace) -> Result:
 def session_attach(args: argparse.Namespace) -> Result:
     return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
                            TaskStore(state_dir())), []
-
-
-def memory_check(args: argparse.Namespace) -> Result:
-    from swfactory import memory
-
-    root = paths.repo_root()
-    return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
-
-
-def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
-    if args.all and (args.tasks is not None or args.since is not None or args.until is not None):
-        raise FactoryError("usage_error", "--all cannot be combined with --tasks, --since or --until", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    if not args.all and args.tasks is None and args.since is None:
-        raise FactoryError("usage_error", "improve extract needs --tasks, --since or --all", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    if args.until is not None and args.since is None:
-        raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
-                           next="swfactory improve extract --help")
-    from swfactory import improve
-
-    main = paths.main_checkout()
-    since, until = improve.window(args.since, args.until, main)
-    return improve.extract(args.tasks or [], TaskStore(state_dir()), Path.home(), since, until, main,
-                           all_tasks=args.all)
-
-
-def improve_audit(args: argparse.Namespace) -> Result:
-    from swfactory import improve
-
-    return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
 
 
 def agent_root() -> Path:
@@ -378,48 +345,6 @@ def _build_task(groups: Any, command: BuildFn) -> None:
     rework.add_argument("--feedback", required=True, help="what the person wants changed, in their words")
 
 
-def _build_memory(groups: Any, command: BuildFn) -> None:
-    memory = groups.add_parser("memory", help="project memory maintenance")
-    memory_cmds = memory.add_subparsers(dest="action", required=True, metavar="<action>")
-    command(memory_cmds, "check", "memory check", "check AGENTS.md, decisions and links")
-
-
-def _build_improve(groups: Any, command: BuildFn) -> None:
-    improve_group = groups.add_parser("improve", help="evidence for improving swfactory itself")
-    improve_cmds = improve_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    extract_cmd = command(improve_cmds, "extract", "improve extract",
-                          "deterministic facts from task state and agent sessions")
-    extract_cmd.add_argument("--tasks", type=task_ids, metavar="CHG-N.M,...", help="comma-separated task ids")
-    extract_cmd.add_argument("--since", metavar="DATE|COMMIT",
-                             help="every task and main-checkout session from a date or a commit's date on "
-                                  "(UTC unless an offset is given)")
-    extract_cmd.add_argument("--until", metavar="DATE|COMMIT",
-                             help="with --since, up to this date or commit (UTC unless an offset is given)")
-    extract_cmd.add_argument("--all", action="store_true",
-                             help="every recorded task and its full event span for the main checkout")
-    audit_cmd = command(improve_cmds, "audit", "improve audit", "check swfactory's own shipped skills")
-    audit_cmd.add_argument("--installed", action="store_true",
-                           help="check the skills installed in this repository (drifted, customized, "
-                                "missing, unknown) and list their rule lines")
-    start_cmd = command(improve_cmds, "start", "improve start", "start /factory-improve in the main checkout")
-    start_cmd.add_argument("--since", metavar="DATE|COMMIT",
-                           help="analyze from a date or commit on (UTC unless an offset is given)")
-    start_cmd.add_argument("--all", action="store_true", help="analyze all recorded sessions")
-    start_cmd.add_argument("--agent", choices=config.AGENT_NAMES, help="provider to run the analyst")
-
-
-def _build_status(groups: Any, command: BuildFn) -> None:
-    command(groups, "status", "status", "summary of changes and tasks")
-
-
-def _build_sync(groups: Any, command: BuildFn) -> None:
-    command(groups, "sync", "sync", "fetch origin and bring the base branch up to date")
-
-
-def _build_check(groups: Any, command: BuildFn) -> None:
-    command(groups, "check", "check", "run the project checks here (for a quick change; nothing is recorded)")
-
-
 def _build_agent(groups: Any, command: BuildFn) -> None:
     agent_group = groups.add_parser("agent", help="(internal) run and control the agents swfactory supervises")
     agent_cmds = agent_group.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -535,19 +460,6 @@ TASK = Legacy(
     ),
     markdown={"task wait": wait_line},
 )
-MEMORY = Legacy(build=_build_memory, handlers={"memory check": memory_check})
-IMPROVE = Legacy(
-    build=_build_improve,
-    handlers={
-        "improve extract": lambda a: (improve_extract(a), []),
-        "improve audit": improve_audit,
-        "improve start": lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
-    },
-)
-STATUS = Legacy(build=_build_status, handlers={"status": lambda a: tasks.status(task_context(), full=a.full)})
-SYNC = Legacy(build=_build_sync, handlers={"sync": lambda _: task_branch.sync_command(task_context())})
-CHECK = Legacy(build=_build_check,
-               handlers={"check": lambda _: task_execution.run_checks(paths.repo_root(), task_context())})
 AGENT = Legacy(
     build=_build_agent,
     handlers={f"agent {action}": agent_command for action in ("run", "status", "stop", "restart", "open", "reply")},
