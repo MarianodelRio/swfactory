@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, planning, quick_records, runner, task_approvals, task_execution, tasks
+from swfactory import config, git, planning, quick_records, runner, task_approvals, task_execution, task_publish
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.records import (
     QuickChecks,
@@ -289,7 +289,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         proof = entry.get("proof")
         words = ["checks passed", *(["fix proven by a test"] if proof and proof.get("after") else []),
                  *(["reviewed"] if entry["review"] == "passed" else [])]
-        warnings = tasks.mark_proven(commit, ", ".join(words), ctx)
+        warnings = task_publish.mark_proven(commit, ", ".join(words), ctx)
     return entry, warnings
 
 
