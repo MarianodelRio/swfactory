@@ -154,6 +154,9 @@ published to PyPI via GitHub Actions trusted publishing.
   session, terminal and run id), guarded: only a lead or designer that asks or is idle, only if the sender's
   `expect` event time is still the last, and one request at a time, so of two replies one is delivered. The
   only module that runs agent programs.
+- `run_control.py` — client half of the launcher: talks to a running supervisor over its control channel
+  (`control`, `command`, `stop`, `status`, `reply`) and validates/frames replies (`check_text`, `frame_reply`,
+  `reply_refusal`, `reply_error`).
 - `replies.py` — the person's text to a run's agent from the CLI (`swfactory agent reply`): `launcher.reply` when its launcher is alive, else a new
   run that resumes its session in the old opener (`resume_in_new_run`, shared with `task_resume`). The text is
   never stored: `runs.note_reply` keeps a masked excerpt in the run's `replies`.

@@ -18,7 +18,7 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, replies, runs, system, task_context, terminals
+from swfactory import launcher, replies, run_control, runs, system, task_context, terminals
 from swfactory.output import FactoryError
 
 SECRET = "password=hunter2xyz"
@@ -37,7 +37,7 @@ def started(tmp_path, role="lead", state_name="asking", **env):
 
 def stop(state, wrapper, run_id):
     try:
-        launcher.control(runs.read(state, run_id), "stop")
+        run_control.control(runs.read(state, run_id), "stop")
     finally:
         wrapper.kill()
         wrapper.wait()
@@ -49,7 +49,7 @@ def test_the_text_resumes_the_same_session_in_the_same_terminal(tmp_path, role, 
     seen = tmp_path / "seen.json"
     state, wrapper, first = started(tmp_path, role, state_name, FAKE_AGENT_OUT=str(seen))
     try:
-        launcher.reply(state, first["id"], "use the second option\nplease", expect="2026-12-19T10:00:00Z")
+        run_control.reply(state, first["id"], "use the second option\nplease", expect="2026-12-19T10:00:00Z")
         second = runs.read(state, first["id"])
         assert second["id"] == first["id"] and second["restarts"] == 1 and second["status"] == "running"
         assert second["agent_state"] == "starting" and second["child"]["pid"] != first["child"]["pid"]
@@ -73,7 +73,7 @@ def test_a_busy_or_blocked_agent_is_left_alone(tmp_path, state_name, code):
     state, wrapper, first = started(tmp_path, state_name=state_name)
     try:
         with pytest.raises(FactoryError) as refused:
-            launcher.reply(state, first["id"], "hello")
+            run_control.reply(state, first["id"], "hello")
         assert refused.value.code == code
         after = runs.read(state, first["id"])
         assert after["restarts"] == 0 and after["child"]["pid"] == first["child"]["pid"] and not after["replies"]
@@ -86,7 +86,7 @@ def test_a_reviewer_cannot_be_answered(tmp_path):
     state, wrapper, first = started(tmp_path, role="reviewer")
     try:
         with pytest.raises(FactoryError) as refused:
-            launcher.reply(state, first["id"], "hello")
+            run_control.reply(state, first["id"], "hello")
         assert refused.value.code == "role_not_replyable"
         assert runs.read(state, first["id"])["restarts"] == 0
     finally:
@@ -97,10 +97,10 @@ def test_an_old_question_is_stale_even_if_the_agent_still_asks(tmp_path):
     state, wrapper, first = started(tmp_path)
     try:
         with pytest.raises(FactoryError) as refused:
-            launcher.reply(state, first["id"], "hello", expect="2026-12-19T09:00:00Z")
+            run_control.reply(state, first["id"], "hello", expect="2026-12-19T09:00:00Z")
         assert refused.value.code == "reply_stale"
         # the launcher decides too, whatever the client checked
-        answer = launcher.control(runs.read(state, first["id"]), "reply", "hello", expect={"event_at": "x"})
+        answer = run_control.control(runs.read(state, first["id"]), "reply", "hello", expect={"event_at": "x"})
         assert answer["ok"] is False and answer["error"] == "reply_stale"
         after = runs.read(state, first["id"])
         assert after["restarts"] == 0 and after["child"]["pid"] == first["child"]["pid"]
@@ -115,7 +115,7 @@ def test_of_two_simultaneous_replies_one_is_delivered(tmp_path):
     def send(text):
         barrier.wait()
         try:
-            launcher.reply(state, first["id"], text, expect="2026-12-19T10:00:00Z")
+            run_control.reply(state, first["id"], text, expect="2026-12-19T10:00:00Z")
             outcomes.append("sent")
         except FactoryError as exc:
             outcomes.append(exc.code)
@@ -138,10 +138,10 @@ def test_text_that_cannot_be_sent_is_a_usage_error(tmp_path, text):
     state, wrapper, first = started(tmp_path)
     try:
         with pytest.raises(FactoryError) as refused:
-            launcher.reply(state, first["id"], text)
+            run_control.reply(state, first["id"], text)
         assert refused.value.code == "usage_error"
         assert text.strip() == "" or text not in refused.value.message
-        answer = launcher.control(runs.read(state, first["id"]), "reply", text)  # the launcher says no as well
+        answer = run_control.control(runs.read(state, first["id"]), "reply", text)  # the launcher says no as well
         assert answer["ok"] is False and answer["error"] == "usage_error"
         assert runs.read(state, first["id"])["restarts"] == 0
     finally:
@@ -152,7 +152,7 @@ def test_the_text_is_never_kept_only_a_masked_excerpt(tmp_path):
     state, wrapper, first = started(tmp_path)
     text = f"{SECRET} " + "long " * 60
     try:
-        launcher.reply(state, first["id"], text, by="board")
+        run_control.reply(state, first["id"], text, by="board")
         file = state / "runs" / f"{first['id']}.json"
         wait_for(lambda: runs.read(state, first["id"])["child"], what="the resumed agent")
         kept = file.read_text(encoding="utf-8")
@@ -161,7 +161,7 @@ def test_the_text_is_never_kept_only_a_masked_excerpt(tmp_path):
         assert reply["by"] == "board" and reply["chars"] == len(text)
         assert len(reply["excerpt"]) <= runs.REPLY_EXCERPT and reply["excerpt"].startswith("password=[redacted]")
         with pytest.raises(FactoryError) as refused:  # the agent is starting now: a refusal never repeats the text
-            launcher.reply(state, first["id"], text)
+            run_control.reply(state, first["id"], text)
         assert "hunter2xyz" not in refused.value.message and "long" not in refused.value.message
     finally:
         stop(state, wrapper, first["id"])
@@ -193,9 +193,9 @@ def test_an_agent_without_a_known_session_is_refused(tmp_path):
         wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r, what="start")
         runs.update(state, run["id"], lambda r: r.update(agent_state="asking"))
         with pytest.raises(FactoryError) as refused:
-            launcher.reply(state, run["id"], "hello")
+            run_control.reply(state, run["id"], "hello")
         assert refused.value.code == "session_unknown"
-        answer = launcher.control(runs.read(state, run["id"]), "reply", "hello")
+        answer = run_control.control(runs.read(state, run["id"]), "reply", "hello")
         assert answer["error"] == "session_unknown" and runs.read(state, run["id"])["restarts"] == 0
     finally:
         stop(state, wrapper, run["id"])
@@ -206,9 +206,9 @@ def test_a_launcher_that_does_not_know_reply_is_reported_as_unsupported(tmp_path
     run = make_run(state, tmp_path, agent_state="asking", session_id="s-1", role="lead")
     set_liveness(state, run["id"], "alive")
     runs.update(state, run["id"], lambda r: r.update(control={"port": 1, "token": "t"}))
-    monkeypatch.setattr(launcher, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'reply'"})
+    monkeypatch.setattr(run_control, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'reply'"})
     with pytest.raises(FactoryError) as refused:
-        launcher.reply(state, run["id"], "hello")
+        run_control.reply(state, run["id"], "hello")
     assert refused.value.code == "reply_unsupported"
 
 

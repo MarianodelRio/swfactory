@@ -19,7 +19,7 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import agents, launcher, runs, system
+from swfactory import agents, launcher, run_control, runs, system
 from swfactory.output import FactoryError
 
 
@@ -32,15 +32,15 @@ def test_pure_helpers():
     run = {"subject": {"id": "CHG-1-01"}, "role": "lead", "provider": "claude", "id": "CHG-1-01-lead-1",
            "control": {"port": 5, "token": "secret-token"}}
     assert "secret-token" not in launcher.banner(run) and "CHG-1-01" in launcher.banner(run)
-    assert "token" not in launcher.public(run)["control"] and launcher.public(run)["control"]["port"] == 5
+    assert "token" not in run_control.public(run)["control"] and run_control.public(run)["control"]["port"] == 5
     assert launcher.title_sequence("12.1 · lead\x1b]0;x") == "\x1b]0;12.1 · lead]0;x\x07"
 
 
 def test_grace_seconds(monkeypatch):
-    monkeypatch.setenv(launcher.GRACE_VARIABLE, "0.5")
-    assert launcher.grace_seconds() == 0.5
-    monkeypatch.setenv(launcher.GRACE_VARIABLE, "soon")
-    assert launcher.grace_seconds() == launcher.DEFAULT_GRACE
+    monkeypatch.setenv(run_control.GRACE_VARIABLE, "0.5")
+    assert run_control.grace_seconds() == 0.5
+    monkeypatch.setenv(run_control.GRACE_VARIABLE, "soon")
+    assert run_control.grace_seconds() == run_control.DEFAULT_GRACE
 
 
 def test_the_agent_runs_with_the_run_in_its_environment_and_its_exit_code_is_ours(tmp_path):
@@ -155,13 +155,13 @@ def test_control_channel_status_wrong_token_and_stop(tmp_path):
         record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
                           what="start")
         assert record["status"] == "running" and record["control"]["token"]
-        assert launcher.control(record, "status")["run"]["status"] == "running"
-        assert "token" not in launcher.control(record, "status")["run"]["control"]
+        assert run_control.control(record, "status")["run"]["status"] == "running"
+        assert "token" not in run_control.control(record, "status")["run"]["control"]
         bad = {**record, "control": {**record["control"], "token": "wrong"}}
-        assert launcher.control(bad, "stop") == {"ok": False, "error": "bad_token"}
-        assert launcher.control(bad, "restart", "hi")["ok"] is False
+        assert run_control.control(bad, "stop") == {"ok": False, "error": "bad_token"}
+        assert run_control.control(bad, "restart", "hi")["ok"] is False
         assert runs.read(state, run["id"])["status"] == "running"  # a wrong token does nothing
-        answer = launcher.control(record, "stop")
+        answer = run_control.control(record, "stop")
         assert answer["ok"] and answer["run"]["status"] == "finished" and answer["run"]["end_reason"] == "stopped"
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
         done = runs.read(state, run["id"])
@@ -171,7 +171,7 @@ def test_control_channel_status_wrong_token_and_stop(tmp_path):
         wrapper.kill()
         wrapper.wait()
     with pytest.raises(FactoryError) as exc:
-        launcher.control(runs.read(state, run["id"]), "status")
+        run_control.control(runs.read(state, run["id"]), "status")
     assert exc.value.code == "run_unreachable"
 
 
@@ -184,7 +184,7 @@ def test_a_stubborn_agent_is_killed_after_the_grace(tmp_path):
         wait_for(ready.exists, what="the agent to be ready")
         record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
                           what="start")
-        assert launcher.control(record, "stop")["ok"]
+        assert run_control.control(record, "stop")["ok"]
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
         done = runs.read(state, run["id"])
         assert done["end_reason"] == "stopped" and (done["signal"] == 9 or done["exit_code"] is not None)
@@ -201,11 +201,11 @@ def test_restart_needs_a_known_session_and_leaves_the_agent_alone_without_one(tm
     try:
         record = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
                           what="start")
-        answer = launcher.control(record, "restart", "continue")
+        answer = run_control.control(record, "restart", "continue")
         assert answer["ok"] is False and answer["error"] == "session_unknown"
         assert runs.read(state, run["id"])["restarts"] == 0
         assert system.process_alive(record["child"]["pid"], record["child"]["start"])
-        assert launcher.control(record, "stop")["ok"]
+        assert run_control.control(record, "stop")["ok"]
     finally:
         wrapper.kill()
         wrapper.wait()
@@ -219,7 +219,7 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
     try:
         first = wait_for(lambda: (r := runs.read(state, run["id"])) and r["child"] and r["control"] and r,
                           what="start")
-        answer = launcher.control(first, "restart", "keep going")
+        answer = run_control.control(first, "restart", "keep going")
         assert answer["ok"], answer
         second = runs.read(state, run["id"])
         assert second["restarts"] == 1 and second["status"] == "running"
@@ -229,7 +229,7 @@ def test_restart_resumes_the_session_with_the_prompt(tmp_path):
         assert "--settings" in argv  # the restart gets the hooks too
         assert without_hooks(argv) == [
             "--resume", first["session_id"], "--model", "opus", "--effort", "high", "--", "keep going"]
-        assert launcher.control(second, "stop")["ok"]
+        assert run_control.control(second, "stop")["ok"]
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
     finally:
         wrapper.kill()
@@ -265,9 +265,9 @@ def test_a_non_ascii_token_and_a_silent_client_do_not_hurt_the_launcher(tmp_path
                 odd.sendall((jsonlib.dumps({"token": "ñandú", "command": "stop"}, ensure_ascii=False) + "\n").encode())
                 reply = jsonlib.loads(odd.makefile("rb").readline())
             assert reply == {"ok": False, "error": "bad_token"}
-            assert launcher.control(record, "status")["ok"]
+            assert run_control.control(record, "status")["ok"]
             assert silent.fileno() != -1
-        assert launcher.control(record, "stop")["ok"]
+        assert run_control.control(record, "stop")["ok"]
         wait_for(lambda: wrapper.poll() is not None, what="the wrapper to end")
     finally:
         wrapper.kill()
@@ -307,18 +307,18 @@ def test_a_launcher_that_comes_late_cannot_claim_an_abandoned_run(tmp_path):
 def test_stop_also_stops_a_run_that_starts_while_it_is_abandoned(tmp_path, monkeypatch):
     run = runs.create(tmp_path, {"kind": "task", "id": "CHG-1.1"}, "lead", "claude", "p", str(tmp_path), "t")
     asked = []
-    monkeypatch.setattr(launcher.runs, "abandon", lambda root, run_id: None)  # its launcher got there first
-    monkeypatch.setattr(launcher.runs, "read", lambda root, run_id, seen=[run]: (
+    monkeypatch.setattr(run_control.runs, "abandon", lambda root, run_id: None)  # its launcher got there first
+    monkeypatch.setattr(run_control.runs, "read", lambda root, run_id, seen=[run]: (
         seen.pop() if seen else {**run, "status": "running"}))
-    monkeypatch.setattr(launcher.runs, "liveness", lambda found: "alive")
-    monkeypatch.setattr(launcher, "control", lambda found, action: asked.append(action))
-    assert launcher.stop(tmp_path, run["id"]) is False and asked == ["stop"]
+    monkeypatch.setattr(run_control.runs, "liveness", lambda found: "alive")
+    monkeypatch.setattr(run_control, "control", lambda found, action: asked.append(action))
+    assert run_control.stop(tmp_path, run["id"]) is False and asked == ["stop"]
 
 
 def test_stop_abandons_a_run_that_has_not_started(tmp_path):
     state = tmp_path / "state"
     run = make_run(state, tmp_path)
-    assert launcher.stop(state, run["id"]) is True
+    assert run_control.stop(state, run["id"]) is True
     assert runs.read(state, run["id"])["status"] == "finished"
 
 
@@ -462,3 +462,13 @@ def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypa
 
     monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", str(tmp_path / "missing-agy"))
     assert launcher.agent_usage("antigravity") is None
+
+
+def test_run_control_loads_without_launcher():
+    code = (
+        "import sys; import swfactory.run_control; "
+        "assert 'swfactory.launcher' not in sys.modules; "
+        "assert 'socketserver' not in sys.modules"
+    )
+    completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr

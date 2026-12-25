@@ -27,9 +27,9 @@ def agent_run(args: argparse.Namespace) -> Result:
 
 
 def agent_status(args: argparse.Namespace) -> Result:
-    from swfactory import launcher
+    from swfactory import run_control
 
-    return launcher.status(agent_root(), args.run_id), []
+    return run_control.status(agent_root(), args.run_id), []
 
 
 def agent_reply(args: argparse.Namespace) -> Result:
@@ -40,9 +40,9 @@ def agent_reply(args: argparse.Namespace) -> Result:
 
 
 def _launcher_command(run_id: str, action: str, prompt: str | None = None) -> Result:
-    from swfactory import launcher
+    from swfactory import run_control
 
-    return launcher.command(agent_root(), run_id, action, prompt), []
+    return run_control.command(agent_root(), run_id, action, prompt), []
 
 
 def agent_event_command(args: argparse.Namespace) -> Result:

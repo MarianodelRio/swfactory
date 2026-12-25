@@ -31,9 +31,9 @@ from swfactory import (
     agents,
     design,
     design_model,
-    launcher,
     replies,
     reviewers,
+    run_control,
     runs,
     spawn,
     system,
@@ -321,7 +321,7 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
         raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
     design._refuse_rejected(change, folder)
     root = ctx.store.root
-    problem = launcher.check_text(text)
+    problem = run_control.check_text(text)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     run = _designer_run(root, change)
@@ -368,7 +368,7 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
     """Ask the change's designer to revise (used by `task redesign`): reuse `request_changes` when a
     designer run is known, otherwise start a fresh designer run on the change in the main checkout."""
     change = design.full_id(change_id)
-    problem = launcher.check_text(text)
+    problem = run_control.check_text(text)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     root = ctx.store.root

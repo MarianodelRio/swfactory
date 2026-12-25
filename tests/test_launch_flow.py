@@ -8,7 +8,7 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_status
 
-from swfactory import agents, launcher, runs, spawn
+from swfactory import agents, run_control, runs, spawn
 from swfactory.state import TaskStore
 
 pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
@@ -39,13 +39,13 @@ def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, m
         assert not (state / "runs" / f"{run_id}.prompt").exists()
         _, shown = cli(capsys, "status")
         assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["liveness"] == "alive"
-        assert launcher.stop(state, run_id) is True
+        assert run_control.stop(state, run_id) is True
         assert runs.read(state, run_id)["end_reason"] == "stopped"
         _, shown = cli(capsys, "status")
         assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["state"] == "interrupted"
         assert TaskStore(state).read_task(TASK)["state"] == "interrupted"
     finally:
-        launcher.stop(state, run_id)
+        run_control.stop(state, run_id)
 
 
 def test_launcher_command_prefers_the_running_swfactory_then_python_then_path(monkeypatch, tmp_path):

@@ -128,6 +128,7 @@ FLAT_LAYER: dict[str, str] = {
     "review_status": "app",
     "reviewers": "app",
     "reviews": "app",
+    "run_control": "app",
     "runner": "adapters",
     "runs": "store",
     "sensitive": "domain",
@@ -171,20 +172,13 @@ FLAT_LAYER: dict[str, str] = {
 # Directed import edges (importer, imported) where importer's layer is strictly below imported's layer.
 # Shrink-only: never add new upward edges; remove entries as dependencies are inverted or moved.
 ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {
-    ('activity', 'launcher'),
     ('adapters.agents.antigravity', 'runs'),
     ('adapters.agents.base', 'runs'),
     ('adapters.agents.claude', 'runs'),
     ('git', 'config'),
     ('git', 'state'),
     ('names', 'adapters.agents'),
-    ('planning', 'launcher'),
-    ('replies', 'launcher'),
     ('review_policy', 'state'),
-    ('reviews', 'launcher'),
-    ('task_blocks', 'launcher'),
-    ('task_recover', 'launcher'),
-    ('task_resume', 'launcher'),
     ('task_states', 'state'),
     ('verification', 'config'),
 }
@@ -197,7 +191,6 @@ SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/board.py': 1700,
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
-    'src/swfactory/launcher.py': 900,
     'tests/test_board.py': 3050,
 }
 

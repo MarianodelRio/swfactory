@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from swfactory import launcher, planning, runs, spawn, task_cards, task_launch
+from swfactory import planning, run_control, runs, spawn, task_cards, task_launch
 from swfactory.board_actions.spec import TASK_ID, Action, Params, Result, task_id, text
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.task_context import Context
@@ -52,7 +52,7 @@ def _stop_run(p: Params, ctx: Context) -> Result:
     run_id = p["run"]
     if runs.read(ctx.store.root, run_id) is None:
         raise FactoryError("run_not_found", f"no run '{run_id}'", EXIT_PRECONDITION)
-    if not launcher.stop(ctx.store.root, run_id):
+    if not run_control.stop(ctx.store.root, run_id):
         raise FactoryError(
             "terminal_still_open", f"{run_id} could not be stopped: close its terminal", EXIT_PRECONDITION
         )

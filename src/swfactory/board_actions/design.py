@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory import design, launcher, planning
+from swfactory import design, planning, run_control
 from swfactory.board_actions.spec import (
     CHANGE_ID,
     Action,
@@ -42,7 +42,7 @@ def _reject(p: Params, ctx: Context) -> Result:
     run = holder.get("run") if isinstance(holder, dict) else None
     stopped = False
     if isinstance(run, str) and run:
-        stopped = launcher.stop(ctx.store.root, run)
+        stopped = run_control.stop(ctx.store.root, run)
         if not stopped:
             warnings.append(f"{change} was rejected but its designer ({run}) could not be stopped: close its terminal")
     return {**data, "designer_stopped": stopped}, warnings

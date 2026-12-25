@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from swfactory import launcher, runs, spawn, task_context
+from swfactory import run_control, runs, spawn, task_context
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.records import RunReplyBy, RunReplyKind
 
@@ -42,9 +42,9 @@ def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kin
     "terminal"?, "command"?}`: `restarted` in the run's own terminal, `new_run` in another that resumed the
     session (`command` when it is manual and waits for the person to run it). `root` is the state folder;
     `context` makes the task context, only if a new run is needed."""
-    problem = launcher.check_text(text)
-    if problem or kind not in launcher.REPLY_KINDS:
-        raise FactoryError("usage_error", problem or f"kind must be one of {', '.join(launcher.REPLY_KINDS)}",
+    problem = run_control.check_text(text)
+    if problem or kind not in run_control.REPLY_KINDS:
+        raise FactoryError("usage_error", problem or f"kind must be one of {', '.join(run_control.REPLY_KINDS)}",
                            EXIT_USAGE)
     run = runs.read(root, run_id)
     if run is None:
@@ -52,20 +52,20 @@ def send(root: Path, context: Callable[[], Context], run_id: str, text: str, kin
                            next="swfactory agent status <run>")
     if runs.liveness(run) == "alive":
         try:
-            launcher.reply(root, run_id, text, kind, by, expect)
+            run_control.reply(root, run_id, text, kind, by, expect)
             return {"run": run_id, "mode": "restarted"}
         except FactoryError as exc:
             if exc.code != "run_unreachable" or not run.get("session_id"):
                 raise
             run = runs.read(root, run_id) or run  # its launcher is gone: the run is not alive after all
-    refusal = launcher.reply_refusal(run, expect, alive=False)
+    refusal = run_control.reply_refusal(run, expect, alive=False)
     if refusal is None and not run.get("session_id"):
         refusal = "session_unknown"
     if refusal:
-        raise launcher.reply_error(run_id, refusal)
-    started = resume_in_new_run(context(), run, launcher.frame_reply(kind, run_id, text))
+        raise run_control.reply_error(run_id, refusal)
+    started = resume_in_new_run(context(), run, run_control.frame_reply(kind, run_id, text))
     # The new record keeps a masked excerpt of what was said, as the old one does: not the text.
-    excerpt = launcher.frame_reply(kind, run_id, runs.short(text, runs.REPLY_EXCERPT))
+    excerpt = run_control.frame_reply(kind, run_id, runs.short(text, runs.REPLY_EXCERPT))
 
     def set_prompt(current: runs.Run) -> None:
         current["prompt"] = excerpt

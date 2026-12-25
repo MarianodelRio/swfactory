@@ -46,7 +46,7 @@
       "kwargs": {}
     },
     {
-      "fn": "launcher.stop",
+      "fn": "run_control.stop",
       "args": [
         "<STATE>",
         "r-des"
@@ -570,7 +570,7 @@
       "kwargs": {}
     },
     {
-      "fn": "launcher.stop",
+      "fn": "run_control.stop",
       "args": [
         "<STATE>",
         "r1"

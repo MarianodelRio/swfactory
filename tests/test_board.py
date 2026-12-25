@@ -29,6 +29,7 @@ from swfactory import (
     orca,
     planning,
     review_status,
+    run_control,
     runs,
     spawn,
     task_claim,
@@ -788,7 +789,7 @@ def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
     designers = {"CHG-0012": {"run": "run-1", "agent": "claude"}}
     planning._update(state, lambda data: data.__setitem__("designers", designers))
     stopped = []
-    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: stopped.append(run_id) or True)
+    monkeypatch.setattr(run_control, "stop", lambda root, run_id: stopped.append(run_id) or True)
     assert post(url + "api/changes/reject", {"change": "CHG-0012"}, token)[0] == 400  # a reason is required
     assert post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "  "}, token)[0] == 400
     assert post(url + "api/changes/reject", {"change": "CHG-0099", "reason": "no"}, token)[0] == 404
@@ -812,7 +813,7 @@ def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
 def test_rejecting_warns_when_the_designer_cannot_be_stopped(live, project, monkeypatch):  # noqa: F811
     url, token, state = live
     planning._update(state, lambda data: data.__setitem__("designers", {"CHG-0012": {"run": "run-1"}}))
-    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    monkeypatch.setattr(run_control, "stop", lambda root, run_id: False)
     status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "no"}, token)
     assert status == 200 and answer["data"]["designer_stopped"] is False
     assert "could not be stopped" in " ".join(answer["warnings"])
@@ -1519,7 +1520,7 @@ def test_stop_run_route_stops_or_refuses_if_still_alive(live, tmp_path, monkeypa
 
     # Still alive after launcher.stop -> clean FactoryError telling the person to close its terminal.
     alive = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
-    monkeypatch.setattr(board.launcher, "stop", lambda root, run_id: False)
+    monkeypatch.setattr(run_control, "stop", lambda root, run_id: False)
     code, data = post(url + "api/runs/stop", {"run": alive["id"]}, token)
     assert code == 409 and data["error"]["code"] == "terminal_still_open"
     assert "close its terminal" in data["error"]["message"]
