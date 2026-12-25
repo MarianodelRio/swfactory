@@ -12,7 +12,6 @@ from swfactory import (
     config,
     design,
     improve_run,
-    locks,
     paths,
     planning,
     quick,
@@ -30,7 +29,7 @@ from swfactory import (
 )
 from swfactory import task_verify as _task_verify
 from swfactory.cli.spec import Legacy, Parser, Result, change_id, state_dir, task_context, task_id, task_ids
-from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, wait_line
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, wait_line
 from swfactory.state import TaskStore
 
 BuildFn = Callable[[Any, str, str, str], Parser]
@@ -201,31 +200,6 @@ def improve_audit(args: argparse.Namespace) -> Result:
     from swfactory import improve
 
     return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
-
-
-def env_lock(args: argparse.Namespace) -> Result:
-    root = state_dir()
-    if not locks.acquire(root, args.environment, args.task, args.ttl):
-        held = locks.status(root, args.environment) or {}
-        message = f"{args.environment} is locked by {held.get('holder_task_id')} (heartbeat {held.get('heartbeat_at')})"
-        raise FactoryError("environment_locked", message, EXIT_CONFLICT,
-                           next=f"retry later with growing waits for up to 30 minutes (swfactory env status "
-                                f"{args.environment} says who holds it), then block the task")
-    return {"environment": args.environment, "acquired": True, "lock": locks.status(root, args.environment)}, []
-
-
-def env_unlock(args: argparse.Namespace) -> Result:
-    released = locks.release(state_dir(), args.environment, args.task)
-    warnings = [] if released else [f"{args.task} does not hold {args.environment}; nothing released"]
-    return {"environment": args.environment, "released": released}, warnings
-
-
-def env_heartbeat(args: argparse.Namespace) -> Result:
-    root = state_dir()
-    if not locks.heartbeat(root, args.environment, args.task):
-        message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
-        raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
-    return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
 
 
 def agent_root() -> Path:
@@ -558,24 +532,6 @@ def _build_improve(groups: Any, command: BuildFn) -> None:
     start_cmd.add_argument("--agent", choices=config.AGENT_NAMES, help="provider to run the analyst")
 
 
-def _build_env(groups: Any, command: BuildFn) -> None:
-    env_group = groups.add_parser("env", help="exclusive locks on shared declared environments")
-    env_cmds = env_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    for name, help_text in (
-        ("lock", "take an environment's lock for a task (fails if another task holds it)"),
-        ("unlock", "release the lock if the task holds it"),
-        ("heartbeat", "keep the task's lock fresh while it works"),
-        ("status", "who holds an environment's lock, if anyone"),
-    ):
-        env_cmd = command(env_cmds, name, f"env {name}", help_text)
-        env_cmd.add_argument("environment", help="the [[environments]] name")
-        if name != "status":
-            env_cmd.add_argument("--task", required=True, type=task_id)
-        if name == "lock":
-            env_cmd.add_argument("--ttl", type=int, default=locks.DEFAULT_TTL_SECONDS, metavar="SECONDS",
-                                 help="stale after this long without a heartbeat (default: %(default)s)")
-
-
 def _build_status(groups: Any, command: BuildFn) -> None:
     command(groups, "status", "status", "summary of changes and tasks")
 
@@ -752,17 +708,6 @@ IMPROVE = Legacy(
         "improve audit": improve_audit,
         "improve start": lambda a: improve_run.start(a.since, a.all, a.agent, task_context()),
     },
-)
-ENV = Legacy(
-    build=_build_env,
-    handlers={
-        "env lock": env_lock,
-        "env unlock": env_unlock,
-        "env heartbeat": env_heartbeat,
-        "env status": lambda a: ({"environment": a.environment,
-                                  "lock": locks.status(state_dir(), a.environment)}, []),
-    },
-    rules=(("env lock", lambda a: a.ttl <= 0, "env lock --ttl must be a positive number of seconds"),),
 )
 STATUS = Legacy(build=_build_status, handlers={"status": lambda a: tasks.status(task_context(), full=a.full)})
 SYNC = Legacy(build=_build_sync, handlers={"sync": lambda _: task_branch.sync_command(task_context())})
