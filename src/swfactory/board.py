@@ -67,6 +67,7 @@ from swfactory import (
     trust,
     verification,
 )
+from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.board_actions import registry as board_actions_registry
 from swfactory.board_actions import spec as board_actions_spec
@@ -276,9 +277,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "path": str(ctx.main_checkout),
         "base": ctx.base(),
         "generated_at": now(),
-        "sources": {"claude": "ok" if any(root.is_dir() for root in transcripts) else "unavailable",
-                    "codex": "ok" if (home / ".codex" / "sessions").is_dir() else "unavailable",
-                    "antigravity": "ok" if (home / ".gemini" / "antigravity-cli").is_dir() else "unavailable"},
+        "sources": {p.name: "ok" if p.has_sessions(home, accounts) else "unavailable"
+                    for p in agent_providers.PROVIDERS},
         "usage": _usage_entries(accounts, antigravity_usage, orca_stamp),
         "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},

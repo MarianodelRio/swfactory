@@ -68,13 +68,12 @@ SIZE_LIMITS: dict[str, int] = {
 # (POSIX path under src/swfactory -> count). Shrink-only: the provider port moves them into the adapters.
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
-    'board.py': 8,
+    'board.py': 5,
     'improve.py': 17,
     'init_detect.py': 3,
     'init_plan.py': 5,
     'init_warnings.py': 5,
     'launcher.py': 1,
-    'limits.py': 7,
     'models.py': 6,
     'orca.py': 3,
 }

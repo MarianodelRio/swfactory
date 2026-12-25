@@ -10,16 +10,15 @@ its limit. Resuming the task is in `task_resume`.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from swfactory import activity, limit_text, system, task_cards, task_catalog, task_context, task_states, transcripts
-from swfactory.adapters.agents import claude as claude_adapter
-from swfactory.adapters.agents import codex as codex_adapter
+from swfactory import activity, limit_text, task_cards, task_catalog, task_context, task_states, transcripts
+from swfactory.adapters import agents as agent_providers
+from swfactory.adapters.agents.base import content_text
 from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State, iso
@@ -27,11 +26,8 @@ from swfactory.state import State, iso
 if TYPE_CHECKING:
     from swfactory.task_context import Context
 
-TAIL_BYTES = 64 * 1024  # detection reads no more than this of each transcript
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
-NEWEST = 12  # transcripts of one workspace read per provider
 WINDOWS = ("session", "weekly")
-CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
 DURATION_RESET = re.compile(
     r"resets\s+in\s+(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?", re.IGNORECASE)
 ISO_RESET = re.compile(r"resets\s+at\s+(\S+)", re.IGNORECASE)
@@ -89,9 +85,6 @@ def reset_from_text(text: str, seen: datetime) -> datetime | None:
 # --- Transcripts ----------------------------------------------------------------------------------
 
 
-CLAUDE_INTERNAL = ("<task-notification>", "<local-command", "<command-name>")
-
-
 def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
     """The JSON objects in the last (or first) `size` bytes; a line cut in half is dropped."""
     try:
@@ -100,86 +93,12 @@ def _lines(path: Path, size: int, tail: bool) -> list[dict[str, Any]]:
         return []
 
 
-def content_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if not isinstance(content, list):
-        return ""
-    return "\n".join(str(b.get("text", "")) for b in content
-                     if isinstance(b, dict) and b.get("type") in ("text", "input_text", "output_text"))
-
-
-def _claude_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
-    """("limit"|"activity", text) for an entry that says what the session is doing, else None:
-    metadata, and messages Claude Code writes by itself, change nothing."""
-    kind = entry.get("type")
-    message = entry.get("message")
-    if kind not in ("user", "assistant") or not isinstance(message, dict) or entry.get("isMeta"):
-        return None
-    text = content_text(message.get("content"))
-    if kind == "assistant":
-        if entry.get("isApiErrorMessage"):
-            return ("limit" if entry.get("error") == "rate_limit" else "activity"), text
-        return None if message.get("model") == "<synthetic>" else ("activity", text)
-    if text.startswith(CLAUDE_INTERNAL):
-        return None
-    return "activity", text
-
-
-def _codex_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
-    payload = entry.get("payload")
-    if not isinstance(payload, dict):
-        return None
-    kind, role = payload.get("type"), payload.get("role")
-    if kind in ("function_call", "function_call_output", "custom_tool_call", "local_shell_call", "user_message"):
-        return "activity", ""
-    if kind in ("agent_message", "error", "stream_error"):
-        text = str(payload.get("message", ""))
-    elif kind == "message" and role in ("user", "assistant"):
-        text = content_text(payload.get("content"))
-        if role == "user":
-            return "activity", text
-    else:
-        return None
-    return ("limit" if CODEX_LIMIT.match(text.strip()) else "activity"), text
-
-
 def _prompts(entry: dict[str, Any]) -> str:
     """What this entry says the user told the agent (tool results are not that)."""
     for holder in (entry.get("message"), entry.get("payload")):
         if isinstance(holder, dict) and holder.get("role") == "user":
             return content_text(holder.get("content"))
     return ""
-
-
-def _recent(paths: list[Path], since: float) -> list[Path]:
-    stamped = []
-    for path in paths:
-        try:
-            modified = path.stat().st_mtime
-        except OSError:
-            continue
-        if modified >= since:
-            stamped.append((modified, path))
-    return [path for _, path in sorted(stamped, reverse=True)]
-
-
-def _codex_roots(home: Path, accounts: dict[str, Any]) -> list[Path]:
-    homes = [Path(a["home"]) for a in (accounts.get("codex") or {}).get("accounts", []) if a.get("home")]
-    return list(dict.fromkeys(base / "sessions" for base in [home / ".codex", *homes]))
-
-
-def _codex_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
-    every = [p for root in _codex_roots(home, accounts) for p in codex_adapter.rollouts(root)]
-    found: list[Path] = []
-    for path in _recent(every, since):
-        meta = codex_adapter.meta(path)
-        if (meta is not None and system.same_path(meta.get("cwd"), workspace)
-                and "subagent" not in json.dumps(meta.get("source", "")).lower()):
-            found.append(path)
-            if len(found) == NEWEST:
-                break
-    return found
 
 
 _heads: dict[tuple[Path, int, tuple[str, ...]], str | None] = {}
@@ -208,36 +127,16 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     started = limit_text.parse_time(record["attempts"][-1].get("started_at")) if record["attempts"] else None
     since = started.timestamp() if started else 0.0
     accounts = ctx.accounts()
-    claude = [p for folder in claude_adapter.project_dirs(claude_adapter.roots(home, accounts), workspace)
-              for p in system.listing(folder)[1] if p.name.endswith(".jsonl")]
-    files = [("claude", p) for p in _recent(claude, since)[:NEWEST]]
-    files += [("codex", p) for p in _codex_files(home, workspace, accounts, since)]
     runs = [r["id"] for r in record.get("review_runs", [])]
-    found = []
-    for provider, path in files:
-        parse = _claude_entry if provider == "claude" else _codex_entry
-        for entry in reversed(_lines(path, TAIL_BYTES, tail=True)):
-            said, at = parse(entry), limit_text.parse_time(entry.get("timestamp"))
-            if said and at and at.timestamp() >= since:
-                break
-        else:
-            continue
-        found.append({"id": path.stem, "provider": provider, "at": at,
-                      "limit": said[1] if said[0] == "limit" else None,
-                      "review_id": _review_of(path, runs) if runs else None})
+    review_of = (lambda path: _review_of(path, runs)) if runs else None
     attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
-    for run in activity.task_runs(record["task"], record, ctx.store.root):
-        if run.get("provider") != "antigravity":
-            continue
-        if attempt is not None and run.get("attempt") is not None and run.get("attempt") != attempt:
-            continue
-        at = limit_text.parse_time(run.get("last_event_at"))
-        if at is None or at.timestamp() < since:
-            continue
-        stopped = (run.get("last_message") or run.get("error") or "usage limit"
-                      if run.get("agent_state") == "limited" else None)
-        found.append({"id": run.get("session_id") or run["id"], "provider": "antigravity", "at": at,
-                      "limit": stopped, "review_id": run.get("review_id")})
+    task_runs = activity.task_runs(record["task"], record, ctx.store.root)
+    found: list[dict[str, Any]] = []
+    for provider in agent_providers.PROVIDERS:
+        found.extend(provider.limit_sessions(
+            home, workspace, accounts, since,
+            task_runs=task_runs, attempt=attempt, review_of=review_of,
+        ))
     return found
 
 
@@ -270,9 +169,9 @@ def _window(session: dict[str, Any], ctx: Context) -> dict[str, Any]:
     reported = limit_text.parse_time(usage.get("resets_at"))
     if reported is None or reported <= session["at"]:
         reported = reset_from_text(session["limit"], session["at"])
-    # Antigravity's message does not say which window it is: only the weekly one resets that late.
-    if session["provider"] == "antigravity" and reported and reported - session["at"] > timedelta(hours=5):
-        window = "weekly"
+    adapter = agent_providers.find(session["provider"])
+    if adapter is not None:
+        window = adapter.limit_window(session["limit"], session["at"], reported) or window
     return {"window": window, "resets_at": iso(reported.timestamp()) if reported else None}
 
 

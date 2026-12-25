@@ -6,11 +6,21 @@ import json
 import re
 import shlex
 import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system
-from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings, is_number, jsonl_entries
+from swfactory import clock, runs, system
+from swfactory.adapters.agents.base import (
+    HOOK_TIMEOUT,
+    AgentProvider,
+    Mcp,
+    Settings,
+    is_number,
+    jsonl_entries,
+    text_limit_window,
+)
 from swfactory.telemetry import BAD, jsonl
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
@@ -247,6 +257,9 @@ class Antigravity(AgentProvider):
     program = "agy"
     env_var = "SWFACTORY_ANTIGRAVITY"
 
+    def home_dir(self, home: Path) -> Path:
+        return home / ".gemini" / "antigravity-cli"
+
     def _options(self, model: str | None, settings: Settings) -> list[str]:
         options = ["--model", model] if model else []
         return options + (settings if isinstance(settings, list) else [])
@@ -300,3 +313,27 @@ class Antigravity(AgentProvider):
                 usage(row, found)
         return {"new": found.get("input_tokens", 0), "cached": found.get("cache_read_tokens", 0),
                 "written": 0, "output": found.get("output_tokens", 0)} if found else {}
+
+    def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
+                       *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
+                       review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:
+        found = []
+        for run in task_runs:
+            if run.get("provider") != self.name:
+                continue
+            if attempt is not None and run.get("attempt") is not None and run.get("attempt") != attempt:
+                continue
+            at = clock.parse_time(run.get("last_event_at"))
+            if at is None or at.timestamp() < since:
+                continue
+            stopped = (run.get("last_message") or run.get("error") or "usage limit"
+                       if run.get("agent_state") == "limited" else None)
+            found.append({"id": run.get("session_id") or run["id"], "provider": self.name, "at": at,
+                          "limit": stopped, "review_id": run.get("review_id")})
+        return found
+
+    def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
+        # Antigravity's message does not say which window it is: only the weekly one resets that late.
+        if reported and reported - seen_at > timedelta(hours=5):
+            return "weekly"
+        return text_limit_window(text)

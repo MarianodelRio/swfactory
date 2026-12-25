@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import shutil
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs, system, transcripts
+from swfactory import clock, runs, system, transcripts
 from swfactory.output import mask_secrets
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
@@ -16,6 +19,63 @@ Mcp = str | list[str] | None
 
 HOOK_TIMEOUT = 10  # seconds a hook command may take; it only writes one small file
 TEXT_LIMIT = 160
+LIMIT_TAIL_BYTES = 64 * 1024  # limit detection reads no more than this of each transcript
+LIMIT_NEWEST = 12  # transcripts of one workspace read per provider
+
+
+def content_text(content: Any) -> str:
+    """Extract plain text from a string or list of content blocks."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(str(b.get("text", "")) for b in content
+                     if isinstance(b, dict) and b.get("type") in ("text", "input_text", "output_text"))
+
+
+def recent_files(paths: list[Path], since: float) -> list[Path]:
+    """Files modified at or after `since`, newest first."""
+    stamped = []
+    for path in paths:
+        try:
+            modified = path.stat().st_mtime
+        except OSError:
+            continue
+        if modified >= since:
+            stamped.append((modified, path))
+    return [path for _, path in sorted(stamped, reverse=True)]
+
+
+def tail_limit_sessions(
+    provider: str,
+    paths: list[Path],
+    since: float,
+    parse_entry: Callable[[dict[str, Any]], tuple[str, str] | None],
+    review_of: Callable[[Path], str | None] | None = None,
+    tail_bytes: int = LIMIT_TAIL_BYTES,
+) -> list[dict[str, Any]]:
+    """Read the tail of each transcript in `paths` for its newest activity or usage-limit entry."""
+    found = []
+    for path in paths:
+        for entry in reversed(jsonl_entries(path, tail_bytes, tail=True)):
+            said, at = parse_entry(entry), clock.parse_time(entry.get("timestamp"))
+            if said and at and at.timestamp() >= since:
+                break
+        else:
+            continue
+        found.append({
+            "id": path.stem,
+            "provider": provider,
+            "at": at,
+            "limit": said[1] if said[0] == "limit" else None,
+            "review_id": review_of(path) if review_of else None,
+        })
+    return found
+
+
+def text_limit_window(text: str) -> str:
+    """Classify a limit message as `weekly` or `session` from its wording."""
+    return "weekly" if "weekly" in text.lower() else "session"
 
 
 def clean_text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
@@ -66,6 +126,19 @@ class AgentProvider:
     def probe_version(self, timeout: float = 3.0) -> dict[str, Any]:
         """Whether the provider program is installed and its `--version`."""
         return system.probe_version(self.program, self.env_var, timeout)
+
+    def installed(self) -> bool:
+        """Whether the provider program is installed on PATH."""
+        return bool(self.program) and shutil.which(self.program) is not None
+
+    def home_dir(self, home: Path) -> Path | None:
+        """Default state/config folder for this provider under `home`, or None."""
+        return None
+
+    def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
+        """Whether this provider has a local session/state folder on disk."""
+        folder = self.home_dir(home)
+        return folder is not None and folder.is_dir()
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
@@ -142,3 +215,13 @@ class AgentProvider:
     def trust_fix_hint(self, main: Path) -> str:
         """Human-readable instructions for trusting `main` in this provider."""
         return ""
+
+    def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
+                       *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
+                       review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:
+        """Sessions of this provider in `workspace` since `since`, with their latest activity or limit."""
+        return []
+
+    def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str | None:
+        """Which limit window (`session` or `weekly`) a limit message belongs to, or None."""
+        return None
