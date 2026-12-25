@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import CHANGE, TASK, cli
 
-from swfactory import git, limits, orca, tasks
+from swfactory import git, limits, orca, task_merges, tasks
 from swfactory.cli import dispatch as swfactory_cli
 from swfactory.output import COMPACT, Compact, FactoryError, compact, error_envelope, render
 
@@ -201,7 +201,7 @@ def test_task_show_gives_the_brief_and_the_design_parts_that_concern_the_task(pr
 
 def test_status_looks_for_merges_at_most_once_a_minute_unless_full(project, monkeypatch, capsys):  # noqa: F811
     looks = []
-    monkeypatch.setattr(tasks, "record_merges", lambda ctx: looks.append(1) or [])
+    monkeypatch.setattr(task_merges, "record_merges", lambda ctx: looks.append(1) or [])
     for extra in ([], [], ["--full"]):
         assert swfactory_cli.main(["status", "--json", *extra]) == 0
     assert len(looks) == 2

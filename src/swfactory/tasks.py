@@ -58,7 +58,6 @@ from swfactory import (
     orca,
     planning,
     pr_body,
-    quick_records,
     review_policy,
     review_status,
     reviewers,
@@ -67,11 +66,14 @@ from swfactory import (
     sync,
     system,
     task_approvals,
+    task_branch,
     task_cards,
     task_catalog,
+    task_cleanup,
     task_context,
     task_evidence,
     task_execution,
+    task_merges,
     task_remote_checks,
     task_states,
     task_views,
@@ -95,344 +97,10 @@ _review_status = review_status
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
 
 
-def _merged(record: State, base: str, cwd: Path) -> str | None:
-    """When the task's last commit reached the base branch (local or remote), or None if it has not
-    (a squashed or rebased merge has not: the pull request's state tells those). Now if git cannot
-    tell, or for a task without commits of its own, which has no merge to date."""
-    branch = (record.get("workspace") or {}).get("branch")
-    tip = branch if branch and git.ref_exists(branch, cwd) else (record.get("commits") or [None])[-1]
-    if not tip:
-        return None
-    targets = [ref for ref in (f"origin/{base}", base) if git.ref_exists(ref, cwd)]
-    found = next((ref for ref in targets if git.is_ancestor(tip, ref, cwd)), None)
-    if not found:
-        return None
-    return (git.merged_at(tip, found, cwd) if record.get("commits") else None) or now()
-
-
-def _pull_request_state(record: State, ctx: Context) -> dict[str, Any] | None:
-    return task_remote_checks.pr_call(record, lambda number: git.pr_state(number, ctx.main_checkout))
-
-
-def _merge_status(record: State, base: str | None, ctx: Context) -> tuple[bool, str | None, bool]:
-    """(merged, when, pull request closed without merging) for a finished task: merged if its pull
-    request is (GitHub knows about squash and rebase merges) or if its commits are in the base."""
-    state = _pull_request_state(record, ctx)
-    if state and state.get("state") == "MERGED":
-        return True, state.get("mergedAt") or now(), False
-    if base and (when := _merged(record, base, ctx.main_checkout)):
-        return True, when, False
-    return False, None, bool(state and state.get("state") == "CLOSED")
-
-
-def record_merges(ctx: Context) -> list[str]:
-    """Move each `to_merge` task whose work reached the base branch to `done`. A task finished
-    before `to_merge` existed (`done` without `merged_at`) gets its merge date, or goes back to
-    `to_merge` if it is not merged yet. Returns warnings (never raises for one task)."""
-    warnings: list[str] = []
-    if ctx.base() is None:
-        return [f"cannot check which tasks are merged: {ctx.base_error()}"] + retry_cleanups(ctx)
-    for path in sorted(ctx.store.root.glob("*.events.jsonl")) if ctx.store.root.is_dir() else []:
-        task_id = path.name.removesuffix(".events.jsonl")
-        record = ctx.store.read_task(task_id)
-        if record is None or not (record["state"] == "to_merge"
-                                  or (record["state"] == "done" and not record.get("merged_at"))):
-            continue
-        try:
-            merged, when, closed = _merge_status(record, ctx.base(), ctx)
-        except FactoryError as exc:
-            warnings.append(f"cannot tell whether {task_id} is merged: {exc.message}")
-            continue
-        warnings += _apply_merge(task_id, record["state"], merged, when, closed, ctx)
-    warnings += quick_records.record_merges(ctx)
-    warnings += retry_cleanups(ctx)
-    return warnings
-
-
-def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Ask GitHub now whether the pull request of a `to_merge` task was merged, and record the merge
-    (or its closing) if so. Only GitHub's answer moves the task: a missing or failing `gh` raises
-    (`gh_unavailable`, `gh_failed`, `gh_timeout`) and changes nothing."""
-    record = ctx.store.read_task(task_id)
-    pull_request = (record or {}).get("pull_request") or {}
-    if record is None or record["state"] != "to_merge" or not pull_request.get("number"):
-        raise FactoryError("precondition_failed", f"{task_id} is not waiting for a pull request to be merged",
-                           EXIT_PRECONDITION)
-    number = int(pull_request["number"])
-    found = git.pr_state(number, ctx.main_checkout)
-    state = found.get("state")
-    merged, closed = state == "MERGED", state == "CLOSED"
-    warnings = _apply_merge(task_id, "to_merge", merged, (found.get("mergedAt") or now()) if merged else None,
-                            closed, ctx) if merged or closed != bool(pull_request.get("closed")) else []
-    return {"task": task_id, "pull_request": number, "state": state, "merged": merged}, warnings
-
-
-def _apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed: bool,
-                 ctx: Context) -> list[str]:
-    def apply(current: State) -> State:
-        if current["state"] != state:
-            return current  # something else changed it meanwhile
-        if merged:
-            if current["state"] == "to_merge":
-                current = task_states.transition(current, "merged")
-            current["merged_at"] = when
-        elif current["state"] == "done":
-            current = task_states.transition(current, "unmerged")
-        if current.get("pull_request"):
-            current["pull_request"]["closed"] = closed
-        return current
-
-    previous = ctx.store.read_task(task_id) or {}
-    if merged:
-        record = ctx.store.update_task(task_id, apply, "merged")
-    elif state == "done" or (previous.get("pull_request") or {}).get("closed", False) != closed:
-        record = ctx.store.update_task(task_id, apply, "awaiting_merge" if state == "done" else "pr_closed")
-    else:
-        return []
-    workspace = record.get("workspace")
-    task = task_catalog.catalog(ctx, sync=False).get(task_id)
-    warnings = []
-    if workspace and task:
-        warnings += orca.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"],
-                                     task_cards.card_detail(record))
-    if merged and state == "to_merge":
-        warnings += _after_merge(task_id, record, ctx)
-    return warnings
-
-
-def _record_merge_warnings(task_id: str, warnings: list[str], ctx: Context) -> None:
-    """Keep merge warnings on the task record via the state store, without duplicating existing ones."""
-    if not warnings:
-        return
-    record = ctx.store.read_task(task_id)
-    if record is None:
-        return
-    existing = list(record.get("merge_warnings") or [])
-    if not any(w not in existing for w in warnings):
-        return
-
-    def apply(state: State) -> State:
-        merged = list(dict.fromkeys([*(state.get("merge_warnings") or []), *warnings]))
-        return {**state, "merge_warnings": merged}
-
-    ctx.store.update_task(task_id, apply, "merge_warnings")
-
-
-def _try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
-    """Close ended agents' terminals and clean up when `git.cleanup` is `always`. Never closes a
-    terminal while any run of the task is still alive; never raises."""
-    if alive := workspace_in_use(task_id, ctx):
-        return [f"the workspace of {task_id} was kept: {_in_use_refusal(task_id, alive).message}"]
-    task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
-    seen_terminals: set[tuple[str, str]] = set()
-    for run in task_runs:
-        terminal = run.get("terminal")
-        opener_name = str((terminal.get("opener") if terminal else None) or "orca")
-        ref = terminal.get("ref") if terminal else None
-        if not ref or opener_name == "manual":
-            continue
-        key = (opener_name, str(ref))
-        if key not in seen_terminals:
-            seen_terminals.add(key)
-            spawn.close(run)
-    try:
-        return cleanup(task_id, ctx)[1]
-    except FactoryError as exc:
-        return [f"the workspace of {task_id} was kept: {exc.message}"]
-
-
-def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
-    """Tidy up after a merge: delete the remote branch, and remove the workspace and the local
-    branch when `git.cleanup` is `always` (with `ask`, the person is asked)."""
-    warnings: list[str] = []
-    branch = (record.get("workspace") or {}).get("branch")
-    if branch and git.ref_exists(f"origin/{branch}", ctx.main_checkout):
-        try:
-            git.delete_remote_branch(branch, ctx.main_checkout)
-        except FactoryError as exc:
-            warnings.append(f"the remote branch {branch} was not deleted: {exc.message}")
-    if task_context.task_config(ctx)["git"]["cleanup"] == "always":
-        warnings += _try_auto_cleanup(task_id, ctx)
-    if warnings:
-        _record_merge_warnings(task_id, warnings, ctx)
-    return warnings
-
-
-def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: bool) -> str | None:
-    """Run the archive hook in the workspace. A failure refuses the removal unless `ignore_hook_failure`;
-    then it is returned as the text of what failed, else None."""
-    command = workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive")
-    if not command:
-        return None
-    path = task_context.workspace_path(record)
-    env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
-    done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
-    if done.exit_code == 0:
-        return None
-    why = (f"did not end in {workspaces.ARCHIVE_TIMEOUT} seconds" if done.exit_code is None
-           else f"failed (exit {done.exit_code})")
-    if not ignore_hook_failure:
-        message = (f"the archive hook {why}, so the workspace of {task_id} was kept. Fix the cause and run "
-                   f"`swfactory task cleanup {task_id}` again, or add --ignore-hook-failure to remove it anyway. "
-                   f"{done.output.strip()}")
-        raise FactoryError("archive_hook_failed", message, EXIT_PRECONDITION)
-    return done.output.strip() or why
-
-
-def workspace_in_use(task_id: str, ctx: Context) -> list[dict[str, Any]]:
-    """The agents of a task (lead, reviewer, subagents...) whose process is still alive: removing the
-    workspace under them would break them. Read-only."""
-    return [{"run": run["id"], "role": run["role"], "provider": run["provider"]}
-            for run in runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
-            if runs.liveness(run) == "alive"]
-
-
-def _in_use_refusal(task_id: str, alive: list[dict[str, Any]]) -> FactoryError:
-    who = ", ".join(f"the {a['role']} ({a['provider']})" if a.get("provider") else f"the {a['role']}" for a in alive)
-    return FactoryError("workspace_in_use", f"{who} of {task_id} still {'runs' if len(alive) == 1 else 'run'} in its "
-                        "workspace: close or stop it first", EXIT_PRECONDITION,
-                        [f"{a['role']} {a['run']}" for a in alive])
-
-
-def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
-    """What `cleanup` would remove, for the board to show before the person agrees, and `refusal` when it
-    would be refused now. Changes nothing and does not run the archive hook."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    if record["state"] != "done":
-        task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
-    path = task_context.workspace_path(record)
-    branch = (record.get("workspace") or {}).get("branch")
-    present = path.is_dir()
-    leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
-    ignored = git.ignored_paths(path) if present else []
-    refusal: dict[str, Any] | None = None
-    alive = workspace_in_use(task_id, ctx)
-    if alive:
-        error = _in_use_refusal(task_id, alive)
-        refusal = {"code": error.code, "message": error.message, "details": [f"{a['role']} {a['run']}" for a in alive]}
-    elif leftovers:
-        refusal = {"code": "workspace_not_clean", "message": f"the workspace of {task_id} has uncommitted files: "
-                   "commit or discard them first", "details": leftovers[:20]}
-    hook = bool(present and workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive"))
-    steps = [f"Run the archive hook, then remove the workspace {path}." if hook else
-             f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone)."]
-    if branch:
-        steps.append(f"Delete the local branch {branch} (the merge is on the base branch).")
-    return {"task": task_id, "state": record["state"], "path": str(path), "workspace_present": present,
-            "branch": branch, "archive_hook": hook,
-            "uncommitted": leftovers[:20], "uncommitted_count": len(leftovers),
-            "ignored": ignored[:5], "ignored_count": len(ignored), "refusal": refusal, "steps": steps}
-
-
-def cleanup(task_id: str, ctx: Context, keep: bool = False,
-            ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """Remove a merged task's workspace and its local branch (or, with `keep`, record that the
-    person keeps them). Refused while an agent still runs in the workspace (`workspace_in_use`), while it
-    has uncommitted or untracked files, and when the
-    repo's archive hook fails (unless `ignore_hook_failure`)."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    if record["state"] != "done":
-        task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
-    if keep:
-        ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "kept"}, "cleanup_kept")
-        return {"task": task_id, "kept": True}, []
-    workspace = record.get("workspace") or {}
-    path = task_context.workspace_path(record)
-    if alive := workspace_in_use(task_id, ctx):
-        raise _in_use_refusal(task_id, alive)
-    if path.is_dir():
-        leftovers = git.run(["status", "--porcelain"], path).splitlines()
-        if leftovers:
-            raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted files",
-                               EXIT_PRECONDITION, leftovers[:20])
-        waived = _archive(task_id, record, ctx, ignore_hook_failure)
-        workspaces.remove(path, ctx.main_checkout)
-    else:
-        waived = None
-        workspaces.remove(path, ctx.main_checkout)  # forgets a folder that was deleted by hand
-    warnings: list[str] = []
-    if waived:
-        warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
-                        f"may be left behind ({waived})")
-    branch = workspace.get("branch")
-    if branch and git.ref_exists(f"refs/heads/{branch}", ctx.main_checkout):
-        try:
-            git.run(["branch", "-q", "-D", branch], ctx.main_checkout)
-        except FactoryError as exc:
-            warnings.append(f"the local branch {branch} was kept: {exc.message}")
-
-    def finish_cleanup(state: State) -> State:
-        kept_prefix = f"the workspace of {task_id} was kept:"
-        remaining = [w for w in (state.get("merge_warnings") or []) if not w.startswith(kept_prefix)]
-        updated = {**state, "cleanup": "done"}
-        if remaining:
-            updated["merge_warnings"] = remaining
-        else:
-            updated.pop("merge_warnings", None)
-        return updated
-
-    ctx.store.update_task(task_id, finish_cleanup, "cleanup")
-    data = {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}
-    if waived:
-        data["archive_hook_failed"] = True
-    return data, warnings
-
-
-def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
-    """A merged task whose workspace is still there and cleanup has not finished or been declined."""
-    return (record is not None and record["state"] == "done" and cfg["git"]["cleanup"] in ("ask", "always")
-            and not record.get("cleanup") and bool(record.get("workspace"))
-            and task_context.workspace_path(record).is_dir())
-
-
-def retry_cleanups(ctx: Context) -> list[str]:
-    """Retry cleanup for merged tasks when `git.cleanup` is `always` and the workspace is still
-    present. Cheap when nothing is pending; never raises."""
-    try:
-        cfg = task_context.task_config(ctx)
-    except FactoryError as exc:
-        return [f"cannot retry cleanup: {exc.message}"]
-    if cfg["git"]["cleanup"] != "always" or not ctx.store.root.is_dir():
-        return []
-    warnings: list[str] = []
-    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
-        task_id = path.name.removesuffix(".events.jsonl")
-        try:
-            record = ctx.store.read_task(task_id)
-            if not cleanup_pending(record, cfg):
-                continue
-            found = _try_auto_cleanup(task_id, ctx)
-            if found:
-                _record_merge_warnings(task_id, found, ctx)
-                warnings += found
-        except FactoryError as exc:
-            msg = f"the workspace of {task_id} was kept: {exc.message}"
-            with contextlib.suppress(FactoryError):
-                _record_merge_warnings(task_id, [msg], ctx)
-            warnings.append(msg)
-    return warnings
-
-
-def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person says a `to_merge` task is merged (for example squashed without `gh`). On a task
-    already `done` it changes nothing."""
-    task, record = task_catalog.started_task(task_id, ctx)
-    if record["state"] == "done":
-        return {"task": task_id, "state": "done", "already": True}, []
-    if record["state"] != "to_merge":
-        raise FactoryError("not_merged", f"{task_id} is {record['state']}, not waiting to be merged",
-                           EXIT_PRECONDITION)
-    when = (_pull_request_state(record, ctx) or {}).get("mergedAt")
-    if not when:
-        base = ctx.base()
-        when = (_merged(record, base, ctx.main_checkout) if base else None) or now()
-    return {"task": task_id, "state": "done"}, _apply_merge(task_id, "to_merge", True, when, False, ctx)
-
-
 def list_tasks(ctx: Context, observe: bool = True) -> dict[str, Any]:
     """Without `observe`, only what is on disk: no git, `gh` or Orca."""
     if observe:
-        record_merges(ctx)
+        task_merges.record_merges(ctx)
         task_remote_checks.record_deploys(ctx)
     all_tasks = task_catalog.catalog(ctx)
     return {"tasks": [task_views.view(task, ctx, ask=observe) for task in all_tasks.values()]}
@@ -451,7 +119,7 @@ def _brief_parts(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
-    record_merges(ctx)
+    task_merges.record_merges(ctx)
     task_remote_checks.record_deploys(ctx)
     task = task_catalog.find_task(task_id, ctx)
     limits.refresh(task_id, ctx)
@@ -592,46 +260,6 @@ def _behind(record: State | None, ctx: Context) -> int | None:
         return None  # showing a task never fails for this
 
 
-def update(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Fetch and merge the base branch into the task's branch (never a rebase). Conflicts are left
-    in progress for the person or the lead; approvals and task state are not touched."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    cwd = task_context.workspace_path(record) if record.get("workspace") else None
-    if cwd is None or not cwd.is_dir():
-        raise FactoryError("workspace_missing", f"{task_id} has no workspace to update", EXIT_PRECONDITION)
-    with locks.task_verify(ctx.store.root, task_id):  # not while a verify runs in this worktree
-        return _update(task_id, record, cwd, ctx)
-
-
-def _update(task_id: str, record: State, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    base = ctx.base_or_raise()
-    changed, _untracked = git.uncommitted(cwd)
-    if changed or git.ref_exists("MERGE_HEAD", cwd):
-        raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted changes: commit or "
-                           "discard them (or finish the merge) before updating", EXIT_PRECONDITION, changed[:20])
-    warnings = sync.fetch(ctx.main_checkout, ctx.store.root, force=True)
-    ref = git.base_ref(base, cwd)
-    before = git.run(["rev-parse", "HEAD"], cwd)
-    conflicts = git.merge(ref, cwd)
-    head = git.run(["rev-parse", "HEAD"], cwd)
-    if head != before and record["state"] in ("in_review", "to_merge"):
-        warnings.append(f"{task_id} is {record['state']} and its branch moved: the checks and reviews recorded "
-                        "so far ran on the previous commit")
-    data: dict[str, Any] = {"task": task_id, "base": ref, "conflicts": conflicts,
-                            "commit": None if conflicts else head,
-                            "behind": git.behind(base, cwd)}
-    if not conflicts:
-        data["freshness"] = task_evidence.task_freshness(
-            task_catalog.find_task(task_id, ctx), record, task_context.task_config(ctx), ctx, fallback=before)
-        if data["freshness"] and data["freshness"]["kind"] in ("code", "overlap"):
-            warnings.append(data["freshness"]["summary"])
-    if conflicts:
-        then = "publish" if record["state"] == "to_merge" else "verify"  # a finished task is tested by publish
-        data["next"] = ("resolve the conflicts, `git add` the files, `git commit`, "
-                        f"then run swfactory task {then} {task_id} again")
-    return data, warnings
-
-
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
 AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
 
@@ -653,7 +281,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
                            next=f"swfactory task show {task_id}")
     base = ctx.base_or_raise()
-    synced = sync_repo(ctx)
+    synced = task_branch.sync_repo(ctx)
     shown = task_views.view(task, ctx)
     if shown["state"] != "ready":
         raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
@@ -678,7 +306,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
         ctx.store.release_claim(task_id)  # the task goes back to ready
         raise
-    synced += _off_todo(task_id, ctx) + _push_quietly(workspace["branch"], ctx)
+    synced += _off_todo(task_id, ctx) + task_branch.push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
     warnings = synced + _show_in_orca(ctx)
     warnings += orca.update_card(Path(workspace["path"]), task_id, task["title"], "in_progress", next_action,
@@ -839,18 +467,6 @@ def _build_skill(ctx: Context) -> str:
             any((base / "factory-implement").is_dir() for base in installed):
         return "factory-implement"
     return "factory-build"
-
-
-def _push_quietly(branch: str, ctx: Context) -> list[str]:
-    """Push the task branch so it is visible on the remote (at claim) and backed up (at finish);
-    a failure is only a warning."""
-    if not git.has_remote("origin", ctx.main_checkout):
-        return []
-    try:
-        git.push_branch(branch, ctx.main_checkout)
-    except FactoryError as exc:
-        return [f"the branch {branch} was not pushed: {exc.message}"]
-    return []
 
 
 def open_run(run_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
@@ -1078,7 +694,7 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
             warnings.append(f"finished, but publishing failed: {exc.message}")
             next_step = f"swfactory task publish {task_id}"
     else:
-        warnings += _push_quietly(updated["workspace"]["branch"], ctx)
+        warnings += task_branch.push_quietly(updated["workspace"]["branch"], ctx)
         if pr_on_done in ("offer", "always"):
             next_step = f"swfactory task publish {task_id}"
     data = {
@@ -1137,7 +753,7 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
         pr = {}
     if pr.get("state") == "MERGED":  # the person merged it while swfactory waited
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base_or_raise())
-        warnings += _apply_merge(task_id, "to_merge", True, pr.get("mergedAt") or now(), False, ctx)
+        warnings += task_merges.apply_merge(task_id, "to_merge", True, pr.get("mergedAt") or now(), False, ctx)
         data.update(merged=True, state="done", ci=ci)
         return warnings
     data["ci"] = ci
@@ -1248,7 +864,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                         f"into {base} yourself")
     if merged:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
-        warnings += _apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
+        warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     if scan is not None and pull_request:
@@ -1299,32 +915,13 @@ def _proven_words(record: State) -> str:
 STALE_MINUTES = 10
 
 
-def sync_repo(ctx: Context, force: bool = True) -> list[str]:
-    """Fetch origin, bring the local base branch up to date (see swfactory.sync) and record the
-    tasks whose work is now merged."""
-    warnings = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force)
-    return warnings + record_merges(ctx) + task_remote_checks.record_deploys(ctx)
-
-
-def sync_command(ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """`swfactory sync`: fetch, update the base branch and report where it stands."""
-    warnings = sync_repo(ctx)
-    base = ctx.base()
-    data: dict[str, Any] = {"base": base, "head": None}
-    if base and not git.ref_exists(base, ctx.main_checkout):
-        warnings.append(f"the base branch {base} does not exist here: set [git] base in .factory/config.toml")
-    if base and git.ref_exists(base, ctx.main_checkout):
-        data["head"] = git.run(["rev-parse", base], ctx.main_checkout)
-    return data, warnings
-
-
 def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Summary, every task and what needs attention, with liveness from Orca. Fetches and looks
     for merges, deploys and usage limits first, at most once a minute (`full`: looks always)."""
     synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
     observe = sync.observation_due(ctx.store.root) or full
     if observe:
-        synced += record_merges(ctx) + task_remote_checks.record_deploys(ctx)
+        synced += task_merges.record_merges(ctx) + task_remote_checks.record_deploys(ctx)
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
@@ -1485,7 +1082,7 @@ def _next_step(
     if state == "to_merge" and record:
         return _after_finish(record, task, ctx, ask)
     if state == "done":
-        if cleanup_pending(record, cfg):
+        if task_cleanup.cleanup_pending(record, cfg):
             if cfg["git"]["cleanup"] == "always":
                 return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
             return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
@@ -1525,7 +1122,7 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
         raise FactoryError("usage_error", f"the feedback has {len(feedback)} characters; the limit is {MAX_FEEDBACK}",
                            EXIT_USAGE)
     task, record = task_catalog.started_task(task_id, ctx)
-    warnings = record_merges(ctx)
+    warnings = task_merges.record_merges(ctx)
     record = ctx.store.read_task(task_id) or record
     if record["state"] == "done":
         raise FactoryError("already_merged", f"{task_id} was merged: ask for a new change or a quick fix instead",

@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from swfactory import board_merges, board_starts, planning, reviewers, task_approvals, task_cards, task_resume, tasks
+from swfactory import (
+    board_merges,
+    board_starts,
+    planning,
+    reviewers,
+    task_approvals,
+    task_cards,
+    task_cleanup,
+    task_resume,
+    tasks,
+)
 from swfactory.board_actions.spec import (
     AGENT,
     REVIEWER,
@@ -133,8 +143,8 @@ def _recover(p: Params, ctx: Context) -> Result:
 def _cleanup(p: Params, ctx: Context) -> Result:
     task = p["task"]
     if p["preview"]:
-        return tasks.cleanup_preview(task, ctx), []
-    return tasks.cleanup(task, ctx, p["keep"])
+        return task_cleanup.cleanup_preview(task, ctx), []
+    return task_cleanup.cleanup(task, ctx, p["keep"])
 
 
 TODO_TASK = Action(

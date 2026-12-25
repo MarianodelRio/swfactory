@@ -8,7 +8,7 @@ from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import git as gitmod
-from swfactory import task_catalog, task_context, task_evidence, tasks
+from swfactory import task_branch, task_catalog, task_context, task_evidence
 
 
 def _evidence_covers(ctx, cwd):
@@ -36,7 +36,7 @@ def test_task_update_keeps_the_review_after_such_a_merge(ctx, tmp_path, working)
     _reviewed(ctx, tmp_path)
     working.commit("docs/lesson.md", "learned\n", "a lesson")
     working.commit(".factory/changes/CHG-0099/design.md", "other design\n", "another design")
-    tasks.update(TASK, ctx)
+    task_branch.update(TASK, ctx)
     assert status(ctx) == {"review": "passed"}
 
 

@@ -42,6 +42,9 @@ published to PyPI via GitHub Actions trusted publishing.
 - `task_remote_checks.py` — remote checks for tasks: GitHub PR CI, code scanning alerts, and
   environment deploy checks.
 - `task_views.py` — read-only task views and state/liveness projections.
+- `task_cleanup.py` — task workspace cleanup: preview, archive hook, removal, and auto-cleanup retries.
+- `task_merges.py` — task merge detection and recording.
+- `task_branch.py` — task branch updates, pushes, and repository syncing.
 - `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.

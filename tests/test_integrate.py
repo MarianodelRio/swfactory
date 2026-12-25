@@ -10,7 +10,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
-from swfactory import landing
+from swfactory import landing, task_cleanup
 
 
 @pytest.fixture(autouse=True)
@@ -222,7 +222,7 @@ def test_cleanup_always_closes_ended_terminals_and_cleans_up(finished, fake_orca
 def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finished, fake_orca, capsys):  # noqa: F811
     from launcher_support import set_liveness
 
-    from swfactory import config, runs, tasks
+    from swfactory import config, runs
 
     set_git(finished["repo"], cleanup="always")
     state = finished["repo"].root / ".factory" / "state"
@@ -239,7 +239,7 @@ def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finish
     assert not any(c[:2] == ["terminal", "close"] for c in fake_orca.calls())
     cfg = config.load_config(finished["repo"].root / ".factory" / "config.toml")
     record = finished["store"].read_task(TASK)
-    assert tasks.cleanup_pending(record, cfg) is True
+    assert task_cleanup.cleanup_pending(record, cfg) is True
     assert "cleanup pending" in task["next_step"]
     assert any("still runs" in w for w in (record.get("merge_warnings") or []))
 

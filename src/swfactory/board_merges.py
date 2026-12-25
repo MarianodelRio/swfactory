@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from swfactory import task_catalog, tasks
+from swfactory import task_catalog, task_merges
 from swfactory.output import FactoryError, mask_secrets
 from swfactory.state import iso
 from swfactory.task_context import Context
@@ -35,7 +35,7 @@ def check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
     """Ask GitHub about the task's pull request now and remember what happened, `gh` failing included."""
     key = (str(ctx.store.root), task_id)
     try:
-        found = tasks.check_pull_request(task_id, ctx)
+        found = task_merges.check_pull_request(task_id, ctx)
     except FactoryError as exc:
         _merge_checks[key] = (time.monotonic(), iso(time.time()), mask_secrets(exc.message))
         raise
