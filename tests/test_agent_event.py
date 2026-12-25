@@ -73,3 +73,16 @@ def test_it_starts_fast(tmp_path):
         "print('swfactory.cli' in sys.modules)")], env=environment, input="{}", capture_output=True, text=True)
     assert imported.stdout.strip() == "False"  # the heavy CLI module was never imported
     assert min(times) < 1.5  # generous: CI machines are slow; the real target is measured by hand
+
+
+def test_outside_a_run_the_payload_is_not_read(tmp_path, monkeypatch):
+    """No run: nothing to record, so stdin is never read (a hook started with an open stdin cannot block);
+    only an event a provider answers outside a run (Antigravity's PreToolUse guard) reads it."""
+    monkeypatch.delenv("SWFACTORY_RUN", raising=False)
+    read = []
+    monkeypatch.setattr(entry, "_read_payload", lambda: read.append(True) or {})
+    entry.agent_event("Stop")
+    entry.agent_event("antigravity.Title")
+    assert read == []
+    entry.agent_event("antigravity.PreToolUse")
+    assert read == [True]

@@ -275,7 +275,8 @@ def test_usage_limit_detected_reset_text(text, expected):
 def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
     from types import SimpleNamespace
 
-    from swfactory import antigravity, launcher, runs
+    from swfactory import launcher, runs
+    from swfactory.adapters.agents import antigravity
 
     store = store_of(working)
     ctx = context(working)

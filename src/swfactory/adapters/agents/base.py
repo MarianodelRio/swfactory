@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
+from swfactory import runs, system
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
 # command-line arguments. None adds nothing.
@@ -58,3 +58,12 @@ class AgentProvider:
     def warnings(self, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
         """Warnings about launch configuration (e.g. missing MCP servers)."""
         return []
+
+    answers_without_run: tuple[str, ...] = ()  # events answered on stdout even outside a run
+
+    def handle_event(self, event: str, payload: dict[str, Any],
+                     root: Path | None = None, run_id: str = "") -> dict[str, Any] | None:
+        """Handle one hook event for this provider; return a JSON response for stdout, or None."""
+        if root is not None and run_id:
+            runs.record_event(root, run_id, event, payload)
+        return None
