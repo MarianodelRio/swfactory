@@ -31,6 +31,11 @@ published to PyPI via GitHub Actions trusted publishing.
   `check_problems`, `outdated_manual_evidence`).
 - `task_cards.py` — task card summaries (`card_detail`, `card`, `open_rework`, `last_attempt`,
   `verified_count`) and Orca card updates.
+- `task_execution.py` — running checks and verify environments: readiness, environment variables,
+  and evidence folders.
+- `task_remote_checks.py` — remote checks for tasks: GitHub PR CI, code scanning alerts, and
+  environment deploy checks.
+- `task_views.py` — read-only task views and state/liveness projections.
 - `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
 - `limit_text.py` — a usage limit in words: reset times parsed, shown and described.

@@ -10,7 +10,7 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, store  # noqa: F401 - fixtures
 
-from swfactory import locks, tasks
+from swfactory import locks, task_execution, tasks
 from swfactory.cli import main
 
 OTHER = "CHG-0012-02"
@@ -312,7 +312,7 @@ def test_environment_not_ready_fails_check_the_same_way(claimed, capsys, tmp_pat
 ])
 def test_environment_not_ready_when_it_cannot_run_or_times_out(
         claimed, capsys, monkeypatch, ready, reason):  # noqa: F811
-    monkeypatch.setattr(tasks, "READY_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(task_execution, "READY_TIMEOUT_SECONDS", 0.5)
     configure(claimed, ready=ready)
     code, out = cli(capsys, "check")
     assert out["error"]["code"] == "environment_not_ready", out

@@ -59,8 +59,10 @@ from swfactory import (
     task_cards,
     task_catalog,
     task_context,
+    task_remote_checks,
     task_resume,
     task_states,
+    task_views,
     tasks,
     tokens,
     trust,
@@ -216,14 +218,14 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
               if base and any(records.values()) else "")
     heads = (git.worktree_heads(ctx.main_checkout)
-             if any(r is not None and r["state"] in tasks.ACTIVE for r in records.values()) else {})
+             if any(r is not None and r["state"] in task_views.ACTIVE for r in records.values()) else {})
     run_index = runs.by_subject(ctx.store.root)
     places = locks.verify_places(ctx.store.root)
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
         working = record is not None and record["state"] in task_states.WORKING
-        active = record is not None and record["state"] in tasks.ACTIVE
+        active = record is not None and record["state"] in task_views.ACTIVE
         live = activity.liveness(record, ctx.store.root) if working and record else None
         missing = activity.workspace_missing(record) if active and record else False
         finished = record is not None and record["state"] == "to_merge"
@@ -254,7 +256,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["approval_waiting"] = _approval_waiting(record)
         row["attention"] = _attention(row)
         row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
-                                if record and record["state"] in tasks.ACTIVE else None)
+                                if record and record["state"] in task_views.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["merge_warnings"] = list((record or {}).get("merge_warnings") or [])
@@ -392,7 +394,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
         return compute()
     workspace = task_context.workspace_path(record) if record.get("workspace") else None
     exists = workspace is not None and workspace.is_dir()
-    head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in tasks.ACTIVE else None
+    head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in task_views.ACTIVE else None
     key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
     cache_key = (str(ctx.store.root), task["id"])
     cached = _rows.get(cache_key)
@@ -403,7 +405,7 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
     attempt = task_cards.last_attempt(record)
     checkpoint = record.get("last_checkpoint") or {}
     return {**cached[2], "liveness": live, "broken_link": missing,
-            "minutes_since_checkpoint": tasks._minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
+            "minutes_since_checkpoint": task_views.minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
 
 
 def _approval_waiting(record: dict[str, Any] | None) -> bool:
@@ -461,7 +463,7 @@ def _ci(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | 
     cached = _ci_cache.get(key)
     if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
         return cached[2]
-    ci = tasks.ci_status(record, ctx)
+    ci = task_remote_checks.ci_status(record, ctx)
     _ci_cache[key] = (changed, time.monotonic(), ci)
     return ci
 
@@ -475,7 +477,7 @@ def _code_scanning(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[s
     cached = _scan_cache.get(key)
     if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
         return cached[2]
-    scan = tasks.code_scanning_status(record, ctx)
+    scan = task_remote_checks.code_scanning_status(record, ctx)
     _scan_cache[key] = (changed, time.monotonic(), scan)
     return scan
 
@@ -1618,7 +1620,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # own (the person's clicks go through `act`).
             sync.fetch(main_checkout, state_dir, force=False)
             tasks.record_merges(ctx)
-            tasks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
+            task_remote_checks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
         if jobs:
             board_merges.watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge

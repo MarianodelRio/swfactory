@@ -264,7 +264,7 @@ def test_status_with_off_reads_nothing(finished, fake_gh, capsys):  # noqa: F811
 
 
 def test_the_scanning_view_names_the_policy():
-    view = __import__("swfactory.tasks", fromlist=["x"]).code_scanning_view
+    view = __import__("swfactory.task_remote_checks", fromlist=["x"]).code_scanning_view
     scan_ok = {"status": "ok", "new": [alert(1)], "count": 1}
     pr = {"number": 4, "url": "https://github.com/o/r/pull/4"}
     assert view("block", scan_ok, pr)["blocked"] is True and view("warn", scan_ok, pr)["blocked"] is False
