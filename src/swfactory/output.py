@@ -189,7 +189,7 @@ def wait_line(data: dict[str, Any]) -> str:
     return line
 
 
-def _checks(data: dict[str, Any]) -> dict[str, Any]:
+def compact_checks(data: dict[str, Any]) -> dict[str, Any]:
     checks = {}
     for name, result in data["checks"].items():
         kept = {"status": result["status"], "seconds": result.get("seconds")}
@@ -303,11 +303,8 @@ COMPACT: dict[str, Compact] = {
     "design show": Compact(_design, ("tasks", "problems")),
     "design approve": Compact(payload=("tasks",)),
     "design reject": Compact(payload=("tasks",)),
-    "check": Compact(_checks, ("checks",)),
+    "check": Compact(compact_checks, ("checks",)),
     "idea list": Compact(payload=("ideas",)),
-    "quick list": Compact(payload=("quick",)),
-    "quick proof": Compact(payload=("output",)),
-    "quick check": Compact(_checks, ("checks", "suggest_review")),
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes", "open_findings")),
     "task verify": Compact(_verify, ("failed",)),
