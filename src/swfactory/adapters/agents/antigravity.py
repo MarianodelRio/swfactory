@@ -32,6 +32,60 @@ FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit 
 DESIGN_DECISION = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
 TRANSCRIPT_TAIL_BYTES = 64 * 1024
 ANTIGRAVITY_TOKENS = ("input_tokens", "cache_read_tokens", "output_tokens")
+GEMINI_CODENAMES = ("neon", "carbon", "hydrogen")
+GEMINI_ID = re.compile(r"gemini-[a-z0-9.]+(?:-[a-z0-9.]+)*")
+GEMINI_BARE = re.compile(
+    r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
+        names="|".join(GEMINI_CODENAMES)))
+
+
+def _gemini_id(wanted: str) -> str | None:
+    """What the person said as a Gemini id ("Gemini 4 Neon", "neon 4", "4 neon" are all `gemini-4-neon`),
+    or None when it is not a Gemini model."""
+    said = re.sub(r"[\s_]+", "-", wanted.strip().lower())
+    if GEMINI_ID.fullmatch(said):
+        return said
+    bare = GEMINI_BARE.fullmatch(said)
+    if bare is None:
+        return None
+    return f"gemini-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
+
+
+def usage_windows(data: Any) -> dict[str, dict[str, Any] | None]:
+    """Extract `{session, weekly}` for the Gemini group from `agy usage --json`, tolerating missing fields."""
+    empty: dict[str, dict[str, Any] | None] = {"session": None, "weekly": None}
+    if not isinstance(data, dict):
+        return empty
+    command = data.get("command")
+    if isinstance(command, dict):
+        inner = command.get("data")
+        groups = inner.get("groups") if isinstance(inner, dict) else None
+    else:
+        groups = data.get("groups")
+    if not isinstance(groups, list):
+        return empty
+    gemini = next(
+        (g for g in groups if isinstance(g, dict) and isinstance(g.get("name"), str) and "gemini" in g["name"].lower()),
+        None,
+    )
+    if not isinstance(gemini, dict) or not isinstance(gemini.get("buckets"), list):
+        return empty
+    windows: dict[str, dict[str, Any] | None] = dict(empty)
+    mapping = {"5h": "session", "weekly": "weekly"}
+    for bucket in gemini["buckets"]:
+        if not isinstance(bucket, dict):
+            continue
+        key = mapping.get(str(bucket.get("window") or ""))
+        if not key:
+            continue
+        remaining = bucket.get("remaining_fraction")
+        if not isinstance(remaining, (int, float)) or isinstance(remaining, bool):
+            continue
+        used_percent = max(0, min(100, round((1.0 - float(remaining)) * 100)))
+        reset_time = bucket.get("reset_time")
+        resets_at = reset_time.strip() if isinstance(reset_time, str) and reset_time.strip() else None
+        windows[key] = {"used_percent": used_percent, "resets_at": resets_at}
+    return windows
 
 
 def usage(row: dict[str, Any], into: dict[str, float]) -> bool:
@@ -337,3 +391,23 @@ class Antigravity(AgentProvider):
         if reported and reported - seen_at > timedelta(hours=5):
             return "weekly"
         return text_limit_window(text)
+
+    usage_args = ("usage", "--json")
+    usage_source = "agy"
+
+    def usage_windows(self, raw: Any) -> dict[str, dict[str, Any] | None]:
+        return usage_windows(raw)
+
+    def accepts_catalog_model(self, model_id: str) -> bool:
+        return model_id.startswith("gemini-")
+
+    def complete_model(self, wanted: str) -> str | None:
+        return _gemini_id(wanted)
+
+    def resolve_unlisted_model(self, wanted: str, effort: str | None,
+                               models: list[dict[str, Any]]) -> str | None:
+        if not effort:
+            wanted_id = wanted.strip()
+            if any(wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}" for m in models for e in m["efforts"]):
+                return wanted_id
+        return None

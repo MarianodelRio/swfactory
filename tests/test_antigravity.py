@@ -264,7 +264,7 @@ def test_usage_windows_picks_gemini_group_and_ignores_claude_gpt() -> None:
             },
         },
     }
-    assert antigravity.usage_windows(payload) == {
+    assert antigravity_adapter.usage_windows(payload) == {
         "session": {"used_percent": 25, "resets_at": None},
         "weekly": {"used_percent": 97, "resets_at": "2026-12-26T00:00:00Z"},
     }
@@ -282,4 +282,4 @@ def test_usage_windows_picks_gemini_group_and_ignores_claude_gpt() -> None:
                                                   {"window": "weekly", "remaining_fraction": "bad"}]}]}}},
 ])
 def test_usage_windows_tolerates_missing_and_unexpected_fields(payload: object) -> None:
-    assert antigravity.usage_windows(payload) == {"session": None, "weekly": None}
+    assert antigravity_adapter.usage_windows(payload) == {"session": None, "weekly": None}

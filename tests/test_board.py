@@ -1251,7 +1251,7 @@ def test_usage_entries_pass_through_plan_without_account_ids():
             },
             "codex": {"accounts": [], "session": None, "weekly": None},
         },
-        agy_usage=None,
+        local_usage=None,
         orca_at="2026-12-23T12:00:00Z",
     )
     by_provider = {entry["provider"]: entry for entry in entries}

@@ -39,7 +39,26 @@ CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "Notificatio
 CLAUDE_INTERNAL = ("<task-notification>", "<local-command", "<command-name>")
 CLAUDE_USAGE = (("input_tokens", "input"), ("output_tokens", "output"),
                 ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_creation"))
+# Claude's ids: claude-<family>-<major>[-<minor>][-<date>][1m]. Without the `claude-` prefix, only
+# these families are completed.
+CLAUDE_FAMILIES = ("opus", "sonnet", "haiku", "fable")
+CLAUDE_ID = re.compile(r"(?:claude-)?([a-z]+)-(\d+(?:-\d{1,2})*)(-\d{8})?(\[1m\])?")
+# Claude Code's aliases (`default` resets to the account's model); each takes a `[1m]` suffix.
+CLAUDE_ALIAS = re.compile(r"(?:default|best|fable|opus|sonnet|haiku|opusplan)(?:\[1m\])?")
 _subagent_cache: dict[Path, tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def _claude_id(wanted: str) -> str | None:
+    """What the person said as a full Claude id ("Opus 5.5", "opus-5.5" and "claude-opus-5.5" are
+    all `claude-opus-5-5`), or None when it is not a family and a version (an alias such as `opus`,
+    an older or a cloud provider's id)."""
+    said = re.sub(r"[\s._]+", "-", re.sub(r"\s*\[", "[", wanted.strip().lower()))
+    if CLAUDE_ALIAS.fullmatch(said):
+        return said
+    match = CLAUDE_ID.fullmatch(said)
+    if match is None or not (said.startswith("claude-") or match[1] in CLAUDE_FAMILIES):
+        return None
+    return f"claude-{match[1]}-{match[2]}{match[3] or ''}{match[4] or ''}"
 
 
 def _limit_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
@@ -354,3 +373,13 @@ class Claude(AgentProvider):
 
     def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
         return text_limit_window(text)
+
+    def complete_model(self, wanted: str) -> str | None:
+        return _claude_id(wanted)
+
+    def resolve_unlisted_model(self, wanted: str, effort: str | None,
+                               models: list[dict[str, Any]]) -> str | None:
+        alias = _claude_id(wanted)
+        if alias and CLAUDE_ALIAS.fullmatch(alias):
+            return alias  # Claude Code takes its aliases whether or not the catalog lists them
+        return None

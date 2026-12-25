@@ -225,3 +225,23 @@ class AgentProvider:
     def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str | None:
         """Which limit window (`session` or `weekly`) a limit message belongs to, or None."""
         return None
+
+    usage_args: tuple[str, ...] = ()
+    usage_source: str | None = None
+
+    def usage_windows(self, raw: Any) -> dict[str, Any]:
+        """Extract `{session, weekly}` usage windows from this provider's raw usage output, or empty."""
+        return {}
+
+    def accepts_catalog_model(self, model_id: str) -> bool:
+        """Whether `model_id` from Orca's catalog is offered by this provider."""
+        return True
+
+    def complete_model(self, wanted: str) -> str | None:
+        """Complete a human model name (`wanted`) into this provider's model id scheme, or None."""
+        return None
+
+    def resolve_unlisted_model(self, wanted: str, effort: str | None,
+                               models: list[dict[str, Any]]) -> str | None:
+        """Resolve `wanted` when it is not in Orca's `models` list for this provider, or None."""
+        return None
