@@ -14,7 +14,6 @@ from swfactory import (
     improve_run,
     paths,
     planning,
-    quick,
     reviews,
     sessions,
     task_approvals,
@@ -342,27 +341,6 @@ def _build_idea(groups: Any, command: BuildFn) -> None:
     idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
 
 
-def _build_quick(groups: Any, command: BuildFn) -> None:
-    quick_group = groups.add_parser("quick", help="short record for quick changes")
-    quick_cmds = quick_group.add_subparsers(dest="action", required=True, metavar="<action>")
-    q_start = command(quick_cmds, "start", "quick start", "start a quick change record")
-    q_start.add_argument("what")
-    q_start.add_argument("--idea", help="the board idea (I-N) this change comes from; it is retired")
-    q_proof = command(quick_cmds, "proof", "quick proof", "record a failing-then-passing proof for a bug fix")
-    q_proof.add_argument("id")
-    q_proof_mode = q_proof.add_mutually_exclusive_group(required=True)
-    q_proof_mode.add_argument("--fails", metavar="COMMAND", help="command that must fail now")
-    q_proof_mode.add_argument("--passes", action="store_true", help="re-run the recorded command; it must pass")
-    command(quick_cmds, "check", "quick check", "run project checks and suggest review if risky").add_argument("id")
-    q_finish = command(quick_cmds, "finish", "quick finish", "finish a quick change")
-    q_finish.add_argument("id")
-    q_finish.add_argument("--why", required=True, help="one sentence explaining why")
-    q_finish.add_argument("--review", choices=["passed"], help="mark review as passed")
-    q_finish.add_argument("--pr", type=int, help="pull request number")
-    command(quick_cmds, "drop", "quick drop", "drop a quick change").add_argument("id")
-    command(quick_cmds, "list", "quick list", "list quick changes, newest first")
-
-
 def _build_task(groups: Any, command: BuildFn) -> None:
     task = groups.add_parser("task", help="task lifecycle")
     task_cmds = task.add_subparsers(dest="action", required=True, metavar="<action>")
@@ -630,19 +608,6 @@ IDEA = Legacy(
         "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
         "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
         "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
-    },
-)
-QUICK = Legacy(
-    build=_build_quick,
-    handlers={
-        "quick start": lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
-        "quick proof": lambda a: (quick.proof_passes(a.id, paths.repo_root(), task_context()) if a.passes
-                                  else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())),
-        "quick check": lambda a: quick.check(a.id, paths.repo_root(), task_context()),
-        "quick finish": lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr,
-                                               paths.repo_root(), task_context()),
-        "quick drop": lambda a: quick.drop(a.id, task_context()),
-        "quick list": lambda a: quick.list_entries(state_dir(), full=a.full),
     },
 )
 TASK = Legacy(
