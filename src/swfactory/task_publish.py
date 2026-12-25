@@ -1,0 +1,224 @@
+"""Task publishing: pushing the task branch, opening/merging its PR, and waiting on CI.
+
+Raises FactoryError with these codes:
+- usage_error (EXIT_USAGE): `--wait-ci` given a negative number of minutes.
+- publish_running (EXIT_PRECONDITION): `task publish` while another publish for the same task holds the lock.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from swfactory import (
+    activity,
+    git,
+    landing,
+    orca,
+    pr_body,
+    sync,
+    system,
+    task_cards,
+    task_catalog,
+    task_context,
+    task_evidence,
+    task_execution,
+    task_merges,
+    task_remote_checks,
+    task_states,
+    task_views,
+)
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.state import State, now
+from swfactory.task_context import Context
+
+
+def publish(task_id: str, ctx: Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
+    """Push the task branch (only it, never forced) and open its PR against the base branch, or
+    reuse the open one; a task that integrates by `merge` has its PR merged right away, unless its
+    CI failed or is still running after `wait_ci` minutes. With `pr` (the person merges) `wait_ci`
+    waits for the CI of the pushed commit and reports it, never merging. Without a usable `gh` the PR
+    (and the merge) is left to the person."""
+    if wait_ci < 0:
+        raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
+    with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
+        if not free:
+            raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
+                               next=f"once it ends, read the result: swfactory task show {task_id}")
+        data, warnings = _publish(task_id, ctx, wait_ci)
+    if wait_ci and data["integrate"] != "merge" and data["pull_request"] and not data["merged"]:
+        warnings += _wait_pr_ci(task_id, data, ctx, wait_ci)  # the lock is released: nothing is held while waiting
+    return data, warnings
+
+
+def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) -> list[str]:
+    """`pr` mode with `--wait-ci`: wait for the CI of the pushed commit and put it in `data["ci"]` with what to do
+    next. Never merges, never updates the branch; a PR the person merged meanwhile is recorded as merged."""
+    number, branch = data["pull_request"]["number"], data["branch"]
+    head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+    if head is None:
+        return []
+    ci, error = landing.wait_for_ci(number, head, minutes, ctx.main_checkout)
+    warnings: list[str] = []
+    try:
+        pr = git.pr_state(number, ctx.main_checkout)
+    except FactoryError:
+        pr = {}
+    if pr.get("state") == "MERGED":  # the person merged it while swfactory waited
+        warnings += sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base_or_raise())
+        warnings += task_merges.apply_merge(task_id, "to_merge", True, pr.get("mergedAt") or now(), False, ctx)
+        data.update(merged=True, state="done", ci=ci)
+        return warnings
+    data["ci"] = ci
+    again = f"swfactory task publish {task_id} --wait-ci <minutes>"
+    if ci is None:
+        warning = f"PR #{number} is published, but its CI could not be read ({error})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or check the CI yourself"
+    elif ci["status"] == "failed":
+        warning = f"PR #{number} is published, but its CI failed ({', '.join(ci['failed'])})"
+        data["next_step"] = (f"{warning}; fix the task: swfactory task rework {task_id} "
+                             f"--feedback \"<failing checks: {', '.join(ci['failed'])}>\"")
+    elif ci["status"] == "pending":
+        warning = f"PR #{number} is published, but its CI is still running ({', '.join(ci['pending'])})"
+        data["next_step"] = f"{warning}; publish again with `{again}`, or tell the person"
+    else:
+        data["next_step"] = f"CI {ci['status']}: the person merges PR #{number}"
+        return warnings
+    return [*warnings, warning]
+
+
+_SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
+
+
+def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
+    task, record = task_catalog.started_task(task_id, ctx)
+    if record["state"] != "to_merge":
+        task_states.reject(record, "publish",
+                           f"it is {record['state']}; only a finished task waiting to be merged is published")
+    base = ctx.base_or_raise()
+    branch = record["workspace"]["branch"]
+    git.push_branch(branch, ctx.main_checkout)
+
+    warnings: list[str] = []
+    pull_request = None
+    try:
+        git.gh_version(ctx.main_checkout)
+        lang = task_context.task_config(ctx)["language"]["artifacts"]
+        judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+        left_checks, left_acceptance = task_evidence.deferred_to_ci(record, judge)
+        ci_deferred = ((task_evidence.named_deferred(left_checks, left_acceptance),
+                        task_evidence.deferred_quick_passed(record))
+                       if left_checks else None)
+        body = pr_body.build(task, record, lang, deferred=ci_deferred)
+        pull_request = git.pr_for_branch(branch, ctx.main_checkout) or git.pr_create(
+            base, branch, f"{task_id}: {task['title']}", mask_secrets(body),
+            ctx.main_checkout
+        )
+    except FactoryError as exc:
+        if exc.code not in ("gh_unavailable", "gh_failed", "gh_timeout"):
+            raise
+        warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
+
+    mode = task_views.integrate_mode(task, task_context.task_config(ctx))  # `pr` (the person merges) or `merge`
+    merged, merged_at = False, None
+    ci: dict[str, Any] | None = None
+    blocker: str | None = None
+    conflicts: list[str] = []
+    scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
+    scan_mode = str(task_context.task_config(ctx)["git"]["code_scanning"])
+
+    def apply(state: State) -> State:
+        task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
+        state["pull_request"] = pull_request or state.get("pull_request")
+        state["published_at"] = now()
+        return state
+
+    record = ctx.store.update_task(task_id, apply, "publish")
+    warnings += task_cards.card(task, record, ctx)
+    if pull_request:
+        warnings += orca.link_pull_request(task_context.workspace_path(record), pull_request["number"])
+        finished_at = (record.get("commits") or [None])[-1]
+        if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
+            warnings += mark_proven(finished_at, _proven_words(record), ctx)
+        added = _added_after(finished_at, branch, base, ctx) if mode == "merge" else 0
+        if added:
+            blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
+                       f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
+                       "--feedback \"<what changed>\", or merge the PR yourself")
+            warnings.append(blocker)
+        elif mode == "merge":
+            left_checks, left_acceptance = task_evidence.deferred_to_ci(
+                record, task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx))
+            deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
+                        if left_checks or left_acceptance else "")
+            landed = landing.land(
+                branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
+                minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
+                task_id=task_id, deferred=deferred, proven=finished_at,
+                checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode)
+            merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
+            scan = landed.code_scanning
+            if landed.updated:
+                warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
+                                "recorded so far ran on the previous commit")
+            if blocker:
+                warnings.append(blocker)
+        if scan is None and scan_mode != "off" and not merged:
+            head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+            scan = git.code_scanning_alerts(pull_request["number"], base, ctx.main_checkout,
+                                            task_remote_checks.CI_TIMEOUT_SHOW, head=head)
+        if merged:
+            try:
+                merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
+            except FactoryError:
+                merged_at = None
+    elif mode == "merge":
+        warnings.append(f"the task integrates by merge, but without gh it cannot be merged: merge {branch} "
+                        f"into {base} yourself")
+    if merged:
+        warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
+        warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
+    data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
+            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if scan is not None and pull_request:
+        shown = task_remote_checks.code_scanning_view(scan_mode, scan, pull_request)
+        data["code_scanning"] = shown
+        if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
+            warnings.append(task_remote_checks.scanning_line(shown, pull_request["number"]))
+        elif shown["status"] == "pending" and not (blocker and "code scanning" in blocker):
+            warnings.append(f"code scanning has not analysed PR #{pull_request['number']}'s head commit yet (pending)")
+        elif shown["status"] == "unavailable" and scan_mode == "block":
+            warnings.append(f"code scanning could not be read ({_SCANNING_WHY.get(shown['why'], 'error')}): "
+                            "the merge was not stopped by it")
+    if blocker:
+        data["next_step"] = blocker
+    if conflicts:
+        data["conflicts"] = conflicts
+    return data, warnings
+
+
+def _added_after(finished_at: str | None, branch: str, base: str, ctx: Context) -> int:
+    """Commits of the branch made after the task was finished, other than the base merged in (with its
+    conflicts resolved, which the CI or the checks of `landing` test)."""
+    if not finished_at:
+        return 0
+    cwd, upstream = ctx.main_checkout, f"origin/{base}"
+    skip = [f"^{upstream}"] if git.ref_exists(upstream, cwd) else []
+    return len(git.run(["rev-list", "--no-merges", f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split())
+
+
+def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:
+    """Set swfactory's status on a pushed commit. It never stops what was being done: a warning at most."""
+    try:
+        git.set_evidence_status(commit, words, ctx.main_checkout)
+    except FactoryError as exc:
+        return [f"the pull request does not show swfactory's status ({exc.message})"]
+    return []
+
+
+def _proven_words(record: State) -> str:
+    """What the finished task proved, in one line: "5/5 criteria, checks passed, reviewed"."""
+    found = [(entry or {}).get("status") for entry in record["acceptance"].values()]
+    left = found.count("deferred")
+    return ", ".join([f"{found.count('verified')}/{len(found)} criteria" + (f" ({left} left to CI)" if left else ""),
+                      f"checks {(record.get('checks') or {}).get('status', 'not run')}",
+                      *(["reviewed"] if record["reviews"] else [])])
