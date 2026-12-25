@@ -32,6 +32,7 @@ from swfactory import (
     runs,
     spawn,
     task_context,
+    task_merges,
     task_resume,
     task_states,
     tasks,
@@ -2710,7 +2711,7 @@ def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys): 
     subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge", branch],
                    check=True)
     ctx = tasks.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
-    tasks.record_merges(ctx)
+    task_merges.record_merges(ctx)
     row = task_in(collect(finished["repo"], home))
     assert any("was kept" in w for w in row["merge_warnings"])
     assert board.DISMISS_MERGE_WARNINGS in board.ACTIONS

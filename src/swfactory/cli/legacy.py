@@ -19,8 +19,11 @@ from swfactory import (
     reviews,
     sessions,
     task_approvals,
+    task_branch,
     task_catalog,
+    task_cleanup,
     task_execution,
+    task_merges,
     task_remote_checks,
     task_resume,
     tasks,
@@ -692,7 +695,7 @@ TASK = Legacy(
         "task todo": lambda a: planning.set_todo(a.task, a.remove, task_context()),
         "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
         "task show": task_show,
-        "task update": lambda a: tasks.update(a.task, task_context()),
+        "task update": lambda a: task_branch.update(a.task, task_context()),
         "task claim": lambda a: tasks.claim(a.task, task_context()),
         "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
         "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
@@ -709,10 +712,10 @@ TASK = Legacy(
         "task session-attach": session_attach,
         "task finish": lambda a: tasks.finish(a.task, a.memory, task_context(), summary=a.summary),
         "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
-        "task merged": lambda a: tasks.mark_merged(a.task, task_context()),
+        "task merged": lambda a: task_merges.mark_merged(a.task, task_context()),
         "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
         "task approve-category": lambda a: task_approvals.approve_category(a.task, a.category, a.note, task_context()),
-        "task cleanup": lambda a: tasks.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
+        "task cleanup": lambda a: task_cleanup.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
         "task setup": lambda a: tasks.setup(a.task, task_context()),
         "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
         "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
@@ -762,7 +765,7 @@ ENV = Legacy(
     rules=(("env lock", lambda a: a.ttl <= 0, "env lock --ttl must be a positive number of seconds"),),
 )
 STATUS = Legacy(build=_build_status, handlers={"status": lambda a: tasks.status(task_context(), full=a.full)})
-SYNC = Legacy(build=_build_sync, handlers={"sync": lambda _: tasks.sync_command(task_context())})
+SYNC = Legacy(build=_build_sync, handlers={"sync": lambda _: task_branch.sync_command(task_context())})
 CHECK = Legacy(build=_build_check,
                handlers={"check": lambda _: task_execution.run_checks(paths.repo_root(), task_context())})
 AGENT = Legacy(

@@ -8,7 +8,7 @@ import threading
 import pytest
 from conftest import cli, git
 
-from swfactory import board, planning, quick, quick_records, tasks
+from swfactory import board, planning, quick, quick_records, task_merges, tasks
 from swfactory import git as swgit
 from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
@@ -242,7 +242,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
 
     monkeypatch.setattr(swgit, "pr_state", fake_pr_state)
     ctx = tasks.Context(project.root, TaskStore(state))
-    warnings = tasks.record_merges(ctx)
+    warnings = task_merges.record_merges(ctx)
     assert warnings == []
     assert sorted(asked) == [10, 11]
 
@@ -253,7 +253,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
 
     # Subsequent call should not ask gh again for merged or dropped entries
     asked.clear()
-    tasks.record_merges(ctx)
+    task_merges.record_merges(ctx)
     assert asked == []
 
     # No gh available: never fails the caller
@@ -266,7 +266,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
         raise FactoryError("gh_unavailable", "gh is not installed", 1)
 
     monkeypatch.setattr(swgit, "pr_state", missing_gh)
-    warnings = tasks.record_merges(ctx)
+    warnings = task_merges.record_merges(ctx)
     assert isinstance(warnings, list)
     assert quick_records.read(state)["entries"][-1]["state"] == "published"
 
@@ -387,7 +387,7 @@ def test_quick_records_monkeypatch_reaches_callers(project, state, monkeypatch):
     ctx = tasks.Context(project.root, TaskStore(state))
     seen: list[str] = []
     monkeypatch.setattr(quick_records, "record_merges", lambda c: seen.append("record_merges") or ["sentinel"])
-    warnings = tasks.record_merges(ctx)
+    warnings = task_merges.record_merges(ctx)
     assert seen == ["record_merges"]
     assert "sentinel" in warnings
 

@@ -543,7 +543,7 @@
   ],
   "task update": [
     {
-      "fn": "tasks.update",
+      "fn": "task_branch.update",
       "args": [
         "CHG-0012-01",
         {
@@ -557,7 +557,7 @@
   ],
   "task merged": [
     {
-      "fn": "tasks.mark_merged",
+      "fn": "task_merges.mark_merged",
       "args": [
         "CHG-0012-01",
         {
@@ -895,7 +895,7 @@
   ],
   "task cleanup (keep)": [
     {
-      "fn": "tasks.cleanup",
+      "fn": "task_cleanup.cleanup",
       "args": [
         "CHG-0012-01",
         {
@@ -911,7 +911,7 @@
   ],
   "task cleanup (ignore-hook)": [
     {
-      "fn": "tasks.cleanup",
+      "fn": "task_cleanup.cleanup",
       "args": [
         "CHG-0012-01",
         {
@@ -1135,7 +1135,7 @@
   ],
   "sync": [
     {
-      "fn": "tasks.sync_command",
+      "fn": "task_branch.sync_command",
       "args": [
         {
           "__type__": "Context",

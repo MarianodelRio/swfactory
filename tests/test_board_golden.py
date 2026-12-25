@@ -38,6 +38,7 @@ from swfactory import (
     spawn,
     task_approvals,
     task_cards,
+    task_cleanup,
     task_resume,
     tasks,
 )
@@ -280,10 +281,11 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (reviewers, "reviewers", {"launch_choices": None}),
             (task_approvals, "task_approvals", {"approve_category": ({}, [])}),
             (task_cards, "task_cards", {"last_attempt": task_record["attempts"][0]}),
+            (task_cleanup, "task_cleanup", {"cleanup_preview": {}, "cleanup": ({}, [])}),
             (tasks, "tasks", {
                 "claim": ({}, []), "launch": ({"run": "r-lead"}, []),
                 "rework": ({}, []), "unblock_preview": {}, "unblock": ({}, []),
-                "cleanup_preview": {}, "cleanup": ({}, []), "recover_preview": {},
+                "recover_preview": {},
                 "recover": ({}, []), "open_run": ({}, []),
                 "publish": ({}, []),
             }),

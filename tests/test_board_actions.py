@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import board, board_page, design, improve_run, planning, task_approvals, tasks
+from swfactory import board, board_page, design, improve_run, planning, task_approvals, task_cleanup, tasks
 from swfactory.board_actions import registry, spec
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -36,8 +36,8 @@ def test_every_action_has_examples_and_passes_through_act(tmp_path: Path, monkey
     monkeypatch.setattr(tasks, "rework", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(tasks, "unblock_preview", lambda *_a, **_k: {})
     monkeypatch.setattr(tasks, "unblock", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "cleanup_preview", lambda *_a, **_k: {})
-    monkeypatch.setattr(tasks, "cleanup", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_cleanup, "cleanup_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(task_cleanup, "cleanup", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(tasks, "recover_preview", lambda *_a, **_k: {})
     monkeypatch.setattr(tasks, "recover", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(task_approvals, "approve_category", lambda *_a, **_k: ({}, []))

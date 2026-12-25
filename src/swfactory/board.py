@@ -59,6 +59,7 @@ from swfactory import (
     task_catalog,
     task_context,
     task_evidence,
+    task_merges,
     task_remote_checks,
     task_states,
     task_views,
@@ -1366,7 +1367,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             # Recording a merge is a fact, not a decision: the one change the board makes on its
             # own (the person's clicks go through `act`).
             sync.fetch(main_checkout, state_dir, force=False)
-            tasks.record_merges(ctx)
+            task_merges.record_merges(ctx)
             task_remote_checks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
         if jobs:

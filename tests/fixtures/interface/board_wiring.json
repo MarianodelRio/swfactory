@@ -298,7 +298,7 @@
   ],
   "cleanup": [
     {
-      "fn": "tasks.cleanup",
+      "fn": "task_cleanup.cleanup",
       "args": [
         "CHG-0012-01",
         {
@@ -313,7 +313,7 @@
   ],
   "cleanup (preview)": [
     {
-      "fn": "tasks.cleanup_preview",
+      "fn": "task_cleanup.cleanup_preview",
       "args": [
         "CHG-0012-01",
         {
