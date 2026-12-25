@@ -1108,16 +1108,14 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
 
     record = ctx.store.update_task(task_id, mark, "launch")
     prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
-    if agent == "antigravity":
-        prompt += ("\nIn Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox "
-                   "(BypassSandbox: true) from the start: inside it they cannot see the project's state.")
+    if provider_note := agents.prompt_note(agent, "lead"):
+        prompt += f"\n{provider_note}"
     if note:
         prompt += f"\n{note}"
     subject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
     mcp = task_context.task_config(ctx)["agents"]["mcp"]
-    if agent == "claude" and isinstance(mcp, list):
-        warnings += agents.mcp_config(mcp, task_context.workspace_path(record))[1]
+    warnings += agents.warnings(agent, mcp, task_context.workspace_path(record))
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
                                f"{task_context.short_id(task_id)} · lead", model, effort, where,

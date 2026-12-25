@@ -73,3 +73,40 @@ def test_probe_version_uses_provider_program_and_env(tmp_path: Path, monkeypatch
     script.write_text("import sys; print('agy 1.2.3')\n", encoding="utf-8")
     monkeypatch.setenv("SWFACTORY_ANTIGRAVITY", json.dumps([sys.executable, str(script)]))
     assert get("antigravity").probe_version(timeout=5.0) == {"found": True, "version": "1.2.3"}
+
+
+def test_base_launch_and_hook_defaults_are_nothing(tmp_path: Path) -> None:
+    base = AgentProvider()
+    assert base.chooses_session_id is False
+    assert base.supports_mcp is False
+    assert base.launch_args("go", "m", "high", "sid") == ["go"]
+    assert base.resume_args("sid", "go", "m", "high", "/w") == ["go"]
+    assert base.prompt_note("lead") is None
+    assert base.prompt_note("reviewer") is None
+    assert base.hook_settings(["swfactory"], False, state=tmp_path, cwd="/w") is None
+    assert base.prepare_launch(tmp_path, ["swfactory"], False) is None
+    assert base.warnings(["missing"], tmp_path) == []
+
+
+def test_provider_launch_flags_notes_and_warnings(tmp_path: Path) -> None:
+    claude = get("claude")
+    codex = get("codex")
+    agy = get("antigravity")
+
+    assert (claude.chooses_session_id, codex.chooses_session_id, agy.chooses_session_id) == (True, False, False)
+    assert (claude.supports_mcp, codex.supports_mcp, agy.supports_mcp) == (True, False, False)
+
+    assert agy.prompt_note("lead") is not None
+    assert "BypassSandbox: true" in (agy.prompt_note("lead") or "")
+    assert agy.prompt_note("reviewer") is not None
+    assert "BypassSandbox: true" in (agy.prompt_note("reviewer") or "")
+    assert agy.prompt_note("designer") is None
+    assert claude.prompt_note("lead") is None
+    assert codex.prompt_note("reviewer") is None
+
+    assert agents.prompt_note("antigravity", "lead") == agy.prompt_note("lead")
+    assert agents.warnings("claude", ["missing"], tmp_path) == [
+        "agents.mcp: 'missing' was not found in .mcp.json and will be skipped",
+    ]
+    assert agents.warnings("codex", ["missing"], tmp_path) == []
+    assert agents.warnings("antigravity", ["missing"], tmp_path) == []
