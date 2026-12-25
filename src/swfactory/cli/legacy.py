@@ -16,13 +16,17 @@ from swfactory import (
     reviews,
     sessions,
     task_approvals,
+    task_blocks,
     task_branch,
     task_catalog,
+    task_claim,
     task_cleanup,
     task_execution,
     task_finish,
+    task_launch,
     task_merges,
     task_publish,
+    task_recover,
     task_remote_checks,
     task_resume,
     tasks,
@@ -164,7 +168,7 @@ def agent_command(args: argparse.Namespace) -> Result:
     if action == "status":
         return launcher.status(agent_root(), args.run_id), []
     if action == "open":
-        return tasks.open_run(args.run_id, task_context())
+        return task_launch.open_run(args.run_id, task_context())
     if action == "reply":
         from swfactory import replies
 
@@ -275,7 +279,7 @@ def _build_task(groups: Any, command: BuildFn) -> None:
     block = command(task_cmds, "block", "task block", "move a task to blocked")
     block.add_argument("task", type=task_id)
     block.add_argument("--reason", required=True)
-    block.add_argument("--suggest", choices=tasks.BLOCK_SUGGESTIONS,
+    block.add_argument("--suggest", choices=task_blocks.BLOCK_SUGGESTIONS,
                        help="optional suggestion for the person: continue, set_aside, or change_design")
 
     redesign = command(task_cmds, "redesign", "task redesign", "request a design change and wait for approval")
@@ -483,13 +487,13 @@ TASK = Legacy(
         "task list": lambda a: (tasks.list_tasks(task_context(), observe=a.full), []),
         "task show": task_show,
         "task update": lambda a: task_branch.update(a.task, task_context()),
-        "task claim": lambda a: tasks.claim(a.task, task_context()),
-        "task launch": lambda a: tasks.launch(a.task, a.agent, a.reviewer, task_context()),
-        "task checkpoint": lambda a: tasks.checkpoint(a.task, a.done, a.next, task_context()),
+        "task claim": lambda a: task_claim.claim(a.task, task_context()),
+        "task launch": lambda a: task_launch.launch(a.task, a.agent, a.reviewer, task_context()),
+        "task checkpoint": lambda a: task_blocks.checkpoint(a.task, a.done, a.next, task_context()),
         "task note": lambda a: task_catalog.note(a.task, a.text, a.pause, task_context()),
-        "task block": lambda a: tasks.block(a.task, a.reason, task_context(), suggest=a.suggest),
-        "task unblock": lambda a: tasks.unblock(a.task, task_context()),
-        "task redesign": lambda a: tasks.redesign(a.task, a.reason, task_context()),
+        "task block": lambda a: task_blocks.block(a.task, a.reason, task_context(), suggest=a.suggest),
+        "task unblock": lambda a: task_blocks.unblock(a.task, task_context()),
+        "task redesign": lambda a: task_blocks.redesign(a.task, a.reason, task_context()),
         "task verify": task_verify,
         "task review": lambda a: reviews.start(a.task, a.agent, task_context(), a.allow_empty_diff, a.whole),
         "task review-complete": review_complete,
@@ -503,9 +507,9 @@ TASK = Legacy(
         "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
         "task approve-category": lambda a: task_approvals.approve_category(a.task, a.category, a.note, task_context()),
         "task cleanup": lambda a: task_cleanup.cleanup(a.task, task_context(), a.keep, a.ignore_hook_failure),
-        "task setup": lambda a: tasks.setup(a.task, task_context()),
-        "task recover": lambda a: tasks.recover(a.task, a.confirm, task_context(), a.replace),
-        "task rework": lambda a: tasks.rework(a.task, a.feedback, task_context()),
+        "task setup": lambda a: task_launch.setup(a.task, task_context()),
+        "task recover": lambda a: task_recover.recover(a.task, a.confirm, task_context(), a.replace),
+        "task rework": lambda a: task_recover.rework(a.task, a.feedback, task_context()),
         "task resume": lambda a: task_resume.resume(a.task, task_context(), a.relaunch),
     },
     rules=(

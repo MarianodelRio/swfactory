@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from swfactory import launcher, planning, runs, spawn, task_cards, tasks
+from swfactory import launcher, planning, runs, spawn, task_cards, task_launch
 from swfactory.board_actions.spec import TASK_ID, Action, Params, Result, task_id, text
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.task_context import Context
@@ -60,7 +60,7 @@ def _stop_run(p: Params, ctx: Context) -> Result:
 
 
 def _open_run(p: Params, ctx: Context) -> Result:
-    return tasks.open_run(p["run"], ctx)
+    return task_launch.open_run(p["run"], ctx)
 
 
 FOCUS_TERMINAL = Action(

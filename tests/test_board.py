@@ -31,6 +31,7 @@ from swfactory import (
     review_status,
     runs,
     spawn,
+    task_claim,
     task_context,
     task_merges,
     task_resume,
@@ -850,8 +851,8 @@ def no_starts_left():
 
 
 def slow_claim(monkeypatch, fail=None):
-    """`tasks.claim` that waits for `release` (and then fails with `fail`, if given); `started` says it ran."""
-    started, release, real = threading.Event(), threading.Event(), board.tasks.claim
+    """`task_claim.claim` that waits for `release` (and then fails with `fail`, if given); `started` says it ran."""
+    started, release, real = threading.Event(), threading.Event(), task_claim.claim
 
     def claim(task_id, ctx):
         started.set()
@@ -860,7 +861,7 @@ def slow_claim(monkeypatch, fail=None):
             raise fail
         return real(task_id, ctx)
 
-    monkeypatch.setattr(board.tasks, "claim", claim)
+    monkeypatch.setattr(task_claim, "claim", claim)
     return started, release
 
 
@@ -900,7 +901,7 @@ def test_the_card_moves_when_start_is_pressed_and_a_second_start_is_refused(live
 def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live, project, fake_orca, monkeypatch):  # noqa: F811
     url, token, state = live
     assert post(url + "api/tasks/todo", {"task": TASK}, token)[0] == 200
-    real = board.tasks.claim
+    real = task_claim.claim
     full = FactoryError("workspace_failed", "no space left on /tmp", EXIT_UNAVAILABLE)
     started, release = slow_claim(monkeypatch, full)
     thread, answer = start_in_background(url, token)
@@ -916,11 +917,11 @@ def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live,
     assert board_task(url)["start_failed"] == first["start_failed"]  # a second tab sees the same
     assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
     assert (board_task(url)["start_failed"], board_task(url)["attention"]) == (None, None)
-    monkeypatch.setattr(board.tasks, "claim", lambda task_id, ctx: (_ for _ in ()).throw(
+    monkeypatch.setattr(task_claim, "claim", lambda task_id, ctx: (_ for _ in ()).throw(
         FactoryError("workspace_failed", "again", EXIT_UNAVAILABLE)))
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 503
     assert board_task(url)["start_failed"]["reason"] == "again"
-    monkeypatch.setattr(board.tasks, "claim", real)
+    monkeypatch.setattr(task_claim, "claim", real)
     status, answer = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
     assert status == 200, answer  # pressing Start again
     assert board_task(url)["start_failed"] is None

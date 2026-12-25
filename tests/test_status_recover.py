@@ -293,11 +293,11 @@ def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys)
 
 
 def test_recover_preview_is_the_report_with_steps_and_changes_nothing(working, store, fake_orca, capsys):
-    from swfactory import tasks
+    from swfactory import task_context, task_recover
 
-    ctx = tasks.Context(working.root, store)
+    ctx = task_context.Context(working.root, store)
     set_liveness(store.root, lead_run(store), "finished")
-    data = tasks.recover_preview(TASK, ctx)
+    data = task_recover.recover_preview(TASK, ctx)
     _, cli_report = cli(capsys, "task", "recover", TASK)  # the CLI's own dry run
     assert all(data[k] == cli_report["data"][k] for k in ("task", "branch", "workspace", "liveness", "proposal"))
     assert data["steps"] and data["refusal"] is None and data["needs_replace"] is False
