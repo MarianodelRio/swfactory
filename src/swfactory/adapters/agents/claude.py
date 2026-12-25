@@ -6,19 +6,26 @@ import json
 import os
 import re
 import shlex
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import orca, runs, system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
+    LIMIT_NEWEST,
     AgentProvider,
     Mcp,
     Settings,
     TrustError,
     clean_text,
+    content_text,
     env_dir,
     jsonl_entries,
+    recent_files,
+    tail_limit_sessions,
+    text_limit_window,
 )
 from swfactory.clock import iso
 from swfactory.telemetry import jsonl
@@ -29,9 +36,26 @@ CLAUDE_FILE = ".claude.json"
 # purpose: it would cost a process per tool call, and PostToolUse already says "working again".
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "Notification", "PermissionRequest", "Stop",
                  "StopFailure", "SubagentStart", "SubagentStop", "Interrupt", "SessionEnd")
+CLAUDE_INTERNAL = ("<task-notification>", "<local-command", "<command-name>")
 CLAUDE_USAGE = (("input_tokens", "input"), ("output_tokens", "output"),
                 ("cache_read_input_tokens", "cache_read"), ("cache_creation_input_tokens", "cache_creation"))
 _subagent_cache: dict[Path, tuple[float, float, dict[str, Any] | None]] = {}
+
+
+def _limit_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
+    """("limit"|"activity", text) for an entry that says what the session is doing, else None."""
+    kind = entry.get("type")
+    message = entry.get("message")
+    if kind not in ("user", "assistant") or not isinstance(message, dict) or entry.get("isMeta"):
+        return None
+    text = content_text(message.get("content"))
+    if kind == "assistant":
+        if entry.get("isApiErrorMessage"):
+            return ("limit" if entry.get("error") == "rate_limit" else "activity"), text
+        return None if message.get("model") == "<synthetic>" else ("activity", text)
+    if text.startswith(CLAUDE_INTERNAL):
+        return None
+    return "activity", text
 
 
 def project_dir(home: Path, workspace: Path) -> Path:
@@ -201,6 +225,12 @@ class Claude(AgentProvider):
     trust_id = "trust-claude"
     requires_trust_dir = True
 
+    def home_dir(self, home: Path) -> Path:
+        return home / ".claude"
+
+    def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
+        return any(root.is_dir() for root in roots(home, accounts))
+
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
                  cwd: str | Path | None = None) -> list[str]:
         options = ["--model", model] if model else []
@@ -313,3 +343,14 @@ class Claude(AgentProvider):
     def trust_fix_hint(self, main: Path) -> str:
         return (f'run /factory-init, or set projects["{self.trust_key(main)}"].hasTrustDialogAccepted to true '
                 f"in {CLAUDE_FILE}, or open claude in {main} once and accept the question")
+
+    def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
+                       *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
+                       review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:
+        files = [p for folder in project_dirs(roots(home, accounts), workspace)
+                 for p in system.listing(folder)[1] if p.name.endswith(".jsonl")]
+        return tail_limit_sessions(self.name, recent_files(files, since)[:LIMIT_NEWEST],
+                                   since, _limit_entry, review_of)
+
+    def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
+        return text_limit_window(text)

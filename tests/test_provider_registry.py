@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -194,3 +196,57 @@ def test_provider_trust_methods(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert claude.edit_trust(None, "/work/repo", tmp_path / ".claude.json") is not None
     assert codex.edit_trust(None, "/work/repo", tmp_path / "config.toml") is not None
     assert agy.edit_trust(None, "/work/repo", tmp_path / "x") is None
+
+
+def test_base_discovery_and_limit_defaults_are_nothing(tmp_path: Path) -> None:
+    base = AgentProvider()
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    assert base.installed() is False
+    assert base.home_dir(tmp_path) is None
+    assert base.has_sessions(tmp_path) is False
+    assert base.limit_sessions(tmp_path, tmp_path, {}, 0.0) == []
+    assert base.limit_window("You've hit your weekly limit", now, None) is None
+
+
+def test_provider_discovery_installed_and_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which",
+                        lambda name: f"/bin/{name}" if name in ("claude", "agy") else None)
+    assert get("claude").installed() is True
+    assert get("codex").installed() is False
+    assert get("antigravity").installed() is True
+
+    home = tmp_path / "home"
+    assert get("claude").home_dir(home) == home / ".claude"
+    assert get("codex").home_dir(home) == home / ".codex"
+    assert get("antigravity").home_dir(home) == home / ".gemini" / "antigravity-cli"
+
+    for name in ("claude", "codex", "antigravity"):
+        assert get(name).has_sessions(home) is False
+
+    (home / ".claude" / "projects").mkdir(parents=True)
+    (home / ".codex" / "sessions").mkdir(parents=True)
+    (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    for name in ("claude", "codex", "antigravity"):
+        assert get(name).has_sessions(home) is True
+
+
+def test_provider_limit_window_and_antigravity_sessions(tmp_path: Path) -> None:
+    seen = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    assert get("claude").limit_window("You've hit your limit", seen, None) == "session"
+    assert get("claude").limit_window("Weekly limit reached", seen, None) == "weekly"
+    assert get("codex").limit_window("You've hit your usage limit", seen, None) == "session"
+    assert get("codex").limit_window("You've hit your weekly limit", seen, None) == "weekly"
+    assert get("antigravity").limit_window("Individual quota reached", seen, seen + timedelta(hours=2)) == "session"
+    assert get("antigravity").limit_window("Individual quota reached", seen, seen + timedelta(hours=6)) == "weekly"
+
+    task_runs = [
+        {"id": "r1", "provider": "antigravity", "attempt": 1, "last_event_at": "2026-12-25T12:05:00Z",
+         "agent_state": "limited", "last_message": "Individual quota reached", "session_id": "conv-1"},
+        {"id": "r2", "provider": "claude", "attempt": 1, "last_event_at": "2026-12-25T12:06:00Z",
+         "agent_state": "limited", "last_message": "ignored"},
+    ]
+    found = get("antigravity").limit_sessions(tmp_path, tmp_path, {}, 0.0, task_runs=task_runs, attempt=1)
+    assert len(found) == 1
+    assert found[0]["id"] == "conv-1"
+    assert found[0]["provider"] == "antigravity"
+    assert found[0]["limit"] == "Individual quota reached"

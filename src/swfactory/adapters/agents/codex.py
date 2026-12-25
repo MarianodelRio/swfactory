@@ -10,20 +10,27 @@ import shlex
 import subprocess
 import time
 import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from swfactory import system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
+    LIMIT_NEWEST,
     AgentProvider,
     Mcp,
     Settings,
     TrustError,
     clean_text,
+    content_text,
     env_dir,
     is_number,
     jsonl_entries,
+    recent_files,
+    tail_limit_sessions,
+    text_limit_window,
 )
 from swfactory.clock import iso
 from swfactory.telemetry import TOKEN_FIELDS, jsonl
@@ -38,6 +45,43 @@ _index_cache: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 CODEX_FILE = "config.toml"
 CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart",
                 "SubagentStop", "Interrupt", "SessionEnd")
+CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
+
+
+def _limit_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
+    payload = entry.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    kind, role = payload.get("type"), payload.get("role")
+    if kind in ("function_call", "function_call_output", "custom_tool_call", "local_shell_call", "user_message"):
+        return "activity", ""
+    if kind in ("agent_message", "error", "stream_error"):
+        text = str(payload.get("message", ""))
+    elif kind == "message" and role in ("user", "assistant"):
+        text = content_text(payload.get("content"))
+        if role == "user":
+            return "activity", text
+    else:
+        return None
+    return ("limit" if CODEX_LIMIT.match(text.strip()) else "activity"), text
+
+
+def _limit_roots(home: Path, accounts: dict[str, Any]) -> list[Path]:
+    homes = [Path(a["home"]) for a in (accounts.get("codex") or {}).get("accounts", []) if a.get("home")]
+    return list(dict.fromkeys(base / "sessions" for base in [home / ".codex", *homes]))
+
+
+def _limit_files(home: Path, workspace: Path, accounts: dict[str, Any], since: float) -> list[Path]:
+    every = [p for root in _limit_roots(home, accounts) for p in rollouts(root)]
+    found: list[Path] = []
+    for path in recent_files(every, since):
+        parsed = meta(path)
+        if (parsed is not None and system.same_path(parsed.get("cwd"), workspace)
+                and "subagent" not in json.dumps(parsed.get("source", "")).lower()):
+            found.append(path)
+            if len(found) == LIMIT_NEWEST:
+                break
+    return found
 
 
 def _toml(value: object) -> str:
@@ -252,6 +296,12 @@ class Codex(AgentProvider):
     env_var = "SWFACTORY_CODEX"
     trust_id = "trust-codex"
 
+    def home_dir(self, home: Path) -> Path:
+        return home / ".codex"
+
+    def has_sessions(self, home: Path, accounts: dict[str, Any] | None = None) -> bool:
+        return (home / ".codex" / "sessions").is_dir()
+
     def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
         options = ["-m", model] if model else []
         options += ["-c", f'model_reasoning_effort="{effort}"'] if effort else []
@@ -332,3 +382,12 @@ class Codex(AgentProvider):
     def trust_fix_hint(self, main: Path) -> str:
         return (f'run /factory-init, or add [projects.{_toml_key(self.trust_key(main))}] with trust_level = "trusted" '
                 f"to {CODEX_FILE}, or open codex in {main} once and accept the question")
+
+    def limit_sessions(self, home: Path, workspace: Path, accounts: dict[str, Any], since: float,
+                       *, task_runs: Sequence[Mapping[str, Any]] = (), attempt: int | str | None = None,
+                       review_of: Callable[[Path], str | None] | None = None) -> list[dict[str, Any]]:
+        return tail_limit_sessions(self.name, _limit_files(home, workspace, accounts, since),
+                                   since, _limit_entry, review_of)
+
+    def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
+        return text_limit_window(text)
