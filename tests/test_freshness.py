@@ -14,7 +14,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
-from swfactory import config, freshness, landing, reviews, task_catalog, task_context, task_evidence, tasks
+from swfactory import config, freshness, landing, reviews, task_catalog, task_context, task_evidence, task_finish, tasks
 from swfactory import git as gitmod
 
 KEEP = ("keep", "keep")
@@ -227,14 +227,14 @@ def test_finish_names_what_came_in_when_the_review_must_be_repeated(ctx, tmp_pat
     _merge_main(cwd)
     prove()
     with pytest.raises(Exception) as caught:
-        tasks.finish(TASK, "none", ctx)
+        task_finish.finish(TASK, "none", ctx)
     assert any("what came in from the base (pyproject.toml: dependency manifest)" in d
                for d in caught.value.details)
 
 
 def test_to_merge_task_can_verify_after_base_moves_with_code(ctx, tmp_path, working, capsys):
     cwd = _reviewed(ctx, tmp_path)
-    finished, _ = tasks.finish(TASK, "none", ctx)
+    finished, _ = task_finish.finish(TASK, "none", ctx)
     assert finished["state"] == "to_merge"
     working.commit("src/other.py", "o = 1\n", "code on the base")
     code, updated = cli(capsys, "task", "update", TASK)
@@ -254,7 +254,7 @@ def test_to_merge_task_can_verify_after_base_moves_with_code(ctx, tmp_path, work
 
 def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_path, working, capsys):
     _reviewed(ctx, tmp_path)
-    finished, _ = tasks.finish(TASK, "none", ctx)
+    finished, _ = task_finish.finish(TASK, "none", ctx)
     assert finished["state"] == "to_merge"
     working.commit("docs/guide.md", "g\n", "docs on the base")
     code, updated = cli(capsys, "task", "update", TASK)

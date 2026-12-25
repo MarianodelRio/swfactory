@@ -6,7 +6,7 @@ from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import config, file_policy, git, proof, task_context, tasks
+from swfactory import config, file_policy, git, proof, task_context, task_finish
 from swfactory.output import FactoryError
 
 
@@ -26,7 +26,7 @@ def test_prose_permission_and_check_freshness_are_separate(path, allowed, behavi
                       "behavior_paths": ["harness/docs/contract.md"]}}
     assert file_policy.memory(path, cfg) == allowed
     assert file_policy.behavioral(path, cfg) == behavior
-    outside = tasks._outside_scope({"scope": ["src/**"]}, [path], cfg)
+    outside = task_finish._outside_scope({"scope": ["src/**"]}, [path], cfg)
     if not path.startswith(".factory/"):
         assert bool(outside) != allowed
 

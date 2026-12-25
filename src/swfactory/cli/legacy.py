@@ -21,7 +21,9 @@ from swfactory import (
     task_catalog,
     task_cleanup,
     task_execution,
+    task_finish,
     task_merges,
+    task_publish,
     task_remote_checks,
     task_resume,
     tasks,
@@ -322,24 +324,6 @@ def _build_design(groups: Any, command: BuildFn) -> None:
     group.add_argument("--clear", action="store_true", help="remove the group")
 
 
-def _build_idea(groups: Any, command: BuildFn) -> None:
-    idea = groups.add_parser("idea", help="loose ideas to design later")
-    idea_cmds = idea.add_subparsers(dest="action", required=True, metavar="<action>")
-    command(idea_cmds, "list", "idea list", "list ideas")
-    idea_add = command(idea_cmds, "add", "idea add", "save an idea")
-    idea_add.add_argument("text")
-    idea_add.add_argument("--title", help="optional short one-line title")
-    idea_add.add_argument("--from", dest="from_task", type=task_id, help="task (CHG-N.M) where this idea came up")
-    idea_add.add_argument("--file", help="optional file or file:line where it was found")
-    idea_edit = command(idea_cmds, "edit", "idea edit", "edit an idea's title or text")
-    idea_edit.add_argument("idea")
-    idea_edit.add_argument("--title", help="new short one-line title (empty to clear)")
-    idea_edit.add_argument("--text", help="new description text")
-    command(idea_cmds, "drop", "idea drop", "delete an idea").add_argument("idea")
-    idea_design = command(idea_cmds, "design", "idea design", "start designing an idea with an agent")
-    idea_design.add_argument("idea")
-    idea_design.add_argument("--agent", choices=config.AGENT_NAMES, help="default: agents.lead in the config")
-
 
 def _build_task(groups: Any, command: BuildFn) -> None:
     task = groups.add_parser("task", help="task lifecycle")
@@ -600,16 +584,6 @@ DESIGN = Legacy(
          "swfactory design group: give a name or --clear"),
     ),
 )
-IDEA = Legacy(
-    build=_build_idea,
-    handlers={
-        "idea list": lambda _: ({"ideas": planning.read(state_dir())["ideas"]}, []),
-        "idea add": lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file),
-        "idea edit": lambda a: planning.edit_idea(state_dir(), a.idea, text=a.text, title=a.title),
-        "idea drop": lambda a: planning.drop_idea(state_dir(), a.idea),
-        "idea design": lambda a: planning.design_idea(a.idea, a.agent, task_context()),
-    },
-)
 TASK = Legacy(
     build=_build_task,
     handlers={
@@ -631,8 +605,8 @@ TASK = Legacy(
                                 else reviews.wait(a.task, a.review, a.timeout, task_context()), []),
         "task review-cancel": lambda a: (reviews.cancel(a.task, a.review, a.reason, task_context()), []),
         "task session-attach": session_attach,
-        "task finish": lambda a: tasks.finish(a.task, a.memory, task_context(), summary=a.summary),
-        "task publish": lambda a: tasks.publish(a.task, task_context(), a.wait_ci),
+        "task finish": lambda a: task_finish.finish(a.task, a.memory, task_context(), summary=a.summary),
+        "task publish": lambda a: task_publish.publish(a.task, task_context(), a.wait_ci),
         "task merged": lambda a: task_merges.mark_merged(a.task, task_context()),
         "task check-deploy": lambda a: task_remote_checks.check_deploy(a.task, task_context()),
         "task approve-category": lambda a: task_approvals.approve_category(a.task, a.category, a.note, task_context()),

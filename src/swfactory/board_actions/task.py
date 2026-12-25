@@ -10,6 +10,7 @@ from swfactory import (
     task_approvals,
     task_cards,
     task_cleanup,
+    task_publish,
     task_resume,
     tasks,
 )
@@ -88,7 +89,7 @@ def _check_merge(p: Params, ctx: Context) -> Result:
 
 
 def _publish(p: Params, ctx: Context) -> Result:
-    return tasks.publish(p["task"], ctx)
+    return task_publish.publish(p["task"], ctx)
 
 
 def _dismiss_start(p: Params, ctx: Context) -> Result:
