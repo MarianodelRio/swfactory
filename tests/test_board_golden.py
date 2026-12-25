@@ -37,11 +37,14 @@ from swfactory import (
     runs,
     spawn,
     task_approvals,
+    task_blocks,
     task_cards,
+    task_claim,
     task_cleanup,
+    task_launch,
     task_publish,
+    task_recover,
     task_resume,
-    tasks,
 )
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore
@@ -283,11 +286,11 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (task_approvals, "task_approvals", {"approve_category": ({}, [])}),
             (task_cards, "task_cards", {"last_attempt": task_record["attempts"][0]}),
             (task_cleanup, "task_cleanup", {"cleanup_preview": {}, "cleanup": ({}, [])}),
-            (tasks, "tasks", {
-                "claim": ({}, []), "launch": ({"run": "r-lead"}, []),
-                "rework": ({}, []), "unblock_preview": {}, "unblock": ({}, []),
-                "recover_preview": {},
-                "recover": ({}, []), "open_run": ({}, []),
+            (task_claim, "task_claim", {"claim": ({}, [])}),
+            (task_launch, "task_launch", {"launch": ({"run": "r-lead"}, []), "open_run": ({}, [])}),
+            (task_blocks, "task_blocks", {"unblock_preview": {}, "unblock": ({}, [])}),
+            (task_recover, "task_recover", {
+                "rework": ({}, []), "recover_preview": {}, "recover": ({}, []),
             }),
             (task_publish, "task_publish", {"publish": ({}, [])}),
             (task_resume, "task_resume", {"resume": ({}, [])}),
@@ -387,8 +390,8 @@ def test_launch_start_marker_lifecycle(live, monkeypatch):  # noqa: F811
             raise outcome[0]
         return {"run": "r-new"}, []
 
-    monkeypatch.setattr(tasks, "claim", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "launch", fake_launch)
+    monkeypatch.setattr(task_claim, "claim", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_launch, "launch", fake_launch)
 
     t = threading.Thread(target=post, args=(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token),
                          daemon=True)

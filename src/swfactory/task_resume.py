@@ -28,8 +28,8 @@ from swfactory import (
     task_cards,
     task_catalog,
     task_context,
+    task_launch,
     task_states,
-    tasks,
     workspaces,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
@@ -253,7 +253,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
             task_states.reject(state, "resume", "it is no longer blocked by a usage limit")
         last = state["attempts"][-1]
         last.update(ended_at=now(), result="replaced", limit=state.get("limit"))
-        inherited = {key: last.get(key) for key in tasks.AGENT_CHOICES}
+        inherited = {key: last.get(key) for key in task_launch.AGENT_CHOICES}
         state["attempts"].append({**task_context.new_attempt(number), **inherited, "inherited": True,
                                   "relaunched_after": task_states.REASON})
         return task_states.transition(state, "recover")
@@ -266,7 +266,7 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
     prefer = terminal.get("opener") if terminal else None
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)
     try:
-        data, warnings = tasks.launch(task_id, agent, reviewer, ctx, note=note, terminal=prefer)
+        data, warnings = task_launch.launch(task_id, agent, reviewer, ctx, note=note, terminal=prefer)
     except FactoryError as exc:
         if exc.code != "launch_unconfirmed":
             exc.message = (f"{task_id} has a new attempt but its lead agent did not start: {exc.message}. "

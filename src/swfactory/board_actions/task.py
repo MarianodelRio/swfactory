@@ -8,11 +8,14 @@ from swfactory import (
     planning,
     reviewers,
     task_approvals,
+    task_blocks,
     task_cards,
+    task_claim,
     task_cleanup,
+    task_launch,
     task_publish,
+    task_recover,
     task_resume,
-    tasks,
 )
 from swfactory.board_actions.spec import (
     AGENT,
@@ -41,9 +44,9 @@ def _launch(p: Params, ctx: Context) -> Result:
     task = p["task"]
     lead_agent, reviewer = p["agent"], p["reviewer"]
     reviewers.launch_choices(lead_agent, reviewer, ctx)  # a bad choice claims nothing
-    _, warnings = tasks.claim(task, ctx)
+    _, warnings = task_claim.claim(task, ctx)
     try:
-        data, more = tasks.launch(task, lead_agent, reviewer, ctx)
+        data, more = task_launch.launch(task, lead_agent, reviewer, ctx)
     except FactoryError as exc:
         unless_unconfirmed(
             exc,
@@ -62,9 +65,9 @@ def _rework(p: Params, ctx: Context) -> Result:
     lead_agent, explicit_reviewer = p["agent"] or previous.get("agent"), p["reviewer"]
     # a bad choice must fail before the task moves back to In progress
     reviewers.launch_choices(lead_agent, explicit_reviewer, ctx, previous=previous)
-    data, warnings = tasks.rework(task, feedback, ctx)
+    data, warnings = task_recover.rework(task, feedback, ctx)
     try:
-        launched, more = tasks.launch(task, lead_agent, explicit_reviewer, ctx)
+        launched, more = task_launch.launch(task, lead_agent, explicit_reviewer, ctx)
     except FactoryError as exc:
         unless_unconfirmed(
             exc,
@@ -110,8 +113,8 @@ def _dismiss_merge_warnings(p: Params, ctx: Context) -> Result:
 def _unblock(p: Params, ctx: Context) -> Result:
     task = p["task"]
     if p["preview"]:
-        return tasks.unblock_preview(task, ctx), []
-    return tasks.unblock(task, ctx)
+        return task_blocks.unblock_preview(task, ctx), []
+    return task_blocks.unblock(task, ctx)
 
 
 def _recover(p: Params, ctx: Context) -> Result:
@@ -121,16 +124,16 @@ def _recover(p: Params, ctx: Context) -> Result:
     task = p["task"]
     lead_agent = p["agent"]
     if p["preview"]:
-        return tasks.recover_preview(task, ctx, agent=lead_agent), []
+        return task_recover.recover_preview(task, ctx, agent=lead_agent), []
     replace = p["replace"]
     record = ctx.store.read_task(task)
     previous = task_cards.last_attempt(record)
     lead_agent, explicit_reviewer = lead_agent or previous.get("agent"), p["reviewer"]
     if record is not None:  # a bad choice must fail before the task is recovered
         reviewers.launch_choices(lead_agent, explicit_reviewer, ctx, previous=previous)
-    data, warnings = tasks.recover(task, True, ctx, replace)
+    data, warnings = task_recover.recover(task, True, ctx, replace)
     try:
-        launched, more = tasks.launch(task, lead_agent, explicit_reviewer, ctx)
+        launched, more = task_launch.launch(task, lead_agent, explicit_reviewer, ctx)
     except FactoryError as exc:
         unless_unconfirmed(
             exc,

@@ -14,9 +14,12 @@ from swfactory import (
     improve_run,
     planning,
     task_approvals,
+    task_blocks,
+    task_claim,
     task_cleanup,
+    task_launch,
     task_publish,
-    tasks,
+    task_recover,
 )
 from swfactory.board_actions import registry, spec
 from swfactory.output import FactoryError
@@ -41,17 +44,17 @@ def test_every_action_has_examples_and_passes_through_act(tmp_path: Path, monkey
     monkeypatch.setattr(planning, "edit_idea", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(planning, "drop_idea", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(planning, "design_idea", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "claim", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "launch", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "rework", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "unblock_preview", lambda *_a, **_k: {})
-    monkeypatch.setattr(tasks, "unblock", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_claim, "claim", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_launch, "launch", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_recover, "rework", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_blocks, "unblock_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(task_blocks, "unblock", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(task_cleanup, "cleanup_preview", lambda *_a, **_k: {})
     monkeypatch.setattr(task_cleanup, "cleanup", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "recover_preview", lambda *_a, **_k: {})
-    monkeypatch.setattr(tasks, "recover", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_recover, "recover_preview", lambda *_a, **_k: {})
+    monkeypatch.setattr(task_recover, "recover", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(task_approvals, "approve_category", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(tasks, "open_run", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(task_launch, "open_run", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(task_publish, "publish", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(improve_run, "start", lambda *_a, **_k: ({}, []))
 

@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, tasks
+from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, task_recover, tasks
 from swfactory.cli.dispatch import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -189,7 +189,7 @@ def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys): 
     project.commit("src/new.py", "x = 1\n", "work, so the task does not count as merged", cwd=cwd)
     ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
     ctx.store.release_claim(TASK)  # as `task finish` does
-    tasks.rework(TASK, "change it", ctx)
+    task_recover.rework(TASK, "change it", ctx)
     prove()
     capsys.readouterr()
     run = reserve(ctx)["run"]

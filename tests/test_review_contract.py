@@ -16,6 +16,7 @@ from swfactory import (
     proof,
     review_status,
     reviews,
+    task_blocks,
     task_catalog,
     task_context,
     task_states,
@@ -124,7 +125,7 @@ def test_findings_require_explicit_resolution_and_survive_continuation(ctx, tmp_
                                 "evidence": ["tests/test_retry.py::test_copy_retry"]})
     assert failed["state"] == "blocked"
     assert ctx.store.read_task(TASK)["review_diagnosis"]["failed_rounds"] == 2
-    tasks.unblock(TASK, ctx)
+    task_blocks.unblock(TASK, ctx)
     assert ctx.store.read_task(TASK)["review_period"] == 1
     third = reserve(ctx)
     assert third["run"]["previous_findings"][finding_id]["status"] == "partial"
@@ -154,7 +155,7 @@ def test_late_prior_period_result_cannot_consume_new_allowance(ctx, tmp_path):
     run = reserve(ctx)
     ctx.store.update_task(
         TASK, lambda s: task_states.transition(s, "block", reason=task_states.REVIEW_NOT_CONVERGING), "test")
-    tasks.unblock(TASK, ctx)
+    task_blocks.unblock(TASK, ctx)
     result = deliver(ctx, tmp_path, run, "fail", [MAJOR])
     assert result["review"]["historical"] and result["state"] == "in_review"
     assert ctx.store.read_task(TASK).get("review_diagnosis") is None

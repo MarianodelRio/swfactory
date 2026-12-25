@@ -45,6 +45,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `task_cleanup.py` — task workspace cleanup: preview, archive hook, removal, and auto-cleanup retries.
 - `task_merges.py` — task merge detection and recording.
 - `task_branch.py` — task branch updates, pushes, and repository syncing.
+- `task_claim.py` — task claiming and workspace creation.
+- `task_launch.py` — task setup and lead agent launch (`setup`, `launch`, `open_run`).
+- `task_blocks.py` — task checkpoints, blocks, redesign requests, and unblocking.
+- `task_recover.py` — task rework and recovery from interrupted or blocked states.
 - `task_publish.py` — task publishing: branch push, PR creation/merge, CI wait, and proven status.
 - `task_finish.py` — task finishing: closing gates, scope warnings, and optional auto-publish.
 - `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.

@@ -515,7 +515,7 @@
   ],
   "task claim": [
     {
-      "fn": "tasks.claim",
+      "fn": "task_claim.claim",
       "args": [
         "CHG-0012-01",
         {
@@ -529,7 +529,7 @@
   ],
   "task unblock": [
     {
-      "fn": "tasks.unblock",
+      "fn": "task_blocks.unblock",
       "args": [
         "CHG-0012-01",
         {
@@ -601,7 +601,7 @@
   ],
   "task launch": [
     {
-      "fn": "tasks.launch",
+      "fn": "task_launch.launch",
       "args": [
         "CHG-0012-01",
         "claude",
@@ -617,7 +617,7 @@
   ],
   "task checkpoint": [
     {
-      "fn": "tasks.checkpoint",
+      "fn": "task_blocks.checkpoint",
       "args": [
         "CHG-0012-01",
         "d",
@@ -649,7 +649,7 @@
   ],
   "task block": [
     {
-      "fn": "tasks.block",
+      "fn": "task_blocks.block",
       "args": [
         "CHG-0012-01",
         "r",
@@ -666,7 +666,7 @@
   ],
   "task redesign": [
     {
-      "fn": "tasks.redesign",
+      "fn": "task_blocks.redesign",
       "args": [
         "CHG-0012-01",
         "r",
@@ -927,7 +927,7 @@
   ],
   "task setup": [
     {
-      "fn": "tasks.setup",
+      "fn": "task_launch.setup",
       "args": [
         "CHG-0012-01",
         {
@@ -941,7 +941,7 @@
   ],
   "task recover": [
     {
-      "fn": "tasks.recover",
+      "fn": "task_recover.recover",
       "args": [
         "CHG-0012-01",
         true,
@@ -972,7 +972,7 @@
   ],
   "task rework": [
     {
-      "fn": "tasks.rework",
+      "fn": "task_recover.rework",
       "args": [
         "CHG-0012-01",
         "fix it",
@@ -1195,7 +1195,7 @@
   ],
   "agent open": [
     {
-      "fn": "tasks.open_run",
+      "fn": "task_launch.open_run",
       "args": [
         "r1",
         {
