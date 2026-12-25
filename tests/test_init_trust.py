@@ -11,6 +11,7 @@ from conftest import cli
 from test_init import plan
 
 from swfactory import trust
+from swfactory.adapters.agents import get
 
 
 @pytest.fixture
@@ -157,7 +158,7 @@ def test_apply_trusts_with_a_backup_and_is_idempotent(project, no_orca, agents, 
     saved = json.loads(claude_json().read_text())
     assert saved["projects"][project.root.as_posix()] == {"hasTrustDialogAccepted": True}
     assert saved["userID"] == "u" and saved["projects"]["/x"] == {"a": 1}
-    assert tomllib.loads(codex_toml().read_text())["projects"][trust.codex_key(project.root)] == {
+    assert tomllib.loads(codex_toml().read_text())["projects"][get("codex").trust_key(project.root)] == {
         "trust_level": "trusted"}
     assert (claude_json().parent / results[0]["backup"]).exists()
     assert not any("does not trust" in w for w in out["warnings"])

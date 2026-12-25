@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import os
+import re
 import shlex
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +19,9 @@ from swfactory.adapters.agents.base import (
     AgentProvider,
     Mcp,
     Settings,
+    TrustError,
     clean_text,
+    env_dir,
     is_number,
     jsonl_entries,
 )
@@ -29,6 +35,7 @@ INDEX_SECONDS = 2.0  # one scan of the Codex sessions serves every task of one b
 _metas: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
 _index_cache: dict[Path, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
 
+CODEX_FILE = "config.toml"
 CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart",
                 "SubagentStop", "Interrupt", "SessionEnd")
 
@@ -165,6 +172,76 @@ def sessions(home: Path, workspace: Path) -> list[dict[str, Any]]:
         _index_cache[root] = cached
     return cached[1].get(system.path_key(workspace), [])
 
+def _codex_data(text: str | None, file: Path) -> dict[str, Any]:
+    try:
+        data = tomllib.loads(text or "")
+    except tomllib.TOMLDecodeError as exc:
+        raise TrustError(f"{file} is not valid TOML ({exc})") from exc
+    if not isinstance(data.get("projects", {}), dict):
+        raise TrustError(f"{file} has an unexpected shape")
+    return data
+
+
+def _codex_entry(data: dict[str, Any], key: str) -> str | None:
+    wanted = os.path.normcase(key) if system.WINDOWS else key
+    return next((k for k in data.get("projects", {}) if (os.path.normcase(k) if system.WINDOWS else k) == wanted),
+                None)
+
+
+def _codex_trusted(data: dict[str, Any], key: str) -> bool:
+    found = _codex_entry(data, key)
+    entry = data["projects"][found] if found is not None else None
+    return isinstance(entry, dict) and entry.get("trust_level") == "trusted"
+
+
+def _toml_key(key: str) -> str:
+    return json.dumps(key, ensure_ascii=False)  # a TOML basic string, as Codex writes it
+
+
+def set_codex_trust(text: str | None, key: str, file: Path) -> str | None:
+    """`text` (a `config.toml`) with the repository trusted, or None when it already is. The table
+    `[projects."<key>"]` is appended when absent; when present, its `trust_level` is set. The rest of
+    the file is not touched."""
+    data = _codex_data(text, file)
+    if _codex_trusted(data, key):
+        return None
+    body = text or ""
+    line_end = "\r\n" if "\r\n" in body else "\n"
+    expected = copy.deepcopy(data)
+    found = _codex_entry(data, key)
+    if found is None:
+        sep = ("" if body.endswith("\n") else line_end) + line_end if body.strip() else ""
+        new = f'{body}{sep}[projects.{_toml_key(key)}]{line_end}trust_level = "trusted"{line_end}'
+    else:
+        new = _set_level(body, found, file, line_end)
+    entry = expected.setdefault("projects", {}).setdefault(found if found is not None else key, {})
+    if not isinstance(entry, dict):
+        raise TrustError(f"{file} has an unexpected value for the project {found}")
+    entry["trust_level"] = "trusted"
+    if _codex_data(new, file) != expected:  # that one key and nothing else
+        raise TrustError(f"{file} could not be edited safely")
+    return new
+
+
+def _set_level(body: str, found: str, file: Path, line_end: str) -> str:
+    spellings = {f"[projects.{_toml_key(found)}]"}
+    if "'" not in found:
+        spellings.add(f"[projects.'{found}']")
+    lines = body.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) for s in spellings
+                  if line.strip().startswith(s) and line.strip()[len(s):].lstrip()[:1] in ("", "#")), None)
+    if start is None:  # an inline table or dotted keys: not edited by text
+        raise TrustError(f"{file} writes the project {found} in a form that is not edited safely")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    level = next((i for i in range(start + 1, end) if re.match(r"\s*trust_level\s*=", lines[i])), None)
+    if level is not None:
+        lines[level] = f'trust_level = "trusted"{line_end if lines[level].endswith(chr(10)) else ""}'
+    else:
+        if not lines[start].endswith("\n"):
+            lines[start] += line_end
+        lines.insert(start + 1, f'trust_level = "trusted"{line_end}')
+    return "".join(lines)
+
 
 class Codex(AgentProvider):
     """Codex (`codex`) provider."""
@@ -173,6 +250,7 @@ class Codex(AgentProvider):
     label = "Codex"
     program = "codex"
     env_var = "SWFACTORY_CODEX"
+    trust_id = "trust-codex"
 
     def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
         options = ["-m", model] if model else []
@@ -232,3 +310,25 @@ class Codex(AgentProvider):
         cached = used.get("cached_input_tokens", 0)
         return {"new": max(0, used.get("input_tokens", 0) - cached), "cached": cached,
                 "written": used.get("cache_write_input_tokens", 0), "output": used.get("output_tokens", 0)}
+
+    def trust_files(self, account_homes: list[str]) -> list[Path]:
+        homes = [env_dir("CODEX_HOME") or Path.home() / ".codex", *(Path(h) for h in account_homes if h)]
+        return list(dict.fromkeys(home / CODEX_FILE for home in homes))
+
+    def trust_key(self, main: Path) -> str:
+        """Codex's `project_trust_key`: the canonical path, without Windows' `\\\\?\\` prefix, in lowercase
+        on Windows."""
+        try:
+            text = str(main.resolve())
+        except OSError:
+            text = str(main)
+        if system.WINDOWS:
+            text = text.removeprefix("\\\\?\\").lower()
+        return text
+
+    def edit_trust(self, text: str | None, key: str, file: Path) -> str | None:
+        return set_codex_trust(text, key, file)
+
+    def trust_fix_hint(self, main: Path) -> str:
+        return (f'run /factory-init, or add [projects.{_toml_key(self.trust_key(main))}] with trust_level = "trusted" '
+                f"to {CODEX_FILE}, or open codex in {main} once and accept the question")

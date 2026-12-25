@@ -77,7 +77,6 @@ ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'limits.py': 7,
     'models.py': 6,
     'orca.py': 3,
-    'trust.py': 7,
 }
 
 

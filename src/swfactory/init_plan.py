@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from swfactory import config, git, init_detect, init_files, init_skills, memory, trust, workspaces
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
 
@@ -284,7 +285,9 @@ def trust_items(report: dict[str, Any]) -> list[dict[str, Any]]:
     for agent, found in report["trust"].items():
         files = [f for f in found["files"] if f["state"] == trust.UNTRUSTED]
         if files:
-            items.append({"id": f"{TRUST_ID}{agent}", "agent": agent, "files": [f["file"] for f in files],
+            provider = agent_providers.find(agent)
+            item_id = provider.trust_id if provider and provider.trust_id else f"{TRUST_ID}{agent}"
+            items.append({"id": item_id, "agent": agent, "files": [f["file"] for f in files],
                           "key": files[0]["key"],
                           "note": f"adds {agent}'s trust of this repository to its own settings; "
                                   f"close {agent} sessions that use them first, since {agent} may rewrite the file "

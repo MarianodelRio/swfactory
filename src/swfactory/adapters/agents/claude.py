@@ -10,9 +10,20 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import orca, runs, system
-from swfactory.adapters.agents.base import HOOK_TIMEOUT, AgentProvider, Mcp, Settings, clean_text, jsonl_entries
+from swfactory.adapters.agents.base import (
+    HOOK_TIMEOUT,
+    AgentProvider,
+    Mcp,
+    Settings,
+    TrustError,
+    clean_text,
+    env_dir,
+    jsonl_entries,
+)
 from swfactory.clock import iso
 from swfactory.telemetry import jsonl
+
+CLAUDE_FILE = ".claude.json"
 
 # The events whose hooks we install (what `runs.record_event` understands). PreToolUse is left out on
 # purpose: it would cost a process per tool call, and PostToolUse already says "working again".
@@ -132,6 +143,52 @@ def _claude_hook(program: list[str], event: str, windows: bool) -> dict[str, obj
     return hook
 
 
+def _claude_data(text: str | None, file: Path) -> dict[str, Any]:
+    if text is None or not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise TrustError(f"{file} is not valid JSON ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("projects", {}), dict):
+        raise TrustError(f"{file} has an unexpected shape")
+    return data
+
+
+def _claude_entry(data: dict[str, Any], key: str) -> str | None:
+    """The spelling under `projects` that names the repository (any slash, on Windows any case)."""
+    return next((k for k in data.get("projects", {}) if system.same_path(k, key)), None)
+
+
+def _claude_trusted(data: dict[str, Any], key: str) -> bool:
+    found = _claude_entry(data, key)
+    entry = data["projects"][found] if found is not None else None
+    return isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True
+
+
+def set_claude_trust(text: str | None, key: str, file: Path) -> str | None:
+    """`text` (a `.claude.json`) with the repository trusted, or None when it already is. Only that key
+    changes: a project entry that is missing is created with nothing else in it."""
+    data = _claude_data(text, file)
+    if _claude_trusted(data, key):
+        return None
+    projects = data.setdefault("projects", {})
+    found = _claude_entry(data, key) or key
+    entry = projects.get(found)
+    if entry is None:
+        projects[found] = entry = {}
+    if not isinstance(entry, dict):
+        raise TrustError(f"{file} has an unexpected value for the project {found}")
+    entry["hasTrustDialogAccepted"] = True
+    ending = "\n" if text and text.endswith("\n") else ""
+    new = json.dumps(data, indent=2, ensure_ascii=False)
+    try:
+        new.encode("utf-8")
+    except UnicodeEncodeError:  # half an emoji (a cut prompt in the history) exists only as a \\u escape
+        new = json.dumps(data, indent=2)
+    return new + ending
+
+
 class Claude(AgentProvider):
     """Claude Code (`claude`) provider."""
 
@@ -141,6 +198,8 @@ class Claude(AgentProvider):
     env_var = "SWFACTORY_CLAUDE"
     chooses_session_id = True
     supports_mcp = True
+    trust_id = "trust-claude"
+    requires_trust_dir = True
 
     def _options(self, model: str | None, effort: str | None, settings: Settings, mcp: Mcp = "all",
                  cwd: str | Path | None = None) -> list[str]:
@@ -236,3 +295,21 @@ class Claude(AgentProvider):
         ids = [str(e["id"]).removeprefix("agent-") for e in recorded if isinstance(e, dict) and e.get("id")]
         lost = [i for i in ids if i not in have]
         return files, ["a helper's session was not found"] * len(lost)
+
+    def trust_files(self, account_homes: list[str]) -> list[Path]:
+        """Every `.claude.json` a Claude Code started by swfactory may read: the one of this environment
+        and the one of each Orca account's home."""
+        configured = env_dir("CLAUDE_CONFIG_DIR")
+        homes = [configured if configured else Path.home(), *(Path(h) for h in account_homes if h)]
+        return list(dict.fromkeys(home / CLAUDE_FILE for home in homes))
+
+    def trust_key(self, main: Path) -> str:
+        """Claude names a repository by its absolute path, with forward slashes on every system."""
+        return main.as_posix()
+
+    def edit_trust(self, text: str | None, key: str, file: Path) -> str | None:
+        return set_claude_trust(text, key, file)
+
+    def trust_fix_hint(self, main: Path) -> str:
+        return (f'run /factory-init, or set projects["{self.trust_key(main)}"].hasTrustDialogAccepted to true '
+                f"in {CLAUDE_FILE}, or open claude in {main} once and accept the question")

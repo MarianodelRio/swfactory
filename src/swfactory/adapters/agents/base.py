@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,16 @@ def jsonl_entries(path: Path, size: int | None = None, *, tail: bool = False) ->
 def is_number(value: Any) -> bool:
     """Whether `value` is a usable token count."""
     return type(value) in (int, float) and value >= 0
+
+
+class TrustError(Exception):
+    """A file that cannot be read or edited safely; the message is shown to the person."""
+
+
+def env_dir(variable: str) -> Path | None:
+    """Return an expanded directory path from environment `variable`, or None when unset/blank."""
+    value = os.environ.get(variable, "").strip()
+    return Path(value).expanduser() if value else None
 
 
 class AgentProvider:
@@ -112,3 +123,22 @@ class AgentProvider:
     def helper_files(self, run: runs.Run, path: Path) -> tuple[list[Path], list[str]]:
         """Subagent session files beside `path` for `run`, and reasons for any missing recorded ones."""
         return [], []
+
+    trust_id: str = ""
+    requires_trust_dir: bool = False
+
+    def trust_files(self, account_homes: list[str]) -> list[Path]:
+        """Config files that hold workspace trust for this provider."""
+        return []
+
+    def trust_key(self, main: Path) -> str:
+        """How this provider names `main` in its trust configuration."""
+        return ""
+
+    def edit_trust(self, text: str | None, key: str, file: Path) -> str | None:
+        """Return updated config text with `key` trusted, or None when already trusted."""
+        return None
+
+    def trust_fix_hint(self, main: Path) -> str:
+        """Human-readable instructions for trusting `main` in this provider."""
+        return ""
