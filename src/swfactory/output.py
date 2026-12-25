@@ -304,7 +304,6 @@ COMPACT: dict[str, Compact] = {
     "design approve": Compact(payload=("tasks",)),
     "design reject": Compact(payload=("tasks",)),
     "check": Compact(compact_checks, ("checks",)),
-    "idea list": Compact(payload=("ideas",)),
     "task checkpoint": Compact(payload=("notes",)),
     "task finish": Compact(payload=("notes", "open_findings")),
     "task verify": Compact(_verify, ("failed",)),
