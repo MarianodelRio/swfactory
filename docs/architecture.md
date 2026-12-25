@@ -174,6 +174,31 @@ published to PyPI via GitHub Actions trusted publishing.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
 
+## Agent providers
+
+Each coding agent is wrapped by an adapter: a subclass of `AgentProvider` (`src/swfactory/adapters/agents/base.py`,
+where every default means "nothing") living under `src/swfactory/adapters/agents/` (`claude.py`, `codex.py`,
+`antigravity.py`) and registered in `PROVIDERS` in `src/swfactory/adapters/agents/__init__.py` (`names()`, `get()`,
+`find()`). `agents.py` stays a thin facade over the registry.
+
+`AgentProvider` groups its attributes and methods by concern:
+
+- **Identity & install**: `name`, `label`, `program`, `env_var`, `command()`, `probe_version()`, `installed()`,
+  `home_dir()`, `has_sessions()`, `installs_first`, `repo_settings_file`, `repo_settings_defaults`,
+  `init_templates`, `init_warnings`, `permission_warnings()`, `read_repo_settings()`, `plan_install()`.
+- **Launch & prompts**: `chooses_session_id`, `supports_mcp`, `supports_effort`, `launch_args()`, `resume_args()`,
+  `prompt_note()`, `warnings()`.
+- **Hooks & events**: `hook_settings()`, `prepare_launch()`, `answers_without_run`, `handle_event()`.
+- **Conversations & tokens**: `transcript_entries()`, `session_files()`, `subagents()`, `tokens()`, `helper_files()`.
+- **Limits & usage**: `limit_sessions()`, `limit_window()`, `usage_args`, `usage_source`, `usage_windows()`.
+- **Models**: `accepts_catalog_model()`, `complete_model()`, `resolve_unlisted_model()`.
+- **Trust**: `trust_id`, `requires_trust_dir`, `trust_files()`, `trust_key()`, `edit_trust()`, `trust_fix_hint()`.
+
+Core modules must not name a provider: `tests/test_structure.py` (`test_no_new_provider_literals`,
+`ALLOWED_PROVIDER_LITERALS`) fails if a provider name literal appears outside `src/swfactory/adapters/agents/`, and
+the existing allow-list only shrinks. What is left there is on purpose: `improve.py` parses each agent's evidence in
+its own format, and `orca.py` uses Orca's ids for the agents.
+
 ## Main flows
 
 See [the life of a change](guide/concepts.md#the-life-of-a-change) for the full change lifecycle

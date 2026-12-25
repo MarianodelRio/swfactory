@@ -19,6 +19,18 @@
   and `git`/`gh`/`orca` command literals, no new import cycles or cross-module private accesses
   (shrink-only allow-lists), and a per-file line-count ratchet.
 
+## How to add an agent provider
+
+1. Subclass `AgentProvider` in `src/swfactory/adapters/agents/<name>.py` (it must not import modules above
+   `adapters` in the layer map, which `tests/test_structure.py` checks);
+   override only the methods and attributes that differ from the base defaults.
+2. Register an instance in `PROVIDERS` in `src/swfactory/adapters/agents/__init__.py`
+   (`config.AGENT_NAMES`, `config.AGENT_PROGRAMS`, and `names.NAMES` read from it).
+3. Keep provider-specific logic and literals inside `src/swfactory/adapters/agents/`;
+   `tests/test_structure.py` (`ALLOWED_PROVIDER_LITERALS`) rejects provider literals in core modules.
+4. Add golden tests in `tests/test_provider_golden.py` (launch/resume argv, hook settings, `init` plan,
+   trust edits) and run `tests/test_provider_contract.py` so every registered provider satisfies the contract.
+
 ## Commits and branches
 
 - Every change is a branch and a pull request to `main`, squash-merged by the maintainer; `main` is
