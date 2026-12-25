@@ -25,6 +25,7 @@ from swfactory import (
     task_resume,
     tasks,
 )
+from swfactory import task_verify as _task_verify
 from swfactory.cli.spec import Legacy, Parser, Result, change_id, state_dir, task_context, task_id, task_ids
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, wait_line
 from swfactory.state import TaskStore
@@ -142,14 +143,14 @@ def task_show(args: argparse.Namespace) -> Result:
 
 def task_verify(args: argparse.Namespace) -> Result:
     if args.refresh:
-        return tasks.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
+        return _task_verify.refresh_manual(args.task, args.manual, args.reason.strip(), task_context())
     if args.manual:
-        return tasks.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
-                                   args.by or "agent")
+        return _task_verify.verify_manual(args.task, args.manual, Path(args.evidence).resolve(), task_context(),
+                                          args.by or "agent")
     only = None if args.only is None else _ids(args.only)
     if args.quick:
-        return tasks.verify_quick(args.task, task_context(), only)
-    return tasks.verify(args.task, task_context(), only, args.force, args.dirty)
+        return _task_verify.verify_quick(args.task, task_context(), only)
+    return _task_verify.verify(args.task, task_context(), only, args.force, args.dirty)
 
 
 def review_complete(args: argparse.Namespace) -> Result:

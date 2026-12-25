@@ -10,7 +10,7 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, store  # noqa: F401 - fixtures
 
-from swfactory import locks, task_execution, tasks
+from swfactory import locks, runner, task_execution
 from swfactory.cli.dispatch import main
 
 OTHER = "CHG-0012-02"
@@ -206,7 +206,7 @@ def test_verify_exclusive_never_runs_a_check_without_the_lock(claimed, store, ca
     assert cli(capsys, "task", "verify", TASK)[0] == 0
     holder = held_by_other(claimed)
     holders = state_dir(claimed) / "locks" / "verify.holder"
-    real = tasks.runner.run
+    real = runner.run
     seen = []
 
     def checking(*args, **kwargs):
@@ -217,7 +217,7 @@ def test_verify_exclusive_never_runs_a_check_without_the_lock(claimed, store, ca
         configure(claimed, check='python -c "print(1)"', exclusive=True)  # changed while waiting
         holder.__exit__(None, None, None)
 
-    monkeypatch.setattr(tasks.runner, "run", checking)
+    monkeypatch.setattr(runner, "run", checking)
     monkeypatch.setattr(locks, "_sleep", change_then_release)
     configure(claimed, check='python -c "pass  "', exclusive=True)
     assert cli(capsys, "task", "verify", TASK)[0] == 0

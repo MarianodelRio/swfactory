@@ -681,7 +681,7 @@
   ],
   "task verify": [
     {
-      "fn": "tasks.verify",
+      "fn": "task_verify.verify",
       "args": [
         "CHG-0012-01",
         {
@@ -701,7 +701,7 @@
   ],
   "task verify (quick)": [
     {
-      "fn": "tasks.verify_quick",
+      "fn": "task_verify.verify_quick",
       "args": [
         "CHG-0012-01",
         {
@@ -718,7 +718,7 @@
   ],
   "task verify (manual)": [
     {
-      "fn": "tasks.verify_manual",
+      "fn": "task_verify.verify_manual",
       "args": [
         "CHG-0012-01",
         "AC-01",
@@ -735,7 +735,7 @@
   ],
   "task verify (refresh)": [
     {
-      "fn": "tasks.refresh_manual",
+      "fn": "task_verify.refresh_manual",
       "args": [
         "CHG-0012-01",
         "AC-01",

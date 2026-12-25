@@ -44,6 +44,7 @@ from swfactory import (
     task_execution,
     task_remote_checks,
     task_resume,
+    task_verify,
     tasks,
     trial,
 )
@@ -475,8 +476,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
                 "list_tasks": {}, "show_task": {}, "brief_task": {}, "update": ({}, []),
                 "claim": ({}, []), "launch": ({}, []), "checkpoint": ({}, []),
                 "block": ({}, []), "unblock": ({}, []), "redesign": ({}, []),
-                "refresh_manual": ({}, []), "verify_manual": ({}, []), "verify_quick": ({}, []),
-                "verify": ({}, []), "finish": ({}, []), "publish": ({}, []),
+                "finish": ({}, []), "publish": ({}, []),
                 "mark_merged": ({}, []),
                 "cleanup": ({}, []), "setup": ({}, []), "recover": ({}, []), "rework": ({}, []),
                 "status": ({}, []), "sync_command": ({}, []), "open_run": ({}, []),
@@ -485,6 +485,10 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (task_catalog, "task_catalog", {"note": ({}, [])}),
             (task_execution, "task_execution", {"run_checks": ({}, [])}),
             (task_remote_checks, "task_remote_checks", {"check_deploy": ({}, [])}),
+            (task_verify, "task_verify", {
+                "refresh_manual": ({}, []), "verify_manual": ({}, []), "verify_quick": ({}, []),
+                "verify": ({}, []),
+            }),
             (reviews, "reviews", {"start": ({}, []), "complete": ({}, []), "wait": {}, "cancel": {}}),
             (sessions, "sessions", {"attach": {}}),
             (task_resume, "task_resume", {"resume": ({}, [])}),
