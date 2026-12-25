@@ -864,11 +864,12 @@ def install_console_handler(supervisor: Supervisor) -> None:
 
 
 def agent_usage(provider: str) -> dict[str, Any] | None:
-    """Run `agy usage --json` for Antigravity's quota; None when unavailable or on any failure."""
-    if provider != "antigravity":
+    """Run the provider's usage CLI command (when it has one); None when unavailable or on any failure."""
+    adapter = agent_providers.find(provider)
+    if adapter is None or not adapter.usage_args:
         return None
     try:
-        command = [*agents.program(provider), "usage", "--json"]
+        command = [*adapter.command(), *adapter.usage_args]
         completed = subprocess.run(
             command,
             stdin=subprocess.DEVNULL,

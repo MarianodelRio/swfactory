@@ -9,6 +9,7 @@ runs in the background and stops by itself when nobody looks at it."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import http.client
 import json
@@ -34,7 +35,6 @@ from typing import Any
 
 from swfactory import (
     activity,
-    antigravity,
     board_audit,
     board_merges,
     board_page,
@@ -138,50 +138,41 @@ TITLE_CHARS = 120
 # --- What the page shows --------------------------------------------------------------------------
 
 
-def _fetch_antigravity_usage() -> dict[str, Any] | None:
-    raw = launcher.agent_usage("antigravity")
+def _fetch_provider_usage(provider: agent_providers.AgentProvider) -> dict[str, Any] | None:
+    raw = launcher.agent_usage(provider.name)
     if raw is None:
         return None
-    windows = antigravity.usage_windows(raw)
+    windows = provider.usage_windows(raw)
     if not (windows.get("session") or windows.get("weekly")):
         return None
     return {**windows, "as_of": now()}
 
 
-def _usage_entries(accounts: dict[str, Any], agy_usage: dict[str, Any] | None,
+def _usage_entries(accounts: dict[str, Any], local_usage: dict[str, dict[str, Any]] | None,
                    orca_at: str | None) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    for provider in config.AGENT_NAMES:
-        found = accounts.get(provider) or {}
+    for provider in agent_providers.PROVIDERS:
+        found = accounts.get(provider.name) or {}
+        local = (local_usage or {}).get(provider.name)
         if found.get("session") or found.get("weekly"):
-            entry: dict[str, Any] = {
-                "provider": provider,
-                "session": found.get("session"),
-                "weekly": found.get("weekly"),
-                "source": "orca",
-                "as_of": orca_at,
-                "usage_status": "ok",
-            }
+            entry: dict[str, Any] = {"provider": provider.name, "session": found.get("session"),
+                                     "weekly": found.get("weekly"), "source": "orca", "as_of": orca_at,
+                                     "usage_status": "ok"}
             if isinstance(found.get("plan"), str) and found["plan"].strip():
                 entry["plan"] = found["plan"].strip()
             entries.append(entry)
-        elif provider == "antigravity" and agy_usage and (agy_usage.get("session") or agy_usage.get("weekly")):
-            entries.append({
-                "provider": provider,
-                "session": agy_usage.get("session"),
-                "weekly": agy_usage.get("weekly"),
-                "source": "agy",
-                "as_of": agy_usage.get("as_of"),
-                "usage_status": "ok",
-            })
+        elif provider.usage_source and local and (local.get("session") or local.get("weekly")):
+            entries.append({"provider": provider.name, "session": local.get("session"), "weekly": local.get("weekly"),
+                            "source": provider.usage_source, "as_of": local.get("as_of"), "usage_status": "ok"})
         else:
-            entries.append({"provider": provider, "session": None, "weekly": None, "source": None, "as_of": None,
+            entries.append({"provider": provider.name, "session": None, "weekly": None, "source": None, "as_of": None,
                             "usage_status": "not_available"})
     return entries
 
 
 def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
-            fetch_antigravity: bool = True, orca_at: str | None = None) -> dict[str, Any]:
+            fetch_antigravity: bool = True, orca_at: str | None = None,
+            local_usage: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
@@ -196,9 +187,16 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
     accounts = ctx.accounts()
     orca_stamp = orca_at or now()
-    agy_found = accounts.get("antigravity") or {}
-    if not (agy_found.get("session") or agy_found.get("weekly")) and antigravity_usage is None and fetch_antigravity:
-        antigravity_usage = _fetch_antigravity_usage()
+    if local_usage is None:  # each provider with its own usage command, when Orca does not report it
+        local_usage = {}
+        for provider in (p for p in agent_providers.PROVIDERS if p.usage_args):
+            found = accounts.get(provider.name) or {}
+            if found.get("session") or found.get("weekly"):
+                continue
+            got = antigravity_usage if antigravity_usage is not None else (
+                _fetch_provider_usage(provider) if fetch_antigravity else None)
+            if got is not None:
+                local_usage[provider.name] = got
     transcripts = claude_adapter.roots(home, accounts)
     rows = []
     catalog = task_catalog.catalog(ctx, sync=False)
@@ -280,7 +278,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "generated_at": now(),
         "sources": {p.name: "ok" if p.has_sessions(home, accounts) else "unavailable"
                     for p in agent_providers.PROVIDERS},
-        "usage": _usage_entries(accounts, antigravity_usage, orca_stamp),
+        "usage": _usage_entries(accounts, local_usage, orca_stamp),
         "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": ideas,
@@ -1358,7 +1356,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     acting = threading.Lock()
     stopping = threading.Event()
     usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None, "as_of": None}
-    agy_cache = UsageCache(_fetch_antigravity_usage)
+    usage_caches = {provider.name: UsageCache(functools.partial(_fetch_provider_usage, provider))
+                    for provider in agent_providers.PROVIDERS if provider.usage_args}
     merges_at = [float("-inf")]
 
     def compute(jobs: bool) -> dict[str, Any]:
@@ -1377,9 +1376,10 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         ctx.use_accounts(usage["accounts"])
         if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
             ctx.use_base(usage["base"])
-        orca_agy = (usage["accounts"] or {}).get("antigravity") or {}
-        agy_usage = None if (orca_agy.get("session") or orca_agy.get("weekly")) else agy_cache.get()
-        return collect(ctx, home, antigravity_usage=agy_usage, fetch_antigravity=False, orca_at=usage["as_of"])
+        orca_found = {name: (usage["accounts"] or {}).get(name) or {} for name in usage_caches}
+        local_usage = {name: got for name, cache in usage_caches.items() if not (orca_found[name].get("session")
+                       or orca_found[name].get("weekly")) and (got := cache.get()) is not None}
+        return collect(ctx, home, local_usage=local_usage, fetch_antigravity=False, orca_at=usage["as_of"])
 
     snapshot_cache = Snapshot(compute)
 

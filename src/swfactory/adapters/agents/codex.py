@@ -46,6 +46,28 @@ CODEX_FILE = "config.toml"
 CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SubagentStart",
                 "SubagentStop", "Interrupt", "SessionEnd")
 CODEX_LIMIT = re.compile(r"You['’]ve hit your [^\n]{0,40}?limit\s*·\s*resets\b")
+# OpenAI's ids for Codex: gpt-<major>[.<minor>][-<tier or variant>...], always lowercase.
+GPT_ID = re.compile(r"gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)*")
+# OpenAI's codenames for Codex's current models (it renames this line often; update this list when
+# it does). Without the `gpt-` prefix, only these are completed, in either order with the version.
+GPT_CODENAMES = ("astra", "sol", "terra", "luna")
+GPT_BARE = re.compile(
+    r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
+        names="|".join(GPT_CODENAMES)))
+
+
+def _gpt_id(wanted: str) -> str | None:
+    """What the person said as an OpenAI id ("GPT 6.1 Sol", "Sol 6.1", "gpt6.1-sol" and
+    "gpt-6-1-sol" are all `gpt-6.1-sol`), or None when it is not a GPT model (an `o3`, a local
+    model, or a codename this version doesn't know)."""
+    said = re.sub(r"[\s_]+", "-", wanted.strip().lower())
+    said = re.sub(r"^gpt-?(\d+)(?:[-.](\d)(?=-|$))?", lambda m: f"gpt-{m[1]}" + (f".{m[2]}" if m[2] else ""), said)
+    if GPT_ID.fullmatch(said):
+        return said
+    bare = GPT_BARE.fullmatch(said)
+    if bare is None:
+        return None
+    return f"gpt-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
 
 
 def _limit_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
@@ -391,3 +413,6 @@ class Codex(AgentProvider):
 
     def limit_window(self, text: str, seen_at: datetime, reported: datetime | None) -> str:
         return text_limit_window(text)
+
+    def complete_model(self, wanted: str) -> str | None:
+        return _gpt_id(wanted)

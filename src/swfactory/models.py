@@ -29,30 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import orca
+from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_USAGE, FactoryError
 
 CATALOG_DIRS = (".config/orca", "Library/Application Support/orca", "AppData/Roaming/orca")
 CATALOG_DB = "agent-model-catalog.db"
 CATALOG_FILE = "agent-model-catalog.json"  # older versions of Orca
-# Claude's ids: claude-<family>-<major>[-<minor>][-<date>][1m]. Without the `claude-` prefix, only
-# these families are completed.
-CLAUDE_FAMILIES = ("opus", "sonnet", "haiku", "fable")
-CLAUDE_ID = re.compile(r"(?:claude-)?([a-z]+)-(\d+(?:-\d{1,2})*)(-\d{8})?(\[1m\])?")
-# Claude Code's aliases (`default` resets to the account's model); each takes a `[1m]` suffix.
-CLAUDE_ALIAS = re.compile(r"(?:default|best|fable|opus|sonnet|haiku|opusplan)(?:\[1m\])?")
-# OpenAI's ids for Codex: gpt-<major>[.<minor>][-<tier or variant>...], always lowercase.
-GPT_ID = re.compile(r"gpt-\d+(?:\.\d+)?(?:-[a-z0-9]+)*")
-# OpenAI's codenames for Codex's current models (it renames this line often; update this list when
-# it does). Without the `gpt-` prefix, only these are completed, in either order with the version.
-GPT_CODENAMES = ("astra", "sol", "terra", "luna")
-GPT_BARE = re.compile(
-    r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
-        names="|".join(GPT_CODENAMES)))
-GEMINI_CODENAMES = ("neon", "carbon", "hydrogen")
-GEMINI_ID = re.compile(r"gemini-[a-z0-9.]+(?:-[a-z0-9.]+)*")
-GEMINI_BARE = re.compile(
-    r"(?:(?P<name1>{names})-(?P<ver1>\d+(?:\.\d+)?)|(?P<ver2>\d+(?:\.\d+)?)-(?P<name2>{names}))".format(
-        names="|".join(GEMINI_CODENAMES)))
 
 
 def catalog(home: Path) -> dict[str, list[dict[str, Any]]] | None:
@@ -89,13 +71,14 @@ def read_catalog(home: Path) -> tuple[dict[str, list[dict[str, Any]]] | None, li
 
 
 def _normalized(agent_name: str, models: list[Any]) -> list[dict[str, Any]]:
+    provider = agent_providers.find(agent_name)
     return [
         {"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "default": bool(m.get("isDefault")),
          "efforts": [str(e["value"]) for e in m.get("efforts") or [] if isinstance(e, dict) and "value" in e],
          **({"full_id": str(m["resolvedModel"])} if m.get("resolvedModel") not in (None, m["id"]) else {})}
         for m in models
         if isinstance(m, dict) and m.get("id")
-        and (agent_name != "antigravity" or str(m["id"]).startswith("gemini-"))
+        and (provider is None or provider.accepts_catalog_model(str(m["id"])))
     ]
 
 
@@ -182,12 +165,12 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
         return None, []
     known, unreadable = read_catalog(home) if orca_used else (None, [])  # the file of an Orca no longer used is stale
     models = (known or {}).get(agent)
+    provider = agent_providers.find(agent)
     if not models:
         where = ("Orca's model catalog cannot be read" if known is None or agent in unreadable
                  else f"Orca's model catalog does not list {agent}")
         given = re.sub(r"\s+", "-", wanted.strip())
-        completer = {"claude": _claude_id, "codex": _gpt_id, "antigravity": _gemini_id}.get(agent, lambda _: None)
-        completed = completer(wanted)
+        completed = provider.complete_model(wanted) if provider is not None else None
         if completed and completed != given:
             return completed, [f"{where}: passing '{wanted}' as the {agent} model '{completed}'"] * orca_used
         return given, [f"{where}: passing the model '{given}' as given"] * orca_used
@@ -195,13 +178,10 @@ def resolve(agent: str, wanted: str | None, effort: str | None, home: Path,
     matches = exact or [m for m in models if _key(m["label"]) == _key(wanted)] or \
         [m for m in models if _key(wanted) in (_key(m["id"]), _key(m.get("full_id", "")))]
     listing = [f"{m['id']} ({m['label']})" for m in models]
-    alias = _claude_id(wanted) if agent == "claude" else None
-    if not matches and alias and CLAUDE_ALIAS.fullmatch(alias):
-        return alias, []  # Claude Code takes its aliases whether or not the catalog lists them
-    if not matches and agent == "antigravity" and not effort:
-        wanted_id = wanted.strip()
-        if any(wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}" for m in models for e in m["efforts"]):
-            return wanted_id, []
+    if not matches and provider is not None:
+        resolved = provider.resolve_unlisted_model(wanted, effort, models)
+        if resolved is not None:
+            return resolved, []
     if not matches:
         raise FactoryError("model_unknown", f"{agent} has no model '{wanted}'", EXIT_USAGE, listing)
     if len(matches) > 1:
@@ -229,45 +209,6 @@ def for_role(cfg: dict[str, Any], agent: str, role: str, home: Path,
         warnings.append(f"models.{agent}.{role}_effort is ignored: set models.{agent}.{role} too")
         effort = None
     return model, effort, warnings
-
-
-def _claude_id(wanted: str) -> str | None:
-    """What the person said as a full Claude id ("Opus 5.5", "opus-5.5" and "claude-opus-5.5" are
-    all `claude-opus-5-5`), or None when it is not a family and a version (an alias such as `opus`,
-    an older or a cloud provider's id)."""
-    said = re.sub(r"[\s._]+", "-", re.sub(r"\s*\[", "[", wanted.strip().lower()))
-    if CLAUDE_ALIAS.fullmatch(said):
-        return said
-    match = CLAUDE_ID.fullmatch(said)
-    if match is None or not (said.startswith("claude-") or match[1] in CLAUDE_FAMILIES):
-        return None
-    return f"claude-{match[1]}-{match[2]}{match[3] or ''}{match[4] or ''}"
-
-
-def _gpt_id(wanted: str) -> str | None:
-    """What the person said as an OpenAI id ("GPT 6.1 Sol", "Sol 6.1", "gpt6.1-sol" and
-    "gpt-6-1-sol" are all `gpt-6.1-sol`), or None when it is not a GPT model (an `o3`, a local
-    model, or a codename this version doesn't know)."""
-    said = re.sub(r"[\s_]+", "-", wanted.strip().lower())
-    said = re.sub(r"^gpt-?(\d+)(?:[-.](\d)(?=-|$))?", lambda m: f"gpt-{m[1]}" + (f".{m[2]}" if m[2] else ""), said)
-    if GPT_ID.fullmatch(said):
-        return said
-    bare = GPT_BARE.fullmatch(said)
-    if bare is None:
-        return None
-    return f"gpt-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
-
-
-def _gemini_id(wanted: str) -> str | None:
-    """What the person said as a Gemini id ("Gemini 4 Neon", "neon 4", "4 neon" are all `gemini-4-neon`),
-    or None when it is not a Gemini model."""
-    said = re.sub(r"[\s_]+", "-", wanted.strip().lower())
-    if GEMINI_ID.fullmatch(said):
-        return said
-    bare = GEMINI_BARE.fullmatch(said)
-    if bare is None:
-        return None
-    return f"gemini-{bare['ver1'] or bare['ver2']}-{bare['name1'] or bare['name2']}"
 
 
 def list_models(home: Path, agent: str | None) -> tuple[dict[str, Any], list[str]]:

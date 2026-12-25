@@ -250,3 +250,45 @@ def test_provider_limit_window_and_antigravity_sessions(tmp_path: Path) -> None:
     assert found[0]["id"] == "conv-1"
     assert found[0]["provider"] == "antigravity"
     assert found[0]["limit"] == "Individual quota reached"
+
+
+def test_base_usage_and_model_defaults_are_nothing() -> None:
+    base = AgentProvider()
+    assert base.usage_args == ()
+    assert base.usage_source is None
+    assert base.usage_windows({"command": {"data": {"groups": []}}}) == {}
+    assert base.accepts_catalog_model("anything") is True
+    assert base.complete_model("opus 5.5") is None
+    assert base.resolve_unlisted_model("opus", None, []) is None
+
+
+def test_provider_usage_and_model_methods() -> None:
+    claude = get("claude")
+    codex = get("codex")
+    agy = get("antigravity")
+
+    assert (claude.usage_args, claude.usage_source) == ((), None)
+    assert (codex.usage_args, codex.usage_source) == ((), None)
+    assert (agy.usage_args, agy.usage_source) == (("usage", "--json"), "agy")
+    assert agy.usage_windows({
+        "command": {"data": {"groups": [{"name": "Gemini Models", "buckets": [
+            {"window": "5h", "remaining_fraction": 0.75},
+        ]}]}}
+    }) == {"session": {"used_percent": 25, "resets_at": None}, "weekly": None}
+
+    assert claude.accepts_catalog_model("claude-opus-4-6") is True
+    assert codex.accepts_catalog_model("gpt-5") is True
+    assert agy.accepts_catalog_model("gemini-4-neon") is True
+    assert agy.accepts_catalog_model("claude-opus-4-6") is False
+
+    assert claude.complete_model("Opus 5.5") == "claude-opus-5-5"
+    assert codex.complete_model("Sol 6.1") == "gpt-6.1-sol"
+    assert agy.complete_model("Neon 4") == "gemini-4-neon"
+
+    assert claude.resolve_unlisted_model("Opus", None, []) == "opus"
+    assert agy.resolve_unlisted_model(
+        "gemini-4-neon-medium", None, [{"id": "gemini-4-neon", "efforts": ["medium"]}]
+    ) == "gemini-4-neon-medium"
+    assert agy.resolve_unlisted_model(
+        "gemini-4-neon-medium", "low", [{"id": "gemini-4-neon", "efforts": ["medium"]}]
+    ) is None
