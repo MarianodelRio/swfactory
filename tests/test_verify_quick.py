@@ -15,7 +15,7 @@ from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, git, locks, task_context, tasks
+from swfactory import board, git, locks, task_context
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
@@ -80,7 +80,7 @@ def project(repo, fake_orca, monkeypatch, capsys, counters, tmp_path):
     repo.commit("src/bookings/model.py", "RULE = 'weekly'\n", "Add recurrence model", cwd=workspace)
     (tmp_path / "shot.txt").write_text("calendar shows 4 occurrences")
     assert main(["task", "verify", TASK, "--manual", "AC-02", "--evidence", str(tmp_path / "shot.txt")]) == 0
-    ctx = tasks.Context(repo.root, store)
+    ctx = task_context.Context(repo.root, store)
     capsys.readouterr()
     return {"repo": repo, "store": store, "ctx": ctx, "workspace": workspace}
 

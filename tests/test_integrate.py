@@ -137,11 +137,11 @@ def test_only_a_merged_task_is_cleaned_up(finished, capsys):  # noqa: F811
 
 
 def merged_ctx(finished, capsys):  # noqa: F811
-    from swfactory import tasks
+    from swfactory import task_context
     from swfactory.state import TaskStore
 
     merge(finished, capsys)
-    return tasks.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
+    return task_context.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
 
 
 def tree(root):

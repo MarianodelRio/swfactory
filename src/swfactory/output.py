@@ -252,7 +252,7 @@ _PLAN_LISTS = ("create", "modify", "delete", "respect", "migrate", "detected_adr
 
 COMPACT: dict[str, Compact] = {
     "task list": Compact(_task_list, ("tasks",)),
-    "task show": Compact(payload=("rework",)),  # `tasks.brief_task` already built the compact shape
+    "task show": Compact(payload=("rework",)),  # `task_show.brief_task` already built the compact shape
     "doctor": Compact(("problems", "warnings", "factory", "checks"), ("problems", "warnings")),
     "init": Compact(_without_diffs, _PLAN_LISTS),
     "task checkpoint": Compact(payload=("notes",)),

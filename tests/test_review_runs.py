@@ -9,7 +9,7 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, task_recover, tasks
+from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, task_recover
 from swfactory.cli.dispatch import build_parser, main
 from swfactory.orca import OrcaError
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -25,7 +25,7 @@ def ctx(working, capsys, tmp_path, snapshots, monkeypatch):
 
     build_once(snapshots, "ctx-review", tmp_path, monkeypatch, working.root, build)
     capsys.readouterr()
-    return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+    return task_context.Context(working.root, TaskStore(working.root / ".factory/state"))
 
 
 def reserve(ctx, agent=None):
@@ -184,7 +184,7 @@ def test_rework_keeps_agents_and_models_for_reviews(project, tmp_path, capsys): 
     (project.root / ".factory/config.toml").write_text('[models.codex]\nreviewer = "gpt-6.1-sol"\n')
     assert main(["task", "launch", TASK, "--agent", "claude", "--reviewer", "codex"]) == 0
     prove()
-    ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    ctx = task_context.Context(project.root, TaskStore(project.root / ".factory/state"))
     cwd = task_context.workspace_path(ctx.store.read_task(TASK))
     project.commit("src/new.py", "x = 1\n", "work, so the task does not count as merged", cwd=cwd)
     ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "test")
@@ -208,7 +208,7 @@ def test_agent_unknown_is_refused_before_reserving(ctx, capsys, agent):
 def no_diff(working, capsys):
     prove()
     capsys.readouterr()
-    return tasks.Context(working.root, TaskStore(working.root / ".factory/state"))
+    return task_context.Context(working.root, TaskStore(working.root / ".factory/state"))
 
 
 def test_empty_diff_is_refused_without_reserving(no_diff, capsys):

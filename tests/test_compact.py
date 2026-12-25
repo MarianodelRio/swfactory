@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import CHANGE, TASK, cli
 
-from swfactory import git, limits, orca, task_merges, tasks
+from swfactory import git, limits, orca, task_context, task_merges, task_show
 from swfactory.cli import dispatch as swfactory_cli
 from swfactory.output import COMPACT, Compact, FactoryError, compact, error_envelope, render
 
@@ -165,10 +165,10 @@ def test_show_and_list_read_only_the_files(project, store, monkeypatch, state): 
         store.update_task(TASK, lambda s: {
             **s, "state": state, "workspace": {"path": str(path), "branch": f"user/{TASK}"},
             "pull_request": {"number": 7, "url": "https://example.test/7"}}, "finish")
-    ctx = tasks.Context(project.root, store)
+    ctx = task_context.Context(project.root, store)
     forbid(monkeypatch)
-    shown = tasks.brief_task(TASK, ctx)
-    listed = tasks.list_tasks(ctx, observe=False)
+    shown = task_show.brief_task(TASK, ctx)
+    listed = task_show.list_tasks(ctx, observe=False)
     assert shown["state"] == (state or "ready") and listed["tasks"][0]["state"] == shown["state"]
     assert shown["next_step"]
 
@@ -220,11 +220,11 @@ def test_show_of_a_claimed_task_only_reads(project, store, monkeypatch):  # noqa
                           (limits, ("scan",))):
         for name in names:
             monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("a read looked at the world"))
-    ctx = tasks.Context(project.root, store)
+    ctx = task_context.Context(project.root, store)
     events = (store.root / f"{TASK}.events.jsonl").read_text()
-    shown = tasks.brief_task(TASK, ctx)
+    shown = task_show.brief_task(TASK, ctx)
     assert shown["checks"] == "pass" and shown["rework"]["feedback"] == "again"
     assert shown["workspace_path"] == str(path) and shown["behind"] == 0
     project.commit("code.py", "x = 1\n", "more code", cwd=path)
-    assert tasks.brief_task(TASK, ctx)["checks"] == "stale"
+    assert task_show.brief_task(TASK, ctx)["checks"] == "stale"
     assert (store.root / f"{TASK}.events.jsonl").read_text() == events

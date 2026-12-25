@@ -472,7 +472,7 @@
   ],
   "task list": [
     {
-      "fn": "tasks.list_tasks",
+      "fn": "task_show.list_tasks",
       "args": [
         {
           "__type__": "Context",
@@ -487,7 +487,7 @@
   ],
   "task show": [
     {
-      "fn": "tasks.brief_task",
+      "fn": "task_show.brief_task",
       "args": [
         "CHG-0012-01",
         {
@@ -501,7 +501,7 @@
   ],
   "task show (full)": [
     {
-      "fn": "tasks.show_task",
+      "fn": "task_show.show_task",
       "args": [
         "CHG-0012-01",
         {
@@ -1120,7 +1120,7 @@
   ],
   "status": [
     {
-      "fn": "tasks.status",
+      "fn": "task_status.status",
       "args": [
         {
           "__type__": "Context",

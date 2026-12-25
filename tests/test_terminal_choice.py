@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from conftest import TASK, cli
 
-from swfactory import orca, planning, runs, spawn, tasks, terminals
+from swfactory import orca, planning, runs, spawn, task_context, terminals
 from swfactory.cli.dispatch import main
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
@@ -257,7 +257,7 @@ def test_a_relaunch_survives_a_previous_run_without_a_terminal(project: Any, fak
 
     run = runs.read(store.root, run_id)
     assert ((run or {}).get("terminal") or {}).get("opener") is None
-    assert task_resume._manual_command(tasks.Context(project.root, store), run_id) == []
+    assert task_resume._manual_command(task_context.Context(project.root, store), run_id) == []
 
 
 def test_resume_of_a_manual_run_returns_the_command(project: Any, no_orca: None, capsys: Any) -> None:
@@ -268,7 +268,7 @@ def test_resume_of_a_manual_run_returns_the_command(project: Any, no_orca: None,
     run_id = cli(capsys, "task", "launch", TASK, "--agent", "claude")[1]["data"]["run"]
     store = TaskStore(project.root / ".factory/state")
     runs.update(store.root, run_id, lambda r: r.update(status="finished", session_id="s-1"))
-    context = tasks.Context(project.root, store)
+    context = task_context.Context(project.root, store)
     new_id = task_resume._continue(context, run_id, "go on")
     [warning] = task_resume._manual_command(context, new_id)
     assert new_id in warning and "run this in any terminal: " in warning and "agent run --run" in warning.replace(Q, "")
@@ -284,7 +284,7 @@ def test_a_failed_os_terminal_fails_the_review_launch(project: Any, no_orca: Non
     commit_work(project)
     prove()
     store = TaskStore(project.root / ".factory/state")
-    context = tasks.Context(project.root, store)
+    context = task_context.Context(project.root, store)
     broken = FakeOpener(fail=True)
     monkeypatch.setattr(spawn, "detect", lambda preferred=None: broken)
     with pytest.raises(FactoryError):
@@ -303,7 +303,7 @@ def test_review_without_orca_through_manual(project: Any, no_orca: None, capsys:
     assert cli(capsys, "task", "claim", TASK)[0] == 0
     commit_work(project)
     prove()
-    context = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    context = task_context.Context(project.root, TaskStore(project.root / ".factory/state"))
     started = reviews.start(TASK, "claude", context)[0]
     assert started["launched"] and started["opener"] == "manual"
     assert "agent run --run" in started["command"].replace(Q, "")
@@ -412,7 +412,7 @@ def test_resuming_a_session_uses_the_runs_own_opener(project: Any, fake_orca: An
     store = TaskStore(project.root / ".factory/state")
     runs.update(store.root, run_id, lambda r: r.update(status="finished", session_id="s-1"))
     set_terminal(project, "auto")  # the setting changed: the run's own opener is still the one used
-    context = tasks.Context(project.root, store)
+    context = task_context.Context(project.root, store)
     new_id = task_resume._continue(context, run_id, "go on")
     assert runs.read(store.root, new_id)["terminal"]["opener"] == "manual"
 

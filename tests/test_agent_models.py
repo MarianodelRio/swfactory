@@ -12,7 +12,7 @@ from test_claim_launch import launched_run
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
-from swfactory import board, board_page, tasks
+from swfactory import board, board_page, output, task_context
 from swfactory.cli.dispatch import main
 from swfactory.config import load_config
 from swfactory.state import TaskStore
@@ -58,7 +58,7 @@ def test_config_validates_models_per_provider(tmp_path):
     for bad in ('[models.gemini]\nlead = "x"\n', "[models.claude]\nlead = 5\n",
                 "[models.claude]\nworker_effort = true\n", '[models]\nclaude = "sonnet"\n'):
         path.write_text(bad)
-        with pytest.raises(tasks.FactoryError) as exc:
+        with pytest.raises(output.FactoryError) as exc:
             load_config(path)
         assert exc.value.code == "config_invalid"
 
@@ -162,7 +162,7 @@ def test_init_leaves_an_old_model_with_no_agent_and_says_so(project, capsys):  #
 
 def test_the_board_asks_only_for_the_providers(project, home, fake_orca):  # noqa: F811
     configure(project.root, MODELS)
-    ctx = tasks.Context(project.root, TaskStore(project.root / ".factory/state"))
+    ctx = task_context.Context(project.root, TaskStore(project.root / ".factory/state"))
     providers = board.collect(ctx, home)["providers"]
     assert (providers["agent"], providers["reviewer"]) == ("claude", "codex")
     page = board_page.template()

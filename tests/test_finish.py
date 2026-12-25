@@ -74,11 +74,11 @@ def test_finish_happy_path(ready_to_finish, fake_orca, capsys):
 @pytest.mark.parametrize("key", ["paths", "behavior_paths"])
 @pytest.mark.parametrize("policy_changed", [False, True])
 def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_path, key, policy_changed):
-    from swfactory import review_status, reviews, task_finish, tasks
+    from swfactory import review_status, reviews, task_finish
     from swfactory.output import FactoryError
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]
-    ctx = tasks.Context(repo.root, store)
+    ctx = task_context.Context(repo.root, store)
     run = reviews.start(TASK, None, ctx)[0]
     report = tmp_path / "managed-review.json"
     report.write_text(json.dumps(report_data(run["run"])))

@@ -1,0 +1,223 @@
+"""Task status, attention notes, and next-step projections."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from swfactory import (
+    activity,
+    design_model,
+    file_policy,
+    limit_text,
+    limits,
+    locks,
+    review_policy,
+    review_status,
+    reviewers,
+    runs,
+    sync,
+    task_cards,
+    task_catalog,
+    task_cleanup,
+    task_context,
+    task_merges,
+    task_remote_checks,
+    task_states,
+    task_views,
+)
+from swfactory.state import State
+from swfactory.task_context import Context
+
+_review_status = review_status
+
+STALE_MINUTES = 10
+
+
+def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Summary, every task and what needs attention, with liveness from Orca. Fetches and looks
+    for merges, deploys and usage limits first, at most once a minute (`full`: looks always)."""
+    synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
+    observe = sync.observation_due(ctx.store.root) or full
+    if observe:
+        synced += task_merges.record_merges(ctx) + task_remote_checks.record_deploys(ctx)
+    all_tasks = task_catalog.catalog(ctx)
+    cfg = task_context.task_config(ctx)
+    rows: list[dict[str, Any]] = []
+    attention: list[str] = []
+    run_index = runs.by_subject(ctx.store.root)
+    awaiting = awaiting_approval(ctx)
+    attention += [f"{change} is awaiting approval" for change in awaiting]
+
+    places = locks.verify_places(ctx.store.root)
+    for task in all_tasks.values():
+        liveness, record = task_views.liveness_and_interrupt(task, ctx)
+        if observe:
+            record = limits.refresh(task["id"], ctx)
+        row = task_row(task, record, liveness, task_views.broken_link(record), cfg, ctx)
+        reviewing = record is not None and row["state"] == "in_review" and (
+            row["review_status"].get("review") in ("running", "pending"))
+        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
+                   if record and record["state"] in task_views.ACTIVE else None)
+        if record and row["state"] == "to_merge" and record.get("published_at") and (
+                scanning := task_remote_checks.code_scanning_status(record, ctx)):
+            row["code_scanning"] = scanning
+            if scanning["count"]:
+                line = task_remote_checks.scanning_line(scanning, record["pull_request"]["number"])
+                attention.append(f"{task['id']}: {line}")
+        if place := places.get(task["id"]):
+            row["verify_lock"] = place
+        row["needs_you"] = needing is not None
+        row["needs_note"] = needing and (
+            f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
+            else f"{task['id']} asks you: {needing.get('detail') or 'answer its agent in its terminal'}"
+            if needing["state"] == "asking"
+            else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
+            else f"{task['id']}: its setup hook failed: fix the cause and run swfactory task setup {task['id']}"
+            if needing["state"] == "setup_failed"
+            else f"{task['id']}: its agent failed: {needing.get('detail') or 'unknown error'}")
+        rows.append(row)
+        attention += _attention(row)
+
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["state"]] = counts.get(row["state"], 0) + 1
+    summary = {"awaiting_approval": awaiting, "tasks": counts}
+    lingering = _lingering_agents(rows, run_index)
+    if lingering:
+        done = ", ".join(dict.fromkeys(agent["task"] for agent in lingering))
+        attention.append(f"1 agent of finished tasks is still open ({done}): close its terminal when you no longer "
+                         "need it" if len(lingering) == 1 else
+                         f"{len(lingering)} agents of finished tasks are still open ({done}): close their terminals "
+                         "when you no longer need them")
+    return {"summary": summary, "tasks": rows, "attention": attention, "lingering_agents": lingering}, synced
+
+
+def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], list[runs.Run]]
+                      ) -> list[dict[str, Any]]:
+    """The agents still alive whose task is done (nothing stops them but the person)."""
+    return [{"task": row["id"], "run": run["id"], "role": run["role"], "provider": run["provider"]}
+            for row in rows if row["state"] == "done"
+            for run in index.get(("task", row["id"]), []) if runs.liveness(run) == "alive"]
+
+
+def task_row(task: dict[str, Any], record: State | None, liveness: str | None, broken: bool | None,
+             cfg: dict[str, Any], ctx: Context, review_status: bool = True) -> dict[str, Any]:
+    """One task as `status` shows it, from its record and what Orca said about it. `review_status`
+    False skips the review gates (git calls) for a task whose reviews no longer matter."""
+    row = task_views.view(task, ctx)
+    statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
+    attempt = task_cards.last_attempt(record)
+    checkpoint = (record or {}).get("last_checkpoint")
+    row.update(
+        agent=attempt.get("agent"),
+        model=attempt.get("model"),
+        reviewer=attempt.get("reviewer"),
+        reviewer_model=attempt.get("reviewer_model"),
+        review_agent=reviewers.review_agent(record, cfg),
+        liveness=liveness,
+        last_checkpoint=checkpoint,
+        minutes_since_checkpoint=task_views.minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
+        acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
+        reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
+        review_status=statuses or {},
+        review_runs=(record or {}).get("review_runs", []),
+        review_diagnosis=(record or {}).get("review_diagnosis"),
+        finding_status=review_policy.findings(record or {}),
+        memory_policy=file_policy.settings(cfg),
+        pull_request=(record or {}).get("pull_request"),
+        rework=(record or {}).get("rework") or [],
+        broken_link=broken,
+        limit=(record or {}).get("limit"),
+        unpublished=task_views.unpublished(task, record, cfg),
+        next_step=next_step(row, record, task, cfg, ctx, statuses=statuses),
+    )
+    return row
+
+
+def awaiting_approval(ctx: Context) -> list[str]:
+    waiting = []
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+        if not (folder / "design.md").exists() or (folder / "rejection.json").exists():
+            continue
+        if not design_model.is_current(folder):
+            waiting.append(change_id)
+    return waiting
+
+
+def _attention(row: dict[str, Any]) -> list[str]:
+    task, state, reason = row["id"], row["state"], row["reason"]
+    notes = []
+    if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
+        notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
+    if state == "blocked" and reason == task_states.REASON:
+        notes.append(f"{task}: {limit_text.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+    elif state == "blocked":
+        notes.append(f"{task} is blocked: {reason}")
+    if state == "interrupted" and not row.get("needs_you"):
+        notes.append(f"{task} is interrupted: recover it with /factory-status")
+    if row.get("needs_you") and not (state == "blocked" and reason == task_states.REASON):  # that one says it already
+        notes.append(row["needs_note"])
+    if state == "pending" and reason and "merged into" in reason:
+        notes.append(f"{task} is pending: {reason}")
+    if state == "to_merge" and (row.get("pull_request") or {}).get("closed"):
+        notes.append(f"{task}: its PR was closed without merging")
+    if state == "in_progress" and (row["minutes_since_checkpoint"] or 0) > STALE_MINUTES:
+        notes.append(f"{task}: no checkpoint for {row['minutes_since_checkpoint']} minutes (only a warning)")
+    if row["broken_link"]:
+        notes.append(f"{task} has a broken link: its workspace no longer exists")
+    return notes
+
+
+def next_step(
+    row: dict[str, Any], record: State | None, task: dict[str, Any], cfg: dict[str, Any], ctx: Context,
+    ask: bool = True, statuses: dict[str, str] | None = None,
+) -> str:
+    state = row["state"]
+    if state == "ready":
+        return f"/factory-build {task['id']}"
+    if state == "pending":
+        return str(row["reason"])
+    if state == "in_progress":
+        run_id = task_cards.last_attempt(record).get("run") if record else None
+        lead = runs.read(ctx.store.root, str(run_id)) if run_id else None
+        if lead and runs.liveness(lead) == "finished":
+            return f"its lead agent ended: swfactory task resume {task['id']}, or recover it"
+        return (task_cards.card_detail(record) or "") if record else ""
+    if state == "in_review":
+        if statuses is None:
+            statuses = review_status.gates(task, record, cfg, ctx) if record else {}
+        if statuses.get(review_policy.REVIEW) == "reviewer_ended":
+            return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
+                    f"{task['id']} --review <id>) and request another")
+        return f"review: {statuses.get(review_policy.REVIEW, 'not required')}, then finish"
+    if state == "blocked" and row["reason"] == task_states.REASON:
+        return (f"after the reset: swfactory task resume {task['id']} (or, with another account active in Orca, "
+                "--relaunch)")
+    if state == "blocked":
+        return f"resolve '{row['reason']}', then swfactory task unblock {task['id']}"
+    if state == "interrupted":
+        return f"swfactory task recover {task['id']}"
+    if state == "to_merge" and record:
+        return _after_finish(record, task, ctx, ask)
+    if state == "done":
+        if task_cleanup.cleanup_pending(record, cfg):
+            if cfg["git"]["cleanup"] == "always":
+                return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
+            return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
+        return f"nothing: merged into {task_views.base_name(ctx, ask)}"
+    return "nothing"
+
+
+def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
+    """Next step of a finished task: publish it, then the person merges it (or its PR)."""
+    base = task_views.base_name(ctx, ask)
+    branch = record["workspace"]["branch"]
+    pull_request = record.get("pull_request")
+    if pull_request and pull_request.get("closed"):
+        return (f"PR #{pull_request['number']} was closed without merging: reopen it, or tell the Factory "
+                f"it is merged (swfactory task merged {task['id']})")
+    if pull_request:
+        return f"merge PR #{pull_request['number']} when ready (the person decides)"
+    if record.get("published_at"):
+        return f"{branch} is pushed: open its PR or merge it into {base} (the person decides)"
+    return f"swfactory task publish {task['id']}"

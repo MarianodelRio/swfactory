@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, improve_run, paths, task_branch, task_execution, tasks
+from swfactory import config, improve_run, paths, task_branch, task_execution, task_status
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.output import EXIT_USAGE, Compact, FactoryError, compact_checks
 from swfactory.state import TaskStore
@@ -141,7 +141,7 @@ IMPROVE = Group(
 STATUS = Command(
     name="status",
     help="summary of changes and tasks",
-    handler=lambda a: tasks.status(task_context(), full=a.full),
+    handler=lambda a: task_status.status(task_context(), full=a.full),
     compact=Compact(_status, ("tasks",)),
     examples=((),),
 )

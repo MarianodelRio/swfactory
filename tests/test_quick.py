@@ -8,7 +8,7 @@ import threading
 import pytest
 from conftest import cli, git
 
-from swfactory import board, planning, quick, quick_records, task_merges, tasks
+from swfactory import board, planning, quick, quick_records, task_context, task_merges
 from swfactory import git as swgit
 from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
@@ -83,7 +83,8 @@ def test_start_list_and_drop(project, state, capsys):
 @pytest.mark.parametrize("text", ["", "   \n ", "x" * 201])
 def test_start_text_is_validated(project, text):
     with pytest.raises(FactoryError) as caught:
-        quick.start(text, project.root, tasks.Context(project.root, TaskStore(project.root / ".factory" / "state")))
+        ctx = task_context.Context(project.root, TaskStore(project.root / ".factory" / "state"))
+        quick.start(text, project.root, ctx)
     assert caught.value.code == "usage_error" and caught.value.exit_code == 2
 
 
@@ -241,7 +242,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
         raise AssertionError(f"unexpected PR {number}")
 
     monkeypatch.setattr(swgit, "pr_state", fake_pr_state)
-    ctx = tasks.Context(project.root, TaskStore(state))
+    ctx = task_context.Context(project.root, TaskStore(state))
     warnings = task_merges.record_merges(ctx)
     assert warnings == []
     assert sorted(asked) == [10, 11]
@@ -272,7 +273,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
 
 
 def test_concurrent_commands_at_once(project, state):
-    ctx = tasks.Context(project.root, TaskStore(state))
+    ctx = task_context.Context(project.root, TaskStore(state))
     errors = []
 
     def worker(i: int) -> None:
@@ -302,7 +303,7 @@ def test_corrupted_file_and_unknown_keys_and_secrets(project, state, capsys):
 
     (state / "quick.json").write_text(json.dumps({"schema_version": 1, "future": {"a": 1}}), encoding="utf-8")
     secret = "ghp_" + "z" * 36
-    ctx = tasks.Context(project.root, TaskStore(state))
+    ctx = task_context.Context(project.root, TaskStore(state))
     quick.start(f"use token {secret} here", project.root, ctx)
     raw = (state / "quick.json").read_text(encoding="utf-8")
     assert secret not in raw
@@ -384,7 +385,7 @@ def test_start_without_idea_has_no_idea_key(project, state, capsys):
 
 
 def test_quick_records_monkeypatch_reaches_callers(project, state, monkeypatch):
-    ctx = tasks.Context(project.root, TaskStore(state))
+    ctx = task_context.Context(project.root, TaskStore(state))
     seen: list[str] = []
     monkeypatch.setattr(quick_records, "record_merges", lambda c: seen.append("record_merges") or ["sentinel"])
     warnings = task_merges.record_merges(ctx)

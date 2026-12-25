@@ -4,7 +4,7 @@ import pytest
 from conftest import TASK, build_once, cli, set_home
 from launcher_support import set_liveness
 
-from swfactory import board, launcher, runs, tasks
+from swfactory import board, launcher, runs, task_context
 from swfactory.state import TaskStore
 
 
@@ -44,7 +44,7 @@ def finish_lead(repo, reason, returncode=1):
 
 
 def collect_task(repo, home):
-    ctx = tasks.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
+    ctx = task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
     return next(t for t in board.collect(ctx, home)["tasks"] if t["id"] == TASK)
 
 

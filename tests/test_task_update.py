@@ -10,7 +10,7 @@ from conftest import git as run_git
 from review_support import deliver_review
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
 
-from swfactory import git, task_catalog, tasks
+from swfactory import git, task_catalog, task_context
 from swfactory.cli.dispatch import main
 
 
@@ -121,7 +121,7 @@ def test_task_update_merges_the_base_and_keeps_the_approval(ready_to_finish, cap
     assert out["data"]["behind"] == 0
     assert out["data"]["state"] == before["state"]
     assert out["data"]["record"]["blocked_reason"] is None
-    assert task_catalog.catalog(tasks.Context(repo.root, store))[TASK]["approved"]
+    assert task_catalog.catalog(task_context.Context(repo.root, store))[TASK]["approved"]
     assert CHANGE in out["data"]["change"]
 
 
