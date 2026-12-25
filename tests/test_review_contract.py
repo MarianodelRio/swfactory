@@ -195,6 +195,7 @@ def test_a_violated_requirement_or_serious_finding_forces_a_fail(ctx, tmp_path):
     assert deliver(ctx, tmp_path, run, coverage=rows)["review"]["verdict"] == "fail"
 
 
+@pytest.mark.allow_unknown_record_keys
 def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     record = ctx.store.read_task(TASK)
     commit = tasks.git.run(["rev-parse", "HEAD"], task_context.workspace_path(record))

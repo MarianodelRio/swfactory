@@ -6,6 +6,7 @@ from typing import Any
 
 from swfactory import design_model
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import ReviewRun
 
 
 def invalid(message: str, details: list[str] | None = None) -> FactoryError:
@@ -52,7 +53,7 @@ def nonempty(value: Any) -> bool:
 STATUSES = ("satisfied", "violated", "unverified", "not_applicable")
 
 
-def validate_coverage(report: dict[str, Any], run: dict[str, Any]) -> None:
+def validate_coverage(report: dict[str, Any], run: ReviewRun) -> None:
     coverage = report.get("coverage")
     if not isinstance(coverage, dict) or set(coverage) != set(run["requirements"]):
         raise invalid("coverage must include exactly every reserved requirement")

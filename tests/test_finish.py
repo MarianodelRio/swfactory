@@ -355,6 +355,7 @@ def test_approving_an_unknown_category_is_refused(ready_to_finish, capsys):
     assert ready_to_finish["store"].read_task(TASK)["category_approvals"] == []
 
 
+@pytest.mark.allow_unknown_record_keys
 def test_a_record_with_a_proof_plan_from_an_earlier_version_still_gates_and_finishes(ready_to_finish, capsys):
     store = ready_to_finish["store"]
     old = {"design_digest": "sha256:old", "plan_digest": "sha256:old", "requirements": {}, "evidence": []}
