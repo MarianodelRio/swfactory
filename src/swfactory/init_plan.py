@@ -15,14 +15,6 @@ from swfactory.state import TaskStore
 
 TRUST_ID = "trust-"  # the plan items "trust-claude" and "trust-codex", for --exclude
 AGENT_SETTINGS_ID = "agent-settings"  # the plan item's id, for --exclude
-ASK_RULES = ["Bash(swfactory design approve:*)", "Bash(swfactory design reject:*)"]
-CODEX_RULES = ".codex/rules/factory.rules"  # Codex's equivalent of ASK_RULES
-# Antigravity's equivalent: a hook that makes it ask the person (the engine answers `agent-event`). The file is the
-# team's too, so init merges this one entry and leaves the rest, as it does with `.claude/settings.json`.
-ANTIGRAVITY_HOOKS = ".agents/hooks.json"
-ANTIGRAVITY_HOOK_NAME = "swfactory-approvals"
-ANTIGRAVITY_HOOK: dict[str, Any] = {"PreToolUse": [{"matcher": "run_command", "hooks": [
-    {"type": "command", "command": "swfactory agent-event antigravity.PreToolUse", "timeout": 10}]}]}
 # Renamed in 2.0: the index of decisions is docs/decisions/index.md (a README is for people).
 OLD_DECISIONS_INDEX = "docs/decisions/README.md"
 DELETABLE_SUFFIXES = (".md", ".mdc", ".rst")
@@ -216,8 +208,11 @@ def missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
     if found["record"] == "declined":
         return {}
     missing: dict[str, dict[str, Any]] = {}
+    files: list[str] = []
     for agent, state in found["providers"].items():
-        path, wanted = init_detect.AGENT_SETTINGS[agent]
+        provider = agent_providers.get(agent)
+        path = provider.repo_settings_file
+        wanted = provider.repo_settings_defaults
         if "invalid" in state:
             plan.warnings.append(f"{path} could not be merged ({state['invalid']}): add the agent settings by hand")
         for key, value in state["different"].items():
@@ -225,57 +220,26 @@ def missing_agent_settings(plan: Plan) -> dict[str, dict[str, Any]]:
                                  f"(proposed: {json.dumps(wanted[key])})")
         if state["missing"]:
             missing[agent] = {key: wanted[key] for key in state["missing"]}
+            if path is not None:
+                files.append(path)
     if missing:
-        plan.agent_settings = [{"id": AGENT_SETTINGS_ID, "files": [init_detect.AGENT_SETTINGS[a][0] for a in missing]}]
+        plan.agent_settings = [{"id": AGENT_SETTINGS_ID, "files": files}]
     return missing
 
 
-def antigravity_hooks(root: Path, plan: Plan) -> None:
-    """Add Antigravity's approval hook to `.agents/hooks.json`, keeping every other entry and its order. An
-    invalid file is left alone and reported; with the entry already there nothing changes."""
-    current = init_files.read(root, ANTIGRAVITY_HOOKS)
-    try:
-        hooks = json.loads(current) if current and current.strip() else {}
-        if not isinstance(hooks, dict):
-            raise TypeError("the file is not an object")
-    except (json.JSONDecodeError, TypeError) as exc:
-        plan.warnings.append(f"{ANTIGRAVITY_HOOKS} could not be merged ({exc}): add the "
-                             f"{ANTIGRAVITY_HOOK_NAME} hook by hand")
-        plan.respect.append({"path": ANTIGRAVITY_HOOKS, "reason": "not valid hooks JSON"})
-        return
-    if hooks.get(ANTIGRAVITY_HOOK_NAME) == ANTIGRAVITY_HOOK:
-        return
-    hooks[ANTIGRAVITY_HOOK_NAME] = ANTIGRAVITY_HOOK
-    plan.write(root, ANTIGRAVITY_HOOKS, json.dumps(hooks, indent=2, ensure_ascii=False) + "\n",
-               "Antigravity asks before approve/reject")
+def provider_configs(root: Path, plan: Plan, missing: dict[str, dict[str, Any]]) -> None:
+    """Apply each provider's repository config plan (approval rules/hooks and missing agent settings)."""
+    def read(path: str) -> str | None:
+        return init_files.read(root, path)
 
-
-def merge_settings(root: Path, plan: Plan, missing: dict[str, dict[str, Any]]) -> None:
-    """`permissions.ask` for approve and reject in Claude Code and the agent settings that are
-    `missing`, merged into existing settings."""
-    reason = "quieter, cheaper agent sessions"
-    if "codex" in missing:
-        path = init_detect.AGENT_SETTINGS["codex"][0]
-        lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in missing["codex"].items())
-        # Top-level keys go before any table.
-        plan.write(root, path, lines + (init_files.read(root, path) or ""), reason)
-        plan.warnings.append(f"{path} loads only if this project is trusted in Codex")
-    current = init_files.read(root, ".claude/settings.json")
-    try:
-        settings = json.loads(current) if current else {}
-        ask = settings.setdefault("permissions", {}).setdefault("ask", [])
-        if not isinstance(ask, list):
-            raise TypeError("permissions.ask is not a list")
-    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
-        plan.warnings.append(f".claude/settings.json could not be merged ({exc}): add the 'ask' rules by hand")
-        plan.respect.append({"path": ".claude/settings.json", "reason": "not valid settings JSON"})
-        return
-    ask.extend(rule for rule in ASK_RULES if rule not in ask)
-    why = "always ask before approve/reject"
-    if "claude" in missing:
-        settings.setdefault("env", {}).update(missing["claude"])
-        why += f"; {reason}"
-    plan.write(root, ".claude/settings.json", json.dumps(settings, indent=2, ensure_ascii=False) + "\n", why)
+    # A stable sort: the providers that install first, then the rest in registry order.
+    for provider in sorted(agent_providers.PROVIDERS, key=lambda p: not p.installs_first):
+        result = provider.plan_install(read, missing.get(provider.name, {}))
+        for path, content, reason in result.writes:
+            plan.write(root, path, content, reason)
+        for path, reason in result.respect:
+            plan.respect.append({"path": path, "reason": reason})
+        plan.warnings.extend(result.warnings)
 
 
 def trust_items(report: dict[str, Any]) -> list[dict[str, Any]]:

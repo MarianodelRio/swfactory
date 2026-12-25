@@ -17,6 +17,7 @@ from swfactory.adapters.agents.base import (
     LIMIT_NEWEST,
     AgentProvider,
     Mcp,
+    RepoPlan,
     Settings,
     TrustError,
     clean_text,
@@ -383,3 +384,53 @@ class Claude(AgentProvider):
         if alias and CLAUDE_ALIAS.fullmatch(alias):
             return alias  # Claude Code takes its aliases whether or not the catalog lists them
         return None
+
+    repo_settings_file = ".claude/settings.json"
+    repo_settings_defaults = {
+        "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false",
+        "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "0",
+        "CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1",
+        "CLAUDE_CODE_GOAL_CHECKIN_MINUTES": "0",
+        "BASH_MAX_OUTPUT_LENGTH": "12000",
+    }
+
+    def permission_warnings(self, root: Path, home: Path) -> list[str]:
+        """Claude Code settings that skip permission prompts (then approval rests on the skills' rules)."""
+        warnings = []
+        for path in (root / ".claude/settings.json", root / ".claude/settings.local.json",
+                     home / ".claude/settings.json"):
+            try:
+                mode = json.loads(path.read_text(encoding="utf-8")).get("permissions", {}).get("defaultMode")
+            except (OSError, json.JSONDecodeError, AttributeError):
+                continue
+            if mode == "bypassPermissions":
+                warnings.append(f"{path} skips permission prompts: approving then rests only on the skills' rules")
+        return warnings
+
+    def read_repo_settings(self, text: str) -> dict[str, Any]:
+        current = json.loads(text or "{}").get("env", {})
+        if not isinstance(current, dict):
+            raise TypeError("env is not an object")
+        return current
+
+    def plan_install(self, read: Callable[[str], str | None],
+                     missing_settings: Mapping[str, Any]) -> RepoPlan:
+        ask_rules = ("Bash(swfactory design approve:*)", "Bash(swfactory design reject:*)")
+        path = self.repo_settings_file
+        current = read(path)
+        try:
+            settings = json.loads(current) if current else {}
+            ask = settings.setdefault("permissions", {}).setdefault("ask", [])
+            if not isinstance(ask, list):
+                raise TypeError("permissions.ask is not a list")
+        except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+            return RepoPlan(
+                respect=((path, "not valid settings JSON"),),
+                warnings=(f"{path} could not be merged ({exc}): add the 'ask' rules by hand",),
+            )
+        ask.extend(rule for rule in ask_rules if rule not in ask)
+        why = "always ask before approve/reject"
+        if missing_settings:
+            settings.setdefault("env", {}).update(missing_settings)
+            why += "; quieter, cheaper agent sessions"
+        return RepoPlan(writes=((path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n", why),))

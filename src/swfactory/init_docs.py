@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from swfactory import git, init_files, init_plan, init_skills, memory
+from swfactory.adapters import agents as agent_providers
 
 SMALL_REPO_FILES = 30
 DOCS_SMALL = ("conventions.md",)
@@ -23,7 +24,8 @@ def docs(root: Path, plan: init_plan.Plan) -> None:
     elif "@AGENTS.md" not in claude.splitlines():
         plan.write(root, "CLAUDE.md", claude.rstrip("\n") + "\n\n@AGENTS.md\n", "import AGENTS.md")
     # The repo's own size: files the Factory installs (skills, config, docs) do not count.
-    installed = {"AGENTS.md", "CLAUDE.md", "README.md", init_plan.CODEX_RULES,
+    installed = {"AGENTS.md", "CLAUDE.md", "README.md",
+                 *(path for p in agent_providers.PROVIDERS for path in p.init_templates),
                  *(f"docs/{doc}" for doc in DOCS_NORMAL)}
     factory_dirs = (".factory/", f"{memory.DEFAULT_ADR_DIR}/",
                     *(f"{base}/factory-" for base in init_skills.SKILL_BASES))
