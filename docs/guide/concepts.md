@@ -73,30 +73,47 @@ overwrites your files without showing you first and keeping a backup.
 
 ## The life of a change
 
-```
- you: /factory-design <what you want>
-      │  agent researches the code, shows a short outline, waits for your OK
-      │  writes design.md, self-reviews it, validates it
-      ▼
- change CHG-1  ── awaiting approval
-      │  you: "approve CHG-1" (or "apruebo CHG-1")  (+ the permission prompt)
-      ▼
- approved: tasks CHG-1.1, CHG-1.2 …  ── ready (or pending, waiting for a dependency)
-      │  you: /factory-build CHG-1.1 with claude, review claude
-      ▼
- workspace + branch, lead agent launched ── in_progress
-      │  tests first, code, commits, checkpoints, verify (checks + every AC)
-      ▼
- first review ── in_review
-      │  one review (conformance and quality); fix and repeat if needed
-      ▼
- memory updated on the task branch, finish ── to_merge
-      │  publish: push the branch and open the PR, or merge it right away (the task's integrate)
-      ▼
- merged ── done → tasks that depended on it become ready; the workspace can be removed
+```mermaid
+flowchart LR
+    Idea["Idea"] --> Design["Design"]
+    Design --> Approval["Your approval"]
+    Approval --> Tasks["Tasks ready"]
+    Tasks --> Build["Build and verify"]
+    Build --> Review["Review"]
+    Review -->|findings| Build
+    Review --> PR["Pull request"]
+    PR --> Merge["Merged"]
 ```
 
+1. `/factory-design <what you want>` (or **Design** on the board): the agent researches the code,
+   shows a short outline, waits for your OK, then writes `design.md`, validates it and self-reviews it.
+2. You approve it ("approve CHG-1", or **Approve** on the board). Its tasks become `ready`, or
+   `pending` while a task they depend on is not merged.
+3. `/factory-build CHG-1.1` (or **Start** on the board): a workspace and a branch, and a lead agent
+   that writes tests first, then the code, and verifies the project checks and every criterion.
+4. Another agent reviews it; the lead fixes what it finds.
+5. The lead updates the memory and finishes; the task is ready to merge with its pull request
+   (or merged at once, as `integrate` says).
+6. Merged: tasks that depended on it become ready, and the workspace can be removed.
+
 ## Task states
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> pending
+    [*] --> ready
+    pending --> ready: dependency merged
+    ready --> in_progress: start
+    in_progress --> in_review: review
+    in_review --> to_merge: finish
+    in_progress --> to_merge: finish (no review)
+    to_merge --> in_progress: changes asked
+    to_merge --> done: merged
+```
+
+While it is worked on, a task can also be `blocked` (you paused it, or its design changed) or
+`interrupted` (its agent stopped): it goes back where it was once you unblock, recover or resume it.
 
 | State | Meaning | What to do |
 |---|---|---|
