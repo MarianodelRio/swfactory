@@ -269,7 +269,7 @@ function nextBox(task) {
     text = task.state === "ready" ? tr("Approved and ready. Send it to To do when you want it in this round of work.") : waitWords(task) + ".";
     if (canAct() && task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? att.text
+    text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? msgText(att)
       : task.ci && task.ci.status === "pending" ? (task.pull_request && task.pull_request.number ? tr("PR #{number}: CI is still running", { number: task.pull_request.number }) : tr("CI is still running"))
       : task.pull_request ? tr("Finished: review the pull request, then merge it on GitHub or request changes.")
       : task.unpublished ? tr("Not published. Publish to open a pull request.")

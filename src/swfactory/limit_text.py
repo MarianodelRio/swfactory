@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from swfactory.clock import parse_time as parse_time
+from swfactory.languages import say
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
@@ -22,8 +23,15 @@ def clock(value: str | None) -> str | None:
     return f"{MONTHS[local.month - 1].capitalize()} {local.day} {local.strftime('%H:%M')}"
 
 
-def describe(limit: Mapping[str, Any] | None, *, labels: Mapping[str, str]) -> str:
+def describe_say(limit: Mapping[str, Any] | None, *, labels: Mapping[str, str]) -> dict[str, Any]:
+    """Return `{"text": ..., "msg": ...}` for a usage limit."""
     limit = limit or {}
     name = labels.get(str(limit.get("provider")), "Usage")
     until = clock(limit.get("resets_at"))
-    return f"⏸ {name} limit until {until}" if until else f"⏸ {name} limit (reset time unknown)"
+    if until:
+        return say("⏸ {name} limit until {until}", name=name, until=until)
+    return say("⏸ {name} limit (reset time unknown)", name=name)
+
+
+def describe(limit: Mapping[str, Any] | None, *, labels: Mapping[str, str]) -> str:
+    return str(describe_say(limit, labels=labels)["text"])

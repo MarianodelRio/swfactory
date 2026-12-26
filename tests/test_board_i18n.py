@@ -5,7 +5,8 @@ import re
 from importlib import resources
 from pathlib import Path
 
-from swfactory import board_page, languages
+from swfactory import activity, board_page, languages, limit_text, names
+from swfactory.board import attention
 from swfactory.board import page as board_page_mod
 from swfactory.cli.dispatch import main
 
@@ -22,6 +23,8 @@ BRAND_LITERALS: set[str] = {
 }
 
 _T_CALL_RE = re.compile(r"""(?<![.\w])trn?\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1""")
+_SAY_RE = re.compile(r"""(?:(?<![.\w])|languages\.)say\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1""")
+_FACTORY_ERROR_RE = re.compile(r"""FactoryError\(\s*(["'])([a-z0-9_]+)\1""")
 _HTML_I18N_RE = re.compile(r'data-i18n(?:-[a-z-]+)?="([^"]+)"')
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 _UNWRAPPED_ATTR_RE = re.compile(r'(?:\btitle|\bplaceholder)\s*:\s*"([A-Z][^"\\]*(?:\\.[^"\\]*)*)"')
@@ -36,6 +39,10 @@ def _i18n_dir() -> Path:
     return _board_dir() / "i18n"
 
 
+def _src_dir() -> Path:
+    return Path(board_page.__file__).parent
+
+
 def _extracted_keys() -> set[str]:
     root = _board_dir()
     keys: set[str] = set()
@@ -45,7 +52,22 @@ def _extracted_keys() -> set[str]:
         text = root.joinpath(rel).read_text(encoding="utf-8")
         for match in _T_CALL_RE.finditer(text):
             keys.add(match.group(2))
+    for py_path in sorted(_src_dir().rglob("*.py")):
+        text = py_path.read_text(encoding="utf-8")
+        if "languages" not in text:
+            continue
+        for match in _SAY_RE.finditer(text):
+            keys.add(match.group(2))
     return keys
+
+
+def _known_error_codes() -> set[str]:
+    codes: set[str] = set()
+    for py_path in sorted(_src_dir().rglob("*.py")):
+        text = py_path.read_text(encoding="utf-8")
+        for match in _FACTORY_ERROR_RE.finditer(text):
+            codes.add(match.group(2))
+    return codes
 
 
 def test_languages_resolve_and_board_language() -> None:
@@ -81,6 +103,7 @@ def test_every_language_has_catalog_file() -> None:
 
 def test_non_english_catalogs_match_extracted_keys_and_placeholders() -> None:
     expected = _extracted_keys()
+    known_errors = _known_error_codes()
     assert expected, "Expected at least one extracted i18n key"
     i18n_dir = _i18n_dir()
     for code in languages.LANGUAGES:
@@ -90,10 +113,14 @@ def test_non_english_catalogs_match_extracted_keys_and_placeholders() -> None:
         catalog = json.loads(path.read_text(encoding="utf-8"))
         keys = list(catalog.keys())
         assert keys == sorted(keys), f"Catalog {path.name} keys must be sorted"
-        missing = expected - set(keys)
-        stale = set(keys) - expected
+        ui_keys = {k for k in keys if not k.startswith("error:")}
+        error_keys = {k for k in keys if k.startswith("error:")}
+        missing = expected - ui_keys
+        stale = ui_keys - expected
         assert not missing, f"{path.name} is missing keys: {sorted(missing)}"
         assert not stale, f"{path.name} has stale keys: {sorted(stale)}"
+        unknown_errors = {k.removeprefix("error:") for k in error_keys} - known_errors
+        assert not unknown_errors, f"{path.name} has error: keys with unknown codes: {sorted(unknown_errors)}"
         for key, value in catalog.items():
             key_ph = set(_PLACEHOLDER_RE.findall(key))
             if isinstance(value, dict):
@@ -173,3 +200,91 @@ def test_doctor_warns_when_board_has_no_translation(repo, fake_orca, fake_gh, mo
     assert code == 0, out
     warnings = out["data"]["warnings"]
     assert not any("translation; it shows in English" in w for w in warnings)
+
+
+def test_attention_items_carry_msg_matching_english_text() -> None:
+    en_catalog = json.loads((_i18n_dir() / "en.json").read_text(encoding="utf-8"))
+
+    def render_en(msg: dict) -> str:
+        key = msg["key"]
+        params = dict(msg.get("params") or {})
+        if "count" in msg:
+            count = msg["count"]
+            params["count"] = count
+            forms = en_catalog[key]
+            template = forms["one"] if count == 1 else forms["other"]
+        else:
+            template = key
+        return template.format(**params)
+
+    base = {
+        "state": "in_progress", "reason": None, "pull_request": {}, "broken_link": False,
+        "liveness": "alive", "design_changed": False, "sensitive": [], "approval_waiting": False,
+        "runs": [],
+    }
+    cases = [
+        {**base, "start_failed": {"reason": "disk full"}},
+        {**base, "broken_link": True},
+        {**base, "state": "blocked", "reason": "usage_limit", "limit": {"provider": "claude"}},
+        {**base, "state": "blocked", "reason": "design_changed"},
+        {**base, "state": "blocked", "reason": "design_change_requested"},
+        {**base, "state": "blocked", "reason": "paused"},
+        {**base, "state": "blocked", "reason": "review_not_converging"},
+        {**base, "state": "blocked", "reason": "custom reason"},
+        {**base, "state": "interrupted"},
+        {**base, "liveness": "finished"},
+        {**base, "design_changed": True},
+        {**base, "sensitive": [{"state": "outdated", "changed": ["a.py"], "files": ["a.py"]}]},
+        {**base, "approval_waiting": True, "sensitive": [{"state": "needed", "category": "sql", "files": ["a.sql"]}]},
+        {**base, "state": "in_progress", "runs": [{"kind": "agent", "role": "lead", "active": True, "state": "idle"}]},
+        {**base, "state": "to_merge", "pull_request": {"closed": True, "number": 12}},
+        {**base, "state": "to_merge", "pull_request": {"number": 12}, "ci": {"status": "failed"}},
+        {**base, "state": "to_merge", "pull_request": {"number": 12}, "code_scanning": {"blocked": True, "count": 1}},
+        {**base, "state": "to_merge", "pull_request": {"number": 12}, "code_scanning": {"blocked": True, "count": 3}},
+        {**base, "state": "to_merge", "pull_request": {"number": 12}},
+        {**base, "state": "to_merge", "unpublished": True},
+        {**base, "state": "to_merge"},
+        {**base, "state": "to_merge", "next_step": "merge it"},
+    ]
+    for row in cases:
+        att = attention.attention(row)
+        assert att is not None and "msg" in att, f"Missing msg in {att!r}"
+        assert render_en(att["msg"]) == att["text"]
+
+    # Designer and change attention
+    asking = {"kind": "agent", "state": "asking", "detail": "Which port?", "active": True}
+    att = attention.designer_asks(asking)
+    assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
+    stopped = {"kind": "agent", "state": "idle", "active": True}
+    att = attention.designer_stopped(stopped)
+    assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
+    for chg in [
+        {"phase": "awaiting_approval", "reapproval": True},
+        {"phase": "awaiting_approval", "reapproval": False, "critique": {"status": "running"}},
+        {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1"]}},
+        {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1", "b2"]}},
+        {"phase": "awaiting_approval", "reapproval": False},
+    ]:
+        att = attention.change_attention(chg, None)
+        assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
+
+    # limit_text.describe_say and activity.needs_say
+    described = limit_text.describe_say({"provider": "claude"}, labels=names.NAMES)
+    assert render_en(described["msg"]) == described["text"] == limit_text.describe(
+        {"provider": "claude"}, labels=names.NAMES
+    )
+    for who in ("An agent", "The designer", "The analyst"):
+        for ag in (
+            {"state": "unstarted", "run": "r1"},
+            {"state": "waiting"},
+            {"state": "asking", "detail": "Continue?"},
+            {"state": "asking"},
+            {"state": "limited"},
+            {"state": "error", "error_kind": "account", "provider": "claude", "detail": "expired"},
+            {"state": "error", "error_kind": "account", "provider": "claude"},
+            {"state": "setup_failed", "task": "CHG-0001-01"},
+            {"state": "error", "detail": "boom"},
+            {"state": "error"},
+        ):
+            said = activity.needs_say(ag, who)
+            assert render_en(said["msg"]) == said["text"] == activity.needs_words(ag, who)

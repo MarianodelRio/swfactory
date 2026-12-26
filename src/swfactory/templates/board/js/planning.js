@@ -78,7 +78,7 @@ const designerWords = (item) => {
       ? tr("Waiting for you in its terminal: {detail}", { detail: item.agent.detail })
       : tr("Waiting for you in its terminal");
   }
-  return item.attention.text;
+  return msgText(item.attention);
 };
 const designerTerminal = (item, key, primary) => canAct() && item.attention && ["needs_you", "agent_stopped"].includes(item.attention.kind) && item.agent && item.agent.active && item.agent.status !== "created"
   ? [button(tr("Open terminal"), { cls: primary ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }),

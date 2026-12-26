@@ -639,7 +639,7 @@ def test_unpublished_task_shows_not_published_and_publish_button_works(working, 
     store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
     task = task_in(collect(working, home))
     assert task["unpublished"] is True
-    assert task["attention"] == {"kind": "unpublished", "text": "Not published"}
+    assert task["attention"] == {"kind": "unpublished", "text": "Not published", "msg": {"key": "Not published"}}
     page = board_page.page(token="t")
     assert board_server.PUBLISH_TASK in board_server.ACTIONS and "api/tasks/publish" in page
 
@@ -920,7 +920,8 @@ def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live,
     first = board_task(url)
     assert (first["column"], first["starting"]) == ("todo", None)
     assert first["start_failed"]["reason"] == "no space left on /tmp"
-    assert first["attention"] == {"kind": "start_failed", "text": "Did not start: no space left on /tmp"}
+    assert first["attention"] == {"kind": "start_failed", "text": "Did not start: no space left on /tmp",
+        "msg": first["attention"]["msg"]}
     assert board_task(url)["start_failed"] == first["start_failed"]  # a second tab sees the same
     assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
     assert (board_task(url)["start_failed"], board_task(url)["attention"]) == (None, None)
@@ -988,7 +989,8 @@ def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa
     project.commit("src/rules.py", "A = 2\n", "Change them", cwd=workspace)
     row = fresh(project, home)
     assert row["sensitive"][0]["state"] == "outdated"
-    assert row["attention"] == {"kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
+    assert {k: v for k, v in row["attention"].items() if k != "msg"} == {
+        "kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
     data = json.loads(get(url + "api/board")[1])
     assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
 
@@ -1927,15 +1929,15 @@ def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_i
     hook(working, "UserPromptSubmit")
     hook(working, "Stop", last_assistant_message="Tests pass and the parser is done.")
     task = task_in(collect(working, home))
-    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]) == (
-        "idle", False, {"kind": "agent_stopped", "text": "Stopped without finishing: see its terminal"})
+    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]["kind"], task["attention"]["text"]) == (
+        "idle", False, "agent_stopped", "Stopped without finishing: see its terminal")
     hook(working, "UserPromptSubmit")
     hook(working, "Stop", last_assistant_message="I stopped half way.\n\nShould the cache be per user or global?")
     data = collect(working, home)
     task = task_in(data)
     assert (task["runs"][0]["state"], task["needs_you"]) == ("asking", True)
-    assert task["attention"] == {"kind": "needs_you",
-                                 "text": "An agent asks you: Should the cache be per user or global?"}
+    assert {k: v for k, v in task["attention"].items() if k != "msg"} == {
+        "kind": "needs_you", "text": "An agent asks you: Should the cache be per user or global?"}
     assert data["counts"]["development"] == 1
     _, shown = cli(capsys, "status")
     assert any(f"{TASK} asks you: Should the cache be per user or global?" in line
@@ -1975,8 +1977,8 @@ def test_a_designer_that_asks_is_flagged_on_its_idea_and_on_its_change(working, 
     runs.record_event(state, run, "Stop", {"last_assistant_message": "Who is the audience for this feature?"})
     data = collect(working, home)
     [idea] = data["ideas"]
-    assert idea["attention"] == {"kind": "needs_you",
-                                 "text": "The designer asks you: Who is the audience for this feature?"}
+    assert {k: v for k, v in idea["attention"].items() if k != "msg"} == {
+        "kind": "needs_you", "text": "The designer asks you: Who is the audience for this feature?"}
     assert (idea["agent"]["state"], idea["agent"]["active"], idea["agent"]["run"]) == ("asking", True, run)
     assert data["counts"]["planning"] == 1
     change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
@@ -2668,10 +2670,9 @@ def test_account_error_shows_agent_account_attention_and_continue_with_another_a
     hook(working, "StopFailure", error="oauth_org_not_allowed", last_assistant_message="Org not allowed")
     task = task_in(collect(working, home))
     assert task["needs_you"] is True
-    assert task["attention"] == {
+    assert {k: v for k, v in task["attention"].items() if k != "msg"} == {
         "kind": "agent_account",
-        "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent",
-    }
+        "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent"}
 
     run_page(tmp_path, """
 data = { providers: { installed: ["claude", "codex"], configured: {} }, changes: [], tasks: [] };
@@ -2733,23 +2734,20 @@ def test_blocked_card_shows_stopped_suggestion_and_single_action(working, home, 
     store.update_task(TASK, lambda s: {**s, "state": "blocked", "blocked_reason": "missing dependency CHG-0006",
                                        "blocked_from": "in_progress", "blocked_suggestion": "continue"}, "block")
     task = task_in(collect(working, home))
-    assert task["attention"] == {
-        "kind": "blocked",
-        "text": "Stopped: missing dependency CHG-0006",
-        "suggestion": "continue",
-    }
+    dep = "missing dependency CHG-0006"
+    assert task["attention"] == {"kind": "blocked", "text": f"Stopped: {dep}", "suggestion": "continue",
+        "msg": {"key": "Stopped: {reason}", "params": {"reason": dep}}}
 
     store.update_task(TASK, lambda s: {**{k: v for k, v in s.items() if k != "blocked_suggestion"},
                                        "blocked_reason": "needs API key"}, "block")
-    assert task_in(collect(working, home))["attention"] == {
-        "kind": "blocked",
-        "text": "Stopped: needs API key",
-    }
+    assert task_in(collect(working, home))["attention"] == {"kind": "blocked", "text": "Stopped: needs API key",
+        "msg": {"key": "Stopped: {reason}", "params": {"reason": "needs API key"}}}
 
     store.update_task(TASK, lambda s: {**s, "blocked_reason": "design_change_requested",
                                        "blocked_detail": "Clarify timeout"}, "block")
     req = task_in(collect(working, home))
-    assert req["attention"] == {"kind": "design_change_requested", "text": "Waiting for the design change"}
+    w = "Waiting for the design change"
+    assert req["attention"] == {"kind": "design_change_requested", "text": w, "msg": {"key": w}}
     assert req["blocked_detail"] == "Clarify timeout"
 
     run_page(tmp_path, """
@@ -2938,7 +2936,8 @@ def test_collect_needs_you_and_agent_stopped(working, home):
     # Lead idle -> agent_stopped
     runs.update(state, r_lead["id"], lambda r: r.update(agent_state="idle", notification=None, last_message="Done"))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"] == {"kind": "agent_stopped", "text": "Stopped without finishing: see its terminal"}
+    assert {k: v for k, v in row["attention"].items() if k != "msg"} == {
+        "kind": "agent_stopped", "text": "Stopped without finishing: see its terminal"}
 
     # Lead idle during verify -> no attention
     assert attention.attention({**row, "verify_lock": {"state": "running"}}) is None
@@ -2975,7 +2974,8 @@ def test_collect_needs_you_and_agent_stopped(working, home):
                                              "started_at": "2026-12-23T10:00:00Z"}}]
     planning_path.write_text(json.dumps(planning_data), encoding="utf-8")
     idea = collect(working, home)["ideas"][0]
-    assert idea["attention"] == {"kind": "agent_stopped", "text": "The designer is waiting for you"}
+    assert {k: v for k, v in idea["attention"].items() if k != "msg"} == {
+        "kind": "agent_stopped", "text": "The designer is waiting for you"}
     runs.update(state, r_idea["id"], lambda r: r.update(agent_state="asking", question="Which scope?"))
     idea = collect(working, home)["ideas"][0]
     assert idea["attention"]["kind"] == "needs_you"
