@@ -280,3 +280,30 @@ def test_launch_records_reviewer_source_and_warns_when_different_from_config(pro
     attempt2 = store.read_task("CHG-0012-02")["attempts"][-1]
     assert (attempt2["reviewer"], attempt2["reviewer_source"]) == ("codex", "lead")
 
+
+def test_unconfirmed_non_orca_opener_uses_its_label_in_launch_message(project, store, fake_orca, capsys, monkeypatch):
+    from swfactory import task_context, terminals
+    from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+
+    class CustomOpener(terminals.TerminalOpener):
+        name = "custom-term"
+        label = "CustomTerm"
+
+        def available(self) -> bool:
+            return True
+
+        def open(self, title, cwd, argv, key):
+            err = FactoryError("terminal_failed", "connection lost", EXIT_UNAVAILABLE)
+            err.unconfirmed = True
+            raise err
+
+    monkeypatch.setattr(task_context, "opener", lambda ctx, prefer=None: CustomOpener())
+    cli(capsys, "task", "claim", TASK)
+    code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+    assert code == 5
+    assert out["error"]["code"] == "launch_unconfirmed"
+    assert out["error"]["message"].startswith("CustomTerm did not confirm the launch (connection lost);")
+    [run] = runs.list_runs(store.root)
+    assert run["status"] == "created"
+    assert store.read_task(TASK)["attempts"][0]["run"] == run["id"]
+

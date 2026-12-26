@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from swfactory import hosts, orca, terminals
+from swfactory.output import EXIT_UNAVAILABLE, FactoryError
 
 
 def test_registered_openers_have_non_empty_unique_names_and_labels() -> None:
@@ -23,3 +24,10 @@ def test_registry_order_matches_choice_order() -> None:
 
 def test_unknown_opener_returns_none() -> None:
     assert hosts.opener("no-such-opener") is None
+
+
+def test_factory_error_unconfirmed_flag() -> None:
+    assert FactoryError("launch_failed", "boom", EXIT_UNAVAILABLE).unconfirmed is False
+    assert orca.OrcaTimeout("timed out").unconfirmed is False
+    assert orca.OrcaError("no answer").unconfirmed is True
+    assert orca.OrcaError("refused", orca_code="ERR").unconfirmed is False

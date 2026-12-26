@@ -841,6 +841,35 @@ def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
     assert len(runs.list_runs(store.root)) == count
 
 
+def test_task_resume_unconfirmed_non_orca_opener_uses_its_label(working, monkeypatch):
+    from swfactory import hosts, terminals
+    from swfactory.output import EXIT_UNAVAILABLE
+
+    class CustomOpener(terminals.TerminalOpener):
+        name = "custom-term"
+        label = "CustomTerm"
+
+        def available(self) -> bool:
+            return True
+
+        def open(self, title, cwd, argv, key):
+            err = FactoryError("terminal_failed", "no reply", EXIT_UNAVAILABLE)
+            err.unconfirmed = True
+            raise err
+
+    store = store_of(working)
+    old = _finish_lead(working, "sess-abc")
+    runs.update(store.root, old, lambda r: r.update(terminal={"opener": "custom-term", "ref": "r1"}))
+    store.update_task(TASK, lambda s: task_states.transition(s, "interrupt"), "interrupted")
+    custom = CustomOpener()
+    monkeypatch.setattr(hosts, "opener", lambda name, settings=None: custom if name == "custom-term" else None)
+    monkeypatch.setattr(task_context, "opener", lambda ctx, prefer=None: custom)
+    with pytest.raises(FactoryError) as exc:
+        task_resume.resume(TASK, context(working))
+    assert exc.value.code == "launch_unconfirmed"
+    assert exc.value.message.startswith("CustomTerm did not confirm the launch (no reply);")
+
+
 def test_task_resume_interrupted_concurrent_starts_only_one_agent(working):
     store = store_of(working)
     _finish_lead(working, "sess-abc")

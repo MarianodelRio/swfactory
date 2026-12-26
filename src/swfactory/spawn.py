@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import agents, hosts, orca, runs, terminals
+from swfactory import agents, hosts, runs, terminals
 from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.records import RunRole, RunSetup, RunSubject, RunTerminal
 
@@ -153,8 +153,7 @@ def start(root: Path, subject: RunSubject, role: RunRole, provider: str, prompt:
             raise FactoryError("launch_failed", f"the agent could not be started: {exc}", EXIT_ERROR) from exc
     except FactoryError as exc:
         message = exc.message
-        unknown = isinstance(exc, orca.OrcaError) and exc.orca_code is None
-        if not unknown:
+        if not exc.unconfirmed:
             runs.drop_prompt(root, run_id)
 
             def failed(current: runs.Run) -> None:
