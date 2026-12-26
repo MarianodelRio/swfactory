@@ -17,7 +17,7 @@ Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktr
   for it.
 - Changes: `[language] artifacts` and the language named in `AGENTS.md`. This one setting sets both
   what agents write and the board's language; a language outside the catalog is still allowed for
-  what agents write, and the board then stays in English.
+  what agents write, and the board then shows its default language, English.
 
 ## 2. Checks
 
