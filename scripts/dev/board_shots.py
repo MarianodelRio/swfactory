@@ -177,9 +177,9 @@ def _staged_data() -> dict:
     return state
 
 
-def capture_shots(out_dir: Path) -> int:
+def capture_shots(out_dir: Path, lang: str = "en") -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
-    page_html = board_html.page(token="stub-token")
+    page_html = board_html.page(token="stub-token", lang=lang)
     state = _staged_data()
     handler = make_handler(page_html, state=state)
     errors: list[str] = []
@@ -221,7 +221,7 @@ def capture_shots(out_dir: Path) -> int:
         page.wait_for_timeout(300)
         page.screenshot(path=str(out_dir / "4-task.png"))
 
-        page.click("#drawer button[aria-label='Close']")
+        page.evaluate("closeDrawer()")
         page.wait_for_timeout(200)
         page.click("#usage-btn")
         page.wait_for_selector("#usage-panel:not([hidden])")
@@ -249,15 +249,27 @@ def capture_shots(out_dir: Path) -> int:
         mobile.wait_for_selector(".agent-card")
         mobile.wait_for_timeout(400)
         mobile.screenshot(path=str(out_dir / "6-phone.png"))
-        mobile.click("#drawer button[aria-label='Close']")
+        mobile.evaluate("closeDrawer()")
         mobile.wait_for_timeout(200)
         mobile.click("#usage-btn")
         mobile.wait_for_selector("#usage-panel:not([hidden])")
         mobile.wait_for_timeout(200)
         mobile.screenshot(path=str(out_dir / "9-usage-phone.png"))
         overflow = mobile.evaluate("document.documentElement.scrollWidth")
+
+        # About the width of Orca's browser pane beside a terminal: the header must still fit.
+        narrow_ctx = browser.new_context(viewport={"width": 880, "height": 640}, color_scheme="light")
+        narrow_ctx.route("**/*", handler)
+        narrow = narrow_ctx.new_page()
+        narrow.on("pageerror", lambda exc: errors.append(f"narrow pageerror: {exc}"))
+        narrow.goto(ORIGIN + "/")
+        narrow.wait_for_selector("#tab-planning")
+        narrow.wait_for_timeout(400)
+        narrow.screenshot(path=str(out_dir / "10-narrow.png"))
+        narrow_overflow = narrow.evaluate("document.documentElement.scrollWidth")
         print(f"Saved screenshots to: {out_dir}")
         print(f"Mobile scrollWidth: {overflow}")
+        print(f"Narrow (880) scrollWidth: {narrow_overflow}")
         browser.close()
 
     if errors:
@@ -274,9 +286,10 @@ def main() -> None:
         default=None,
         help="Output directory for PNG screenshots (default: a new temporary directory, printed)",
     )
+    parser.add_argument("--lang", default="en", help="Board language, as `[language] artifacts` (default: en)")
     args = parser.parse_args()
     out_dir = args.out if args.out is not None else Path(tempfile.mkdtemp(prefix="board-shots-"))
-    raise SystemExit(capture_shots(out_dir))
+    raise SystemExit(capture_shots(out_dir, args.lang))
 
 
 if __name__ == "__main__":
