@@ -167,6 +167,7 @@ FLAT_LAYER: dict[str, str] = {
     "trial": "app",
     "trust": "app",
     "verification": "domain",
+    "workspace_host": "adapters",
     "workspaces": "app",
 }
 

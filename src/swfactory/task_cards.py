@@ -1,10 +1,10 @@
-"""Task card summaries and Orca card updates."""
+"""Task card summaries and workspace host card updates."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from swfactory import limit_text, names, orca, review_status, task_context, task_states
+from swfactory import hosts, limit_text, names, review_status, task_context, task_states
 from swfactory.state import State
 from swfactory.task_context import Context
 
@@ -26,6 +26,11 @@ def verified_count(record: State | None) -> int:
     return sum(1 for ac in acceptance.values() if ac.get("status") == "verified")
 
 
+def done_comment(verified: int, total: int, pr_number: int | None, merged: bool = False) -> str:
+    text = f"{verified}/{total} AC verified" + (f" · PR #{pr_number}" if pr_number else "")
+    return f"{text} · merged" if merged else f"{text} · to merge"
+
+
 def card_detail(record: State, pending: bool = False) -> str | None:
     """The card comment for the task's state."""
     state = record["state"]
@@ -44,7 +49,7 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     if state in ("to_merge", "done"):
         pr = (record.get("pull_request") or {}).get("number")
         total = len(record.get("acceptance") or {})
-        return orca.done_comment(verified_count(record), total, pr, merged=state == "done")
+        return done_comment(verified_count(record), total, pr, merged=state == "done")
     return None
 
 
@@ -52,4 +57,4 @@ def card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
     workspace = task_context.workspace_path(record)
     pending = record["state"] == "in_review" and any(
         status != "passed" for status in review_status.gates(task, record, task_context.task_config(ctx), ctx).values())
-    return orca.update_card(workspace, task["id"], task["title"], record["state"] or "", card_detail(record, pending))
+    return hosts.update_card(workspace, task["id"], task["title"], record["state"] or "", card_detail(record, pending))

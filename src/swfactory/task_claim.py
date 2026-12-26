@@ -19,7 +19,7 @@ from swfactory import (
     design,
     design_model,
     git,
-    orca,
+    hosts,
     planning,
     task_branch,
     task_catalog,
@@ -77,9 +77,9 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise
     synced += _off_todo(task_id, ctx) + task_branch.push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
-    warnings = synced + _show_in_orca(ctx)
-    warnings += orca.update_card(Path(workspace["path"]), task_id, task["title"], "in_progress", next_action,
-                                 discover=True)
+    warnings = synced + hosts.register_repo(ctx.main_checkout, task_context.min_version(ctx))
+    warnings += hosts.update_card(Path(workspace["path"]), task_id, task["title"], "in_progress", next_action,
+                                  discover=True)
     data = {"task": task_id, "state": "in_progress", "workspace": workspace["path"], "path": workspace["path"],
             "branch": workspace["branch"], "base": start_ref, "attempt": 1}
     return data, warnings
@@ -92,18 +92,6 @@ def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
     with contextlib.suppress(FactoryError):
         if git.ref_exists(f"refs/heads/{workspace['branch']}", ctx.main_checkout):
             git.delete_branch(workspace["branch"], ctx.main_checkout)
-
-
-def _show_in_orca(ctx: Context) -> list[str]:
-    """Have Orca list the repo's Git-made worktrees, when Orca is running; a failure is only a warning."""
-    if not orca.ready(task_context.min_version(ctx)):
-        return []
-    try:
-        orca.show_external_worktrees(ctx.main_checkout)
-    except FactoryError as exc:
-        return [f"Orca was not set to show the workspaces ({exc.message}); turn on external worktree "
-                "visibility for this repo in Orca"]
-    return []
 
 
 def _approved_start(change_id: str, base: str, ctx: Context) -> str:
