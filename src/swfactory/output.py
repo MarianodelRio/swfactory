@@ -21,6 +21,8 @@ class FactoryError(Exception):
     there are several problems, one line per problem in `details`. `next` is one line: the exact
     command or action that fixes it."""
 
+    unconfirmed: bool = False
+
     def __init__(
         self, code: str, message: str, exit_code: int = EXIT_ERROR, details: list[str] | None = None,
         next: str | None = None,

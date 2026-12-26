@@ -28,7 +28,6 @@ from swfactory import (
     git,
     limits,
     models,
-    orca,
     paths,
     proof,
     review_policy,
@@ -437,8 +436,8 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                               where, review_id=run["id"], attempt=attempt["id"],
                               setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
     except FactoryError as exc:
-        # Only an Orca that did not answer leaves it unknown; a terminal that failed did not open.
-        status = "launch_unknown" if isinstance(exc, orca.OrcaError) and exc.orca_code is None else "launch_failed"
+        # Only an opener that did not confirm leaves it unknown; one that failed did not open.
+        status = "launch_unknown" if exc.unconfirmed else "launch_failed"
         fields: dict[str, Any] = {"status": status, "error": exc.message}
         if status == "launch_unknown" and (found := spawn.find(ctx.store.root, subject, "reviewer",
                                                               review_id=run["id"])):

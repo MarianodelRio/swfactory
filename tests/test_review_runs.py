@@ -72,6 +72,29 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
     assert reserve(ctx, agent="codex")["reused"]
 
 
+def test_unconfirmed_non_orca_opener_marks_review_launch_unknown(ctx, monkeypatch):
+    from swfactory import terminals
+    from swfactory.output import EXIT_UNAVAILABLE
+
+    class CustomOpener(terminals.TerminalOpener):
+        name = "custom-term"
+        label = "CustomTerm"
+
+        def available(self) -> bool:
+            return True
+
+        def open(self, title, cwd, argv, key):
+            err = FactoryError("terminal_failed", "lost reply", EXIT_UNAVAILABLE)
+            err.unconfirmed = True
+            raise err
+
+    monkeypatch.setattr(task_context, "opener", lambda _ctx, prefer=None: CustomOpener())
+    with pytest.raises(FactoryError):
+        reserve(ctx, agent="codex")
+    run = ctx.store.read_task(TASK)["review_runs"][-1]
+    assert run["status"] == "launch_unknown"
+
+
 def test_delivery_retries_are_idempotent_under_concurrency(ctx, tmp_path):
     run = reserve(ctx)
     path = report(tmp_path, run)

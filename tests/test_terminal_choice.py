@@ -179,6 +179,25 @@ def test_an_orca_failure_without_a_code_leaves_the_run_created(tmp_path: Path, m
     assert run["status"] == "created"
 
 
+def test_any_unconfirmed_opener_failure_leaves_the_run_created(tmp_path: Path) -> None:
+    class UnconfirmedOpener(terminals.TerminalOpener):
+        name = "custom-term"
+        label = "CustomTerm"
+
+        def available(self) -> bool:
+            return True
+
+        def open(self, title: str, cwd: Path, argv: list[str], key: str) -> str | None:
+            err = FactoryError("terminal_failed", "no reply", EXIT_UNAVAILABLE)
+            err.unconfirmed = True
+            raise err
+
+    with pytest.raises(FactoryError):
+        start(tmp_path, UnconfirmedOpener(), tmp_path)
+    [run] = runs.list_runs(tmp_path)
+    assert run["status"] == "created"
+
+
 def test_a_manual_run_shows_its_command_and_does_not_expire(tmp_path: Path) -> None:
     run = start(tmp_path, terminals.Manual(), tmp_path)
     assert run["terminal"] == {"opener": "manual", "ref": None}
