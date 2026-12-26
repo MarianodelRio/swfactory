@@ -274,8 +274,8 @@ def test_usage_limit_detected_reset_text(text, expected):
 def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
     from types import SimpleNamespace
 
-    from swfactory import launcher, runs
-    from swfactory.adapters.agents import antigravity
+    from swfactory import agent_events, launcher, runs
+    from swfactory.adapters.agents import get
 
     store = store_of(working)
     ctx = context(working)
@@ -285,7 +285,7 @@ def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(workin
     store.update_task(
         TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "run": run["id"], "agent": "antigravity"}]}, "test")
     quota_msg = "Individual quota reached. Resets in 143h57m55s."
-    antigravity.record_event(store.root, run["id"], "Stop", {
+    agent_events.record_event(get("antigravity"), store.root, run["id"], "Stop", {
         "conversationId": "agy-conv-1",
         "terminationReason": "ERROR",
         "error": quota_msg,
