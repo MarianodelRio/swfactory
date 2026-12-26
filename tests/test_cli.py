@@ -117,7 +117,11 @@ def test_removed_cli_options_and_commands_are_gone(argv):
 def test_json_is_read_from_the_parsed_arguments(capsys, monkeypatch):
     # `--json` after `--` is a value (here an idea's text), not the flag
     seen = {}
-    monkeypatch.setitem(dispatch.HANDLERS, "idea add", lambda a: (seen.setdefault("text", a.text) and {"id": "I-1"}, []))
+    def handler(args):
+        seen["text"] = args.text
+        return {"id": "I-1"}, []
+
+    monkeypatch.setitem(dispatch.HANDLERS, "idea add", handler)
     code, out, _ = run(capsys, ["idea", "add", "--", "--json"])
     assert code == 0 and seen["text"] == "--json"
     assert not out.lstrip().startswith("{")
