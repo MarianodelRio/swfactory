@@ -6,24 +6,39 @@ import json
 from pathlib import Path
 from typing import Any
 
-from swfactory import board_page
+from swfactory import board_page, config, languages
 from swfactory.board import collect as board_collect
 from swfactory.board import details, timeline
 from swfactory.output import FactoryError
 from swfactory.task_context import Context
 
 
-def page(data: dict[str, Any] | None = None, token: str = "") -> str:
+def page(data: dict[str, Any] | None = None, token: str = "", lang: str = "en") -> str:
     """The board page; with `data` the board is embedded (a snapshot) and does not poll. `token` is
     the running board's action token: only the live page gets it (a snapshot has no actions)."""
+    code = languages.resolve(lang) or "en"
     html = board_page.template()
     embedded = "null" if data is None else _script_json(data)
-    return html.replace("__BOARD_DATA__", embedded).replace("__BOARD_TOKEN__", _script_json(token))
+    return (html
+            .replace("__BOARD_LANG__", code)
+            .replace("__BOARD_LANG_JSON__", _script_json(code))
+            .replace("__BOARD_I18N__", _script_json(board_page.catalog(code)))
+            .replace("__BOARD_DATA__", embedded)
+            .replace("__BOARD_TOKEN__", _script_json(token)))
 
 
 def _script_json(value: Any) -> str:
     """JSON safe inside <script>: no "<", ">" or "&" can end it or start a comment."""
     return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def repo_language(main_checkout: Path) -> str:
+    """Configured board language code for `main_checkout`, defaulting to `"en"`."""
+    try:
+        cfg = config.load_config(main_checkout / ".factory" / "config.toml")
+    except FactoryError:
+        return "en"
+    return languages.board_language(cfg)
 
 
 def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
@@ -42,5 +57,5 @@ def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
         except FactoryError:
             continue
     data["timelines"] = timelines
-    out.write_text(page(data), encoding="utf-8")
+    out.write_text(page(data, lang=repo_language(ctx.main_checkout)), encoding="utf-8")
     return {"snapshot": str(out)}

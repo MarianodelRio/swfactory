@@ -106,6 +106,7 @@ FLAT_LAYER: dict[str, str] = {
     "init_warnings": "app",
     "landing": "app",
     "language": "domain",
+    "languages": "core",
     "launcher": "supervisor",
     "limit_text": "domain",
     "limits": "app",

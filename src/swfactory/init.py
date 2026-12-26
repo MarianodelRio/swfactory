@@ -92,6 +92,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     if orca_facts["installed"]:  # the catalog of an Orca no longer used is stale
         warnings += models.unlisted_models(configured, Path.home(), config.MODEL_ROLES)
     warnings += init_warnings.old_review_key_warnings(configured)
+    warnings += init_warnings.board_language_warning(configured)
     warnings += init_warnings.agents_mcp_warning(configured)
     warnings += init_warnings.effort_warnings(configured)
     warnings += init_warnings.permission_warnings(root)

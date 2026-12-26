@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, init_skills, system
+from swfactory import config, facts, init_skills, languages, system
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import mask_secrets
 
@@ -41,6 +41,15 @@ def old_review_key_warnings(configured: dict[str, Any] | None) -> list[str]:
     if not keys:
         return []
     return [f"{', '.join(keys)}: the review is now one `review.mode`; /factory-init replaces them with it"]
+
+
+def board_language_warning(configured: dict[str, Any] | None) -> list[str]:
+    if configured is None:
+        return []
+    artifacts = str(configured.get("language", {}).get("artifacts") or "").strip()
+    if not artifacts or languages.resolve(artifacts) is not None:
+        return []
+    return [f"the board has no {artifacts} translation; it shows in English"]
 
 
 def agents_mcp_warning(configured: dict[str, Any] | None) -> list[str]:

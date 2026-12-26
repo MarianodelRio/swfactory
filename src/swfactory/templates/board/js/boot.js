@@ -66,18 +66,18 @@ function renderAnalyze() {
   const attn = a && a.attention;
   if (active && attn) {
     btn.className = "btn sm desk analyze-attn";
-    btn.title = attn.text || "Analysis needs you";
-    btn.replaceChildren(h("i", { class: "dot amber" }), " Analysis needs you");
+    btn.title = attn.text || tr("Analysis needs you");
+    btn.replaceChildren(h("i", { class: "dot amber" }), " ", tr("Analysis needs you"));
     btn.onclick = () => focusTerminal({ run: a.agent.run }, "term:" + a.agent.run);
   } else if (active) {
     btn.className = "btn sm ghost desk";
-    btn.title = "Usage analysis is running";
-    btn.replaceChildren(h("i", { class: "dot blue" }), " Analyzing…");
+    btn.title = tr("Usage analysis is running");
+    btn.replaceChildren(h("i", { class: "dot blue" }), " ", tr("Analyzing…"));
     btn.onclick = () => analyzeStatusDialog(a);
   } else {
     btn.className = "btn sm ghost desk";
-    btn.title = a && a.last_at ? `Analyze past sessions (last: ${a.last_at})` : "Analyze past sessions (/factory-improve)";
-    btn.replaceChildren("Analyze");
+    btn.title = a && a.last_at ? tr("Analyze past sessions (last: {at})", { at: a.last_at }) : tr("Analyze past sessions (/factory-improve)");
+    btn.replaceChildren(tr("Analyze"));
     btn.onclick = () => analyzeDialog();
   }
 }
@@ -106,18 +106,18 @@ function tick() {
   }
   renderUsage();  // a window that resets empties without new data
   const live = $("live");
-  if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = `Snapshot · ${new Date(data.generated_at).toLocaleString()}`; return; }
+  if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = tr("Snapshot · {at}", { at: fmtDateTime(data.generated_at) }); return; }
   live.className = "live" + (failing ? " stale" : "");
-  $("updated").textContent = failing ? "Board unreachable" : "Live";
-  live.title = failing ? "Board unreachable" : `Updated ${ago(new Date(fetchedAt).toISOString())}`;
+  $("updated").textContent = failing ? tr("Board unreachable") : tr("Live");
+  live.title = failing ? tr("Board unreachable") : tr("Updated {ago}", { ago: ago(new Date(fetchedAt).toISOString()) });
 }
 // The button names the theme it switches to. Until the person chooses, the page follows the system.
 let theme = document.documentElement.dataset.theme;
 function setTheme(wanted) {
   theme = wanted;
   document.documentElement.dataset.theme = theme;
-  const other = theme === "dark" ? "Light" : "Dark";
-  $("theme").title = `Switch to ${other.toLowerCase()}`;
+  const other = theme === "dark" ? tr("Light") : tr("Dark");
+  $("theme").title = theme === "dark" ? tr("Switch to light") : tr("Switch to dark");
   $("theme").replaceChildren(theme === "dark" ? ICON.sun() : ICON.moon(), h("span", {}, other));
 }
 function toggleTheme() {
@@ -143,15 +143,15 @@ function renderNotify() {
   if (Notification.permission === "denied") {
     btn.disabled = true;
     btn.removeAttribute("aria-pressed");
-    btn.title = "Notifications are blocked in browser settings";
-    btn.replaceChildren(ICON.bell(), "Alerts blocked");
+    btn.title = tr("Notifications are blocked in browser settings");
+    btn.replaceChildren(ICON.bell(), tr("Alerts blocked"));
     return;
   }
   const active = notifyActive();
   btn.disabled = false;
   btn.setAttribute("aria-pressed", String(active));
-  btn.title = active ? "Turn off notifications for tasks that need you" : "Notify when a task starts to need you";
-  btn.replaceChildren(ICON.bell(), active ? "Alerts on" : "Alerts");
+  btn.title = active ? tr("Turn off notifications for tasks that need you") : tr("Notify when a task starts to need you");
+  btn.replaceChildren(ICON.bell(), active ? tr("Alerts on") : tr("Alerts"));
 }
 function toggleNotify() {
   if (!notifySupported() || Notification.permission === "denied") return;
@@ -167,7 +167,7 @@ function alertItems(d) {
       words: () => designerWords(c), open: () => openChange(c.id) })),
     ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
       words: () => designerWords(i), open: () => {} })),
-    ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: "Usage analysis",
+    ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: tr("Usage analysis"),
       attention: d.analysis.attention, planning: true, words: () => d.analysis.attention.text, open: () => {} }] : [])];
 }
 function notifyNeeded(prevAlerts) {
@@ -205,8 +205,8 @@ function use(next) {
   }
 }
 function banner(parsed) {
-  const problems = [parsed.planning_error ? `Ideas, groups and To do are unreadable: ${parsed.planning_error}` : "",
-    parsed.refresh_error ? `The board could not be refreshed and shows what it read before (${parsed.refresh_error}).` : ""].filter(Boolean);
+  const problems = [parsed.planning_error ? tr("Ideas, groups and To do are unreadable: {error}", { error: parsed.planning_error }) : "",
+    parsed.refresh_error ? tr("The board could not be refreshed and shows what it read before ({error}).", { error: parsed.refresh_error }) : ""].filter(Boolean);
   $("banner").hidden = !problems.length;
   $("banner").textContent = problems.join(" ");
 }
@@ -231,7 +231,7 @@ async function fetchBoard() {
   } catch (error) {
     failing = true; etag = ""; tick();
     $("banner").hidden = false;
-    $("banner").textContent = `Could not refresh the board: ${error.message}. Is it still running? (swfactory board status)`;
+    $("banner").textContent = tr("Could not refresh the board: {error}. Is it still running? (swfactory board status)", { error: error.message });
   } finally {
     clearTimeout(timer);
   }
@@ -304,6 +304,13 @@ window.addEventListener("hashchange", () => {  // the hash was edited by hand; s
 function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; if (data) render(); }
 phoneQuery.addEventListener("change", setPhone);
 document.body.classList.toggle("phone", phone);
+function applyStaticI18n() {
+  if (LANG === "en") return;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = tr(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-placeholder]")) el.placeholder = tr(el.dataset.i18nPlaceholder);
+  for (const el of document.querySelectorAll("[data-i18n-aria-label]")) el.setAttribute("aria-label", tr(el.dataset.i18nAriaLabel));
+}
+applyStaticI18n();
 setTheme(theme);
 $("theme").addEventListener("click", toggleTheme);
 $("notify").addEventListener("click", toggleNotify);
