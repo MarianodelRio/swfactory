@@ -112,3 +112,45 @@ def test_removed_cli_options_and_commands_are_gone(argv):
     model_flag = any(a in ("--model", "--effort", "--reviewer-model", "--reviewer-effort") for a in argv)
     with pytest.raises(spec.UsageError, match="unrecognized arguments" if model_flag else None):
         dispatch.build_parser().parse_args(argv)
+
+
+def test_json_is_read_from_the_parsed_arguments(capsys, monkeypatch):
+    # `--json` after `--` is a value (here an idea's text), not the flag
+    seen = {}
+    monkeypatch.setitem(dispatch.HANDLERS, "idea add", lambda a: (seen.setdefault("text", a.text) and {"id": "I-1"}, []))
+    code, out, _ = run(capsys, ["idea", "add", "--", "--json"])
+    assert code == 0 and seen["text"] == "--json"
+    assert not out.lstrip().startswith("{")
+
+
+@pytest.mark.parametrize("argv", [["task", "--json", "--full", "list"], ["memory", "--json", "--full", "check"],
+                                  ["design", "critique", "--json", "--full", "start", "CHG-1"]])
+def test_json_and_full_also_go_after_a_group(argv):
+    args = dispatch.build_parser().parse_args(argv)
+    assert args.json is True and args.full is True
+
+
+def test_a_page_still_shows_the_commands_warnings(capsys, monkeypatch):
+    monkeypatch.setitem(dispatch.HANDLERS, "report", lambda a: ({"x": 1}, ["something to know"]))
+    monkeypatch.setitem(dispatch.MARKDOWN, "report", lambda d: "PAGE")
+    code, out, _ = run(capsys, ["report"])
+    assert code == 0
+    assert out.splitlines() == ["PAGE", "warning: something to know"]
+
+
+def test_design_register_refuses_slug_with_a_change(capsys):
+    code, _, err = run(capsys, ["design", "register", "CHG-1", "--slug", "some-words"])
+    assert code == 2
+    assert "--slug only goes with reserving" in err
+
+
+def test_compact_status_keeps_alerts_that_are_not_about_one_task():
+    from swfactory.cli.repo import _status
+
+    data = {"summary": {}, "tasks": [{"id": "CHG-1.1", "state": "ready", "next_step": "launch"}],
+            "attention": ["CHG-1.1: needs you", "1 agent of finished tasks is still open (CHG-1.2)"]}
+    out = _status(data)
+    assert out["tasks"][0]["attention"] == ["CHG-1.1: needs you"]
+    assert out["attention"] == ["1 agent of finished tasks is still open (CHG-1.2)"]
+    assert "attention" not in _status({**data, "attention": ["CHG-1.1: needs you"]})
+    assert _status({"summary": {}, "tasks": [], "attention": ["a"]})["attention"] == ["a"]

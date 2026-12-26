@@ -62,7 +62,8 @@ def design_approve(args: argparse.Namespace) -> Result:
     if args.message is None:
         if not stdin_is_terminal():
             message = "without --message, approve asks the person to type the id in a terminal"
-            raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION)
+            raise FactoryError("approval_not_confirmed", message, EXIT_PRECONDITION,
+                               next=f"run swfactory design approve {args.change} in a terminal")
         for line in design.approval_warnings(args.change, changes, state_dir()):
             print(line, file=sys.stderr)
         print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
@@ -95,6 +96,8 @@ DESIGN = Group(
             rules=(
                 Rule(lambda a: a.idea and a.change,
                      "design register --idea only goes with reserving a new change (no id)"),
+                Rule(lambda a: a.slug and a.change,
+                     "design register --slug only goes with reserving a new change (no id)"),
             ),
             handler=design_register,
             compact=Compact(_design, ("tasks", "problems")),
@@ -124,7 +127,6 @@ DESIGN = Group(
         Group(
             name="design critique",
             help="record the critical review of a design",
-            common_flags=True,
             commands=(
                 Command(
                     name="design critique start",

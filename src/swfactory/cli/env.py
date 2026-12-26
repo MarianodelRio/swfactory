@@ -32,8 +32,8 @@ def env_unlock(args: argparse.Namespace) -> Result:
 def env_heartbeat(args: argparse.Namespace) -> Result:
     root = state_dir()
     if not locks.heartbeat(root, args.environment, args.task):
-        message = f"{args.task} does not hold {args.environment}; acquire it again with env lock"
-        raise FactoryError("not_lock_holder", message, EXIT_CONFLICT)
+        raise FactoryError("not_lock_holder", f"{args.task} does not hold {args.environment}", EXIT_CONFLICT,
+                           next=f"swfactory env lock {args.environment} --task {args.task}")
     return {"environment": args.environment, "lock": locks.status(root, args.environment)}, []
 
 

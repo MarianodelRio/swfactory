@@ -88,11 +88,8 @@ def build_parser() -> Parser:
 
     def add(subparsers: Any, node: Command | Group, depth: int) -> None:
         leaf = node.name.split()[-1]
-        if isinstance(node, Group):
-            parents = [json_flag] if node.common_flags else []
-            sub: Parser = subparsers.add_parser(leaf, help=node.help, parents=parents)
-            if node.common_flags:
-                sub.set_defaults(command=node.name)
+        if isinstance(node, Group):  # --json/--full also go after a group (`task --json list`)
+            sub: Parser = subparsers.add_parser(leaf, help=node.help, parents=[json_flag])
             dest, metavar = LEVELS[depth]
             children = sub.add_subparsers(dest=dest, required=True, metavar=metavar)
             for child in node.commands:
@@ -117,10 +114,12 @@ def _validate(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    as_json = "--json" in argv
+    # Before parsing succeeds, only an option `--json` (not a value after `--`) asks for JSON.
+    as_json = "--json" in argv[:argv.index("--")] if "--" in argv else "--json" in argv
     try:
         args = build_parser().parse_args(argv)
         args.full = getattr(args, "full", False)
+        as_json = getattr(args, "json", False)
         _validate(args)
     except UsageError as exc:
         error = FactoryError("usage_error", str(exc), EXIT_USAGE, next=exc.next)
@@ -150,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     envelope = ok_envelope(data, warnings)
     if not as_json and not args.full and spec.line is not None and (line := spec.line(dict(handled))):
         markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
+    elif markdown is not None and warnings:  # a page (report, task wait) still shows the warnings after it
+        page = markdown
+        markdown = lambda d: "\n".join([page(d), *(f"warning: {w}" for w in warnings)])  # noqa: E731
     return _emit(envelope, as_json, EXIT_OK, markdown)
 
 
