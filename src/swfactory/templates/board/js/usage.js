@@ -35,7 +35,7 @@ function usageButton(btn) {
   }
   const level = best ? levelOf(best.pct) : "";
   btn.title = best ? tr("{agent} {window} at {percent} %", { agent: agentName(best.provider), window: best.label, percent: best.pct }) : tr("Usage");
-  btn.replaceChildren(level ? h("i", { class: "usage-dot " + level, "aria-hidden": "true" }) : null, tr("Usage"));
+  btn.replaceChildren(...(level ? [h("i", { class: "usage-dot " + level, "aria-hidden": "true" })] : []), tr("Usage"));  // never a null child: the DOM writes it as "null"
 }
 function usagePanel() {
   return visibleUsage().map((u) => {
