@@ -92,7 +92,7 @@ function attentionText(task) {
   if (!task.attention) return "";
   if (task.attention.kind === "blocked" && task.attention.suggestion) {
     const label = SUGGESTION_LABELS[task.attention.suggestion] || task.attention.suggestion;
-    return tr("{text} · Suggests: {suggestion}", { text: task.attention.text, suggestion: label });
+    return tr("{text} · Suggests: {suggestion}", { text: msgText(task.attention), suggestion: label });
   }
   if (task.attention.kind === "needs_you") {
     const asks = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "asking");
@@ -101,7 +101,7 @@ function attentionText(task) {
     if (waiting) return waiting.detail ? tr("Waiting for you in its terminal: {detail}", { detail: waiting.detail }) : tr("Waiting for you in its terminal");
     if (unstarted(task)) return tr("The {role} waits for you to start it in a terminal", { role: unstarted(task).role || tr("agent") });
   }
-  return task.attention.text;
+  return msgText(task.attention);
 }
 function attentionAction(task) {
   const kind = task.attention.kind;

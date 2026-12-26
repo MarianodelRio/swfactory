@@ -1,7 +1,7 @@
 // --- What a task is doing, in words -----------------------------------------------------------------
 function phaseOf(task) {
   const att = task.attention;
-  if (att && att.kind === "usage_limit") return { text: att.text, tone: "amber" };
+  if (att && att.kind === "usage_limit") return { text: msgText(att), tone: "amber" };
   if (task.state === "blocked") return { text: att && att.kind === "paused" ? tr("Paused")
     : att && att.kind === "design_change_requested" ? tr("Waiting for design")
     : att && att.kind === "blocked" ? tr("Stopped") : tr("Blocked"),
@@ -60,7 +60,7 @@ const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 function activityOf(task) {
   const cp = task.last_checkpoint;
   if (task.starting && !cp) return { text: tr("Starting…"), at: task.starting.since };
-  if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: task.attention.text, at: null, tone: "red" };
+  if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: msgText(task.attention), at: null, tone: "red" };
   const local = localChecks(task);
   if (local) return local;
   if (task.state === "to_merge") {

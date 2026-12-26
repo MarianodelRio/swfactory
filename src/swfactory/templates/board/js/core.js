@@ -30,6 +30,12 @@ function trErr(code, fallback) {
   if (key && LANG !== "en" && typeof I18N[key] === "string") return I18N[key];
   return fallback || code || "";
 }
+function msgText(obj) {
+  if (!obj) return "";
+  const m = obj.msg;
+  if (!m || !m.key) return obj.text || "";
+  return typeof m.count === "number" ? trn(m.key, m.count, m.params) : tr(m.key, m.params);
+}
 const fmtDateTime = (iso) => {
   const d = iso instanceof Date ? iso : new Date(iso);
   return isNaN(d.getTime()) ? "" : DTF.format(d);

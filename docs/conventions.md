@@ -99,6 +99,7 @@ holds only plural/context entries).
 
 - **Add a text**: wrap visible JS strings in `tr("...")` (or `trn("...", count, params)` for plurals,
   `trErr(code, fallback)` for error codes, and `data-i18n*` attributes in `templates/board/page.html`),
+  or `say("...", **params)` from `languages.py` for attention texts built in Python,
   then add the translation to every non-English catalog in `templates/board/i18n/`.
   `tests/test_board_i18n.py` fails on missing/stale keys, mismatched placeholders, or unwrapped
   capitalised UI literals.
