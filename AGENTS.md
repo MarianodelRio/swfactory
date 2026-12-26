@@ -9,11 +9,12 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 
 ## Repository map
 
-- `src/swfactory/` — the CLI, the board server (`board.py`) and their logic (one module per
-  concern; see `docs/architecture.md`).
+- `src/swfactory/` — the CLI (`cli/`), the board server (`board/`), and their logic grouped by layer
+  (`core/`, `domain/`, `adapters/`, `store/`, `app/`, `supervisor/`, `board/`, `cli/`; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
   file templates (`design/`, `docs/`) installed into other repos by `/factory-init`, and the board
-  page (`board/page.html`, `styles.css` and `js/*.js`, joined by `board/template.py`) that `board.py` serves.
+  page (`board/page.html`, `styles.css`, `js/*.js`, and `i18n/*.json`, joined by `board/template.py`) that
+  `board/server.py` serves.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
 - `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
   (index in `docs/index.md`).
@@ -23,7 +24,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest` (about 2600 tests, a few minutes)
+- Test: `uv run pytest` (about 3000 tests, a few minutes)
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`

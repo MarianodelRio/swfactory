@@ -62,6 +62,8 @@ remote moved too, it only warns: pull it yourself.
   (`paused`) and the agent stops. To continue, ask to unblock it.
 - The most direct way is still to open the workspace and talk to the agent.
 - If a note changes requirements or architecture, the design has to be adjusted and approved again.
+- **Changes to a finished task** ("CHG-1.1: change X") go through `/factory-build`, which runs
+  `swfactory task rework` and launches the agent for the new attempt.
 
 ## Answering an agent that asks
 
