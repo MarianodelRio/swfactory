@@ -209,7 +209,7 @@ def capture_shots(out_dir: Path, lang: str = "en") -> int:
         page.wait_for_selector("#drawer .md")
         page.wait_for_timeout(300)
         page.screenshot(path=str(out_dir / "2-design.png"))
-        page.click("#drawer button[aria-label='Close']")
+        page.evaluate("closeDrawer()")
         page.wait_for_timeout(200)
 
         page.click("#tab-development")
