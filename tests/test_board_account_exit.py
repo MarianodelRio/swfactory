@@ -63,6 +63,10 @@ def test_account_error_stays_visible_after_process_exits(working, home):
     assert task["attention"] == {
         "kind": "agent_account",
         "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent",
+        "msg": {
+            "key": "{name} cannot use your account: {detail}. Fix the account, or continue with another agent",
+            "params": {"name": "Claude", "detail": "Org not allowed"},
+        },
     }
 
 

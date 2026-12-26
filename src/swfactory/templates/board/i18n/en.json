@@ -1,4 +1,8 @@
 {
+  "Auto-merge stopped: {count} new code scanning alert on PR #{number}": {
+    "one": "Auto-merge stopped: {count} new code scanning alert on PR #{number}",
+    "other": "Auto-merge stopped: {count} new code scanning alerts on PR #{number}"
+  },
   "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).": {
     "one": "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).",
     "other": "Automatic merge is stopped because this pull request introduces {count} new code scanning alerts (policy: block)."
@@ -38,6 +42,10 @@
   "Started {count} task": {
     "one": "Started {count} task",
     "other": "Started {count} tasks"
+  },
+  "The design is ready, but its review found {count} blocker": {
+    "one": "The design is ready, but its review found {count} blocker",
+    "other": "The design is ready, but its review found {count} blockers"
   },
   "Verification: {names}": {
     "one": "Verification: {names}",

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import functools
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib import resources
 from typing import Any
 
 
@@ -57,3 +60,28 @@ def board_language(cfg: Mapping[str, Any] | None) -> str:
         return "en"
     artifacts = section.get("artifacts", "en")
     return (resolve(artifacts) if isinstance(artifacts, str) else None) or "en"
+
+
+@functools.cache
+def _en_plurals() -> dict[str, dict[str, str]]:
+    """English plural templates from `templates/board/i18n/en.json`, loaded once."""
+    raw = resources.files("swfactory").joinpath("templates/board/i18n/en.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def say(key: str, *, count: int | None = None, **params: Any) -> dict[str, Any]:
+    """Build `{"text": <English>, "msg": {"key": ..., ...}}` for a board message."""
+    msg: dict[str, Any] = {"key": key}
+    template = key
+    if count is not None:
+        msg["count"] = count
+        forms = _en_plurals().get(key)
+        if forms is not None:
+            template = forms.get("one" if count == 1 else "other") or forms.get("other") or key
+        fmt_params: dict[str, Any] = {"count": count, **params}
+    else:
+        fmt_params = params
+    if params:
+        msg["params"] = params
+    return {"text": template.format(**fmt_params), "msg": msg}

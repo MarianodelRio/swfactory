@@ -106,9 +106,12 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         if (row["review_status"] or {}).get("review") in ("running", "pending") and row["state"] == "in_review":
             activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
         needing = activity.needing(row["runs"]) if active else None
+        needs_say = activity.needs_say(needing) if needing else None
         row["needs_you"] = needing is not None
-        row["needs_text"] = activity.needs_words(needing) if needing else None
-        row["account_error"] = _exited_account_error(task["id"], run_index) if active and not needing else None
+        row["needs_text"] = needs_say["text"] if needs_say else None
+        account_error_say = (_exited_account_error(task["id"], run_index)
+                             if active and not needing else None)
+        row["account_error"] = account_error_say["text"] if account_error_say else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         board_starts.mark_start(row, ctx.store.root)
         row["column"] = _column(row)
@@ -119,7 +122,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
         row["approval_waiting"] = _approval_waiting(record)
-        row["attention"] = attention.attention(row)
+        row["attention"] = attention.attention(row, needs=needs_say, account_error=account_error_say)
         row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
                                 if record and record["state"] in task_views.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
@@ -352,8 +355,10 @@ def _column(row: dict[str, Any]) -> str:
     return "done" if state == "done" else "planning"
 
 
-def _exited_account_error(task_id: str, run_index: dict[tuple[str, str], list[runs.Run]]) -> str | None:
-    """Account-error message when the latest lead run ended with an account error (not stopped by user)."""
+def _exited_account_error(
+    task_id: str, run_index: dict[tuple[str, str], list[runs.Run]],
+) -> dict[str, Any] | None:
+    """`needs_say` dict when the latest lead run ended with an account error (not stopped by user)."""
     leads = [r for r in run_index.get(("task", task_id), []) if r.get("role") == "lead"]
     if not leads:
         return None
@@ -361,12 +366,13 @@ def _exited_account_error(task_id: str, run_index: dict[tuple[str, str], list[ru
     if (lead.get("end_reason") != "stopped"
             and lead.get("agent_state") == "error"
             and lead.get("error_kind") == "account"):
-        return activity.needs_words({
+        agent = {
             "state": "error",
             "error_kind": "account",
             "provider": lead.get("provider"),
             "detail": lead.get("last_message") or lead.get("error"),
-        })
+        }
+        return activity.needs_say(agent)
     return None
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, improve, records, reviewers, runs, spawn, system, task_context
+from swfactory import activity, improve, languages, records, reviewers, runs, spawn, system, task_context
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.task_context import Context
 
@@ -54,11 +54,11 @@ def board_state(run_index: dict[tuple[str, str], list[runs.Run]]) -> dict[str, A
     agent = activity.analyst(run_index)
     if agent is None:
         return None
-    attention: dict[str, str] | None = None
+    attention: dict[str, Any] | None = None
     if needs := activity.needing([agent]):
-        attention = {"kind": "needs_you", "text": activity.needs_words(needs, "The analyst")}
+        attention = {"kind": "needs_you", **activity.needs_say(needs, "The analyst")}
     elif agent.get("active") and agent.get("state") == "idle":
-        attention = {"kind": "agent_stopped", "text": "The analyst is waiting for you"}
+        attention = {"kind": "agent_stopped", **languages.say("The analyst is waiting for you")}
     last_at = latest.get("ended_at") or latest.get("started_at") or latest.get("created_at")
     return {
         "agent": {k: agent[k] for k in SHOWN_AGENT_KEYS},

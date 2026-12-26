@@ -66,7 +66,7 @@ function renderAnalyze() {
   const attn = a && a.attention;
   if (active && attn) {
     btn.className = "btn sm desk analyze-attn";
-    btn.title = attn.text || tr("Analysis needs you");
+    btn.title = msgText(attn) || tr("Analysis needs you");
     btn.replaceChildren(h("i", { class: "dot amber" }), " ", tr("Analysis needs you"));
     btn.onclick = () => focusTerminal({ run: a.agent.run }, "term:" + a.agent.run);
   } else if (active) {
@@ -168,7 +168,7 @@ function alertItems(d) {
     ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
       words: () => designerWords(i), open: () => {} })),
     ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: tr("Usage analysis"),
-      attention: d.analysis.attention, planning: true, words: () => d.analysis.attention.text, open: () => {} }] : [])];
+      attention: d.analysis.attention, planning: true, words: () => msgText(d.analysis.attention), open: () => {} }] : [])];
 }
 function notifyNeeded(prevAlerts) {
   if (!notifyActive()) return;

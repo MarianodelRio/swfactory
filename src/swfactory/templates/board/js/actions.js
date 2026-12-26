@@ -14,7 +14,8 @@ async function postAction(route, body, timeoutMs) {
     try { answer = await reply.json(); } catch (e) { answer = null; }
     if (!reply.ok || !answer || !answer.ok) {
       const problem = answer && answer.error;
-      const failure = new Error(problem ? [problem.message, ...(problem.details || [])].join("; ") : `HTTP ${reply.status}`);
+      const fallback = problem ? [problem.message, ...(problem.details || [])].join("; ") : `HTTP ${reply.status}`;
+      const failure = new Error(trErr(problem && problem.code, fallback));
       failure.code = problem && problem.code; failure.details = (problem && problem.details) || [];
       throw failure;
     }

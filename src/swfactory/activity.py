@@ -143,22 +143,76 @@ def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
     """What the person is told about an agent that needs them, by its state."""
-    if agent["state"] == "unstarted":
-        return f"{who} waits for you to start it: run `swfactory agent open {agent['run']}` to see its command"
-    if agent["state"] == "waiting":
-        return f"{who} is waiting for you in its terminal: open it and answer"
-    if agent["state"] == "asking":
-        return f"{who} asks you: {agent.get('detail') or 'open its terminal and answer it'}"
-    if agent["state"] == "limited":
-        return f"{who} stopped at a usage limit"
-    if agent["state"] == "error" and agent.get("error_kind") == "account":
+    return str(needs_say(agent, who)["text"])
+
+
+def needs_say(agent: dict[str, Any], who: str = "An agent") -> dict[str, Any]:
+    """Return `{"text": ..., "msg": ...}` for an agent that needs the person, by its state."""
+    from swfactory.languages import say
+
+    state = agent["state"]
+    detail = agent.get("detail")
+    if state == "setup_failed":
+        return say(
+            "The setup hook failed, so its agent never started: fix the cause and run swfactory task setup {task}",
+            task=agent.get("task"),
+        )
+    if state == "error" and agent.get("error_kind") == "account":
         name = NAMES.get(str(agent.get("provider")), who)
-        return (f"{name} cannot use your account: {agent.get('detail') or 'account error'}. "
-                "Fix the account, or continue with another agent")
-    if agent["state"] == "setup_failed":
-        return ("The setup hook failed, so its agent never started: fix the cause and run "
-                f"swfactory task setup {agent.get('task')}")
-    return f"{who} failed: {agent.get('detail') or 'unknown error'}"
+        if detail:
+            return say(
+                "{name} cannot use your account: {detail}. Fix the account, or continue with another agent",
+                name=name,
+                detail=detail,
+            )
+        return say(
+            "{name} cannot use your account: account error. Fix the account, or continue with another agent",
+            name=name,
+        )
+    if who == "The designer":
+        if state == "unstarted":
+            return say(
+                "The designer waits for you to start it: run `swfactory agent open {run}` to see its command",
+                run=agent["run"],
+            )
+        if state == "waiting":
+            return say("The designer is waiting for you in its terminal: open it and answer")
+        if state == "asking":
+            return (say("The designer asks you: {detail}", detail=detail) if detail
+                    else say("The designer asks you: open its terminal and answer it"))
+        if state == "limited":
+            return say("The designer stopped at a usage limit")
+        return (say("The designer failed: {detail}", detail=detail) if detail
+                else say("The designer failed: unknown error"))
+    if who == "The analyst":
+        if state == "unstarted":
+            return say(
+                "The analyst waits for you to start it: run `swfactory agent open {run}` to see its command",
+                run=agent["run"],
+            )
+        if state == "waiting":
+            return say("The analyst is waiting for you in its terminal: open it and answer")
+        if state == "asking":
+            return (say("The analyst asks you: {detail}", detail=detail) if detail
+                    else say("The analyst asks you: open its terminal and answer it"))
+        if state == "limited":
+            return say("The analyst stopped at a usage limit")
+        return (say("The analyst failed: {detail}", detail=detail) if detail
+                else say("The analyst failed: unknown error"))
+    if state == "unstarted":
+        return say(
+            "An agent waits for you to start it: run `swfactory agent open {run}` to see its command",
+            run=agent["run"],
+        )
+    if state == "waiting":
+        return say("An agent is waiting for you in its terminal: open it and answer")
+    if state == "asking":
+        return (say("An agent asks you: {detail}", detail=detail) if detail
+                else say("An agent asks you: open its terminal and answer it"))
+    if state == "limited":
+        return say("An agent stopped at a usage limit")
+    return (say("An agent failed: {detail}", detail=detail) if detail
+            else say("An agent failed: unknown error"))
 
 
 # --- Everything that runs in one workspace --------------------------------------------------------
