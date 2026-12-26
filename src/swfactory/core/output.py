@@ -182,9 +182,12 @@ SECRET_FLAG = re.compile(
 SECRET_NAME = (r"(?:password|passwd|passphrase|secret[_-]?access[_-]?key|secret|token|api[_-]?key|access[_-]?key"
                r"|credentials|private[_-]?key)")
 # Also a prefixed name such as `DB_PASSWORD=` or `API_TOKEN:` (`_` is a word character, so `\b` alone misses it).
-# The value is quoted (possibly with spaces, possibly inside escaped JSON) or runs to a space, quote or comma.
+# The value is quoted (possibly with spaces, possibly inside escaped JSON) or runs to a space, quote, comma or brace.
 SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|[^\s\"',\\]+)")
+    r"(?i)(" + SECRET_NAME + r"\\?[\"']?\s*[=:]\s*)(?:(\\?[\"'])(?:[^\\\n]|\\.)*?\2|([^\s\"',\\{}\[\]]+))")
+_JSON_KEY_COLON = re.compile(r'(\\?)"\s*:\s*$')  # group 1: the key is inside escaped JSON
+_JSON_KEEP = re.compile(r"^(?:null|true|false)$")  # no secret in them: kept as they are
+_JSON_NUMBER = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
 SECRET_FILES = (".env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519", ".env.*")
 MASK = "[redacted]"
 # A name in SECRET_NAME holds one of these, so text without them skips SECRET_ASSIGNMENT.
@@ -209,6 +212,11 @@ def mask_secrets(text: str) -> str:
 
 def _mask_assignment(match: re.Match[str]) -> str:
     quote = match.group(2) or ""  # kept, so that masked JSON stays valid
+    key = None if quote else _JSON_KEY_COLON.search(match.group(1))
+    if key and _JSON_KEEP.match(match.group(3) or ""):
+        return match.group(0)
+    if key and _JSON_NUMBER.match(match.group(3) or ""):  # a JSON number: a quoted mask keeps it valid
+        quote = key.group(1) + '"'
     return f"{match.group(1)}{quote}{MASK}{quote}"
 
 
