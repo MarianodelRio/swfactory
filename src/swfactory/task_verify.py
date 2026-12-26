@@ -447,7 +447,9 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         return state
 
     updated = ctx.store.update_task(task_id, apply, "verify")
-    warnings = [task_execution.UNCOMMITTED_VERIFY] if updated["checks"]["dirty"] else []
+    checks = updated["checks"]
+    assert checks is not None
+    warnings = [task_execution.UNCOMMITTED_VERIFY] if checks["dirty"] else []
     warnings += task_execution.untracked_warning(untracked)
     by_id = {execution["id"]: execution for execution in executions}
     passed = {key for key, run in by_id.items() if run["status"] in ("passed", "ci") and current(run)}
@@ -476,7 +478,7 @@ def _usual_seconds(entries: list[dict[str, Any]], record: State, ctx: Context) -
 
     def times(state: State | None) -> dict[tuple[Any, Any], float]:
         return {(run.get("id"), run.get("command")): run["seconds"]
-                for run in (state or {}).get("verification_runs") or []
+                for run in (state.get("verification_runs") if state else None) or []
                 if isinstance(run.get("seconds"), int | float) and run.get("status") != "not_run"
                 and not run.get("timed_out")}
 
@@ -600,7 +602,7 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
     commit = git.run(["rev-parse", "HEAD"], cwd)
     changed, _ = git.uncommitted(cwd)
     dirty = bool(changed)
-    refreshed: State = {}
+    refreshed: dict[str, Any] = {}
 
     def apply(state: State) -> State:
         allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING

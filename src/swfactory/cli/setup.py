@@ -12,7 +12,7 @@ from swfactory.output import ALL, Compact
 
 _PLAN_LISTS = (
     "create", "modify", "delete", "respect", "migrate", "detected_adr_location",
-    "agent_settings", "customized", "config", "obsolete", "orca", "workspaces", "warnings",
+    "agent_settings", "customized", "config", "obsolete", "orca", "workspaces", "warnings", "languages",
 )
 
 

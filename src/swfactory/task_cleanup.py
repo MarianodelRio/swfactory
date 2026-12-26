@@ -66,7 +66,9 @@ def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: boo
     if not command:
         return None
     path = task_context.workspace_path(record)
-    env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
+    ws = record["workspace"]
+    assert ws is not None
+    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]))
     done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
     if done.exit_code == 0:
         return None
@@ -165,12 +167,12 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     def finish_cleanup(state: State) -> State:
         kept_prefix = f"the workspace of {task_id} was kept:"
         remaining = [w for w in (state.get("merge_warnings") or []) if not w.startswith(kept_prefix)]
-        updated = {**state, "cleanup": "done"}
+        state["cleanup"] = "done"
         if remaining:
-            updated["merge_warnings"] = remaining
+            state["merge_warnings"] = remaining
         else:
-            updated.pop("merge_warnings", None)
-        return updated
+            state.pop("merge_warnings", None)
+        return state
 
     ctx.store.update_task(task_id, finish_cleanup, "cleanup")
     data = {"task": task_id, "workspace_removed": not path.is_dir(), "branch": branch}

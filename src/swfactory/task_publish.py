@@ -95,7 +95,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         task_states.reject(record, "publish",
                            f"it is {record['state']}; only a finished task waiting to be merged is published")
     base = ctx.base_or_raise()
-    branch = record["workspace"]["branch"]
+    ws = record["workspace"]
+    assert ws is not None
+    branch = ws["branch"]
     git.push_branch(branch, ctx.main_checkout)
 
     warnings: list[str] = []
@@ -136,7 +138,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     warnings += task_cards.card(task, record, ctx)
     if pull_request:
         warnings += orca.link_pull_request(task_context.workspace_path(record), pull_request["number"])
-        finished_at = (record.get("commits") or [None])[-1]
+        commits = record.get("commits") or []
+        finished_at = commits[-1] if commits else None
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
         added = _added_after(finished_at, branch, base, ctx) if mode == "merge" else 0

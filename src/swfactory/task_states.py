@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import TaskRecord, TaskState
 
-State = dict[str, Any]
+State = TaskRecord
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
 PAUSED = "paused"
@@ -62,12 +63,15 @@ def transition(task: State, action: str, current: str | None = None, reason: str
 
     if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == REASON:
         # The limit it comes back from is not applied again; only a later one is.
-        result.update(limit_ack=(task.get("limit") or {}).get("seen_at"), limit=None)
+        result["limit_ack"] = (task.get("limit") or {}).get("seen_at")
+        result["limit"] = None
 
     if action in RETURNS and state == "blocked":
         if action == "reapprove" and task["blocked_reason"] not in DESIGN_BLOCK_REASONS:
             reject(task, action, f"it is blocked for '{task['blocked_reason']}', not by a design change")
-        result.update(state=task["blocked_from"], blocked_reason=None, blocked_from=None)
+        result["state"] = task["blocked_from"]
+        result["blocked_reason"] = None
+        result["blocked_from"] = None
         result.pop("blocked_suggestion", None)
         result.pop("blocked_detail", None)
         return result
@@ -78,16 +82,18 @@ def transition(task: State, action: str, current: str | None = None, reason: str
     if state == "blocked" and action == "recover":
         if task["blocked_reason"] in DESIGN_BLOCK_REASONS:
             reject(task, action, "it is blocked by a design change: approve the design again first")
-        result.update(blocked_reason=None, blocked_from=None)
+        result["blocked_reason"] = None
+        result["blocked_from"] = None
         result.pop("blocked_suggestion", None)
         result.pop("blocked_detail", None)
     if action == "block":
         if not reason:
             reject(task, action, "a reason is required")
-        result.update(blocked_reason=reason, blocked_from=state)
+        result["blocked_reason"] = reason
+        result["blocked_from"] = cast(TaskState, state)
         result.pop("blocked_suggestion", None)
         result.pop("blocked_detail", None)
-    result["state"] = target
+    result["state"] = cast(TaskState, target)
     return result
 
 

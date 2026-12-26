@@ -45,7 +45,7 @@ from swfactory import (
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
 from swfactory.review_policy import REVIEW
-from swfactory.state import State, TaskStore, now
+from swfactory.state import State, TaskStore, empty_state, now
 from swfactory.task_context import Context
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).
@@ -189,8 +189,8 @@ def _integration_brief(task: dict[str, Any], run: ReviewRun, cwd: Path, ctx: Con
     others = review_status.other_tasks(task, ctx)
     task_lines = []
     for other in others:
-        record = ctx.store.read_task(other["id"]) or {}
-        files = git.commits_files(record.get("commits") or [], cwd)
+        record = ctx.store.read_task(other["id"])
+        files = git.commits_files((record.get("commits") if record else None) or [], cwd)
         if files:
             listing = ", ".join(files)
         elif scope := other.get("scope"):
@@ -447,7 +447,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise
     receipt = {"agent_run": started["id"], **spawn.receipt(started)}
     update_run(task_id, run["id"], {"status": "running", "agent_run": started["id"]}, ctx)
-    sent = _find(ctx.store.read_task(task_id) or {}, run["id"])
+    sent = _find(ctx.store.read_task(task_id) or empty_state(task_id), run["id"])
     return {**data, "launched": True, **receipt, "run": sent}, warnings
 
 
@@ -461,9 +461,9 @@ def _set(store: TaskStore, task_id: str, run_id: str, fields: dict[str, Any]) ->
             if run["id"] == run_id:
                 # An agent may deliver before Orca returns its launch receipt.
                 if run["status"] in ("completed", "cancelled"):
-                    run.update({k: v for k, v in fields.items() if k != "status"})
+                    run.update(cast(ReviewRun, {k: v for k, v in fields.items() if k != "status"}))
                 else:
-                    run.update(fields)
+                    run.update(cast(ReviewRun, fields))
         return state
 
     store.update_task(task_id, apply, "review_launch")
@@ -555,7 +555,8 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
                      design_digest=run["design_digest"], historical=historical, at=now(),
                      period=run.get("period", 0), submitted_report=submitted)
         if active["status"] != "cancelled":
-            active.update(status="completed", completed_at=now())
+            active["status"] = "completed"
+            active["completed_at"] = now()
         return review_policy.append(state, cast(ReviewReport, saved), task_context.task_config(ctx))
 
     updated = ctx.store.update_task(task_id, apply, "review")
@@ -573,7 +574,7 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
     look_at = 0.0
     waiting = None
     while True:
-        record = ctx.store.read_task(task_id) or {}
+        record = ctx.store.read_task(task_id) or empty_state(task_id)
         run = _find(record, run_id)
         report = review_status.review_report(record, run_id)
         if not report and run["status"] in task_states.UNFINISHED_RUNS and time.monotonic() >= look_at:
@@ -603,7 +604,8 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
 
 def _stalled_next(task_id: str, run: ReviewRun, ctx: Context) -> str:
     """Cancel the stalled review and request another, with the repository's other agent when there is one."""
-    attempt = (ctx.store.read_task(task_id) or {}).get("attempts", [{}])[-1]
+    stored = ctx.store.read_task(task_id)
+    attempt = ((stored.get("attempts") if stored else None) or [{}])[-1]
     other = attempt.get("agent") if attempt.get("agent") not in (None, run["agent"]) else None
     again = f"swfactory task review {task_id}" + (f" --agent {other}" if other else "") + " --json"
     return (f'swfactory task review-cancel {task_id} --review {run["id"]} --reason "reviewer ended without a '
@@ -620,7 +622,8 @@ def deliver(root: Path, agent: runs.Run) -> str:
     if agent.get("role") != "reviewer" or not task_id or not run_id:
         return "none"
     store = TaskStore(root, {"via": "launcher"})
-    run = next((r for r in (store.read_task(task_id) or {}).get("review_runs", []) if r["id"] == run_id), None)
+    stored = store.read_task(task_id)
+    run = next((r for r in (stored.get("review_runs", []) if stored else []) if r["id"] == run_id), None)
     if run is None or run["status"] in ("completed", "cancelled"):
         return "over"
     path = report_file(root, run_id)
@@ -628,7 +631,8 @@ def deliver(root: Path, agent: runs.Run) -> str:
         stamp = path.stat().st_mtime_ns
     except OSError:
         return "none"
-    if (run.get("delivery") or {}).get("file") == stamp:
+    delivery = run.get("delivery")
+    if (delivery.get("file") if delivery else None) == stamp:
         return "invalid"
     try:
         complete(task_id, run_id, path, Context(paths.main_checkout(Path(agent["cwd"])), store))
@@ -648,8 +652,8 @@ def supervise(root: Path, agent: runs.Run, ended: bool = False) -> bool:
     task_id, run_id = (agent.get("subject") or {}).get("id"), agent.get("review_id")
     if agent.get("role") != "reviewer" or not task_id or not run_id:
         return False
-    run = next((r for r in (TaskStore(root).read_task(task_id) or {}).get("review_runs", [])
-                if r["id"] == run_id), None)
+    stored = TaskStore(root).read_task(task_id)
+    run = next((r for r in (stored.get("review_runs", []) if stored else []) if r["id"] == run_id), None)
     if run is None:
         return False
     if run["status"] in ("completed", "cancelled"):
@@ -677,7 +681,9 @@ def cancel(task_id: str, run_id: str, reason: str, ctx: Context) -> dict[str, An
         _find(state, run_id)
         for run in state.get("review_runs", []):
             if run["id"] == run_id and run["status"] != "completed":
-                run.update(status="cancelled", cancelled_at=now(), cancel_reason=reason)
+                run["status"] = "cancelled"
+                run["cancelled_at"] = now()
+                run["cancel_reason"] = reason
         return state
 
     state = ctx.store.update_task(task_id, apply, "review_cancelled")

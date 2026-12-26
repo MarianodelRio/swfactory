@@ -148,6 +148,7 @@ def test_rebuild_skips_a_truncated_last_event(tmp_path):
     assert store.rebuild_from_events(TASK)["state"] == "in_progress"
 
 
+@pytest.mark.allow_unknown_record_keys
 def test_missing_json_with_events_is_rebuilt(tmp_path):
     store = TaskStore(tmp_path)
     store.update_task(TASK, lambda s: {**s, "state": "in_progress"}, "claim")

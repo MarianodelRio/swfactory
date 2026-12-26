@@ -8,7 +8,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, git, init_detect, init_files, init_skills, memory, trust, workspaces
+from swfactory import config, git, init_detect, init_files, init_skills, languages, memory, trust, workspaces
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
@@ -80,7 +80,9 @@ class Plan:
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
                 "agent_settings": self.agent_settings, "customized": self.customized, "config": self.config,
                 "obsolete": self.obsolete, "orca": self.orca, "terminal": self.terminal, "trust": self.trust,
-                "workspaces": self.workspaces, "warnings": self.warnings}
+                "workspaces": self.workspaces, "warnings": self.warnings,
+                "languages": [{"code": lang.code, "name": lang.name, "native": lang.native}
+                              for lang in languages.LANGUAGES.values()]}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
                                  sort_keys=True)
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}
@@ -97,9 +99,10 @@ def task_workspaces(main_checkout: Path, skills: dict[str, str], plan: Plan) -> 
     shipped = {path.split("/")[2] for path in skills if path.startswith(init_skills.SKILL_BASES)}
     for record_path in sorted((main_checkout / ".factory" / "state").glob("CHG-*.json")):
         record = store.read_task(record_path.stem)
-        if not record or record.get("state") not in WORKSPACE_STATES or not record.get("workspace"):
+        ws = record.get("workspace") if record else None
+        if not record or record.get("state") not in WORKSPACE_STATES or not ws:
             continue
-        workspace = workspaces.path_of(record["workspace"])
+        workspace = workspaces.path_of(ws)
         if not workspace.is_dir() or workspace.resolve() == main_checkout.resolve():
             continue
         writes = {path: content for path, content in skills.items() if init_files.read(workspace, path) != content}
