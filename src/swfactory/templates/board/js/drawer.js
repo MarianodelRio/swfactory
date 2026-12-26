@@ -82,17 +82,23 @@ function renderDrawer() {
   const runIds = item && ui.drawer.kind === "task" ? (item.runs || []).filter((r) => r.kind !== "subagent").map((r) => r.run)
     : item && item.agent ? [item.agent.run] : [];
   const key = semantic([ui.drawer, item, change && change.title, ui.design[ui.drawer.id], ui.requests[ui.drawer.id],
-    ui.changes[ui.drawer.id], runIds.map((id) => ui.commands[id]), ui.pending, ui.armed, data.approval_categories]);
+    ui.changes[ui.drawer.id], runIds.map((id) => ui.commands[id]), ui.pending, ui.armed, data.approval_categories,
+    ui.timelines[ui.drawer.id], ui.tokens[ui.drawer.id], ui.open.has("tok:" + ui.drawer.id)]);
   if (key === drawerKey) return;
   const typing = document.activeElement;
   if (drawer.contains(typing) && ["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName)) return;
   const scroll = drawer.scrollTop;
   const content = ui.drawer.kind === "task" ? taskDrawer(item) : changeDrawer(item);
   if (!content) return closeDrawer();
+  const wasOpen = document.body.classList.contains("drawer-open");
   keepingFocus(drawer, () => drawer.replaceChildren(content));
   drawerKey = key;
   drawer.scrollTop = scroll;
   document.body.classList.add("drawer-open");
+  if (!wasOpen) {  // only when it opens: a later redraw never takes focus from elsewhere
+    const target = drawer.querySelector(".d-top button[aria-label]") || drawer.querySelector("button");
+    if (target) target.focus({ preventScroll: true });
+  }
 }
 // A criterion checked by a project check or a named verification: "check:test" -> "Check: test".
 function howText(how) {
@@ -264,10 +270,10 @@ function nextBox(task) {
     if (task.start_failed) text = [text, h("div", { style: "color:var(--red)" }, attentionText(task))];
     if (canAct()) actions = [task.start_failed ? button(tr("Dismiss"), { key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
       button(tr("Start"), { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
-      button(tr("Move back to Planning"), { cls: "desk", key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
+      button(tr("Move back to Planning"), { key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
   } else if (task.column === "planning") {
     text = task.state === "ready" ? tr("Approved and ready. Send it to To do when you want it in this round of work.") : waitWords(task) + ".";
-    if (canAct() && task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary desk", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
+    if (canAct() && task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
     text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? msgText(att)
       : task.ci && task.ci.status === "pending" ? (task.pull_request && task.pull_request.number ? tr("PR #{number}: CI is still running", { number: task.pull_request.number }) : tr("CI is still running"))

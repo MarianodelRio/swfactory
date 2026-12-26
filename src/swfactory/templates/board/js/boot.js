@@ -99,14 +99,21 @@ function renderUsage() {
   }
 }
 function tick() {
-  if (!data) return;
-  for (const node of document.querySelectorAll("[data-at]")) {
-    const text = ago(node.dataset.at);
-    if (node.textContent !== text) node.textContent = text;
+  if (data) {
+    for (const node of document.querySelectorAll("[data-at]")) {
+      const text = ago(node.dataset.at);
+      if (node.textContent !== text) node.textContent = text;
+    }
+    renderUsage();  // a window that resets empties without new data
   }
-  renderUsage();  // a window that resets empties without new data
   const live = $("live");
-  if (EMBEDDED) { live.className = "live snapshot"; live.title = ""; $("updated").textContent = tr("Snapshot · {at}", { at: fmtDateTime(data.generated_at) }); return; }
+  if (EMBEDDED) {
+    if (!data) return;
+    live.className = "live snapshot"; live.title = "";
+    $("updated").textContent = tr("Snapshot · {at}", { at: fmtDateTime(data.generated_at) });
+    return;
+  }
+  if (!data && !failing) return;
   live.className = "live" + (failing ? " stale" : "");
   $("updated").textContent = failing ? tr("Board unreachable") : tr("Live");
   live.title = failing ? tr("Board unreachable") : tr("Updated {ago}", { ago: ago(new Date(fetchedAt).toISOString()) });
@@ -261,7 +268,7 @@ function route() {
   try { wanted = decodeURIComponent(location.hash.slice(1)); } catch (e) { wanted = ""; }
   if (wanted === "planning" || wanted === "development") { ui.view = wanted; return; }
   if (!wanted || !data) return;
-  if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; ui.drawer = { kind: "task", id: wanted }; }
+  if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; openTask(wanted); }
   else if (changeOf(wanted)) { ui.view = "planning"; openChange(wanted); }
 }
 

@@ -98,7 +98,8 @@
   .field { height: 30px; padding: 0 9px; border: 1px solid var(--n6); border-radius: 6px; background: var(--surface);
            color: var(--n12); min-width: 0; }
   textarea.field { height: auto; min-height: 88px; padding: 8px 9px; resize: vertical; line-height: 20px; }
-  .field:focus { outline: 0; border-color: var(--n9); }
+  .field:focus { border-color: var(--n9); }
+  .field:focus:not(:focus-visible) { outline: 0; }
   .field::placeholder { color: var(--n9); }
   .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--n5); border-radius: 7px; }
   .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--n11);
