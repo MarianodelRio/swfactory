@@ -31,6 +31,24 @@
 4. Add golden tests in `tests/test_provider_golden.py` (launch/resume argv, hook settings, `init` plan,
    trust edits) and run `tests/test_provider_contract.py` so every registered provider satisfies the contract.
 
+## How to add a terminal opener
+
+1. Subclass `TerminalOpener` in `src/swfactory/terminals.py` (the only module allowed to run terminal programs,
+   see `PROCESS_ALLOWLIST` in `tests/test_structure.py`), setting non-empty `name` and `label`, implementing `available()` and `open()`, and
+   overriding `require()`, `focus()`, `close()`, `opened_message()`, or `conversation_message()` only where needed.
+2. Register the class in `NAMED` in `src/swfactory/hosts.py` (`config.py`, `report.py`, and `spawn.py` read from it;
+   keep `AUTO_FIRST` unchanged unless it should take precedence under `[terminal] open = "auto"`).
+3. Add unit tests (e.g., in `tests/test_terminals.py`, guarding any new external program in `tests/conftest.py`) and
+   run `tests/test_hosts.py` and `tests/test_host_contract.py`.
+
+## How to add a workspace host
+
+1. Subclass `WorkspaceHost` (`src/swfactory/workspace_host.py`), setting a unique non-empty `name` and overriding
+   `usable()` plus only the host methods (`register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`) it
+   supports.
+2. Register an instance in `HOSTS` in `src/swfactory/hosts.py`.
+3. Run `tests/test_hosts.py` and `tests/test_host_contract.py` so the registry and base defaults satisfy the contract.
+
 ## How to add a command
 
 1. Define a `Command` (and any `Group`) in the matching `src/swfactory/cli/<group>.py` module with a
