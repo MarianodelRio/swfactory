@@ -2,7 +2,7 @@
 name: factory-deploy
 description: Check whether merged work is ready to deploy to one of the repository's declared environments — merged to the base branch, CI green for that exact commit, its tasks done, and what is shipping since the last deploy — and, only when GitHub itself guarantees a human must approve it, queue the deploy workflow for that review; otherwise hand the person the exact command. Never deploys, approves or touches production. Use for "/factory-deploy", "deploy to production" / "despliega a producción", "deploy to staging", "is CHG-14 ready to deploy?" / "¿está listo para desplegar CHG-14?" or "prepare the deploy" / "prepara el deploy".
 ---
-<!-- factory-template: skills/factory-deploy@4 -->
+<!-- factory-template: skills/factory-deploy@5 -->
 
 # /factory-deploy
 
@@ -33,7 +33,8 @@ Target: the SHA given, or the head of the base branch (`gh repo view --json defa
 - **What ships**: `git log --oneline <last>..<sha>`, where `<last>` is the `deploy.<env>.sha` with
   the latest `checked_at` in the `.factory/state/` task files (read only) that is an ancestor. With
   none, say so and show recent commits.
-- **`deploy_check`**: show it. Run it only on a non-production environment that allows agents
+- **`deploy_check`**: show it (with `{sha}` and `{environment}` replaced by the target commit and
+  environment name). Run it only on a non-production environment that allows agents
   (`agent_may_act_freely` or `isolated_from_production` true); else the person runs it.
 
 Any failure: say what blocks and stop. "Is it ready?" ends here.

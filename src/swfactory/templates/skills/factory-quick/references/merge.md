@@ -7,4 +7,5 @@
     leaving the PR open, if any fails or they are still running.
 4. Finish the record (step 8 of the skill), then merge with `gh pr merge <number>` using the repository's merge method (add the flag only if
     `gh` asks for one), then `git switch <base>`, `swfactory sync --json` and delete the local
-    branch (`git branch -d <branch>`) and the remote one (`git push origin --delete <branch>`).
+    branch (`git branch -D <branch>`, since a squash merge makes `-d` refuse) and the remote one
+    (`git push origin --delete <branch>`, if it still exists).

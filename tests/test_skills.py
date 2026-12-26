@@ -254,3 +254,40 @@ def test_design_skill_and_roles_record_the_critique():
     roles = resources.files("swfactory").joinpath("templates/roles")
     assert "BLOCKERS:" in roles.joinpath("design_critic.md").read_text(encoding="utf-8")
     assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")
+
+
+def test_quick_branches_from_base_reviews_working_tree_and_force_deletes_on_merge():
+    quick = flat_file("factory-quick")
+    assert "git switch -c quick/<slug> <base>" in quick
+    assert "git diff <base>...HEAD" not in quick
+    assert "git diff <base>" in quick and "untracked" in quick
+    merge = flat_file("factory-quick", "references/merge.md")
+    assert "git branch -D <branch>" in merge
+    assert "already" in merge or "still exists" in merge
+
+
+def test_status_hands_rework_to_build():
+    status = flat_file("factory-status")
+    assert "swfactory task rework" not in status
+    assert "/factory-build" in status
+
+
+def test_design_validates_before_critique():
+    skill = skill_dir("factory-design").joinpath("SKILL.md").read_text()
+    assert skill.index("**Validate**") < skill.index("**Self-review**")
+
+
+def test_improve_grounds_on_repo_files_without_requiring_swfactory_checkout():
+    improve = flat_file("factory-improve")
+    assert "1. **Ground**: read `templates/skills/*`" not in improve
+    assert ".factory/config.toml" in improve
+
+
+def test_portable_ac_commands_deploy_check_placeholders_and_design_markers():
+    critic = resources.files("swfactory").joinpath("templates/roles/design_critic.md").read_text(encoding="utf-8")
+    reviews = skill_dir("factory-design").joinpath("references/reviews.md").read_text()
+    assert "Windows" in critic and "Windows" in reviews  # `bash -c` stays allowed, with the Windows caveat
+    deploy = flat_file("factory-deploy")
+    assert "{sha}" in deploy and "{environment}" in deploy
+    design = flat_file("factory-design")
+    assert "What the CLI parses in a design (`verified by:`" not in design

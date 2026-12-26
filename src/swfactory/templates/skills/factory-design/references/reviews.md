@@ -1,8 +1,9 @@
 # Verification, complexity and review of each task
 
 Every AC says how it is verified: a command `swfactory task verify` runs in the task's workspace
-without a shell (pipes, `&&` and redirections go inside `bash -c '...'`), or `manual` when only a
-person or a screenshot can prove it. Tasks have clear boundaries, not micro-steps.
+without a shell (pipes, `&&` and redirections go inside `bash -c '...'`; if the repository is used
+on Windows, call a test or script directly instead), or `manual` when only a person or a screenshot
+can prove it. Tasks have clear boundaries, not micro-steps.
 
 - `{check: test}` shares a configured check; task `verification: {name: "command"}` with
   `{verification: name}` shares a command. Sharing an execution is not proof: confirm the suite
