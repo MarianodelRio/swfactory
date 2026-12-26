@@ -24,6 +24,7 @@ from swfactory.adapters.agents.base import (
 )
 from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core import clock, system
+from swfactory.core.output import EXIT_USAGE, FactoryError
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
 SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
@@ -304,17 +305,18 @@ class Antigravity(AgentProvider):
     def home_dir(self, home: Path) -> Path:
         return home / ".gemini" / "antigravity-cli"
 
-    def _options(self, model: str | None, settings: Settings) -> list[str]:
+    def _options(self, model: str | None, effort: str | None, settings: Settings) -> list[str]:
         options = ["--model", model] if model else []
+        options += ["--effort", effort] if effort else []  # honoured since agy 1.1.10
         return options + (settings if isinstance(settings, list) else [])
 
     def launch_args(self, prompt: str, model: str | None, effort: str | None, session_id: str | None,
                     settings: Settings = None, mcp: Mcp = "all", cwd: str | Path | None = None) -> list[str]:
-        return [*self._options(model, settings), "--prompt-interactive", prompt]
+        return [*self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def resume_args(self, session_id: str, prompt: str, model: str | None, effort: str | None,
                     cwd: str, settings: Settings = None, mcp: Mcp = "all") -> list[str]:
-        return ["--conversation", session_id, *self._options(model, settings), "--prompt-interactive", prompt]
+        return ["--conversation", session_id, *self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def prompt_note(self, role: str) -> str | None:
         if role == "lead":
@@ -394,13 +396,19 @@ class Antigravity(AgentProvider):
 
     def resolve_unlisted_model(self, wanted: str, effort: str | None,
                                models: list[dict[str, Any]]) -> str | None:
-        if not effort:
-            wanted_id = wanted.strip()
-            if any(wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}" for m in models for e in m["efforts"]):
-                return wanted_id
+        """An id with its effort as a suffix (`gemini-4-hydrogen-medium`), which `agy models` lists and
+        Orca's catalog does not: passed as given, unless the configured effort is another one (agy
+        refuses that pair)."""
+        wanted_id = wanted.strip()
+        for m in models:
+            for e in m["efforts"]:
+                if wanted_id.lower() == f"{m['id'].lower()}-{e.lower()}":
+                    if effort and effort.lower() != e.lower():
+                        raise FactoryError(
+                            "effort_conflict", f"the model '{wanted_id}' already sets the effort '{e}', not "
+                            f"'{effort}'", EXIT_USAGE, [f"set the model to '{m['id']}' to use the effort"])
+                    return wanted_id
         return None
-
-    supports_effort = False
 
     def plan_install(self, read: Callable[[str], str | None],
                      missing_settings: Mapping[str, Any]) -> RepoPlan:

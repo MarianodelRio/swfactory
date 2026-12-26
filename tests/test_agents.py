@@ -157,11 +157,11 @@ def test_the_program_that_runs_hooks_is_this_swfactory(monkeypatch):
 def test_antigravity_launch_and_resume(tmp_path):
     assert agents.launch_argv("antigravity", "go", "gemini-4-neon", "medium", "ignored",
                               ["--add-dir", str(tmp_path)]) == [
-        "agy", "--model", "gemini-4-neon", "--add-dir", str(tmp_path),
+        "agy", "--model", "gemini-4-neon", "--effort", "medium", "--add-dir", str(tmp_path),
         "--prompt-interactive", "go"]
     assert agents.resume_argv("antigravity", "conv-9", "continue", "gemini-4-neon", "high", "/w",
                               ["--add-dir", str(tmp_path)]) == [
-        "agy", "--conversation", "conv-9", "--model", "gemini-4-neon", "--add-dir", str(tmp_path),
+        "agy", "--conversation", "conv-9", "--model", "gemini-4-neon", "--effort", "high", "--add-dir", str(tmp_path),
         "--prompt-interactive", "continue"]
 
 
