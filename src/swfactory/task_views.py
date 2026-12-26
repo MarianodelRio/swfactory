@@ -22,7 +22,7 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
     for the base branch's name."""
     record = ctx.store.read_task(task["id"])
     state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
-    workspace = (record.get("workspace") if record else None) or {}
+    workspace = record.get("workspace") if record else None
     return {
         "id": task["id"],
         "title": task["title"],
@@ -31,7 +31,7 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
         "reason": reason,
         "depends_on": task.get("depends_on", []),
         "workspace": str(workspaces.path_of(workspace)) if workspace else None,
-        "branch": workspace.get("branch"),
+        "branch": workspace.get("branch") if workspace else None,
     }
 
 
@@ -51,7 +51,8 @@ def _computed(task: dict[str, Any], ctx: Context, ask: bool = True) -> tuple[str
 
 def unverified(task: dict[str, Any], record: State) -> list[str]:
     acceptance = record.get("acceptance") or {}
-    return [ac for ac in task["acceptance"] if (acceptance.get(ac) or {}).get("status") != "verified"]
+    return [ac for ac in task["acceptance"]
+            if (entry.get("status") if (entry := acceptance.get(ac)) else None) != "verified"]
 
 
 def integrate_mode(task: dict[str, Any], cfg: dict[str, Any]) -> str:

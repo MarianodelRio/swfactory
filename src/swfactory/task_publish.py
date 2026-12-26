@@ -7,7 +7,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     activity,
@@ -28,6 +28,7 @@ from swfactory import (
     task_views,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.records import PullRequest
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -130,7 +131,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
-        state["pull_request"] = pull_request or state.get("pull_request")
+        state["pull_request"] = cast(PullRequest, pull_request) if pull_request else state.get("pull_request")
         state["published_at"] = now()
         return state
 
@@ -180,8 +181,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     if merged:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
-    data = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
-            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    data: dict[str, Any] = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
+                            "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     if scan is not None and pull_request:
         shown = task_remote_checks.code_scanning_view(scan_mode, scan, pull_request)
         data["code_scanning"] = shown
@@ -222,6 +223,7 @@ def _proven_words(record: State) -> str:
     """What the finished task proved, in one line: "5/5 criteria, checks passed, reviewed"."""
     found = [(entry or {}).get("status") for entry in record["acceptance"].values()]
     left = found.count("deferred")
+    checks = record.get("checks")
     return ", ".join([f"{found.count('verified')}/{len(found)} criteria" + (f" ({left} left to CI)" if left else ""),
-                      f"checks {(record.get('checks') or {}).get('status', 'not run')}",
+                      f"checks {checks.get('status', 'not run') if checks else 'not run'}",
                       *(["reviewed"] if record["reviews"] else [])])

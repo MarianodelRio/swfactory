@@ -5,17 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 from swfactory import hosts, limit_text, names, review_status, task_context, task_states
+from swfactory.records import ReworkEntry
 from swfactory.state import State
 from swfactory.task_context import Context
 
 
 def last_attempt(record: State | None) -> dict[str, Any]:
     """The task's current attempt; {} before the first one."""
-    attempts = (record.get("attempts") if record else None) or [{}]
-    return dict(attempts[-1])
+    attempts = (record.get("attempts") if record else None) or []
+    return dict(attempts[-1]) if attempts else {}
 
 
-def open_rework(record: State) -> dict[str, Any] | None:
+def open_rework(record: State) -> ReworkEntry | None:
     """The rework round the current attempt was opened for, if any."""
     rounds = record.get("rework") or []
     return rounds[-1] if rounds and rounds[-1]["attempt"] == last_attempt(record).get("id") else None
@@ -35,11 +36,12 @@ def card_detail(record: State, pending: bool = False) -> str | None:
     """The card comment for the task's state."""
     state = record["state"]
     if state == "in_progress":
-        checkpoint = record.get("last_checkpoint") or {}
+        checkpoint = record.get("last_checkpoint")
         asked = open_rework(record)
-        if asked and (checkpoint.get("at") or "") <= (last_attempt(record).get("started_at") or ""):
+        if asked and ((checkpoint.get("at") if checkpoint else None) or "") <= (
+                last_attempt(record).get("started_at") or ""):
             return "changes requested: " + str(asked["feedback"])[:80]
-        return checkpoint.get("next") or "lead agent working"
+        return (checkpoint.get("next") if checkpoint else None) or "lead agent working"
     if state == "in_review":
         return "review pending" if pending else "review passed: finish"
     if state == "blocked":
@@ -47,9 +49,9 @@ def card_detail(record: State, pending: bool = False) -> str | None:
             return limit_text.describe(record.get("limit"), labels=names.NAMES)
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
-        pr = (record.get("pull_request") or {}).get("number")
+        pr = record.get("pull_request")
         total = len(record.get("acceptance") or {})
-        return done_comment(verified_count(record), total, pr, merged=state == "done")
+        return done_comment(verified_count(record), total, pr.get("number") if pr else None, merged=state == "done")
     return None
 
 

@@ -284,7 +284,7 @@ class Claude(AgentProvider):
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         return jsonl_entries(path, size, tail=tail)
 
-    def session_files(self, home: Path, workspace: Path, registered: list[dict[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
         folders = roots(home) if folders is None else folders

@@ -180,7 +180,7 @@ def index(home: Path) -> list[dict[str, Any]]:
     return indexed
 
 
-def select(indexed: list[dict[str, Any]], workspace: Path, registered: list[dict[str, Any]],
+def select(indexed: list[dict[str, Any]], workspace: Path, registered: Sequence[Mapping[str, Any]],
            gaps: list[str]) -> list[dict[str, Any]]:
     explicit = {s["id"]: s for s in registered if s["provider"] == "codex"}
     selected: dict[str, dict[str, Any]] = {}
@@ -348,7 +348,7 @@ class Codex(AgentProvider):
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         return jsonl_entries(path, size, tail=tail)
 
-    def session_files(self, home: Path, workspace: Path, registered: list[dict[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
         indexed = globals()["index"](home) if index is None else index

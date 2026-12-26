@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,7 @@ READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environmen
 UNCOMMITTED_VERIFY = "the workspace has uncommitted changes: commit them and verify again before finishing"
 
 
-def timeout_minutes(entry: dict[str, Any], cfg: dict[str, Any]) -> int:
+def timeout_minutes(entry: Mapping[str, Any], cfg: dict[str, Any]) -> int:
     """A project check may set its own limit; AC commands use `verify.timeout_minutes`."""
     own = [cfg["checks"][name].get("timeout_minutes") for name in entry["checks"]]
     return int(next((minutes for minutes in own if minutes), cfg["verify"]["timeout_minutes"]))

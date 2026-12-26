@@ -26,8 +26,8 @@ def prune(root: str, task_ids: Any) -> None:
 
 def _waits_for_merge(record: State | None) -> bool:
     """A task ready to merge, with an open pull request: only these are asked to GitHub at the fast pace."""
-    pull_request = (record.get("pull_request") if record else None) or {}
-    return bool(record and record["state"] == "to_merge" and pull_request.get("number")
+    pull_request = record.get("pull_request") if record else None
+    return bool(record and record["state"] == "to_merge" and pull_request and pull_request.get("number")
                 and not pull_request.get("closed"))
 
 

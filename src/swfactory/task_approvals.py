@@ -8,11 +8,13 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from swfactory import git, review_status, sensitive, task_catalog, task_context, task_states, task_views
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.records import CategoryApproval
 from swfactory.state import State, iso, now
 from swfactory.task_context import Context
 
@@ -67,7 +69,7 @@ def sensitive_state(record: State | None, base: str, cwd: Path, cfg: dict[str, A
         return []
     head = git.head(cwd) or "HEAD"
     approvals = record.get("category_approvals") if record else None
-    entries: dict[str, dict[str, Any]] = {e["category"]: e for e in approvals or []}
+    entries: dict[str, CategoryApproval] = {e["category"]: e for e in approvals or []}
     shown = []
     for name, matched in touched.items():
         entry = entries.get(name)
@@ -85,7 +87,7 @@ def sensitive_state(record: State | None, base: str, cwd: Path, cfg: dict[str, A
     return shown
 
 
-def _changed_since(entry: dict[str, Any], matched: list[str], head: str, cwd: Path) -> list[str]:
+def _changed_since(entry: Mapping[str, Any], matched: list[str], head: str, cwd: Path) -> list[str]:
     paths = sorted({*matched, *(entry.get("files") or [])})
     try:
         then = git.blob_ids(entry["commit"], paths, cwd)
@@ -167,8 +169,10 @@ def approve_category(task_id: str, category: str, note_text: str, ctx: Context) 
                            next="approve a category the change touches, or wait until the agent changes its files")
     cwd, matched = task_context.workspace_path(record), found[category]["files"]
     head = git.head(cwd) or "HEAD"
-    entry = {"category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
-             "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd))}
+    entry: CategoryApproval = {
+        "category": category, "approved_at": now(), "note": note_text, "commit": git.head(cwd),
+        "files": matched, "digest": sensitive.files_digest(git.blob_ids(head, matched, cwd)),
+    }
     uncommitted = sorted(set(matched) & {p for kind in git.uncommitted(cwd) for p in kind})
     replaced = False
 

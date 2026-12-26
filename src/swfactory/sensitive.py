@@ -6,7 +6,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 NEEDED, APPROVED, OUTDATED = "needed", "approved", "outdated"
@@ -34,7 +34,7 @@ def files_digest(blobs: dict[str, str | None]) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def status(entry: dict[str, Any] | None, current_digest: str | None) -> str:
+def status(entry: Mapping[str, Any] | None, current_digest: str | None) -> str:
     """`needed` without an approval, `approved` while the digest of the files that trigger the
     category is the one approved (an approval without digest, from an earlier version, always is),
     `outdated` once one of them changed."""

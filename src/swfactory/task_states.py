@@ -63,7 +63,8 @@ def transition(task: State, action: str, current: str | None = None, reason: str
 
     if state == "blocked" and action in (*RETURNS, "recover") and task.get("blocked_reason") == REASON:
         # The limit it comes back from is not applied again; only a later one is.
-        result["limit_ack"] = (task.get("limit") or {}).get("seen_at")
+        limit = task.get("limit")
+        result["limit_ack"] = limit.get("seen_at") if limit else None
         result["limit"] = None
 
     if action in RETURNS and state == "blocked":
