@@ -183,11 +183,8 @@ def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         check_record(run, swrecords.RunRecord, require_all=False)
         real_runs_write(root, run)
 
-    def checked_task_write(self: TaskStore, task_id: str, state: dict[str, Any]) -> None:
-        if "reviews" in state:
-            check_record(state["reviews"], list[swrecords.ReviewReport], require_all=False)
-        if "review_runs" in state:
-            check_record(state["review_runs"], list[swrecords.ReviewRun], require_all=False)
+    def checked_task_write(self: TaskStore, task_id: str, state: swrecords.TaskRecord) -> None:
+        check_record(state, swrecords.TaskRecord, require_all=False)
         real_task_write(self, task_id, state)
 
     monkeypatch.setattr(swcritiques, "_write", checked_critique_write)

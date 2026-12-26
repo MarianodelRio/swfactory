@@ -62,7 +62,8 @@ def is_integration(task: dict[str, Any], ctx: Context) -> bool:
     """Whether `task`'s review also covers the whole change: the change has 2 or more tasks and
     every other task is `done` (merged)."""
     others = other_tasks(task, ctx)
-    return bool(others) and all((ctx.store.read_task(o["id"]) or {}).get("state") == "done" for o in others)
+    return bool(others) and all((r := ctx.store.read_task(o["id"])) is not None and r.get("state") == "done"
+                                for o in others)
 
 
 def covers_whole_change(task: dict[str, Any], record: State | None, ctx: Context) -> bool:
@@ -82,7 +83,8 @@ def missing_whole_change_review(task: dict[str, Any], record: State, ctx: Contex
     others = other_tasks(task, ctx)
     if not others:
         return False
-    if not all((ctx.store.read_task(o["id"]) or {}).get("state") in ("to_merge", "done") for o in others):
+    if not all((r := ctx.store.read_task(o["id"])) is not None and r.get("state") in ("to_merge", "done")
+               for o in others):
         return False
     return not covers_whole_change(task, record, ctx)
 

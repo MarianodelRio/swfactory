@@ -63,7 +63,9 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
                 scanning := task_remote_checks.code_scanning_status(record, ctx)):
             row["code_scanning"] = scanning
             if scanning["count"]:
-                line = task_remote_checks.scanning_line(scanning, record["pull_request"]["number"])
+                pr = record["pull_request"]
+                assert pr is not None
+                line = task_remote_checks.scanning_line(scanning, pr["number"])
                 attention.append(f"{task['id']}: {line}")
         if place := places.get(task["id"]):
             row["verify_lock"] = place
@@ -108,7 +110,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
     row = task_views.view(task, ctx)
     statuses = _review_status.gates(task, record, cfg, ctx) if record and review_status else None
     attempt = task_cards.last_attempt(record)
-    checkpoint = (record or {}).get("last_checkpoint")
+    checkpoint = record.get("last_checkpoint") if record else None
     row.update(
         agent=attempt.get("agent"),
         model=attempt.get("model"),
@@ -119,16 +121,17 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         last_checkpoint=checkpoint,
         minutes_since_checkpoint=task_views.minutes_since((checkpoint or {}).get("at") or attempt.get("started_at")),
         acceptance={"verified": task_cards.verified_count(record), "total": len(task["acceptance"])},
-        reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")} for r in (record or {}).get("reviews", [])],
+        reviews=[{k: r[k] for k in ("type", "round", "verdict", "commit")}
+                 for r in (record.get("reviews", []) if record else [])],
         review_status=statuses or {},
-        review_runs=(record or {}).get("review_runs", []),
-        review_diagnosis=(record or {}).get("review_diagnosis"),
-        finding_status=review_policy.findings(record or {}),
+        review_runs=record.get("review_runs", []) if record else [],
+        review_diagnosis=record.get("review_diagnosis") if record else None,
+        finding_status=review_policy.findings(record) if record else {},
         memory_policy=file_policy.settings(cfg),
-        pull_request=(record or {}).get("pull_request"),
-        rework=(record or {}).get("rework") or [],
+        pull_request=record.get("pull_request") if record else None,
+        rework=(record.get("rework") if record else None) or [],
         broken_link=broken,
-        limit=(record or {}).get("limit"),
+        limit=record.get("limit") if record else None,
         unpublished=task_views.unpublished(task, record, cfg),
         next_step=next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
@@ -213,7 +216,9 @@ def next_step(
 def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True) -> str:
     """Next step of a finished task: publish it, then the person merges it (or its PR)."""
     base = task_views.base_name(ctx, ask)
-    branch = record["workspace"]["branch"]
+    ws = record["workspace"]
+    assert ws is not None
+    branch = ws["branch"]
     pull_request = record.get("pull_request")
     if pull_request and pull_request.get("closed"):
         return (f"PR #{pull_request['number']} was closed without merging: reopen it, or tell the Factory "

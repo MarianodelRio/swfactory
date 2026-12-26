@@ -8,7 +8,7 @@ from typing import Any
 from swfactory import config
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
-from swfactory.state import TaskStore, now
+from swfactory.state import State, TaskStore, now
 
 ROLES = ("lead", "review", "validation", "subagent")
 
@@ -26,7 +26,7 @@ def attach(task_id: str, provider: str, session_id: str, role: str, parent: str 
         raise FactoryError("session_invalid", "a session cannot be its own parent", EXIT_PRECONDITION)
     item = {"provider": provider, "id": session_id, "role": role, "parent": parent}
 
-    def apply(state: dict[str, Any]) -> dict[str, Any]:
+    def apply(state: State) -> State:
         registered = state.setdefault("sessions", [])
         previous = next((s for s in registered if s["provider"] == provider and s["id"] == session_id), None)
         if previous and any(previous[k] != item[k] for k in item):

@@ -35,7 +35,7 @@ from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.output import FactoryError, mask_secrets
-from swfactory.state import iso, now
+from swfactory.state import State, empty_state, iso, now
 from swfactory.state import parse as parse_stamp
 from swfactory.task_context import Context
 
@@ -124,9 +124,10 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                                 if record and record["state"] in task_views.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
-        row["merge_warnings"] = list((record or {}).get("merge_warnings") or [])
+        row["merge_warnings"] = list((record.get("merge_warnings") if record else None) or [])
+        approvals = (record.get("category_approvals") if record else None) or []
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
-                                     for entry in (record or {}).get("category_approvals") or []]
+                                     for entry in approvals]
         rows.append(row)
     rows.sort(key=_order)
 
@@ -235,7 +236,7 @@ def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | Non
     return git.head(workspace)
 
 
-def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
+def _row(task: dict[str, Any], record: State | None, live: str | None, missing: bool | None,
          cfg: dict[str, Any], ctx: Context, stamps: tuple[Any, ...],
          heads: dict[Path, str] | None = None) -> dict[str, Any]:
     """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
@@ -267,16 +268,16 @@ def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, 
             "minutes_since_checkpoint": task_views.minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
 
 
-def _approval_waiting(record: dict[str, Any] | None) -> bool:
+def _approval_waiting(record: State | None) -> bool:
     """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
-    until = ((record or {}).get("approval_wait") or {}).get("until")
+    until = ((record.get("approval_wait") if record else None) or {}).get("until")
     try:
         return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
     except (ValueError, TypeError):
         return False
 
 
-def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: Context,
+def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Context,
                stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
     """The sensitive categories an active task touches (see `task_approvals.sensitive_state`), reused while its
     record, config, base, workspace commit and uncommitted paths stay the same."""
@@ -367,38 +368,38 @@ def _exited_account_error(task_id: str, run_index: dict[tuple[str, str], list[ru
     return None
 
 
-def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
-    record = record or {}
-    stored = record.get("acceptance") or {}
-    attempt = task_cards.last_attempt(record)
+def _details(task: dict[str, Any], record: State | None) -> dict[str, Any]:
+    rec = record if record is not None else empty_state(task["id"])
+    stored = rec.get("acceptance") or {}
+    attempt = task_cards.last_attempt(rec)
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
                       "status": (stored.get(ac) or {}).get("status", "pending"),
                       "evidence": (stored.get(ac) or {}).get("evidence")}
                      for ac, how in task["acceptance"].items()],
-        "checks": (record.get("checks") or {}).get("status"),
-        "checks_quick_ci": task_evidence.deferred_quick_passed(record),
+        "checks": (rec.get("checks") or {}).get("status"),
+        "checks_quick_ci": task_evidence.deferred_quick_passed(rec),
         "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
-                          for run in record.get("verification_runs") or []
+                          for run in rec.get("verification_runs") or []
                           if run.get("status") in ("failed", "not_run")],
         "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
                             "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
                             "findings": [{"severity": f.get("severity"), "file": f.get("file"),
                                           "problem": mask_secrets(str(f.get("problem", "")))}
                                          for f in r.get("findings", [])]}
-                           for r in record.get("reviews", [])],
+                           for r in rec.get("reviews", [])],
         "required_reviews": ["review"] if task.get("review") else [],
         "complexity": task.get("complexity"),
         "model": attempt.get("model"),
         "reviewer_model": attempt.get("reviewer_model"),
-        "attempts": len(record.get("attempts") or []),
+        "attempts": len(rec.get("attempts") or []),
         "started_at": attempt.get("started_at"),
-        "blocked_suggestion": record.get("blocked_suggestion"),
-        "blocked_detail": mask_secrets(str(record["blocked_detail"])) if record.get("blocked_detail") else None,
+        "blocked_suggestion": rec.get("blocked_suggestion"),
+        "blocked_detail": mask_secrets(str(rec["blocked_detail"])) if rec.get("blocked_detail") else None,
     }
 
 
-def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: bool,
+def _can_continue(task: dict[str, Any], record: State | None, missing: bool,
                   run_index: dict[tuple[str, str], list[runs.Run]]) -> bool:
     """Whether `task resume` can continue this task's lead session right now, from the runs already read."""
     if record is None or not task["approved"] or missing or not record.get("workspace"):

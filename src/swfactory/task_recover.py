@@ -195,7 +195,7 @@ def _recovery_report(
         "liveness": liveness,
         "broken_link": broken,
         "workspace": str(task_context.workspace_path(record)),
-        "branch": record["workspace"]["branch"],
+        "branch": (record["workspace"] or {})["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
         "missing_acceptance": task_views.unverified(task, record),

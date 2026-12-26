@@ -383,3 +383,50 @@ class ReviewRun(TypedDict):
     cancelled_at: NotRequired[str]
     cancel_reason: NotRequired[str]
     delivery: NotRequired[ReviewRunDelivery]
+
+
+# ---------------------------------------------------------------------------
+# Task state (`<state>/<task_id>.json`)
+# ---------------------------------------------------------------------------
+
+TaskState = Literal["pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done"]
+TaskBlockedSuggestion = Literal["continue", "set_aside", "change_design"]
+TaskCleanup = Literal["done", "kept"]
+
+
+class TaskRecord(TypedDict):
+    task: str
+    state: TaskState | None
+    blocked_reason: str | None
+    blocked_from: TaskState | None
+    blocked_suggestion: NotRequired[TaskBlockedSuggestion]
+    blocked_detail: NotRequired[str]
+    limit: NotRequired[dict[str, Any] | None]
+    limit_ack: NotRequired[str | None]
+    workspace: dict[str, Any] | None
+    attempts: list[dict[str, Any]]
+    last_checkpoint: dict[str, Any] | None
+    acceptance: dict[str, Any]
+    checks: dict[str, Any] | None
+    verification_runs: NotRequired[list[dict[str, Any]]]
+    reviews: list[ReviewReport]
+    review_runs: NotRequired[list[ReviewRun]]
+    review_period: NotRequired[int]
+    review_diagnosis: NotRequired[dict[str, Any] | None]
+    notes: list[dict[str, Any]]
+    sessions: NotRequired[list[dict[str, Any]]]
+    memory: str | None
+    summary: NotRequired[str]
+    commits: list[str]
+    scope_warnings: NotRequired[list[str]]
+    pull_request: dict[str, Any] | None
+    published_at: NotRequired[str | None]
+    merged_at: NotRequired[str | None]
+    deploy: dict[str, Any]
+    category_approvals: NotRequired[list[dict[str, Any]]]
+    rework: NotRequired[list[dict[str, Any]]]
+    cleanup: NotRequired[TaskCleanup]
+    merge_warnings: NotRequired[list[str]]
+    approval_wait: NotRequired[dict[str, Any] | None]
+    lead_told: NotRequired[dict[str, Any] | None]
+

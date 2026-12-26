@@ -31,7 +31,7 @@ from swfactory import (
 )
 from swfactory import memory as project_memory
 from swfactory.output import FactoryError, mask_secrets
-from swfactory.state import State
+from swfactory.state import State, empty_state
 from swfactory.task_context import Context
 
 
@@ -66,7 +66,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
     definition = {k: v for k, v in task.items() if k not in ("change", "approved")}
     record = ctx.store.read_task(task_id)
     cfg = task_context.task_config(ctx)
-    attempts = (record or {}).get("attempts") or []
+    attempts = (record.get("attempts") if record else None) or []
     if attempts and attempts[-1].get("relaunched_after"):
         shown["previous_limit"] = attempts[-2].get("limit")
     try:
@@ -102,7 +102,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     branch), read-only, because whether its reviews and checks still cover the code depends on it."""
     task = task_catalog.find_task(task_id, ctx)
     record = ctx.store.read_task(task_id)
-    stored: State = record or {}
+    stored: State = record if record is not None else empty_state(task_id)
     cfg = task_context.task_config(ctx)
     row = task_views.view(task, ctx, ask=False)
     state = row["state"]

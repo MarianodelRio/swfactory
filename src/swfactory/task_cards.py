@@ -11,7 +11,7 @@ from swfactory.task_context import Context
 
 def last_attempt(record: State | None) -> dict[str, Any]:
     """The task's current attempt; {} before the first one."""
-    attempts = (record or {}).get("attempts") or [{}]
+    attempts = (record.get("attempts") if record else None) or [{}]
     return dict(attempts[-1])
 
 
@@ -22,7 +22,8 @@ def open_rework(record: State) -> dict[str, Any] | None:
 
 
 def verified_count(record: State | None) -> int:
-    return sum(1 for ac in ((record or {}).get("acceptance") or {}).values() if ac.get("status") == "verified")
+    acceptance = (record.get("acceptance") if record else None) or {}
+    return sum(1 for ac in acceptance.values() if ac.get("status") == "verified")
 
 
 def card_detail(record: State, pending: bool = False) -> str | None:
@@ -51,4 +52,4 @@ def card(task: dict[str, Any], record: State, ctx: Context) -> list[str]:
     workspace = task_context.workspace_path(record)
     pending = record["state"] == "in_review" and any(
         status != "passed" for status in review_status.gates(task, record, task_context.task_config(ctx), ctx).values())
-    return orca.update_card(workspace, task["id"], task["title"], record["state"], card_detail(record, pending))
+    return orca.update_card(workspace, task["id"], task["title"], record["state"] or "", card_detail(record, pending))

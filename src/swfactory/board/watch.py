@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from swfactory import task_remote_checks
+from swfactory.state import State
 from swfactory.task_context import Context
 
 CI_WORKERS = 3  # `gh` calls at once
@@ -15,7 +16,7 @@ ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 
 
-def ci(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed."""
     if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
@@ -29,7 +30,7 @@ def ci(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | N
     return ci
 
 
-def code_scanning(ctx: Context, task_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+def code_scanning(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The new code scanning alerts of a published task's PR, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed (and never when `[git] code_scanning` is `off`)."""
     if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):

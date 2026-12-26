@@ -34,7 +34,7 @@ from swfactory import (
 )
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.records import RunSubject
-from swfactory.state import State, now
+from swfactory.state import State, empty_state, now
 from swfactory.task_context import Context
 
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
@@ -45,11 +45,12 @@ SETUP_TIMEOUT = 30 * 60  # seconds, for `task setup`
 
 def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
     """`done`, `pending` or `failed` for the setup hook of the task's workspace; None without a hook."""
-    if not record.get("workspace") or not workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "setup"):
+    ws = record.get("workspace")
+    if not ws or not workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "setup"):
         return None
     if task_context.setup_for(task_id, record, ctx) is None:
         return "done"
-    latest = (record["workspace"].get("setup") or {}).get("exit_code")
+    latest = (ws.get("setup") or {}).get("exit_code")
     for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
         run_setup = run.get("setup")
         if run_setup is not None and run_setup.get("exit_code") is not None and workspaces.same_folder(
@@ -70,13 +71,17 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     path = task_context.workspace_path(record)
     if not workspaces.exists(path):
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
-    env = workspaces.hook_env(ctx.main_checkout, path, str(record["workspace"]["branch"]))
+    ws = record["workspace"]
+    assert ws is not None
+    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]))
     with system.exclusive_lock(workspaces.setup_lock(path)):  # not while a launcher runs it too
         done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
     code = 124 if done.exit_code is None else done.exit_code
 
     def apply(state: State) -> State:
-        state["workspace"]["setup"] = {"exit_code": code, "at": now()}
+        ws = state["workspace"]
+        assert ws is not None
+        ws["setup"] = {"exit_code": code, "at": now()}
         return state
 
     ctx.store.update_task(task_id, apply, "setup")
@@ -93,9 +98,10 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     given are those of the previous attempt, else `[agents]`; their models come from the config. `terminal`
     names the opener of an earlier run to reuse while it is usable."""
     task = task_catalog.find_task(task_id, ctx)
-    if ctx.store.read_task(task_id) is None:
-        task_states.reject({"task": task_id}, "launch", f"it is {task_views.view(task, ctx)['state']}; claim it first")
-    attempts = (ctx.store.read_task(task_id) or {}).get("attempts") or []
+    if (existing := ctx.store.read_task(task_id)) is None:
+        task_states.reject(empty_state(task_id), "launch",
+                           f"it is {task_views.view(task, ctx)['state']}; claim it first")
+    attempts = (existing.get("attempts") if existing else None) or []
     previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
     chosen, warnings = reviewers.launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])

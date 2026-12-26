@@ -31,7 +31,7 @@ def stale_checks_reason(record: State, judge: Callable[..., freshness.Decision])
     return why_repeat(decision) if decision.verify != "keep" else None
 
 
-def covers_behavior(entry: State, code_commit: str, cwd: Path,
+def covers_behavior(entry: dict[str, Any], code_commit: str, cwd: Path,
                     judge: Callable[..., freshness.Decision] | None = None, *, ci: bool = False) -> bool:
     """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
     task, and (with `judge`) nothing that must be verified again came in from the base since."""

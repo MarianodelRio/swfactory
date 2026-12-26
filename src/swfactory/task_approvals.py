@@ -66,7 +66,8 @@ def sensitive_state(record: State | None, base: str, cwd: Path, cfg: dict[str, A
     if not touched:
         return []
     head = git.head(cwd) or "HEAD"
-    entries: dict[str, dict[str, Any]] = {e["category"]: e for e in (record or {}).get("category_approvals") or []}
+    approvals = record.get("category_approvals") if record else None
+    entries: dict[str, dict[str, Any]] = {e["category"]: e for e in approvals or []}
     shown = []
     for name, matched in touched.items():
         entry = entries.get(name)
