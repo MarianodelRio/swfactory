@@ -200,6 +200,31 @@ Core modules must not name a provider: `tests/test_structure.py` (`test_no_new_p
 the existing allow-list only shrinks. What is left there is on purpose: `improve.py` parses each agent's evidence in
 its own format, and `orca.py` uses Orca's ids for the agents.
 
+## Terminal openers and workspace hosts
+
+Two narrow ports decouple launching terminals and host-side workspace decoration from Orca:
+
+- **`TerminalOpener`** (`terminals.py`) — opens, and optionally focuses or closes, a terminal running an `argv` in a
+  working directory (`name`, `label`, `available()`, `require()`, `open()`, `focus()`, `close()`, `opened_message()`,
+  `conversation_message()`). `terminals.py` holds the OS openers, `Manual`, and `Tmux`; `orca.py` holds `OrcaTerminal`.
+- **`WorkspaceHost`** (`workspace_host.py`) — what a host adds around a plain Git worktree (`name`, `usable()`,
+  `register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`). Every method defaults to a safe no-op;
+  plain Git is what happens when no host is usable.
+
+Both registries live in `hosts.py` so `terminals.py`, `workspace_host.py`, and `orca.py` do not import each other
+(`tests/test_structure.py` forbids import cycles): `NAMED` and `AUTO_FIRST` (with `opener_names()`, `opener()`, and
+`is_os_opener()`) for openers, and `HOSTS` (with `host()`, `usable_hosts()`, and the delegation helpers) for workspace
+hosts. `config.py`, `report.py`, and `spawn.py` read opener choices from `hosts.py`.
+
+Orca implements both ports in `orca.py`: `OrcaTerminal` wraps `orca terminal create|switch|close` and `orca.ready`,
+while `OrcaHost` wraps `show_external_worktrees`, sidebar cards (`update_card` and `CARDS`), PR links
+(`link_pull_request`), and opening the board URL in an Orca tab (`open_url`).
+
+The rest stays Orca-only on purpose: `orca.accounts()`, Orca's model catalog (`models.py`), `doctor`/`init`/`report`
+Orca facts and plan actions, `orca.yaml` and `ORCA_*` hook variables, and legacy `orca_id` path handling in
+`workspaces.py`. Worktree creation/removal (`workspaces.py`) and setup/archive hooks remain swfactory's own Git and
+shell logic, and nothing reads or sends terminal text.
+
 ## Main flows
 
 See [the life of a change](guide/concepts.md#the-life-of-a-change) for the full change lifecycle
