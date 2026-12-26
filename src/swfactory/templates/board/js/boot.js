@@ -151,14 +151,14 @@ function renderNotify() {
     btn.disabled = true;
     btn.removeAttribute("aria-pressed");
     btn.title = tr("Notifications are blocked in browser settings");
-    btn.replaceChildren(ICON.bell(), tr("Alerts blocked"));
+    btn.replaceChildren(ICON.bell(), h("span", {}, tr("Alerts blocked")));
     return;
   }
   const active = notifyActive();
   btn.disabled = false;
   btn.setAttribute("aria-pressed", String(active));
   btn.title = active ? tr("Turn off notifications for tasks that need you") : tr("Notify when a task starts to need you");
-  btn.replaceChildren(ICON.bell(), active ? tr("Alerts on") : tr("Alerts"));
+  btn.replaceChildren(ICON.bell(), h("span", {}, active ? tr("Alerts on") : tr("Alerts")));
 }
 function toggleNotify() {
   if (!notifySupported() || Notification.permission === "denied") return;

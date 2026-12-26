@@ -246,7 +246,7 @@
   .usage-name { font-size: 13px; font-weight: 600; color: var(--n12); }
   .usage-plan { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px;
                 background: var(--n3); color: var(--n11); }
-  .usage-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 40px 124px; align-items: center; gap: 8px; font-size: 12px; }
+  .usage-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px 124px; align-items: center; gap: 8px; font-size: 12px; }
   .usage-win { color: var(--n10); }
   .usage-bar { height: 5px; border-radius: 3px; background: var(--n4); overflow: hidden; }
   .usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--n9); }
@@ -391,6 +391,7 @@
   }
   @media (max-width: 1440px) { header { gap: 14px; } .live span { display: none; } }
   @media (max-width: 1240px) { #repo { max-width: 110px; } }
+  @media (max-width: 1040px) { #notify span, #theme span { display: none; } }  /* icon only; the title names it */
   @media (max-width: 900px) { #repo, .brand .sep { display: none; } }
   @media (max-width: 820px) {
     header { gap: 14px; padding: 0 14px; } .search, .live span { display: none; }

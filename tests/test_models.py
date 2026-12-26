@@ -270,7 +270,8 @@ def test_antigravity_catalog_filters_gemini_and_accepts_long_ids(home):
     assert models.resolve("antigravity", "gemini-4-neon-medium", None, home) == ("gemini-4-neon-medium", [])
     with pytest.raises(FactoryError) as exc:
         models.resolve("antigravity", "gemini-4-neon-medium", "low", home)
-    assert exc.value.code == "model_unknown"
+    assert exc.value.code == "effort_conflict"
+    assert models.resolve("antigravity", "gemini-4-neon-medium", "medium", home) == ("gemini-4-neon-medium", [])
     with pytest.raises(FactoryError) as exc:
         models.resolve("antigravity", "claude-opus-4-6", None, home)
     assert exc.value.code == "model_unknown"

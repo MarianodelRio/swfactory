@@ -68,7 +68,8 @@ def test_launch_argv_golden_all_providers(tmp_path: Path) -> None:
     ]
     assert agents.launch_argv("antigravity", "go", "gemini-4-neon", "medium", "ignored",
                               ["--add-dir", "/tmp/hooks"], mcp=["context7"], cwd=tmp_path) == [
-        "agy", "--model", "gemini-4-neon", "--add-dir", "/tmp/hooks", "--prompt-interactive", "go",
+        "agy", "--model", "gemini-4-neon", "--effort", "medium", "--add-dir", "/tmp/hooks",
+        "--prompt-interactive", "go",
     ]
 
 
@@ -103,7 +104,7 @@ def test_resume_argv_golden_all_providers(tmp_path: Path) -> None:
     ]
     assert agents.resume_argv("antigravity", "conv-9", "continue", "gemini-4-neon", "high", "/w",
                               ["--add-dir", "/tmp/hooks"]) == [
-        "agy", "--conversation", "conv-9", "--model", "gemini-4-neon",
+        "agy", "--conversation", "conv-9", "--model", "gemini-4-neon", "--effort", "high",
         "--add-dir", "/tmp/hooks", "--prompt-interactive", "continue",
     ]
 
