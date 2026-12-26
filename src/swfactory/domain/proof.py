@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import design_model
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import ReviewRun
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import design_model
+from swfactory.domain.records import ReviewRun
 
 
 def invalid(message: str, details: list[str] | None = None) -> FactoryError:

@@ -8,7 +8,7 @@ from typing import Any
 
 from swfactory import config, paths
 from swfactory.cli.spec import Command, OneOf, Result, Rule, arg
-from swfactory.output import ALL, Compact
+from swfactory.core.output import ALL, Compact
 
 _PLAN_LISTS = (
     "create", "modify", "delete", "respect", "migrate", "detected_adr_location",

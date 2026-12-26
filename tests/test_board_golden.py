@@ -46,7 +46,7 @@ from swfactory import (
     task_resume,
 )
 from swfactory.board import daemon, server
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 

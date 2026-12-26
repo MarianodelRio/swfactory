@@ -7,8 +7,8 @@ import json
 import re
 from typing import Any, NotRequired, TypedDict
 
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import PlanEntry
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.records import PlanEntry
 
 NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
 

@@ -24,17 +24,16 @@ from swfactory import (
     task_catalog,
     task_context,
     task_evidence,
-    task_states,
     task_status,
     task_views,
     trust,
-    verification,
 )
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
-from swfactory.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.domain import task_states, verification
 from swfactory.state import State, empty_state, iso, now
 from swfactory.state import parse as parse_stamp
 from swfactory.task_context import Context

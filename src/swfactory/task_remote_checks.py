@@ -11,9 +11,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import config, git, landing, runner, system, task_catalog, task_context
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import DeployEntry, DeployStatus
+from swfactory import config, git, landing, runner, task_catalog, task_context
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.records import DeployEntry, DeployStatus
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

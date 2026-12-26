@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from swfactory import git
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 
 def repo_root(cwd: Path | None = None) -> Path:

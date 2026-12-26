@@ -6,7 +6,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_init import apply, plan
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import file_policy
+from swfactory.core import file_policy
 
 BUILD = ".claude/skills/factory-build/SKILL.md"
 RETIRED = ".claude/skills/factory-implement/SKILL.md"

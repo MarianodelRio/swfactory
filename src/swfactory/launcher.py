@@ -41,15 +41,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import agents, records, run_control, runs, system, workspaces
+from swfactory import agents, run_control, runs, workspaces
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import (
+from swfactory.core import system
+from swfactory.core.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
     EXIT_PRECONDITION,
     FactoryError,
     mask_secrets,
 )
+from swfactory.domain import records
 
 POLL_SECONDS = 0.2
 REVIEW_LOOK_SECONDS = 1.0  # how often a reviewer's launcher asks whether its review is over

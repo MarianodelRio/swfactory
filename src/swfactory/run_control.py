@@ -19,8 +19,9 @@ import socket
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import records, runs, system
-from swfactory.output import (
+from swfactory import runs
+from swfactory.core import system
+from swfactory.core.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
     EXIT_PRECONDITION,
@@ -28,6 +29,7 @@ from swfactory.output import (
     EXIT_USAGE,
     FactoryError,
 )
+from swfactory.domain import records
 
 GRACE_VARIABLE = "SWFACTORY_STOP_GRACE"  # seconds between asking the agent to stop and killing it
 DEFAULT_GRACE = 5.0

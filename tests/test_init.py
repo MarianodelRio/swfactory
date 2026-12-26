@@ -171,7 +171,7 @@ def test_invalid_antigravity_hooks_are_left_alone_and_reported(project, capsys, 
 
 
 def test_the_hooks_file_is_not_a_factory_file():
-    from swfactory import file_policy
+    from swfactory.core import file_policy
     assert file_policy.behavioral(HOOKS, config.DEFAULTS)  # it may hold the team's own hooks: a review sees it
 
 
@@ -855,7 +855,7 @@ def test_init_adds_the_base_to_a_config_without_a_git_table(project, capsys):
 
 
 def test_plan_includes_catalog_languages(project, capsys):
-    from swfactory import languages
+    from swfactory.core import languages
 
     data = plan(capsys)
     expected = [{"code": lang.code, "name": lang.name, "native": lang.native}

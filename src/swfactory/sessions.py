@@ -8,8 +8,8 @@ from typing import Any, cast
 
 from swfactory import config
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
-from swfactory.records import TaskSessionRole
+from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
+from swfactory.domain.records import TaskSessionRole
 from swfactory.state import State, TaskStore, now
 
 ROLES = ("lead", "review", "validation", "subagent")

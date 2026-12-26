@@ -19,7 +19,7 @@ from urllib.parse import quote
 import yaml
 
 from swfactory import git
-from swfactory.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, mask_secrets
 
 STACKS = ("python", "node", "go", "rust")
 MAX_DEPTH = 3  # folders below the root where a manifest is still looked for

@@ -20,7 +20,7 @@ from swfactory import (
     terminals,
     workspace_host,
 )
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import State, TaskStore
 from swfactory.task_context import Context
 

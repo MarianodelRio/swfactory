@@ -8,7 +8,7 @@ from test_claim_launch import orca_calls
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 
-from swfactory.output import is_secret_file, mask_secrets
+from swfactory.core.output import is_secret_file, mask_secrets
 from swfactory.state import TaskStore
 
 TOKENS = [
@@ -130,7 +130,7 @@ def test_text_evidence_is_masked_and_links_are_resolved(claimed, capsys, tmp_pat
 
 def test_error_messages_are_masked_when_printed(capsys):
     from swfactory.cli import dispatch as cli_module
-    from swfactory.output import FactoryError, error_envelope
+    from swfactory.core.output import FactoryError, error_envelope
 
     error = FactoryError("git_failed", "fatal: https://u:hunter2pass@github.com/x.git not found", 1)
     cli_module._emit(error_envelope(error), True, 1)

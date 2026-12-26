@@ -13,18 +13,12 @@ import pytest
 from conftest import cli, set_home
 from launcher_support import make_run
 
-from swfactory import (
-    agents,
-    config,
-    limits,
-    sessions,
-    system,
-    tokens,
-)
+from swfactory import agents, config, limits, sessions, tokens
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
 from swfactory.adapters.agents.base import EventOutcome, RepoPlan
 from swfactory.board import collect
+from swfactory.core import system
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 

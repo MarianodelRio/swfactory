@@ -18,8 +18,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, facts, git, runner, system, workspaces
-from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory import config, facts, git, runner, workspaces
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 NAME_PREFIX = "swfactory-trial-"
 SECONDS_PER_MINUTE = 60.0

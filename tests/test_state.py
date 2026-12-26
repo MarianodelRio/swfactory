@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore, empty_state
 
 SPAWN = multiprocessing.get_context("spawn")  # as on macOS and Windows; fork with threads may hang

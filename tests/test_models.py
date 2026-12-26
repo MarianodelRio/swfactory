@@ -13,7 +13,7 @@ from test_claim_launch import launched_run
 
 from swfactory import models, orca
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore
 
 CATALOG = {"version": 3, "entries": [

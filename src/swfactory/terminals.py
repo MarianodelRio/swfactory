@@ -31,8 +31,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
-from swfactory import system
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.core import system
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
 WINDOWS_TERMINAL_WINDOW = "swfactory"
 OSASCRIPT_TIMEOUT = 20.0

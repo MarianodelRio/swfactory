@@ -17,8 +17,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from swfactory import file_policy, git
-from swfactory.output import FactoryError
+from swfactory import git
+from swfactory.core import file_policy
+from swfactory.core.output import FactoryError
 
 Kind = Literal["none", "records", "code", "overlap"]
 

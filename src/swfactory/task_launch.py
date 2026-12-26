@@ -25,15 +25,15 @@ from swfactory import (
     reviewers,
     runs,
     spawn,
-    system,
     task_catalog,
     task_context,
-    task_states,
     task_views,
     workspaces,
 )
-from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
-from swfactory.records import RunSubject
+from swfactory.core import system
+from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.domain import task_states
+from swfactory.domain.records import RunSubject
 from swfactory.state import State, empty_state, now
 from swfactory.task_context import Context
 

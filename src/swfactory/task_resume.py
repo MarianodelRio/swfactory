@@ -17,7 +17,6 @@ from typing import Any, cast
 
 from swfactory import (
     hosts,
-    limit_text,
     limits,
     names,
     replies,
@@ -26,16 +25,16 @@ from swfactory import (
     run_control,
     runs,
     spawn,
-    system,
     task_cards,
     task_catalog,
     task_context,
     task_launch,
-    task_states,
     workspaces,
 )
-from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
-from swfactory.records import Attempt
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.domain import limit_text, task_states
+from swfactory.domain.records import Attempt
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

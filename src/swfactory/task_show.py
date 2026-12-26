@@ -26,12 +26,12 @@ from swfactory import (
     task_launch,
     task_merges,
     task_remote_checks,
-    task_states,
     task_status,
     task_views,
 )
 from swfactory import memory as project_memory
-from swfactory.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.domain import task_states
 from swfactory.state import State, empty_state
 from swfactory.task_context import Context
 

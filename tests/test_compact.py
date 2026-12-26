@@ -8,7 +8,7 @@ from conftest import CHANGE, TASK, cli
 from swfactory import git, limits, orca, task_context, task_merges, task_show
 from swfactory.cli import dispatch as swfactory_cli
 from swfactory.cli import registry
-from swfactory.output import Compact, FactoryError, compact, error_envelope, render
+from swfactory.core.output import Compact, FactoryError, compact, error_envelope, render
 
 LONG = "first line\n" + "x" * 3000
 

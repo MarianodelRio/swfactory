@@ -14,10 +14,10 @@ published to PyPI via GitHub Actions trusted publishing.
 - `landing.py` — merging one pull request safely: one at a time per repository, the base merged
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: validation, approval/rejection, critiques and the task block of `design.md`.
-- `design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest,
+- `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest,
   cached YAML loading and approval state.
 - `state.py` — the only module that writes task state files in `.factory/state/`.
-- `clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
+- `core/clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
 - `names.py` — display names of the agent providers.
 - `transcripts.py` — reads the JSONL files agents keep their sessions in (bounded head or tail).
 - `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
@@ -54,8 +54,8 @@ published to PyPI via GitHub Actions trusted publishing.
 - `task_status.py` — task status, attention notes, and next-step projections.
 - `review_status.py` — read-only review status, gates, whole-change coverage, and reviewer liveness.
 - `reviewers.py` — which agent reviews a task and why, and the lead and reviewer choices of a launch.
-- `limit_text.py` — a usage limit in words: reset times parsed, shown and described.
-- `task_states.py` — the task state machine: transitions, blocked reasons and their guards.
+- `domain/limit_text.py` — a usage limit in words: reset times parsed, shown and described.
+- `domain/task_states.py` — the task state machine: transitions, blocked reasons and their guards.
 - `limits.py` — usage limits: detects them in the agents' transcripts, blocks and unblocks the task
   and says what can be done about it.
 - `task_resume.py` — `task resume`: the same session or a fresh lead for usage limits, and continuing an
@@ -63,16 +63,16 @@ published to PyPI via GitHub Actions trusted publishing.
 - `tokens.py` — a task's tokens by role and kind from its runs' sessions (Claude, Codex, Antigravity), unknown
   when a session cannot be read; cached per file by size and mtime, computed only on `GET /api/tokens`.
 - `reviews.py` — durable review requests and idempotent delivery by the reviewer.
-- `review_policy.py` — one accounting/diagnosis policy for review results.
-- `proof.py` — requirement sources, structured review coverage.
-- `verification.py` — explicit execution identities and their acceptance/check obligations.
+- `domain/review_policy.py` — one accounting/diagnosis policy for review results.
+- `domain/proof.py` — requirement sources, structured review coverage.
+- `domain/verification.py` — explicit execution identities and their acceptance/check obligations.
 - `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
-- `file_policy.py` — shared scope/freshness policy for project memory.
+- `core/file_policy.py` — shared scope/freshness policy for project memory.
 - `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
   classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
   verify and review are kept or repeated; `task_show.py` and `task_evidence.py` (verify, checks, finish, `task show`/`update`), `reviews.py`
   (the delta) and `review_status.py` (`gates`, through `task_context`) use it and keep no classifier of their own. Runs no `git` itself.
-- `sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
+- `domain/sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
   (commit + digest of those files) still covers them; `task_approvals.py` feeds it through `git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
@@ -123,7 +123,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
   holding the uncommitted changes, always removed.
 - `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
-- `language.py` — the few texts swfactory writes in `[language] artifacts` (commits, PR body): English, and Spanish.
+- `domain/language.py` — the few texts swfactory writes in `[language] artifacts` (commits, PR body): English, and Spanish.
 - `models.py` — Orca's model catalog (its database, then `orca agent models`); turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `quick.py` — `/factory-quick` workflow: start, bug-fix proof checks, project checks, review suggestions, finish and drop.
@@ -133,7 +133,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
   `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
-- `system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
+- `core/system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
   a process is alive by pid and start time), and the PowerShell quoting of a command (`powershell`).
 - `critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
   writer): each round's start and result tied to the design's digest, so approving can warn.
@@ -170,7 +170,7 @@ published to PyPI via GitHub Actions trusted publishing.
   silent and fast, implemented in `agent_events.py`) is handled here before the CLI is imported;
   everything else goes to `cli.dispatch`.
 - `agent_events.py` — hook event sink for `swfactory agent-event <event>`.
-- `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
+- `core/output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
   data (`Compact` rules on each command spec; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).

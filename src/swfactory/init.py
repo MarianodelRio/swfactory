@@ -28,7 +28,7 @@ from swfactory import (
     trust,
 )
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 
 
 def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:

@@ -28,12 +28,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import TrustError
 from swfactory.adapters.agents.claude import set_claude_trust
 from swfactory.adapters.agents.codex import set_codex_trust
 from swfactory.config import AGENT_PROGRAMS
+from swfactory.core import system
 
 __all__ = [
     "BACKUP_INFIX",

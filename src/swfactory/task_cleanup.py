@@ -12,8 +12,9 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-from swfactory import git, runs, spawn, task_catalog, task_context, task_states, workspaces
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory import git, runs, spawn, task_catalog, task_context, workspaces
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import task_states
 from swfactory.state import State
 from swfactory.task_context import Context
 

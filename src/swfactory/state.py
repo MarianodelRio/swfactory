@@ -22,12 +22,18 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
-from swfactory.clock import iso as iso  # re-exported: other modules import the times from here
-from swfactory.clock import now as now
-from swfactory.clock import parse as parse
-from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_PRECONDITION, FactoryError, mask_secrets
-from swfactory.task_states import State as State
+from swfactory.core import system
+from swfactory.core.clock import iso as iso
+from swfactory.core.clock import now as now
+from swfactory.core.clock import parse as parse
+from swfactory.core.output import (
+    EXIT_CONFLICT,
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    FactoryError,
+    mask_secrets,
+)
+from swfactory.domain.task_states import State as State
 
 # Every task state a task can show: the two computed ones (no state file yet) and those in
 # `task_states.TRANSITIONS`.

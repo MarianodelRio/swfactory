@@ -19,9 +19,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from swfactory import system
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.records import CritiqueRecord, CritiqueRound, CritiqueVerdict
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.domain.records import CritiqueRecord, CritiqueRound, CritiqueVerdict
 
 SCHEMA_VERSION = 1
 VERDICTS = ("pass", "blockers")

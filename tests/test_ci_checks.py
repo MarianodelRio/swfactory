@@ -10,9 +10,10 @@ from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import landing, proof, reviews, task_context
+from swfactory import landing, reviews, task_context
 from swfactory.board import collect, watch
 from swfactory.cli.dispatch import main
+from swfactory.domain import proof
 from swfactory.state import TaskStore
 
 LINT = 'python -c "print(1)"'

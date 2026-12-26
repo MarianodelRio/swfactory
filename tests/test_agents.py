@@ -6,12 +6,12 @@ import sys
 import pytest
 
 from swfactory import agents
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 
 @pytest.fixture(autouse=True)
 def plain_programs(monkeypatch):
-    monkeypatch.setattr("swfactory.system.WINDOWS", False)
+    monkeypatch.setattr("swfactory.core.system.WINDOWS", False)
     for name in ("SWFACTORY_CLAUDE", "SWFACTORY_CODEX", "SWFACTORY_ANTIGRAVITY"):
         monkeypatch.delenv(name, raising=False)
 

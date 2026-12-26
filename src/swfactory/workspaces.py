@@ -32,8 +32,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from swfactory import facts, git, system
-from swfactory.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory import facts, git
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 
 ARCHIVE_TIMEOUT = 120  # seconds, as Orca gives its archive hook
 OUTPUT_CHARS = 3000

@@ -22,15 +22,11 @@ from swfactory import (
     antigravity,
     config,
     design,
-    design_model,
-    file_policy,
     freshness,
     git,
     limits,
     models,
     paths,
-    proof,
-    review_policy,
     review_status,
     reviewers,
     runs,
@@ -39,12 +35,18 @@ from swfactory import (
     task_catalog,
     task_context,
     task_evidence,
-    task_states,
-    verification,
 )
-from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
-from swfactory.review_policy import REVIEW
+from swfactory.core import file_policy
+from swfactory.core.output import (
+    EXIT_CONFLICT,
+    EXIT_PRECONDITION,
+    EXIT_USAGE,
+    FactoryError,
+    mask_secrets,
+)
+from swfactory.domain import design_model, proof, review_policy, task_states, verification
+from swfactory.domain.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
+from swfactory.domain.review_policy import REVIEW
 from swfactory.state import State, TaskStore, empty_state, now
 from swfactory.task_context import Context
 

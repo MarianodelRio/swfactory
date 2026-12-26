@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from swfactory import task_catalog, task_merges
-from swfactory.output import FactoryError, mask_secrets
+from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.state import State, iso
 from swfactory.task_context import Context
 

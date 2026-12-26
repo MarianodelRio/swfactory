@@ -30,7 +30,7 @@ from typing import Any
 
 from swfactory import orca
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import EXIT_USAGE, FactoryError
+from swfactory.core.output import EXIT_USAGE, FactoryError
 
 CATALOG_DIRS = (".config/orca", "Library/Application Support/orca", "AppData/Roaming/orca")
 CATALOG_DB = "agent-model-catalog.db"

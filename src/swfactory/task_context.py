@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory import config, freshness, hosts, runs, spawn, terminals, workspaces
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import Attempt, RunSetup, RunSubject
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.records import Attempt, RunSetup, RunSubject
 from swfactory.state import State, TaskStore, now
 
 

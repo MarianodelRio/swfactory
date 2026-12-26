@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import config, git, planning, quick_records, runner, task_approvals, task_execution, task_publish
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.records import (
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.domain.records import (
     QuickChecks,
     QuickCheckStatus,
     QuickDocument,

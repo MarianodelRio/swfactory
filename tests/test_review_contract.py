@@ -13,18 +13,17 @@ from test_review_runs import working as working  # noqa: F401
 from swfactory import (
     git,
     improve,
-    proof,
     review_status,
     reviews,
     task_blocks,
     task_catalog,
     task_context,
-    task_states,
     task_status,
     task_verify,
 )
 from swfactory.board import collect
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
+from swfactory.domain import proof, task_states
 
 
 def deliver(ctx, tmp_path, run, verdict="pass", findings=(), **fields):

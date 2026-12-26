@@ -10,8 +10,8 @@ from collections import deque
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
-from swfactory import system
-from swfactory.output import mask_secrets
+from swfactory.core import system
+from swfactory.core.output import mask_secrets
 
 SECONDS_PER_MINUTE = 60
 POLL_SECONDS = 0.1  # short waits keep Ctrl-C working on Windows

@@ -1,8 +1,8 @@
 import pytest
 
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.task_states import DESIGN_CHANGED, PAUSED, REVIEW_NOT_CONVERGING, transition
 from swfactory.state import empty_state
-from swfactory.task_states import DESIGN_CHANGED, PAUSED, REVIEW_NOT_CONVERGING, transition
 
 
 def task(state, **fields):

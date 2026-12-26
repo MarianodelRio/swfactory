@@ -8,7 +8,7 @@ from conftest import git, worktree_paths
 
 from swfactory import runner, trial, workspaces
 from swfactory.cli.dispatch import main
-from swfactory.output import (
+from swfactory.core.output import (
     EXIT_ERROR,
     EXIT_OK,
     EXIT_PRECONDITION,

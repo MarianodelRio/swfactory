@@ -13,7 +13,7 @@ from conftest import TASK, cli
 
 from swfactory import orca, planning, runs, spawn, task_context, terminals
 from swfactory.cli.dispatch import main
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell

@@ -14,17 +14,10 @@ from __future__ import annotations
 import copy
 from typing import Any, cast
 
-from swfactory import (
-    design_model,
-    planning,
-    run_control,
-    runs,
-    task_cards,
-    task_catalog,
-    task_states,
-)
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.records import TaskBlockedSuggestion
+from swfactory import planning, run_control, runs, task_cards, task_catalog
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.domain import design_model, task_states
+from swfactory.domain.records import TaskBlockedSuggestion
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

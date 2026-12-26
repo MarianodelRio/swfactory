@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, limit_text, names, task_states
-from swfactory.languages import say
+from swfactory import activity, names
+from swfactory.core.languages import say
+from swfactory.domain import limit_text, task_states
 
 
 def _approval_attention(row: dict[str, Any]) -> dict[str, Any] | None:

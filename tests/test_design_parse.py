@@ -3,6 +3,7 @@ import sys
 import pytest
 import yaml
 
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.design import (
     brief_warnings,
     command_problem,
@@ -12,8 +13,7 @@ from swfactory.design import (
     scope_overlaps,
     task_sections,
 )
-from swfactory.design_model import digest
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.design_model import digest
 
 VALID = """# CHG-0012 — Recurring bookings
 

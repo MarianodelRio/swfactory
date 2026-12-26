@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from swfactory import config, planning
 from swfactory.cli.spec import Command, Group, arg, state_dir, task_context, task_id
-from swfactory.output import Compact
+from swfactory.core.output import Compact
 
 IDEA_ID = arg("idea")
 

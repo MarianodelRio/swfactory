@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from swfactory.output import mask_secrets
+from swfactory.core.output import mask_secrets
 from swfactory.state import now
 
 # The only keys of an action's body that are logged: ids and switches, never what a person wrote.

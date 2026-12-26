@@ -13,12 +13,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from swfactory import system
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import HOOK_TIMEOUT, Mcp, Settings
 from swfactory.adapters.agents.claude import CLAUDE_EVENTS, mcp_config
 from swfactory.adapters.agents.codex import CODEX_EVENTS
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 
 __all__ = [
     "CLAUDE_EVENTS",

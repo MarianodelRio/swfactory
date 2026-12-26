@@ -6,21 +6,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import (
-    design_model,
-    file_policy,
-    git,
-    review_policy,
-    runs,
-    task_catalog,
-    task_context,
-    task_states,
-    verification,
-)
+from swfactory import git, runs, task_catalog, task_context
+from swfactory.core import file_policy
+from swfactory.core.output import FactoryError
+from swfactory.domain import design_model, review_policy, task_states, verification
+from swfactory.domain.records import ReviewReport, ReviewRun
+from swfactory.domain.review_policy import REVIEW
 from swfactory.names import NAMES
-from swfactory.output import FactoryError
-from swfactory.records import ReviewReport, ReviewRun
-from swfactory.review_policy import REVIEW
 from swfactory.state import State, parse
 from swfactory.task_context import Context
 

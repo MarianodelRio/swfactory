@@ -9,7 +9,7 @@ from test_integrate import merge, set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import orca
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE
 
 
 def test_show_external_worktrees_registers_the_repo_once_and_turns_visibility_on(repo, fake_orca):

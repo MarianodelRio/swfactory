@@ -17,18 +17,17 @@ from typing import Any
 
 from swfactory import (
     design,
-    design_model,
     git,
     hosts,
     planning,
     task_branch,
     task_catalog,
     task_context,
-    task_states,
     task_views,
     workspaces,
 )
-from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
+from swfactory.domain import design_model, task_states
 from swfactory.state import State
 from swfactory.task_context import Context
 

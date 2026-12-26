@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from swfactory import config, hosts, orca, spawn, terminals
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 ARGV = ["swfactory", "agent", "run", "--run", "r1"]
 CWD = Path("/work/tree")

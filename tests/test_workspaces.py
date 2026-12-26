@@ -8,7 +8,7 @@ import pytest
 from conftest import TASK, cli, git, worktree_paths
 
 from swfactory import config, runs, workspaces
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 NAME = "chg-0001-01-example"
 
@@ -295,7 +295,7 @@ def test_claim_works_with_orca_not_running(project, store, capsys, fake_orca):
 def test_task_setup_waits_for_the_workspace_lock(project, store, capsys, tmp_path):
     import threading
 
-    from swfactory import system
+    from swfactory.core import system
 
     configure_setup(project, tmp_path)
     cli(capsys, "task", "claim", TASK)

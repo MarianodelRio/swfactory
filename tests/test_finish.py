@@ -75,7 +75,7 @@ def test_finish_happy_path(ready_to_finish, fake_orca, capsys):
 @pytest.mark.parametrize("policy_changed", [False, True])
 def test_review_and_finish_agree_on_memory_policy_changes(ready_to_finish, tmp_path, key, policy_changed):
     from swfactory import review_status, reviews, task_finish
-    from swfactory.output import FactoryError
+    from swfactory.core.output import FactoryError
 
     repo, store = ready_to_finish["repo"], ready_to_finish["store"]
     ctx = task_context.Context(repo.root, store)
@@ -571,7 +571,7 @@ def test_finish_with_pr_on_done_always_and_integrate_pr_publishes_in_process(rea
 
 def test_finish_with_pr_on_done_always_publish_error_still_finishes(ready_to_finish, monkeypatch, capsys):
     from swfactory import git as swgit
-    from swfactory.output import FactoryError
+    from swfactory.core.output import FactoryError
 
     _set_git_config(ready_to_finish["repo"], "always", "pr")
     monkeypatch.setattr(swgit, "push_branch", lambda *a, **kw: (_ for _ in ()).throw(

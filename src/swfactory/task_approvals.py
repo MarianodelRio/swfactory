@@ -12,9 +12,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import git, review_status, sensitive, task_catalog, task_context, task_states, task_views
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.records import CategoryApproval
+from swfactory import git, review_status, task_catalog, task_context, task_views
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.domain import sensitive, task_states
+from swfactory.domain.records import CategoryApproval
 from swfactory.state import State, iso, now
 from swfactory.task_context import Context
 

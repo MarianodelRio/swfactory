@@ -18,8 +18,9 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, replies, run_control, runs, system, task_context, terminals
-from swfactory.output import FactoryError
+from swfactory import launcher, replies, run_control, runs, task_context, terminals
+from swfactory.core import system
+from swfactory.core.output import FactoryError
 
 SECRET = "password=hunter2xyz"
 

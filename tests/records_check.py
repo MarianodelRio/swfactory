@@ -1,4 +1,4 @@
-"""Runtime schema checker for `.factory/state/` JSON records against `swfactory.records` TypedDicts."""
+"""Runtime schema checker for `.factory/state/` JSON records against `swfactory.domain.records` TypedDicts."""
 
 from __future__ import annotations
 

@@ -173,7 +173,7 @@ def test_cleanup_preview_changes_nothing_and_lists_ignored_files(finished, capsy
 
 def test_cleanup_preview_shows_the_refusal_for_uncommitted_files(finished, capsys):  # noqa: F811
     from swfactory.board import server
-    from swfactory.output import FactoryError
+    from swfactory.core.output import FactoryError
 
     ctx = merged_ctx(finished, capsys)
     (finished["workspace"] / "notes.txt").write_text("not committed\n")

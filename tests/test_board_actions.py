@@ -22,7 +22,7 @@ from swfactory import (
 )
 from swfactory.board import server
 from swfactory.board_actions import registry, spec
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 

@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from swfactory import run_control, runs, spawn, task_context
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.records import RunReplyBy, RunReplyKind
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.domain.records import RunReplyBy, RunReplyKind
 
 if TYPE_CHECKING:
     from swfactory.task_context import Context

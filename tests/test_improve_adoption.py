@@ -21,7 +21,7 @@ from test_improve_extract import (
 from swfactory import improve
 from swfactory.cli.dispatch import main
 from swfactory.cli.registry import COMMANDS
-from swfactory.output import FactoryError, compact
+from swfactory.core.output import FactoryError, compact
 from swfactory.state import TaskStore
 
 SINCE = datetime(2026, 12, 1, tzinfo=UTC)
@@ -466,7 +466,7 @@ def test_all_flag_ignores_non_task_json_files(tmp_path):
 
 
 def test_resolved_key_handles_symlink_loop(tmp_path):
-    from swfactory import system
+    from swfactory.core import system
 
     a, b = tmp_path / "loop_a", tmp_path / "loop_b"
     try:

@@ -24,7 +24,6 @@ from swfactory import (
     board_merges,
     board_starts,
     critiques,
-    design_model,
     git,
     orca,
     planning,
@@ -32,20 +31,20 @@ from swfactory import (
     run_control,
     runs,
     spawn,
-    system,
     task_claim,
     task_context,
     task_merges,
     task_remote_checks,
     task_resume,
-    task_states,
 )
 from swfactory.board import attention, daemon, details, timeline, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core import system
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.domain import design_model, task_states
 from swfactory.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
