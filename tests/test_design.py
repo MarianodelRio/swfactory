@@ -2,7 +2,7 @@
 
 from test_design_parse import KNOWN, VALID, errors_of
 
-from swfactory.design import parse_design
+from swfactory.app.design import parse_design
 
 
 def test_a_task_may_set_ci_checks_local():

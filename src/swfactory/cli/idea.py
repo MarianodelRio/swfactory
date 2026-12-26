@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from swfactory import planning
+from swfactory.app import planning
 from swfactory.cli.spec import Command, Group, arg, state_dir, task_context, task_id
 from swfactory.core.output import Compact
 from swfactory.store import config

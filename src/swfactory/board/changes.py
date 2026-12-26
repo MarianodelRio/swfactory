@@ -8,12 +8,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import activity, design, task_status
+from swfactory.app import activity, design, task_status
+from swfactory.app.task_context import Context
 from swfactory.board import attention
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import design_model
 from swfactory.store import runs
-from swfactory.task_context import Context
 
 SUMMARY_CHARS = 280
 TITLE_CHARS = 120

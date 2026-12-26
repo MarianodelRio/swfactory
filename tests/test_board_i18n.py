@@ -5,10 +5,12 @@ import re
 from importlib import resources
 from pathlib import Path
 
-from swfactory import activity, board_page
+import swfactory
 from swfactory.adapters import names
+from swfactory.app import activity
 from swfactory.board import attention
 from swfactory.board import page as board_page_mod
+from swfactory.board import template as board_page
 from swfactory.cli.dispatch import main
 from swfactory.core import languages
 from swfactory.domain import limit_text
@@ -35,7 +37,7 @@ _UNWRAPPED_CALL_RE = re.compile(r'(?<![.\w])(?:button|h)\([^;\n]*?,\s*"([A-Z][^"
 
 
 def _board_dir() -> Path:
-    return Path(board_page.__file__).parent / "templates" / "board"
+    return Path(swfactory.__file__).parent / "templates" / "board"
 
 
 def _i18n_dir() -> Path:
@@ -43,7 +45,7 @@ def _i18n_dir() -> Path:
 
 
 def _src_dir() -> Path:
-    return Path(board_page.__file__).parent
+    return Path(swfactory.__file__).parent
 
 
 def _extracted_keys() -> set[str]:

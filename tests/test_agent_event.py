@@ -7,7 +7,7 @@ import time
 
 from launcher_support import fake_environment, make_run
 
-from swfactory import agent_events
+from swfactory.app import agent_events
 from swfactory.store import runs
 
 

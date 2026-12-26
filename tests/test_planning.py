@@ -5,8 +5,8 @@ import pytest
 from conftest import TASK, cli
 from test_claim_launch import orca_calls
 
-from swfactory import planning
 from swfactory.adapters import orca
+from swfactory.app import planning
 from swfactory.core.output import FactoryError
 from swfactory.store import runs
 

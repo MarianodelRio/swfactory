@@ -17,23 +17,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from swfactory import (
-    board_audit,
-    board_merges,
-    board_starts,
-    design,
-    sync,
-    task_merges,
-    task_remote_checks,
-)
 from swfactory.adapters import agents as agent_providers
+from swfactory.app import design, sync, task_merges, task_remote_checks
+from swfactory.app.task_context import Context
+from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
 from swfactory.board import daemon, details, timeline
+from swfactory.board import merges as board_merges
 from swfactory.board import page as board_page_mod
+from swfactory.board import starts as board_starts
 from swfactory.board import usage as board_usage
-from swfactory.board_actions import registry as board_actions_registry
-from swfactory.board_actions import spec as board_actions_spec
+from swfactory.board.actions import registry as board_actions_registry
+from swfactory.board.actions import spec as board_actions_spec
 from swfactory.core import system
 from swfactory.core.output import (
     EXIT_CONFLICT,
@@ -47,7 +43,6 @@ from swfactory.core.output import (
     ok_envelope,
 )
 from swfactory.store.state import TaskStore, now
-from swfactory.task_context import Context
 
 IDLE_CHECK_SECONDS = 15.0
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks

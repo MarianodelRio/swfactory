@@ -10,7 +10,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
-from swfactory import landing, task_cleanup
+from swfactory.app import landing, task_cleanup
 
 
 @pytest.fixture(autouse=True)
@@ -137,7 +137,7 @@ def test_only_a_merged_task_is_cleaned_up(finished, capsys):  # noqa: F811
 
 
 def merged_ctx(finished, capsys):  # noqa: F811
-    from swfactory import task_context
+    from swfactory.app import task_context
     from swfactory.store.state import TaskStore
 
     merge(finished, capsys)

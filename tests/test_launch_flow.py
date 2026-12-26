@@ -8,8 +8,8 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_status
 
-from swfactory import run_control, spawn
 from swfactory.adapters.agents import commands as agents
+from swfactory.app import run_control, spawn
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
 

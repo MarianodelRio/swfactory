@@ -6,7 +6,7 @@ import argparse
 import sys
 from typing import Any
 
-from swfactory import design, planning
+from swfactory.app import design, planning
 from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir, task_context
 from swfactory.core.output import EXIT_PRECONDITION, Compact, FactoryError
 from swfactory.store import paths

@@ -18,7 +18,7 @@ from test_improve_extract import (
     write,
 )
 
-from swfactory import improve
+from swfactory.app import improve
 from swfactory.cli.dispatch import main
 from swfactory.cli.registry import COMMANDS
 from swfactory.core.output import FactoryError, compact
@@ -379,7 +379,7 @@ def test_continuation_with_zero_or_lower_cost_does_not_drop_predecessor(tmp_path
 
 
 def test_symlinked_claude_root_not_double_counted(tmp_path):
-    from swfactory import sessions
+    from swfactory.app import sessions
 
     store = TaskStore(tmp_path / "state")
     home, main_checkout = tmp_path / "home", tmp_path / "main"

@@ -15,8 +15,8 @@ from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import task_context
 from swfactory.adapters import git
+from swfactory.app import task_context
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.store import locks

@@ -4,7 +4,7 @@
 import pytest
 from conftest import CHANGE, DESIGN, FOLDER, cli, git
 
-from swfactory import sync
+from swfactory.app import sync
 
 
 @pytest.fixture

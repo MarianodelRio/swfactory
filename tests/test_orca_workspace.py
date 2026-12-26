@@ -210,7 +210,7 @@ def _normalize_orca_call(argv, main_root, worktree, run_id):
 def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, capsys, monkeypatch):
     from review_support import CHECKS, commit_work, prove
 
-    from swfactory import landing
+    from swfactory.app import landing
 
     monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     (project.root / ".factory/config.toml").write_text(

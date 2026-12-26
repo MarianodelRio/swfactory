@@ -26,37 +26,37 @@ def _without_diffs(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def install_skill_command(args: argparse.Namespace) -> Result:
-    from swfactory import init
+    from swfactory.app import init
 
     return init.install_skill(Path.home()), []
 
 
 def doctor_command(args: argparse.Namespace) -> Result:
-    from swfactory import init
+    from swfactory.app import init
 
     return init.doctor(paths.repo_root(), paths.main_checkout()), []
 
 
 def report_command(args: argparse.Namespace) -> Result:
-    from swfactory import report
+    from swfactory.app import report
 
     return report.build(Path.cwd()), []
 
 
 def report_markdown(data: dict[str, Any]) -> str:
-    from swfactory import report
+    from swfactory.app import report
 
     return report.markdown(data)
 
 
 def models_command(args: argparse.Namespace) -> Result:
-    from swfactory import models
+    from swfactory.app import models
 
     return models.list_models(Path.home(), args.agent)
 
 
 def init_command(args: argparse.Namespace) -> Result:
-    from swfactory import init, trial
+    from swfactory.app import init, trial
 
     if args.restore:
         return init.restore(paths.repo_root(), paths.state_dir(), args.restore), []

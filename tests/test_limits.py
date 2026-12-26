@@ -12,8 +12,17 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import improve, limits, reviews, task_cards, task_catalog, task_context, task_resume
+import swfactory
 from swfactory.adapters import orca
+from swfactory.app import (
+    improve,
+    limits,
+    reviews,
+    task_cards,
+    task_catalog,
+    task_context,
+    task_resume,
+)
 from swfactory.core.output import FactoryError
 from swfactory.domain import limit_text, task_states
 from swfactory.store import runs
@@ -265,9 +274,10 @@ def test_usage_limit_detected_reset_text(text, expected):
 def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
     from types import SimpleNamespace
 
-    from swfactory import agent_events, launcher
     from swfactory.adapters.agents import get
+    from swfactory.app import agent_events
     from swfactory.store import runs
+    from swfactory.supervisor import launcher
 
     store = store_of(working)
     ctx = context(working)
@@ -650,7 +660,7 @@ def test_task_resume_needs_a_usage_limit_block(working, capsys):
 
 
 def test_skills_describe_the_usage_limit():
-    root = Path(limits.__file__).parent / "templates" / "skills"
+    root = Path(swfactory.__file__).parent / "templates" / "skills"
     lead = (root / "factory-build" / "references" / "lead.md").read_text()
     status = (root / "factory-status" / "references" / "limits.md").read_text()
     assert "usage limit" in lead and "git status" in lead

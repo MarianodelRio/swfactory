@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from swfactory import improve
+from swfactory.app import improve
 from swfactory.cli.dispatch import main
 
 
@@ -72,7 +72,7 @@ def test_unconditional_reference_in_description_is_flagged(base):
 
 
 def shipped_text(rel):
-    from swfactory import init_skills
+    from swfactory.app import init_skills
     return init_skills.skill_files()[rel]
 
 
@@ -83,7 +83,7 @@ def install(root, rel, text, base=".claude/skills"):
 
 
 def test_installed_reports_drifted_customized_missing_and_unknown(tmp_path):
-    from swfactory import init_skills
+    from swfactory.app import init_skills
 
     rel = "factory-help/SKILL.md"
     text = shipped_text(rel)
@@ -102,7 +102,7 @@ def test_installed_reports_drifted_customized_missing_and_unknown(tmp_path):
 
 
 def test_installed_current_files_are_not_reported(tmp_path):
-    from swfactory import init_skills
+    from swfactory.app import init_skills
     for rel, text in init_skills.skill_files().items():
         install(tmp_path, rel, text)
         install(tmp_path, rel, text, ".agents/skills")

@@ -3,8 +3,8 @@
 import re
 from importlib import resources
 
+from swfactory.app.init_skills import read_template, skill_files
 from swfactory.domain import language
-from swfactory.init_skills import read_template, skill_files
 
 RULE = ("Commits, PR titles and bodies, designs (content only; headings stay in English), docs, memory, "
         "decisions and card comments are written in the configured language (")

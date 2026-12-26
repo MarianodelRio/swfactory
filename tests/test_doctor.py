@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import init_skills, trust
+from swfactory.app import init_skills, trust
 from swfactory.cli.dispatch import main
 
 
@@ -489,7 +489,7 @@ def test_the_init_skill_asks_for_code_scanning_only_when_it_is_used():
 
 
 def test_doctor_reports_machine_cores_and_memory(project, capsys, monkeypatch):
-    from swfactory import facts
+    from swfactory.app import facts
 
     with monkeypatch.context() as mp:
         mp.setattr(facts.os, "cpu_count", lambda: 4)

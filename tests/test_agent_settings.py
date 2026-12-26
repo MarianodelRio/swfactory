@@ -8,7 +8,7 @@ from conftest import cli
 from test_init import apply, plan, project  # noqa: F401
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.init_detect import quiet_command
+from swfactory.app.init_detect import quiet_command
 
 CLAUDE = agent_providers.get("claude").repo_settings_file
 CLAUDE_ENV = agent_providers.get("claude").repo_settings_defaults
@@ -135,7 +135,7 @@ def test_quiet_variants_are_suggested_never_written(project, capsys):  # noqa: F
 
 
 def test_antigravity_has_no_settings_file_and_nothing_crashes(project, capsys, monkeypatch):  # noqa: F811
-    from swfactory import trust
+    from swfactory.app import trust
     monkeypatch.setattr(trust, "which", lambda name: name if name == "agy" else None)  # only agy is installed
     data = plan(capsys)
     assert data["agent_settings"] == [] and data["trust"] == []

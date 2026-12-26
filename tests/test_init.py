@@ -7,7 +7,8 @@ import pytest
 from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
-from swfactory import __version__, init_config, trust
+from swfactory import __version__
+from swfactory.app import init_config, trust
 from swfactory.cli.dispatch import main
 from swfactory.store import config
 
@@ -473,7 +474,7 @@ def test_an_untouched_section_follows_the_template(project, capsys):
     # As if an older template had been installed and recorded: the section is not the person's.
     old = "## Software Factory\n\nAn older text.\n"
     agents.write_text(agents.read_text().split("## Software Factory")[0] + old)
-    from swfactory.init_files import sha
+    from swfactory.app.init_files import sha
     cfg.write_text(cfg.read_text().replace(
         tomllib.loads(cfg.read_text())["templates"]["AGENTS.md#software-factory"], sha(old.rstrip())))
     data = plan(capsys)

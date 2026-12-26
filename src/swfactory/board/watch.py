@@ -6,9 +6,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from swfactory import task_remote_checks
+from swfactory.app import task_remote_checks
+from swfactory.app.task_context import Context
 from swfactory.store.state import State
-from swfactory.task_context import Context
 
 CI_WORKERS = 3  # `gh` calls at once
 CI_SECONDS = 60.0  # how long a PR's CI answer is reused

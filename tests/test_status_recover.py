@@ -293,7 +293,7 @@ def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys)
 
 
 def test_recover_preview_is_the_report_with_steps_and_changes_nothing(working, store, fake_orca, capsys):
-    from swfactory import task_context, task_recover
+    from swfactory.app import task_context, task_recover
 
     ctx = task_context.Context(working.root, store)
     set_liveness(store.root, lead_run(store), "finished")

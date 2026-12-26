@@ -19,8 +19,8 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 from test_verify import store as store  # noqa: F401
 
-from swfactory import task_context
 from swfactory.adapters import runner
+from swfactory.app import task_context
 from swfactory.cli.dispatch import main
 
 # A check that starts a child which keeps appending to the file given, then hangs.

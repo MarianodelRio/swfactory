@@ -13,7 +13,7 @@ from test_improve_extract import (
     tool_use_assistant,
 )
 
-from swfactory import improve
+from swfactory.app import improve
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
 

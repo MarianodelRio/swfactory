@@ -10,7 +10,8 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import (
+from swfactory.adapters import git
+from swfactory.app import (
     improve,
     review_status,
     reviews,
@@ -20,7 +21,6 @@ from swfactory import (
     task_status,
     task_verify,
 )
-from swfactory.adapters import git
 from swfactory.board import collect
 from swfactory.core.output import FactoryError
 from swfactory.domain import proof, task_states

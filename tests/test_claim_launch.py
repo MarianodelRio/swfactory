@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import TASK, cli, git, load_fixture, worktree_paths
 
-from swfactory import planning
+from swfactory.app import planning
 from swfactory.cli.dispatch import main
 from swfactory.store import runs
 
@@ -283,8 +283,8 @@ def test_launch_records_reviewer_source_and_warns_when_different_from_config(pro
 
 
 def test_unconfirmed_non_orca_opener_uses_its_label_in_launch_message(project, store, fake_orca, capsys, monkeypatch):
-    from swfactory import task_context
     from swfactory.adapters import terminals
+    from swfactory.app import task_context
     from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
     class CustomOpener(terminals.TerminalOpener):

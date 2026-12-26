@@ -18,11 +18,12 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, replies, run_control, task_context
 from swfactory.adapters import terminals
+from swfactory.app import replies, run_control, task_context
 from swfactory.core import system
 from swfactory.core.output import FactoryError
 from swfactory.store import runs
+from swfactory.supervisor import launcher
 
 SECRET = "password=hunter2xyz"
 

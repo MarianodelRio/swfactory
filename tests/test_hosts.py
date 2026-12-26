@@ -131,8 +131,8 @@ def test_hosts_accounts_returns_the_first_non_empty_answer_without_asking_usable
 
 
 def test_context_and_claude_roots_use_hosts_accounts(monkeypatch, tmp_path) -> None:
-    from swfactory import task_context
     from swfactory.adapters.agents import claude as claude_adapter
+    from swfactory.app import task_context
     from swfactory.store import state
 
     account_home = tmp_path / "acct"
