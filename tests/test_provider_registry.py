@@ -300,8 +300,11 @@ def test_provider_usage_and_model_methods() -> None:
         "gemini-4-neon-medium", None, [{"id": "gemini-4-neon", "efforts": ["medium"]}]
     ) == "gemini-4-neon-medium"
     assert agy.resolve_unlisted_model(
-        "gemini-4-neon-medium", "low", [{"id": "gemini-4-neon", "efforts": ["medium"]}]
-    ) is None
+        "gemini-4-neon-medium", "medium", [{"id": "gemini-4-neon", "efforts": ["medium"]}]
+    ) == "gemini-4-neon-medium"
+    with pytest.raises(FactoryError) as conflict:  # agy refuses a suffixed id next to another effort
+        agy.resolve_unlisted_model("gemini-4-neon-medium", "low", [{"id": "gemini-4-neon", "efforts": ["medium"]}])
+    assert conflict.value.code == "effort_conflict"
 
 
 def test_base_init_defaults_are_nothing(tmp_path: Path) -> None:
@@ -324,7 +327,7 @@ def test_provider_init_and_warning_methods(tmp_path: Path) -> None:
     codex = get("codex")
     agy = get("antigravity")
 
-    assert (claude.supports_effort, codex.supports_effort, agy.supports_effort) == (True, True, False)
+    assert (claude.supports_effort, codex.supports_effort, agy.supports_effort) == (True, True, True)
 
     root = tmp_path / "repo"
     home = tmp_path / "home"

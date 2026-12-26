@@ -36,10 +36,10 @@ What swfactory cannot do, and the assumptions it works under.
   permission.
 - `/factory-improve` reads its sessions only through the run records swfactory keeps of the agents it launched
   (a session you opened by hand is not found), and the board does not read its session folders.
-- Only Gemini models are offered for it, although `agy` also lists Claude ones. `swfactory` does not
-  pass `--effort` to `agy` (which ignores it), so `models.antigravity.<role>_effort` has no effect
-  (and `swfactory doctor` warns when one is set); when `agy` encodes effort in the model id, set that
-  model id directly. swfactory passes no
+- Only Gemini models are offered for it, although `agy` also lists Claude ones. `models.antigravity.<role>_effort`
+  is passed as `agy --effort` (it needs `agy` 1.1.10 or later, and a model for that role). A model id
+  that already names an effort (`gemini-4-hydrogen-medium`, as `agy models` lists them) is passed as
+  given, and refused next to a different effort. swfactory passes no
   permission mode: yours applies. Its hooks and the folder's trust are given on each launch, so nothing
   is written in `~/.gemini`; if you open `agy` by hand it asks about the folder once.
 - Its terminal commands run in a sandbox that sees only the task's workspace, so `swfactory`, `git commit`
