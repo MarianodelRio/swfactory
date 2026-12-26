@@ -126,7 +126,7 @@ def test_conventions_has_known_pitfalls():
 
 
 def test_design_template_parses():
-    from swfactory.design import parse_design
+    from swfactory.app.design import parse_design
 
     text = template("design/design.md").replace("CHG-N", "CHG-42")
     parsed = parse_design(text, "CHG-42", set())

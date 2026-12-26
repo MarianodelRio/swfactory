@@ -6,8 +6,8 @@ import re
 import pytest
 from conftest import TASK
 
+from swfactory.app.memory import ADR_FILE
 from swfactory.cli.dispatch import main
-from swfactory.memory import ADR_FILE
 
 
 def shown(project, capsys, config=""):

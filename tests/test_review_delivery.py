@@ -16,8 +16,7 @@ from test_review import working as working  # noqa: F401
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 
-from swfactory import (
-    launcher,
+from swfactory.app import (
     review_status,
     reviews,
     run_control,
@@ -28,6 +27,7 @@ from swfactory import (
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.store import paths, runs
 from swfactory.store.state import TaskStore, iso
+from swfactory.supervisor import launcher
 
 
 def saved_report(ctx, started, text=None):

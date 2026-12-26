@@ -4,10 +4,11 @@ import pytest
 from conftest import TASK, build_once, cli, set_home
 from launcher_support import set_liveness
 
-from swfactory import launcher, task_context
+from swfactory.app import task_context
 from swfactory.board import collect
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
+from swfactory.supervisor import launcher
 
 
 @pytest.fixture

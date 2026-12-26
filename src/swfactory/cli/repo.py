@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory import improve_run, task_branch, task_execution, task_status
+from swfactory.app import improve_run, task_branch, task_execution, task_status
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.core.output import EXIT_USAGE, Compact, FactoryError, compact_checks
 from swfactory.store import config, paths
@@ -47,7 +47,7 @@ def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def memory_check(args: argparse.Namespace) -> Result:
-    from swfactory import memory
+    from swfactory.app import memory
 
     root = paths.repo_root()
     return memory.check(root, config.load_config(root / ".factory" / "config.toml")["docs"]["adr"]), []
@@ -63,7 +63,7 @@ def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
     if args.until is not None and args.since is None:
         raise FactoryError("usage_error", "--until needs --since", EXIT_USAGE,
                            next="swfactory improve extract --help")
-    from swfactory import improve
+    from swfactory.app import improve
 
     main = paths.main_checkout()
     since, until = improve.window(args.since, args.until, main)
@@ -72,7 +72,7 @@ def improve_extract(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def improve_audit(args: argparse.Namespace) -> Result:
-    from swfactory import improve
+    from swfactory.app import improve
 
     return (improve.audit_installed(paths.repo_root()) if args.installed else improve.audit()), []
 

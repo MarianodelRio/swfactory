@@ -26,13 +26,13 @@ import pytest
 from records_check import check as check_record
 from test_design_parse import VALID
 
-from swfactory import models, trust
-from swfactory import planning as swplanning
-from swfactory import quick_records as swquick_records
-from swfactory import spawn as swspawn
 from swfactory.adapters import git as swgit
 from swfactory.adapters import orca as sworca
 from swfactory.adapters import terminals
+from swfactory.app import models, trust
+from swfactory.app import planning as swplanning
+from swfactory.app import quick_records as swquick_records
+from swfactory.app import spawn as swspawn
 from swfactory.cli.dispatch import main
 from swfactory.domain import records as swrecords
 from swfactory.store import critiques as swcritiques

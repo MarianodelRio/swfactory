@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 from conftest import cli, set_home
 
-from swfactory import launcher, trust
 from swfactory.adapters.agents import commands as agents
+from swfactory.app import trust
 from swfactory.core import system
 from swfactory.core.output import FactoryError
+from swfactory.supervisor import launcher
 
 POSIX_PROGRAM = ["/opt/my tools/python3", "-m", "swfactory"]
 WINDOWS_PROGRAM = ["C:\\Program Files\\Python\\python.exe", "-m", "swfactory"]

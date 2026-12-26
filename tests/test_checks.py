@@ -69,7 +69,7 @@ def test_shell_only_check_is_not_run_by_check(claimed, capsys):  # noqa: F811
 
 
 def test_check_cwd_runs_inside_the_folder(claimed, store, capsys):  # noqa: F811
-    from swfactory.task_context import workspace_path
+    from swfactory.app.task_context import workspace_path
 
     write_config(claimed, 'test = { command = "python -c \\"import os; print(os.getcwd())\\"", cwd = "sub" }')
     workspace = workspace_path(store.read_task(TASK))

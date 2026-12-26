@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from swfactory import reviews, task_launch
+from swfactory.app import reviews, task_launch
 from swfactory.cli.spec import Command, Group, Result, arg, state_dir, task_context
 from swfactory.store import paths
 
@@ -21,33 +21,33 @@ def agent_root() -> Path:
 
 
 def agent_run(args: argparse.Namespace) -> Result:
-    from swfactory import launcher
+    from swfactory.supervisor import launcher
 
     root = paths.state_dir(args.repo) if args.repo else agent_root()
     return {"exit_code": launcher.run_agent(root, args.run, reviews.supervise)}, []
 
 
 def agent_status(args: argparse.Namespace) -> Result:
-    from swfactory import run_control
+    from swfactory.app import run_control
 
     return run_control.status(agent_root(), args.run_id), []
 
 
 def agent_reply(args: argparse.Namespace) -> Result:
-    from swfactory import replies
+    from swfactory.app import replies
 
     return replies.send(agent_root(), task_context, args.run_id, sys.stdin.read(), args.kind, "cli",
                         args.expect_event_at), []
 
 
 def _launcher_command(run_id: str, action: str, prompt: str | None = None) -> Result:
-    from swfactory import run_control
+    from swfactory.app import run_control
 
     return run_control.command(agent_root(), run_id, action, prompt), []
 
 
 def agent_event_command(args: argparse.Namespace) -> Result:
-    from swfactory import agent_events
+    from swfactory.app import agent_events
 
     agent_events.agent_event(args.event)
     return {}, []

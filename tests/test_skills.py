@@ -59,7 +59,7 @@ REPO_MD_FILES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "SKILL.md",
 
 
 def test_installed_skill_references_exist(tmp_path):
-    from swfactory.init_skills import skill_files
+    from swfactory.app.init_skills import skill_files
 
     for rel, content in skill_files().items():
         dest = tmp_path / rel
@@ -87,7 +87,7 @@ FOREIGN_FLAGS = {"--porcelain"}
 
 def shipped_texts():
     """Every markdown a skill ships or gets installed: path -> text with line breaks flattened."""
-    from swfactory.init_skills import skill_files
+    from swfactory.app.init_skills import skill_files
 
     return {path: " ".join(text.split()) for path, text in skill_files().items()}
 

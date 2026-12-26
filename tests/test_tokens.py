@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from swfactory import tokens
 from swfactory.adapters import agents as agent_providers
+from swfactory.app import tokens
 from swfactory.store import runs
 
 SUBJECT = {"kind": "task", "id": "CHG-1.1"}

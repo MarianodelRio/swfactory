@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from importlib import resources
 
-from swfactory import board_page
 from swfactory.board import page as board_page_mod
+from swfactory.board import template as board_page
 
 
 def _board_dir():

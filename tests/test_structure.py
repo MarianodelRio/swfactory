@@ -17,12 +17,12 @@ SRC = ROOT / "src" / "swfactory"
 PROCESS_ALLOWLIST: dict[str, str] = {
     "board.daemon": "starts the detached board server subprocess",
     "adapters.git": "runs git and gh",
-    "launcher": "runs agent programs (claude, codex, agy)",
+    "supervisor.launcher": "runs agent programs (claude, codex, agy)",
     "adapters.orca": "runs the orca CLI",
     "adapters.runner": "runs the repository's check commands",
     "core.system": "process helpers shared by the modules above",
     "adapters.terminals": "runs terminal programs (wt, gnome-terminal, osascript, xdotool...)",
-    "workspaces": "runs the workspace setup commands",
+    "app.workspaces": "runs the workspace setup commands",
 }
 
 FORMAT_ONLY: dict[str, str] = {
@@ -35,7 +35,7 @@ FORBIDDEN_PROCESS_IMPORTS = {"subprocess", "pty", "multiprocessing"}
 CLI_LITERAL_ALLOWLIST = {"adapters.git", "adapters.orca"}
 CLI_BINARIES = {"git", "gh", "orca"}
 # Module-level TOML config table/key constants whose tuples happen to start with "git"/"orca".
-NON_ARGV_CONSTANTS = {("init_config", "RECONCILED_TABLES"), ("init_config", "UNWRITTEN_KEYS")}
+NON_ARGV_CONSTANTS = {("app.init_config", "RECONCILED_TABLES"), ("app.init_config", "UNWRITTEN_KEYS")}
 
 # Directed import edges (importer, imported) that lie inside today's import cycles.
 # Shrink-only: never add new edges; remove entries as cycles are broken.
@@ -44,9 +44,9 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
-    ('board.details', 'design._task_block'),
-    ('planning', 'design._refuse_rejected'),
-    ('trial', 'facts._read_meminfo'),
+    ('board.details', 'app.design._task_block'),
+    ('app.planning', 'app.design._refuse_rejected'),
+    ('app.trial', 'app.facts._read_meminfo'),
 }
 
 # Target layer hierarchy (lower number = lower layer; imports may only point downward or sideways).
@@ -67,77 +67,6 @@ LAYERS: dict[str, int] = {
 # Shrink-only: remove entries as modules move into their layer folders.
 FLAT_LAYER: dict[str, str] = {
     "": "entry",
-    "activity": "app",
-    "agent_events": "app",
-    "board_actions": "board",
-    "board_actions.design": "board",
-    "board_actions.idea": "board",
-    "board_actions.improve": "board",
-    "board_actions.registry": "board",
-    "board_actions.run": "board",
-    "board_actions.spec": "board",
-    "board_actions.task": "board",
-    "board_audit": "board",
-    "board_merges": "board",
-    "board_page": "board",
-    "board_starts": "board",
-    "design": "app",
-    "facts": "app",
-    "freshness": "app",
-    "improve": "app",
-    "improve_run": "app",
-    "init": "app",
-    "init_apply": "app",
-    "init_config": "app",
-    "init_detect": "app",
-    "init_docs": "app",
-    "init_files": "app",
-    "init_plan": "app",
-    "init_skills": "app",
-    "init_warnings": "app",
-    "landing": "app",
-    "launcher": "supervisor",
-    "limits": "app",
-    "memory": "app",
-    "models": "app",
-    "planning": "app",
-    "pr_body": "app",
-    "quick": "app",
-    "quick_records": "app",
-    "replies": "app",
-    "report": "app",
-    "review_status": "app",
-    "reviewers": "app",
-    "reviews": "app",
-    "run_control": "app",
-    "sessions": "app",
-    "spawn": "app",
-    "sync": "app",
-    "task_approvals": "app",
-    "task_blocks": "app",
-    "task_branch": "app",
-    "task_cards": "app",
-    "task_catalog": "app",
-    "task_claim": "app",
-    "task_cleanup": "app",
-    "task_context": "app",
-    "task_evidence": "app",
-    "task_execution": "app",
-    "task_finish": "app",
-    "task_launch": "app",
-    "task_merges": "app",
-    "task_publish": "app",
-    "task_recover": "app",
-    "task_remote_checks": "app",
-    "task_resume": "app",
-    "task_show": "app",
-    "task_status": "app",
-    "task_verify": "app",
-    "task_views": "app",
-    "tokens": "app",
-    "trial": "app",
-    "trust": "app",
-    "workspaces": "app",
 }
 
 # Directed import edges (importer, imported) where importer's layer is strictly below imported's layer.
@@ -149,8 +78,8 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
-    'src/swfactory/design.py': 850,
-    'src/swfactory/improve.py': 1050,
+    'src/swfactory/app/design.py': 850,
+    'src/swfactory/app/improve.py': 1050,
     'tests/test_board.py': 3050,
 }
 
@@ -159,7 +88,7 @@ SIZE_LIMITS: dict[str, int] = {
 # (POSIX path under src/swfactory -> count). Shrink-only: the provider port moves them into the adapters.
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
-    'improve.py': 17,
+    'app/improve.py': 17,
     'adapters/orca.py': 3,
 }
 

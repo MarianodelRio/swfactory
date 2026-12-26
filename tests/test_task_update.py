@@ -10,8 +10,8 @@ from conftest import git as run_git
 from review_support import deliver_review
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
 
-from swfactory import task_catalog, task_context
 from swfactory.adapters import git
+from swfactory.app import task_catalog, task_context
 from swfactory.cli.dispatch import main
 
 

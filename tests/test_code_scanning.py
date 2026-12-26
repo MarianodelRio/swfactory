@@ -8,8 +8,8 @@ from test_integrate import set_git
 from test_landing import GREEN, clock, env  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import landing
 from swfactory.adapters import git as swgit
+from swfactory.app import landing
 
 PR_REF, PR_HEAD_REF, BASE_REF = "refs/pull/1/merge", "refs/pull/1/head", "refs/heads/main"
 
@@ -264,7 +264,7 @@ def test_status_with_off_reads_nothing(finished, fake_gh, capsys):  # noqa: F811
 
 
 def test_the_scanning_view_names_the_policy():
-    view = __import__("swfactory.task_remote_checks", fromlist=["x"]).code_scanning_view
+    view = __import__("swfactory.app.task_remote_checks", fromlist=["x"]).code_scanning_view
     scan_ok = {"status": "ok", "new": [alert(1)], "count": 1}
     pr = {"number": 4, "url": "https://github.com/o/r/pull/4"}
     assert view("block", scan_ok, pr)["blocked"] is True and view("warn", scan_ok, pr)["blocked"] is False

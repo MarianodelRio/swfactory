@@ -24,10 +24,8 @@ import pytest
 from conftest import TASK
 from test_board import get, home, live, post  # noqa: F401
 
-from swfactory import (
-    board_merges,
-    board_page,
-    board_starts,
+import swfactory
+from swfactory.app import (
     design,
     improve_run,
     planning,
@@ -44,11 +42,14 @@ from swfactory import (
     task_recover,
     task_resume,
 )
+from swfactory.app.task_context import Context
 from swfactory.board import daemon, server
+from swfactory.board import merges as board_merges
+from swfactory.board import starts as board_starts
+from swfactory.board import template as board_page
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
 
 FIXTURES = Path(__file__).parent / "fixtures" / "interface"
 CHANGE = "CHG-0012"
@@ -471,7 +472,7 @@ def test_get_routes_tokens_refusal_shapes_and_host_origin(live):  # noqa: F811
 # --- 7. JS routes match board.ACTIONS -------------------------------------------------------------
 
 def test_js_routes_match_board_actions():
-    root = Path(board_page.__file__).parent / "templates" / "board"
+    root = Path(swfactory.__file__).parent / "templates" / "board"
     js = "".join((root / rel).read_text(encoding="utf-8") for rel in board_page.PARTS)
     called = set(re.findall(r'"api/([a-z/-]+)', js))
     action_routes = {r.removeprefix("/api/") for r in server.ACTIONS}

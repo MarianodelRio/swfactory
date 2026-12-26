@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import (
+from swfactory.app import (
     planning,
     reviews,
     sessions,
@@ -26,8 +26,8 @@ from swfactory import (
     task_remote_checks,
     task_resume,
 )
-from swfactory import task_show as _task_show
-from swfactory import task_verify as _task_verify
+from swfactory.app import task_show as _task_show
+from swfactory.app import task_verify as _task_verify
 from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, state_dir, task_context, task_id
 from swfactory.core.output import Compact
 from swfactory.store import config

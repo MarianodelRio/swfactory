@@ -6,7 +6,7 @@
   argparse to the other modules.
 - `adapters/git.py`/`orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
-- `launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
+- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.
 - Every value written to `.factory/state/` goes through `mask_secrets` (`core/output.py`).
 
@@ -36,7 +36,7 @@
 1. Subclass `TerminalOpener` in `src/swfactory/adapters/terminals.py` (the only module allowed to run terminal programs,
    see `PROCESS_ALLOWLIST` in `tests/test_structure.py`), setting non-empty `name` and `label`, implementing `available()` and `open()`, and
    overriding `require()`, `focus()`, `close()`, `opened_message()`, or `conversation_message()` only where needed.
-2. Register the class in `NAMED` in `src/swfactory/adapters/hosts.py` (`store/config.py`, `report.py`, and `spawn.py` read from it;
+2. Register the class in `NAMED` in `src/swfactory/adapters/hosts.py` (`store/config.py`, `app/report.py`, and `app/spawn.py` read from it;
    keep `AUTO_FIRST` unchanged unless it should take precedence under `[terminal] open = "auto"`).
 3. Add unit tests (e.g., in `tests/test_terminals.py`, guarding any new external program in `tests/conftest.py`) and
    run `tests/test_hosts.py` and `tests/test_host_contract.py`.
@@ -110,7 +110,7 @@ holds only plural/context entries).
 ## Known pitfalls
 
 - Codex's reasoning content is usually encrypted and its session schema drifts across `codex-cli`
-  versions — `improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
+  versions — `app/improve.py` treats a missing/unrecognized field as a coverage gap, never as zero.
   (2026-10-28, CHG around `/factory-improve`)
 - Agents run long commands (full suite, builds) in their client's background mechanism and wait
   for the single result instead of polling the output; the lead's rule is in

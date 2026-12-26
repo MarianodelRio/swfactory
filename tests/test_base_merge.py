@@ -7,8 +7,8 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import reserve
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import task_branch, task_catalog, task_context, task_evidence
 from swfactory.adapters import git as gitmod
+from swfactory.app import task_branch, task_catalog, task_context, task_evidence
 
 
 def _evidence_covers(ctx, cwd):

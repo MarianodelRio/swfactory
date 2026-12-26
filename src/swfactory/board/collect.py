@@ -7,10 +7,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from swfactory import (
+from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import git
+from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.app import (
     activity,
-    board_merges,
-    board_starts,
     improve_run,
     limits,
     planning,
@@ -24,17 +25,16 @@ from swfactory import (
     task_views,
     trust,
 )
-from swfactory.adapters import agents as agent_providers
-from swfactory.adapters import git
-from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.app.task_context import Context
 from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
+from swfactory.board import merges as board_merges
+from swfactory.board import starts as board_starts
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
 from swfactory.store import config, locks, runs
 from swfactory.store.state import State, empty_state, iso, now
 from swfactory.store.state import parse as parse_stamp
-from swfactory.task_context import Context
 
 QUICK_OPEN_DAYS = 7
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes

@@ -19,13 +19,12 @@ from typing import Any
 import pytest
 from test_compact import GENERIC, LONG, SHAPED
 
-from swfactory import (
+from swfactory.app import (
     agent_events,
     design,
     improve,
     improve_run,
     init,
-    launcher,
     memory,
     models,
     planning,
@@ -54,13 +53,14 @@ from swfactory import (
     task_verify,
     trial,
 )
+from swfactory.app.task_context import Context
 from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
 from swfactory.cli import dispatch as cli
 from swfactory.store import config, locks, paths, runs
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
+from swfactory.supervisor import launcher
 
 FIXTURES = Path(__file__).parent / "fixtures" / "interface"
 TASK = "CHG-0012-01"

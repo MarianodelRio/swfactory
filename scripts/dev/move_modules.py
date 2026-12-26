@@ -61,6 +61,10 @@ def move_files(root: Path, moves: dict[str, str], dry_run: bool) -> list[str]:
     done = []
     for old, new in moves.items():
         src, dst = _module_path(root, old), _module_path(root, new)
+        if not src.exists() and (src.with_suffix("") / "__init__.py").exists():  # a package: move its folder
+            src, dst = src.with_suffix(""), dst.with_suffix("")
+        elif not src.exists() and (dst.with_suffix("") / "__init__.py").exists():
+            continue  # a package already moved
         if not src.exists():
             if dst.exists():
                 continue  # already moved
@@ -191,7 +195,8 @@ def rewrite_structure(text: str, moves: dict[str, str]) -> str:
         block = "".join(lines[first - 1:last])
         if name == "FLAT_LAYER":
             kept = [line for line in block.splitlines(keepends=True)
-                    if not ((m := re.match(r"\s*([\"'])([\w.]+)\1\s*:", line)) and m.group(2) in moves)]
+                    if not ((m := re.match(r"\s*([\"'])([\w.]+)\1\s*:", line))
+                            and _new_name(m.group(2), moves) is not None)]
             block = "".join(kept)
         elif name in STRUCTURE_PATH_CONSTANTS:
             block = re.sub(r"([\"'])([\w/]+\.py)\1", paths, block)

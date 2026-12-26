@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from swfactory import design
+from swfactory.app import design
+from swfactory.app.task_context import Context
 from swfactory.core.output import Compact
 from swfactory.domain import design_model
 from swfactory.store import paths
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
 
 TASK_ID = "CHG-1.1"
 

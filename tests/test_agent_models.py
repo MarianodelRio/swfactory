@@ -12,8 +12,9 @@ from test_claim_launch import launched_run
 from test_models import claimed as claimed  # noqa: F401
 from test_models import home as home  # noqa: F401
 
-from swfactory import board_page, task_context
+from swfactory.app import task_context
 from swfactory.board import collect, server
+from swfactory.board import template as board_page
 from swfactory.cli.dispatch import main
 from swfactory.core import output
 from swfactory.store.config import load_config

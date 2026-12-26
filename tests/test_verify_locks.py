@@ -10,8 +10,8 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, store  # noqa: F401 - fixtures
 
-from swfactory import task_execution
 from swfactory.adapters import runner
+from swfactory.app import task_execution
 from swfactory.cli.dispatch import main
 from swfactory.store import locks
 

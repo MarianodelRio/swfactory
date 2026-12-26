@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import set_home
 
-from swfactory import improve
+from swfactory.app import improve
 from swfactory.cli.dispatch import main
 from swfactory.store.state import TaskStore, empty_state
 

@@ -1166,7 +1166,7 @@
       "args": [
         "<STATE:subrepo>",
         "r1",
-        "<fn:swfactory.reviews.supervise>"
+        "<fn:swfactory.app.reviews.supervise>"
       ],
       "kwargs": {}
     }

@@ -8,14 +8,8 @@ import threading
 import pytest
 from conftest import cli, git
 
-from swfactory import (
-    planning,
-    quick,
-    quick_records,
-    task_context,
-    task_merges,
-)
 from swfactory.adapters import git as swgit
+from swfactory.app import planning, quick, quick_records, task_context, task_merges
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError

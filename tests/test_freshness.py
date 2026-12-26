@@ -14,7 +14,8 @@ from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
-from swfactory import (
+from swfactory.adapters import git as gitmod
+from swfactory.app import (
     freshness,
     landing,
     reviews,
@@ -24,7 +25,6 @@ from swfactory import (
     task_finish,
     task_show,
 )
-from swfactory.adapters import git as gitmod
 from swfactory.store import config
 
 KEEP = ("keep", "keep")

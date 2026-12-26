@@ -13,7 +13,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
   concern; see `docs/architecture.md`).
 - `src/swfactory/templates/` — shipped skills (`skills/factory-*`), agent role prompts (`roles/`),
   file templates (`design/`, `docs/`) installed into other repos by `/factory-init`, and the board
-  page (`board/page.html`, `styles.css` and `js/*.js`, joined by `board_page.py`) that `board.py` serves.
+  page (`board/page.html`, `styles.css` and `js/*.js`, joined by `board/template.py`) that `board.py` serves.
 - `tests/` — pytest, one file per module/feature; `tests/fixtures/` holds sample transcripts.
 - `docs/` — product, architecture, conventions, decisions, user guide, internals, releasing
   (index in `docs/index.md`).
@@ -36,7 +36,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 - `adapters/git.py`/`adapters/orca.py` are the only modules that run `git`/`gh`/`orca`, and `adapters/terminals.py`
   the only one that runs terminal programs (wt, gnome-terminal, osascript, xdotool...); always with argument
   lists, never a shell string, and `orca`/`gh` always with `--json`.
-- `launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`), and `store/runs.py` the
+- `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`), and `store/runs.py` the
   only one that writes `.factory/state/runs/`; `adapters/agents/` only builds their command lines and hook settings.
 - The public interface under semver is: `swfactory` commands and their `--json` output, files
   under `.factory/` (`schema_version`), and skills' names/triggers — see `CHANGELOG.md`.

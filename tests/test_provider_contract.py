@@ -13,16 +13,16 @@ import pytest
 from conftest import cli, set_home
 from launcher_support import make_run
 
-from swfactory import limits, sessions, tokens
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
 from swfactory.adapters.agents import commands as agents
 from swfactory.adapters.agents.base import EventOutcome, RepoPlan
+from swfactory.app import limits, sessions, tokens
+from swfactory.app.task_context import Context
 from swfactory.board import collect
 from swfactory.core import system
 from swfactory.store import config
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
 
 
 class FakeAgent(AgentProvider):

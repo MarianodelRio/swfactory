@@ -1,4 +1,4 @@
-"""Tests for the board action registry (`swfactory.board_actions`)."""
+"""Tests for the board action registry (`swfactory.board.actions`)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import (
-    board_page,
+import swfactory
+from swfactory.app import (
     design,
     improve_run,
     planning,
@@ -20,11 +20,11 @@ from swfactory import (
     task_publish,
     task_recover,
 )
+from swfactory.app.task_context import Context
 from swfactory.board import server
-from swfactory.board_actions import registry, spec
+from swfactory.board.actions import registry, spec
 from swfactory.core.output import FactoryError
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
 
 
 def test_every_action_has_examples_and_passes_through_act(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,7 +79,7 @@ def test_params_rejects_undeclared_field() -> None:
 def test_js_only_posts_to_registered_routes_and_board_actions_match() -> None:
     """Every `api/...` route referenced in `templates/board/js/*.js` is either a GET route or in
     the registry, and every registry route is in `board.ACTIONS`."""
-    js_dir = Path(board_page.__file__).parent / "templates" / "board" / "js"
+    js_dir = Path(swfactory.__file__).parent / "templates" / "board" / "js"
     js_text = "".join(path.read_text(encoding="utf-8") for path in sorted(js_dir.glob("*.js")))
     called = set(re.findall(r'"api/([a-z/-]+)', js_text))
     get_routes = {"board", "design", "tokens", "timeline"}

@@ -19,11 +19,12 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import launcher, run_control
 from swfactory.adapters.agents import commands as agents
+from swfactory.app import run_control
 from swfactory.core import system
 from swfactory.core.output import FactoryError
 from swfactory.store import runs
+from swfactory.supervisor import launcher
 
 
 def test_pure_helpers():
@@ -431,7 +432,7 @@ def test_claude_mcp_reaches_the_launched_agent(tmp_path):
 
 
 def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypatch):
-    from swfactory import launcher
+    from swfactory.supervisor import launcher
 
     script = tmp_path / "fake_agy.py"
     script.write_text(
@@ -469,8 +470,8 @@ def test_agent_usage_runs_agy_usage_json_and_handles_failures(tmp_path, monkeypa
 
 def test_run_control_loads_without_launcher():
     code = (
-        "import sys; import swfactory.run_control; "
-        "assert 'swfactory.launcher' not in sys.modules; "
+        "import sys; import swfactory.app.run_control; "
+        "assert 'swfactory.supervisor.launcher' not in sys.modules; "
         "assert 'socketserver' not in sys.modules"
     )
     completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

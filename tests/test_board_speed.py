@@ -11,8 +11,8 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import sync, task_catalog, task_context
 from swfactory.adapters import git as swgit
+from swfactory.app import sync, task_catalog, task_context
 from swfactory.board import cache
 from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main

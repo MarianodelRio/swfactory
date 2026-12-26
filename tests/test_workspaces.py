@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import TASK, cli, git, worktree_paths
 
-from swfactory import workspaces
+from swfactory.app import workspaces
 from swfactory.core.output import FactoryError
 from swfactory.store import config, runs
 

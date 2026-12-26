@@ -6,11 +6,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from swfactory import design, tokens
+from swfactory.app import design, tokens
+from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import design_model
 from swfactory.store.state import TaskStore
-from swfactory.task_context import Context
 
 
 def design_text(ctx: Context, change_id: str) -> dict[str, Any]:

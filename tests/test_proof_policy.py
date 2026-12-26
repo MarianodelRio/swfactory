@@ -6,8 +6,8 @@ from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import task_context, task_finish
 from swfactory.adapters import git
+from swfactory.app import task_context, task_finish
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 from swfactory.domain import proof
@@ -93,7 +93,7 @@ def test_constraints_cannot_disappear_from_a_pass():
 def test_duplicate_ac_ids_are_rejected_before_approval():
     from test_design_parse import KNOWN, VALID
 
-    from swfactory.design import parse_design
+    from swfactory.app.design import parse_design
 
     text = VALID.replace("## Approach", "- AC-01: a second conflicting definition\n\n## Approach")
     with pytest.raises(FactoryError, match="problem"):

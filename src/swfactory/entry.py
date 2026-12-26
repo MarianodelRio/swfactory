@@ -13,7 +13,7 @@ import sys
 def run() -> None:
     argv = sys.argv[1:]
     if len(argv) == 2 and argv[0] == "agent-event":
-        from swfactory.agent_events import agent_event
+        from swfactory.app.agent_events import agent_event
 
         agent_event(argv[1])
         sys.exit(0)

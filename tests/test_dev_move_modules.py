@@ -92,3 +92,21 @@ def test_a_move_in_a_scratch_repo_moves_the_file_and_makes_an_empty_package(tmp_
     # Running it again changes nothing.
     assert move_modules.main(["output=core.output", "--root", str(root)]) == 0
     assert (pkg / "user.py").read_text(encoding="utf-8") == "from swfactory.core import output\n\nY = output.X\n"
+
+
+def test_a_package_moves_as_a_folder(tmp_path: Path) -> None:
+    pkg = tmp_path / "src" / "swfactory"
+    (pkg / "actions").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "actions" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "actions" / "run.py").write_text("X = 1\n", encoding="utf-8")
+    (pkg / "user.py").write_text("from swfactory.actions import run\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+    for _ in range(2):  # idempotent
+        assert move_modules.main(["actions=board.actions", "--root", str(tmp_path)]) == 0
+
+    assert (pkg / "board" / "actions" / "run.py").exists() and not (pkg / "actions").exists()
+    assert (pkg / "board" / "__init__.py").read_text(encoding="utf-8") == ""
+    assert (pkg / "user.py").read_text(encoding="utf-8") == "from swfactory.board.actions import run\n"

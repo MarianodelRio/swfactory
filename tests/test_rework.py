@@ -9,7 +9,7 @@ from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import task_cards
+from swfactory.app import task_cards
 from swfactory.core.output import FactoryError
 
 

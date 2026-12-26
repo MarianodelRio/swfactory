@@ -20,9 +20,8 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_limits import accounts, ahead, limited_lead
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import (
-    board_merges,
-    board_starts,
+from swfactory.adapters import git, orca
+from swfactory.app import (
     planning,
     review_status,
     run_control,
@@ -33,12 +32,13 @@ from swfactory import (
     task_remote_checks,
     task_resume,
 )
-from swfactory.adapters import git, orca
 from swfactory.board import attention, daemon, details, timeline, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
+from swfactory.board import merges as board_merges
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
+from swfactory.board import starts as board_starts
 from swfactory.core import system
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import design_model, task_states
