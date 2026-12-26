@@ -154,7 +154,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "application/json", json.dumps(health).encode("utf-8"))
             last_seen[0] = time.monotonic()
             if path == "/":
-                html = board_page_mod.page(token=action_token).encode("utf-8")
+                lang = board_page_mod.repo_language(main_checkout)
+                html = board_page_mod.page(token=action_token, lang=lang).encode("utf-8")
                 return self._send(200, "text/html; charset=utf-8", html)
             if path == "/api/board":
                 try:

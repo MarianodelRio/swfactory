@@ -71,6 +71,23 @@
 - Releases go through a `release/X.Y.Z` pull request; the tag `vX.Y.Z` is pushed only after it is
   merged and never without the person's explicit OK (`docs/releasing.md`).
 
+## Board texts
+
+The board UI renders in the repository's configured language (`[language] artifacts`, resolved via
+`languages.board_language` in `src/swfactory/languages.py`). English is the default and uses the key
+text directly; translations live in `src/swfactory/templates/board/i18n/<code>.json` (flat sorted JSON
+objects with `{name}` placeholders, or `{"one": ..., "other": ...}` objects for plurals; `en.json`
+holds only plural/context entries).
+
+- **Add a text**: wrap visible JS strings in `tr("...")` (or `trn("...", count, params)` for plurals,
+  `trErr(code, fallback)` for error codes, and `data-i18n*` attributes in `templates/board/page.html`),
+  then add the translation to every non-English catalog in `templates/board/i18n/`.
+  `tests/test_board_i18n.py` fails on missing/stale keys, mismatched placeholders, or unwrapped
+  capitalised UI literals.
+- **Add a language**: add a `Language` entry to `LANGUAGES` in `src/swfactory/languages.py` and create
+  `src/swfactory/templates/board/i18n/<code>.json` with all extracted keys. `tests/test_board_i18n.py`
+  enforces that every `LANGUAGES` entry has its catalog file and every key matches.
+
 ## Known pitfalls
 
 - Codex's reasoning content is usually encrypted and its session schema drifts across `codex-cli`

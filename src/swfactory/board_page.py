@@ -4,7 +4,10 @@ file under `templates/board/js/` and list it in `PARTS` (the order is the order 
 
 from __future__ import annotations
 
+import functools
+import json
 from importlib import resources
+from typing import Any
 
 # Ordered JS modules assembled into `templates/board/page.html` at the `/*__PART js__*/` marker
 # (`/*__PART styles.css__*/` receives `styles.css`). No globbing: order is explicit.
@@ -21,6 +24,7 @@ PARTS: tuple[str, ...] = (
 )
 
 
+@functools.lru_cache(maxsize=1)
 def template() -> str:
     """Assemble `templates/board/page.html` from `styles.css` and `PARTS`."""
     root = resources.files("swfactory").joinpath("templates/board")
@@ -28,3 +32,16 @@ def template() -> str:
     css = root.joinpath("styles.css").read_text(encoding="utf-8").removesuffix("\n")
     js = "".join(root.joinpath(rel).read_text(encoding="utf-8") for rel in PARTS).removesuffix("\n")
     return skeleton.replace("/*__PART styles.css__*/", css, 1).replace("/*__PART js__*/", js, 1)
+
+
+@functools.cache
+def catalog(lang: str) -> dict[str, Any]:
+    """Read and cache one board language catalog (`templates/board/i18n/<lang>.json`)."""
+    root = resources.files("swfactory").joinpath("templates/board/i18n")
+    target = root.joinpath(f"{lang}.json")
+    if not target.is_file():
+        target = root.joinpath("en.json")
+    if not target.is_file():
+        return {}
+    loaded = json.loads(target.read_text(encoding="utf-8"))
+    return loaded if isinstance(loaded, dict) else {}

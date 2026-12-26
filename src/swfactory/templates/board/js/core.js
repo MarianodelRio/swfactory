@@ -1,6 +1,40 @@
 "use strict";
 const EMBEDDED = __BOARD_DATA__;
 const TOKEN = __BOARD_TOKEN__;  // this board process's action token; empty in a snapshot
+const LANG = __BOARD_LANG_JSON__;
+const I18N = __BOARD_I18N__;
+
+const PLURAL = new Intl.PluralRules(LANG);
+const DTF = new Intl.DateTimeFormat(LANG, {
+  year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+});
+const NF = new Intl.NumberFormat(LANG);
+const _plainKey = (s) => { const i = s.indexOf("|"); return i === -1 ? s : s.slice(0, i); };
+const _formatParams = (text, params) => !params ? text : text.replace(/\{([a-zA-Z0-9_]+)\}/g,
+  (m, k) => (Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined && params[k] !== null
+    ? String(params[k]) : m));
+function tr(key, params) {
+  const raw = LANG === "en" ? _plainKey(key) : (typeof I18N[key] === "string" ? I18N[key] : _plainKey(key));
+  return _formatParams(raw, params);
+}
+function trn(key, count, params) {
+  const forms = I18N[key];
+  let raw;
+  if (forms && typeof forms === "object") raw = forms[PLURAL.select(count)] ?? forms.other ?? _plainKey(key);
+  else if (typeof forms === "string") raw = forms;
+  else raw = _plainKey(key);
+  return _formatParams(raw, params ? { count, ...params } : { count });
+}
+function trErr(code, fallback) {
+  const key = code ? `error:${code}` : "";
+  if (key && LANG !== "en" && typeof I18N[key] === "string") return I18N[key];
+  return fallback || code || "";
+}
+const fmtDateTime = (iso) => {
+  const d = iso instanceof Date ? iso : new Date(iso);
+  return isNaN(d.getTime()) ? "" : DTF.format(d);
+};
+const fmtNumber = (n) => NF.format(n);
 const BUSY_MS = 3000;     // while an agent works or a review runs
 const QUIET_MS = 15000;   // otherwise
 const SOON_MS = 2500;     // after opening, coming back or acting: the server may still be recomputing
@@ -139,11 +173,11 @@ function ago(iso) {
   if (!iso) return "";
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (isNaN(s)) return "";
-  if (s < 45) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  if (s < 45) return tr("just now");
+  if (s < 3600) return tr("{n}m ago", { n: Math.round(s / 60) });
+  if (s < 86400) return tr("{n}h ago", { n: Math.round(s / 3600) });
   const d = Math.round(s / 86400);
-  return d === 1 ? "yesterday" : `${d}d ago`;
+  return d === 1 ? tr("yesterday") : tr("{n}d ago", { n: d });
 }
 const shortId = (id) => String(id).replace(/^CHG-/, "");
 const changeOf = (id) => changesById.get(id);
