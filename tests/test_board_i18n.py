@@ -12,8 +12,6 @@ from swfactory.cli.dispatch import main
 # JS files not yet converted to tr(); emptied in PR 2.
 UNCONVERTED_JS_FILES: set[str] = {
     "design.js",
-    "development.js",
-    "planning.js",
     "status.js",
     "usage.js",
 }
@@ -139,7 +137,9 @@ def test_board_page_injects_language_and_catalog(tmp_path: Path) -> None:
     en_html = board_page_mod.page()
     assert '<html lang="en">' in en_html
     assert 'const LANG = "en";' in en_html
-    assert "const I18N = {" in en_html
+    en_match = re.search(r"const I18N = (\{.*?\});", en_html)
+    assert en_match is not None
+    assert json.loads(en_match.group(1)) == json.loads((_i18n_dir() / "en.json").read_text(encoding="utf-8"))
     assert "__BOARD_LANG__" not in en_html
     assert "__BOARD_I18N__" not in en_html
 
