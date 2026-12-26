@@ -73,7 +73,8 @@ def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
     pull_request, base = record.get("pull_request"), ctx.base()
     if mode == "off" or not pull_request or base is None:
         return None
-    branch = record.get("branch")
+    workspace = record.get("workspace")
+    branch = workspace.get("branch") if workspace else None
     commits = record.get("commits") or []
     head = (git.commit_of(f"refs/heads/{branch}", ctx.main_checkout) if branch else None) or (
         commits[-1] if commits else None)

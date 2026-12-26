@@ -273,3 +273,28 @@ def test_the_scanning_view_names_the_policy():
     assert view("block", {"status": "pending"}, pr)["status"] == "pending"
     assert not view("block", {"status": "pending"}, pr)["blocked"]
     assert landing.alert_places({"new": [], "count": 0}) == ""
+
+
+def test_the_live_check_reads_alerts_at_the_head_of_the_task_branch(monkeypatch, tmp_path):
+    from swfactory.app import task_remote_checks
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(task_remote_checks.task_context, "task_config",
+                        lambda ctx: {"git": {"code_scanning": "warn"}})
+    monkeypatch.setattr(swgit, "commit_of", lambda ref, cwd: "branchtip" if ref == "refs/heads/feat/t-1" else None)
+    def alerts(number, base, cwd, timeout, head=None):
+        seen["head"] = head
+        return {"status": "unavailable", "why": "test"}
+
+    monkeypatch.setattr(swgit, "code_scanning_alerts", alerts)
+
+    class Ctx:
+        main_checkout = tmp_path
+
+        def base(self):
+            return "main"
+
+    record = {"pull_request": {"number": 1}, "workspace": {"path": str(tmp_path), "branch": "feat/t-1"},
+              "commits": ["oldsha"]}
+    task_remote_checks.code_scanning_status(record, Ctx())  # type: ignore[arg-type]
+    assert seen["head"] == "branchtip"  # not the last recorded commit: later pushes count
