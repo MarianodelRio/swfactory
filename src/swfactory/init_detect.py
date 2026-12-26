@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, facts, init_files, init_skills, orca, spawn, trust, workspaces
+from swfactory import config, facts, hosts, init_files, init_skills, orca, spawn, trust, workspaces
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import FactoryError
 
@@ -83,7 +83,8 @@ def trust_facts(main_checkout: Path, terminal: dict[str, Any], warnings: list[st
     """For each installed agent, whether it trusts the main checkout (so it does not ask on its first
     launch there) in each of its configuration files: the person's own and, when Orca is where agents
     open, each Orca account's."""
-    accounts = orca.accounts() if terminal.get("opener") == "orca" else {}
+    host = hosts.host(str(terminal.get("opener") or ""))
+    accounts = host.accounts() if host is not None else {}
     found: dict[str, Any] = {}
     for agent in config.AGENT_NAMES:
         files = []

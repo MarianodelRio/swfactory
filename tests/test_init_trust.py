@@ -10,7 +10,7 @@ import pytest
 from conftest import cli
 from test_init import plan
 
-from swfactory import trust
+from swfactory import hosts, init_detect, orca, trust, workspace_host
 from swfactory.adapters.agents import get
 
 
@@ -202,6 +202,26 @@ def test_orca_account_homes_are_trusted_too(project, fake_orca, agents, tmp_path
 def test_without_orca_accounts_are_not_asked(project, no_orca, agents, capsys):
     data = plan(capsys)
     assert next(t for t in data["trust"] if t["id"] == "trust-claude")["files"] == [str(claude_json())]
+
+
+def test_trust_facts_uses_host_for_terminal_opener(project, no_orca, agents, monkeypatch, tmp_path):
+    account_home = tmp_path / "host-account"
+    account_home.mkdir()
+
+    class FakeHost(workspace_host.WorkspaceHost):
+        name = "fakehost"
+
+        def accounts(self):
+            return {"claude": {"accounts": [{"id": "a1", "home": str(account_home)}]}, "codex": {"accounts": []}}
+
+    monkeypatch.setattr(hosts, "HOSTS", (FakeHost(),))
+    monkeypatch.setattr(orca, "accounts", lambda: (_ for _ in ()).throw(AssertionError("direct orca.accounts call")))
+
+    found = init_detect.trust_facts(project.root, {"opener": "fakehost"}, [])
+    assert str(account_home / ".claude.json") in [f["file"] for f in found["claude"]["files"]]
+
+    found_manual = init_detect.trust_facts(project.root, {"opener": "manual"}, [])
+    assert str(account_home / ".claude.json") not in [f["file"] for f in found_manual["claude"]["files"]]
 
 
 def test_a_trust_failure_is_a_warning_and_the_rest_goes_on(project, no_orca, agents, monkeypatch, capsys):

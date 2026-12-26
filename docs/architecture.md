@@ -208,8 +208,8 @@ Two narrow ports decouple launching terminals and host-side workspace decoration
   working directory (`name`, `label`, `available()`, `require()`, `open()`, `focus()`, `close()`, `opened_message()`,
   `conversation_message()`). `terminals.py` holds the OS openers, `Manual`, and `Tmux`; `orca.py` holds `OrcaTerminal`.
 - **`WorkspaceHost`** (`workspace_host.py`) — what a host adds around a plain Git worktree (`name`, `usable()`,
-  `register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`). Every method defaults to a safe no-op;
-  plain Git is what happens when no host is usable.
+  `register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`, `accounts()`). Every method defaults to a
+  safe no-op; plain Git is what happens when no host is usable.
 
 Both registries live in `hosts.py` so `terminals.py`, `workspace_host.py`, and `orca.py` do not import each other
 (`tests/test_structure.py` forbids import cycles): `NAMED` and `AUTO_FIRST` (with `opener_names()`, `opener()`, and
@@ -218,9 +218,10 @@ hosts. `config.py`, `report.py`, and `spawn.py` read opener choices from `hosts.
 
 Orca implements both ports in `orca.py`: `OrcaTerminal` wraps `orca terminal create|switch|close` and `orca.ready`,
 while `OrcaHost` wraps `show_external_worktrees`, sidebar cards (`update_card` and `CARDS`), PR links
-(`link_pull_request`), and opening the board URL in an Orca tab (`open_url`).
+(`link_pull_request`), opening the board URL in an Orca tab (`open_url`), and the agent accounts it manages with
+their usage (`accounts`, read by `Context.accounts`, Claude's transcript folders and init's trust facts).
 
-The rest stays Orca-only on purpose: `orca.accounts()`, Orca's model catalog (`models.py`), `doctor`/`init`/`report`
+The rest stays Orca-only on purpose: Orca's model catalog (`models.py`), `doctor`/`init`/`report`
 Orca facts and plan actions, `orca.yaml` and `ORCA_*` hook variables, and legacy `orca_id` path handling in
 `workspaces.py`. Worktree creation/removal (`workspaces.py`) and setup/archive hooks remain swfactory's own Git and
 shell logic, and nothing reads or sends terminal text.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 
 class WorkspaceHost:
@@ -37,3 +38,7 @@ class WorkspaceHost:
     def open_url(self, url: str, main: Path) -> bool:
         """Open `url` in the host's own browser/view for `main`, if supported."""
         return False
+
+    def accounts(self) -> dict[str, Any]:
+        """Host-managed agent accounts and their usage, or {} when unsupported."""
+        return {}

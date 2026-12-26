@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, freshness, orca, runs, spawn, terminals, workspaces
+from swfactory import config, freshness, hosts, runs, spawn, terminals, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 from swfactory.records import RunSetup, RunSubject
 from swfactory.state import State, TaskStore, now
@@ -26,9 +26,9 @@ class Context:
         self._accounts: dict[str, Any] | None = None
 
     def accounts(self) -> dict[str, Any]:
-        """Orca's accounts and their usage, read once; {} when Orca cannot say."""
+        """Host-managed accounts and their usage, read once; {} when no usable host can say."""
         if self._accounts is None:
-            self._accounts = orca.accounts()
+            self._accounts = hosts.accounts()
         return self._accounts
 
     def use_accounts(self, accounts: dict[str, Any]) -> None:

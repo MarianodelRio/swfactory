@@ -540,3 +540,6 @@ class OrcaHost(workspace_host.WorkspaceHost):
         except FactoryError as exc:
             raise FactoryError(exc.code, f"could not open an Orca tab ({exc.message})", exc.exit_code) from exc
         return True
+
+    def accounts(self) -> dict[str, Any]:
+        return accounts()
