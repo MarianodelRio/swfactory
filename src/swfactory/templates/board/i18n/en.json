@@ -1,11 +1,27 @@
 {
+  "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).": {
+    "one": "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).",
+    "other": "Automatic merge is stopped because this pull request introduces {count} new code scanning alerts (policy: block)."
+  },
   "Check: {names}": {
     "one": "Check: {names}",
     "other": "Checks: {names}"
   },
+  "Code scanning · {count} new alert (warn only)": {
+    "one": "Code scanning · {count} new alert (warn only)",
+    "other": "Code scanning · {count} new alerts (warn only)"
+  },
   "Relaunch {count} task?": {
     "one": "Relaunch {count} task?",
     "other": "Relaunch {count} tasks?"
+  },
+  "Relaunched {count} task": {
+    "one": "Relaunched {count} task",
+    "other": "Relaunched {count} tasks"
+  },
+  "Resumed {count} task": {
+    "one": "Resumed {count} task",
+    "other": "Resumed {count} tasks"
   },
   "Sent {count} task to To do": {
     "one": "Sent {count} task to To do",
@@ -43,6 +59,10 @@
     "one": "{count} blocker",
     "other": "{count} blockers"
   },
+  "{count} blocker open": {
+    "one": "{count} blocker open",
+    "other": "{count} blockers open"
+  },
   "{count} completed": {
     "one": "{count} completed",
     "other": "{count} completed"
@@ -62,6 +82,10 @@
   "{count} merged this week": {
     "one": "{count} merged this week",
     "other": "{count} merged this week"
+  },
+  "{count} new code scanning alert on PR #{number}": {
+    "one": "{count} new code scanning alert on PR #{number}",
+    "other": "{count} new code scanning alerts on PR #{number}"
   },
   "{count} problem in the design": {
     "one": "{count} problem in the design",

@@ -9,12 +9,8 @@ from swfactory import board_page, languages
 from swfactory.board import page as board_page_mod
 from swfactory.cli.dispatch import main
 
-# JS files not yet converted to tr(); emptied in PR 2.
-UNCONVERTED_JS_FILES: set[str] = {
-    "design.js",
-    "status.js",
-    "usage.js",
-}
+# Every board JS file is converted: keep this empty so the lint covers all of them.
+UNCONVERTED_JS_FILES: set[str] = set()
 
 # Brand names or identifiers that are never translated.
 BRAND_LITERALS: set[str] = {
