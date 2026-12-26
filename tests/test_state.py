@@ -196,3 +196,16 @@ def test_non_utf8_bytes_in_json_and_events_are_recovered(tmp_path):
     (tmp_path / f"{TASK}.json").write_bytes(b"\xff\xfe")
     updated = store.update_task(TASK, lambda s: {**s, "state": "ready"}, "ready")
     assert updated["state"] == "ready"
+
+
+@pytest.mark.parametrize("task_id", ["../outside", "a/b", "a\\b", "", ".hidden", "..", "CHG-1/../../x"])
+def test_a_task_id_that_is_not_a_file_name_is_refused(tmp_path, task_id):
+    from swfactory.core.output import EXIT_USAGE, FactoryError
+    from swfactory.store.state import TaskStore
+
+    root = tmp_path / "state"
+    root.mkdir()
+    with pytest.raises(FactoryError) as caught:
+        TaskStore(root).read_task(task_id)
+    assert caught.value.code == "invalid_task_id" and caught.value.exit_code == EXIT_USAGE
+    assert list(tmp_path.rglob("*.json*")) == []
