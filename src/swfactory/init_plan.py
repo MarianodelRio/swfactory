@@ -99,9 +99,10 @@ def task_workspaces(main_checkout: Path, skills: dict[str, str], plan: Plan) -> 
     shipped = {path.split("/")[2] for path in skills if path.startswith(init_skills.SKILL_BASES)}
     for record_path in sorted((main_checkout / ".factory" / "state").glob("CHG-*.json")):
         record = store.read_task(record_path.stem)
-        if not record or record.get("state") not in WORKSPACE_STATES or not record.get("workspace"):
+        ws = record.get("workspace") if record else None
+        if not record or record.get("state") not in WORKSPACE_STATES or not ws:
             continue
-        workspace = workspaces.path_of(record["workspace"])
+        workspace = workspaces.path_of(ws)
         if not workspace.is_dir() or workspace.resolve() == main_checkout.resolve():
             continue
         writes = {path: content for path, content in skills.items() if init_files.read(workspace, path) != content}

@@ -32,6 +32,7 @@ from swfactory.board_actions.spec import (
     unless_unconfirmed,
 )
 from swfactory.output import FactoryError
+from swfactory.state import State
 from swfactory.task_context import Context
 
 
@@ -104,9 +105,10 @@ def _dismiss_start(p: Params, ctx: Context) -> Result:
 def _dismiss_merge_warnings(p: Params, ctx: Context) -> Result:
     task = p["task"]
     if ctx.store.read_task(task) is not None:
-        ctx.store.update_task(
-            task, lambda s: {k: v for k, v in s.items() if k != "merge_warnings"}, "dismiss_merge_warnings"
-        )
+        def dismiss(state: State) -> State:
+            state.pop("merge_warnings", None)
+            return state
+        ctx.store.update_task(task, dismiss, "dismiss_merge_warnings")
     return {"task": task}, []
 
 

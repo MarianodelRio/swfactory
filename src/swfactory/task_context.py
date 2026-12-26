@@ -83,7 +83,9 @@ def orca_in_use(ctx: Context) -> bool:
 
 
 def workspace_path(record: State) -> Path:
-    return workspaces.path_of(record["workspace"])
+    ws = record["workspace"]
+    assert ws is not None
+    return workspaces.path_of(ws)
 
 
 def freshness_judge(task: dict[str, Any], record: State, cfg: dict[str, Any],

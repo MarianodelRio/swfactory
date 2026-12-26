@@ -12,7 +12,7 @@ Plus `approval_not_valid`, `invalid_transition`, `workspace_missing`, `not_claim
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     hosts,
@@ -61,7 +61,7 @@ def resume(task_id: str, ctx: Context, relaunch: bool = False) -> tuple[dict[str
                                EXIT_PRECONDITION)
         if task_states.limited(record):
             return (_relaunch if relaunch else _resume_sessions)(task, record, ctx)
-        why = record["state"] + (f" ({record['blocked_reason']})" if record["state"] == "blocked" else "")
+        why = (record["state"] or "") + (f" ({record['blocked_reason']})" if record["state"] == "blocked" else "")
         if relaunch:
             task_states.reject(record, "resume",
                                f"--relaunch is only for a task blocked by a usage limit (it is {why})")
@@ -103,7 +103,9 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
         return resumed
 
     def undo(state: State) -> State:
-        return {**state, "state": previous_state} if state["state"] == updated["state"] else state
+        if state["state"] == updated["state"]:
+            state["state"] = previous_state
+        return state
 
     earlier = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id) or lead
     updated = ctx.store.update_task(task_id, apply, "resume")
@@ -193,15 +195,16 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
     for run in review_runs:
         problem = f"the reviewer of review {run['id']} was not resumed"
         advice = f"cancel it (swfactory task review-cancel {task_id} --review {run['id']}) and request it again"
-        if not run.get("agent_run"):
+        agent_run = run.get("agent_run")
+        if not agent_run:
             warnings.append(f"{problem}: no agent run is recorded for it; {advice}")
             continue
-        if not _can_continue(ctx, run["agent_run"]):
+        if not _can_continue(ctx, agent_run):
             warnings.append(f"{problem}: its agent ended and left no session to resume; {advice}")
             continue
         try:
-            now_run = _continue(ctx, run["agent_run"], RESUME_REVIEWER.format(review=run["id"], task=task_id))
-            if now_run != run["agent_run"]:
+            now_run = _continue(ctx, agent_run, RESUME_REVIEWER.format(review=run["id"], task=task_id))
+            if now_run != agent_run:
                 reviews.update_run(task_id, run["id"], {"agent_run": now_run}, ctx)
             sent.append(now_run)
             warnings += _manual_command(ctx, now_run)
@@ -217,7 +220,7 @@ def _resume_sessions(task: dict[str, Any], record: State, ctx: Context) -> tuple
             sent.append(now_run)
             warnings += _manual_command(ctx, now_run)
         except FactoryError:
-            ctx.store.update_task(task_id, lambda state: {**state, **previous}, "resume_failed")
+            ctx.store.update_task(task_id, lambda state: cast(State, {**state, **previous}), "resume_failed")
             raise
     warnings += task_cards.card(task, updated, ctx)
     return {"task": task_id, "state": updated["state"], "sent": sent}, warnings

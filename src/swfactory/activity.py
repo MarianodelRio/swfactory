@@ -34,7 +34,8 @@ def liveness(record: State, root: Path) -> str:
 def workspace_path(record: State) -> Path | None:
     """The folder of the task's workspace (a record from before 4.0 has an Orca id), or None for none."""
     try:
-        return workspaces.path_of(record["workspace"]) if record.get("workspace") else None
+        ws = record.get("workspace")
+        return workspaces.path_of(ws) if ws else None
     except KeyError:
         return None
 

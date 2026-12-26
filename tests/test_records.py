@@ -31,6 +31,7 @@ from swfactory.records import (
     ReviewReport,
     ReviewRun,
     RunRecord,
+    TaskRecord,
 )
 from swfactory.state import TaskStore
 
@@ -292,6 +293,7 @@ def test_full_review_flow_matches_schema(project, capsys, tmp_path: Path) -> Non
 
     final = store.read_task(TASK)
     assert final is not None
+    check(final, TaskRecord, require_all=True)
     check(final["review_runs"], list[ReviewRun], require_all=True)
     check(final["reviews"], list[ReviewReport], require_all=True)
 
