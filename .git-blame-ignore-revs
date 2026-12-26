@@ -41,3 +41,9 @@ fbd691cc10eb7f1f23db3341b70bc4ddc85f92ba
 7bbb1da24c30208a1d3e708f0b98ee73a61a6f2d
 # refactor(tasks): move show and status into their own modules and delete tasks.py (#364)
 64e264bdfd3b8845dc1137b5ffcbb3ce239010f9
+# refactor: move the core and domain modules into their folders (#388)
+988cccf534e9ac0f04997e934d9b0761a21fe913
+# refactor: move the adapter and store modules into their folders (#389)
+fbca85449d4fbb0073c43218f90ca7d720e7feaa
+# refactor: move the app, supervisor and board modules into their folders (#390)
+dc799c87561d083642df7339d5304a6a9d2d5e98
