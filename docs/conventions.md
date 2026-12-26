@@ -2,9 +2,9 @@
 
 ## Code
 
-- Lines wrap at 120 chars (`ruff`), `mypy` strict on `src/`. No logic in `cli.py` — it only wires
-  argparse to the other modules.
-- `adapters/git.py`/`orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
+- Lines wrap at 120 chars (`ruff`), `mypy` strict on `src/`. No logic in `cli/` — `cli/dispatch.py` and
+  `cli/*.py` only wire argparse to the other modules.
+- `adapters/git.py`/`adapters/orca.py` are the only modules allowed to shell out to `git`/`gh`/`orca`, and `adapters/terminals.py` to
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
 - `supervisor/launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `adapters/agents/commands.py` builds
   their command lines and `store/runs.py` is the only writer of `.factory/state/runs/`.
@@ -16,8 +16,12 @@
   `tests/fixtures/`.
 - `tests/test_release.py` checks that `CHANGELOG.md` has a section for the version in `pyproject.toml`.
 - `tests/test_structure.py` enforces repository boundaries with `ast`: process-spawning allow-list
-  and `git`/`gh`/`orca` command literals, no new import cycles or cross-module private accesses
-  (shrink-only allow-lists), and a per-file line-count ratchet.
+  (`PROCESS_ALLOWLIST`, `FORMAT_ONLY`) and `git`/`gh`/`orca` command literals (`CLI_LITERAL_ALLOWLIST`),
+  layer direction (`LAYERS` from `core` = 0 to `entry` = 8: imports only point downward or sideways, no
+  upward edges), no new import cycles or cross-module private accesses (shrink-only allow-lists), no new
+  provider literals outside `adapters/agents/` (`ALLOWED_PROVIDER_LITERALS`), and a per-file line-count
+  ratchet (`DEFAULT_SRC_MAX_LINES = 800`, `DEFAULT_TEST_MAX_LINES = 1000`, shrink-only `SIZE_LIMITS`).
+  Regenerate shrink-only allow-lists with `uv run python tests/test_structure.py --write`.
 
 ## How to add an agent provider
 
@@ -78,9 +82,9 @@
   `cli`, `skills`, `init`, `review`, `docs`, `ci` — with `!` before the colon for a breaking change
   (`fix(board): show the task status once in the drawer`, `feat(cli)!: …`). The title becomes the
   squash commit on `main`; the "Pull request title" check enforces the form.
-- A pull request that only moves code (no behaviour change) gets its squash commit added to
-  `.git-blame-ignore-revs` afterwards, so `git blame` and GitHub skip the move
-  (`git config blame.ignoreRevsFile .git-blame-ignore-revs` for local use).
+- A pull request that only moves code (no behaviour change; `uv run scripts/dev.py moved --from ... --to ...`
+  checks top-level ASTs) gets its squash commit added to `.git-blame-ignore-revs` afterwards, so `git blame`
+  and GitHub skip the move (`git config blame.ignoreRevsFile .git-blame-ignore-revs` for local use).
 - Commit messages on a branch: English, imperative; they end up in the squash commit's body.
   Agent-written commits end with `Assisted-by: <tool> (<model>)`.
 - CI on pull requests also checks that every changed skill or role template bumps its `@N` mark
