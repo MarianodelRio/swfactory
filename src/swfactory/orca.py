@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import system, terminals
+from swfactory import system, terminals, workspace_host
 from swfactory.clock import iso
 from swfactory.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets
 
@@ -478,16 +478,11 @@ def _window(window: Any) -> dict[str, Any] | None:
 CARDS: dict[str, tuple[str, str | None, bool]] = {
     "in_progress": ("in-progress", None, False),  # detail: next action
     "in_review": ("in-review", None, False),  # detail: pending reviews
-    "to_merge": ("in-review", None, False),  # detail: done_comment()
-    "done": ("completed", None, False),  # detail: done_comment()
+    "to_merge": ("in-review", None, False),  # detail: task_cards.done_comment()
+    "done": ("completed", None, False),  # detail: task_cards.done_comment()
     "blocked": ("in-progress", None, True),  # detail: reason for the block
     "interrupted": ("in-progress", "Interrupted: use /factory-status", True),
 }
-
-
-def done_comment(verified: int, total: int, pr_number: int | None, merged: bool = False) -> str:
-    text = f"{verified}/{total} AC verified" + (f" · PR #{pr_number}" if pr_number else "")
-    return f"{text} · merged" if merged else f"{text} · to merge"
 
 
 def update_card(path: Path, task_id: str, title: str, state: str, detail: str | None,
@@ -514,3 +509,34 @@ def update_card(path: Path, task_id: str, title: str, state: str, detail: str | 
         return [f"the Orca card only got its comment ({first})"]
     except FactoryError as exc:
         return [f"the Orca card was not updated: {exc.message}"]
+
+
+class OrcaHost(workspace_host.WorkspaceHost):
+    """Orca as a workspace host: registers the repo and updates worktree cards, PR links, and tabs."""
+
+    name = "orca"
+
+    def usable(self, min_version: str | None = None) -> bool:
+        return ready(min_version)
+
+    def register_repo(self, main: Path) -> list[str]:
+        try:
+            show_external_worktrees(main)
+        except FactoryError as exc:
+            return [f"Orca was not set to show the workspaces ({exc.message}); turn on external worktree "
+                    "visibility for this repo in Orca"]
+        return []
+
+    def update_card(self, path: Path, task_id: str, title: str, state: str, detail: str | None,
+                    discover: bool = False) -> list[str]:
+        return update_card(path, task_id, title, state, detail, discover=discover)
+
+    def link_pull_request(self, path: Path, number: int) -> list[str]:
+        return link_pull_request(path, number)
+
+    def open_url(self, url: str, main: Path) -> bool:
+        try:
+            run(["tab", "create", "--url", url, "--worktree", f"path:{main}"])
+        except FactoryError as exc:
+            raise FactoryError(exc.code, f"could not open an Orca tab ({exc.message})", exc.exit_code) from exc
+        return True

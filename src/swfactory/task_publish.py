@@ -12,8 +12,8 @@ from typing import Any
 from swfactory import (
     activity,
     git,
+    hosts,
     landing,
-    orca,
     pr_body,
     sync,
     system,
@@ -137,7 +137,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     record = ctx.store.update_task(task_id, apply, "publish")
     warnings += task_cards.card(task, record, ctx)
     if pull_request:
-        warnings += orca.link_pull_request(task_context.workspace_path(record), pull_request["number"])
+        warnings += hosts.link_pull_request(task_context.workspace_path(record), pull_request["number"])
         commits = record.get("commits") or []
         finished_at = commits[-1] if commits else None
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):

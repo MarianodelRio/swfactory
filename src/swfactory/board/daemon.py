@@ -15,7 +15,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, orca, system
+from swfactory import config, hosts, system
 from swfactory.output import EXIT_ERROR, FactoryError
 
 START_TIMEOUT = 10.0
@@ -124,17 +124,10 @@ def stop(main_checkout: Path, state_dir: Path) -> dict[str, Any]:
 
 
 def open_board(main_checkout: Path, state_dir: Path, port: int | None) -> tuple[dict[str, Any], list[str]]:
-    """Start the board if needed and open it in an Orca browser tab when Orca is running, else (with no
-    warning: Orca is optional) in the system browser."""
+    """Start the board if needed and open it in a usable workspace host when one is running, else (with
+    no warning: hosts are optional) in the system browser."""
     info = start(main_checkout, state_dir, port)
-    warnings: list[str] = []
-    opened: str | None = None
-    if orca.ready():
-        try:
-            orca.run(["tab", "create", "--url", info["url"], "--worktree", f"path:{main_checkout}"])
-            opened = "orca"
-        except FactoryError as exc:
-            warnings.append(f"could not open an Orca tab ({exc.message}); opening the system browser")
+    opened, warnings = hosts.open_url(info["url"], main_checkout)
     if opened is None:
         opened = "browser" if webbrowser.open(info["url"]) else None
     return {**info, "opened_in": opened}, warnings

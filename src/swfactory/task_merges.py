@@ -11,7 +11,7 @@ from typing import Any
 
 from swfactory import (
     git,
-    orca,
+    hosts,
     quick_records,
     task_cards,
     task_catalog,
@@ -126,8 +126,8 @@ def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed
     task = task_catalog.catalog(ctx, sync=False).get(task_id)
     warnings = []
     if workspace and task:
-        warnings += orca.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"] or "",
-                                     task_cards.card_detail(record))
+        warnings += hosts.update_card(workspaces.path_of(workspace), task_id, task["title"], record["state"] or "",
+                                      task_cards.card_detail(record))
     if merged and state == "to_merge":
         warnings += _after_merge(task_id, record, ctx)
     return warnings

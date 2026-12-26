@@ -21,7 +21,7 @@ from typing import Any
 
 from swfactory import (
     agents,
-    orca,
+    hosts,
     reviewers,
     runs,
     spawn,
@@ -156,8 +156,8 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
                      drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise
     task_context.set_attempt(ctx, task_id, {"run": launched["id"]}, "launched")
-    warnings += orca.update_card(task_context.workspace_path(record), task_id, task["title"], "in_progress",
-                                 f"lead agent {agent} working")
+    warnings += hosts.update_card(task_context.workspace_path(record), task_id, task["title"], "in_progress",
+                                  f"lead agent {agent} working")
     data = {"task": task_id, "agent": agent, "reviewer": reviewer, "model": model, "effort": effort,
             "reviewer_model": reviewer_model,
             "run": launched["id"], **spawn.receipt(launched),
