@@ -8,7 +8,7 @@ from pathlib import Path
 import swfactory
 from swfactory.adapters import names
 from swfactory.app import activity
-from swfactory.board import attention
+from swfactory.board import attention, timeline
 from swfactory.board import page as board_page_mod
 from swfactory.board import template as board_page
 from swfactory.cli.dispatch import main
@@ -293,3 +293,95 @@ def test_attention_items_carry_msg_matching_english_text() -> None:
         ):
             said = activity.needs_say(ag, who)
             assert render_en(said["msg"]) == said["text"] == activity.needs_words(ag, who)
+
+
+def test_timeline_items_carry_msg_matching_english_text(tmp_path: Path) -> None:
+    en_catalog = json.loads((_i18n_dir() / "en.json").read_text(encoding="utf-8"))
+
+    def render_en(msg: dict) -> str:
+        key = msg["key"]
+        params = dict(msg.get("params") or {})
+        if "count" in msg:
+            count = msg["count"]
+            params["count"] = count
+            forms = en_catalog[key]
+            template = forms["one"] if count == 1 else forms["other"]
+        else:
+            template = key
+        return template.format(**params)
+
+    state_dir = tmp_path / ".factory" / "state"
+    state_dir.mkdir(parents=True)
+    task_id = "CHG-0001-01"
+    (state_dir / f"{task_id}.json").write_text(
+        json.dumps({"id": task_id, "state": "in_progress"}), encoding="utf-8"
+    )
+    events = [
+        {"at": "2026-12-19T10:00:00Z", "event": "launch",
+         "state": {"attempts": [{"agent": "claude", "model": "sonnet"}]}},
+        {"at": "2026-12-19T10:01:00Z", "event": "launch",
+         "state": {"attempts": [{"agent": "codex"}]}},
+        {"at": "2026-12-19T10:02:00Z", "event": "checkpoint", "state": {}},
+        {"at": "2026-12-19T10:03:00Z", "event": "checkpoint", "state": {}},
+        {"at": "2026-12-19T10:04:00Z", "event": "verify", "state": {"checks": {"status": "passed"}}},
+        {"at": "2026-12-19T10:05:00Z", "event": "verify", "state": {"checks": {"status": "failed"}}},
+        {"at": "2026-12-19T10:06:00Z", "event": "review",
+         "state": {"reviews": [{"type": "review", "verdict": "pass"}]}},
+        {"at": "2026-12-19T10:07:00Z", "event": "review",
+         "state": {"reviews": [{"type": "review", "verdict": "fail", "findings": [{}]}]}},
+        {"at": "2026-12-19T10:08:00Z", "event": "review",
+         "state": {"reviews": [{"type": "security", "verdict": "fail", "findings": [{}, {}]}]}},
+        {"at": "2026-12-19T10:09:00Z", "event": "review", "state": {"reviews": [{}]}},
+        {"at": "2026-12-19T10:10:00Z", "event": "publish", "state": {"pull_request": {"number": 7}}},
+        {"at": "2026-12-19T10:11:00Z", "event": "rework", "state": {"rework": [{"feedback": "fix it"}]}},
+        {"at": "2026-12-19T10:12:00Z", "event": "note", "state": {"notes": [{"text": "a note"}]}},
+        {"at": "2026-12-19T10:13:00Z", "event": "pause_note", "state": {"notes": [{"text": "brb"}]}},
+        {"at": "2026-12-19T10:14:00Z", "event": "block", "state": {"blocked_reason": "paused"}},
+        {"at": "2026-12-19T10:15:00Z", "event": "unblock", "state": {}},
+        {"at": "2026-12-19T10:16:00Z", "event": "interrupted", "state": {}},
+        {"at": "2026-12-19T10:17:00Z", "event": "recover", "state": {}},
+        {"at": "2026-12-19T10:18:00Z", "event": "design_changed", "state": {}},
+        {"at": "2026-12-19T10:19:00Z", "event": "reapproved", "state": {}},
+        {"at": "2026-12-19T10:20:00Z", "event": "resume", "state": {}},
+        {"at": "2026-12-19T10:21:00Z", "event": "pr_closed", "state": {}},
+        {"at": "2026-12-19T10:22:00Z", "event": "finish", "state": {}},
+        {"at": "2026-12-19T10:23:00Z", "event": "merged", "state": {"pull_request": {"number": 7}}},
+    ]
+    (state_dir / f"{task_id}.events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8"
+    )
+    tl = timeline.task_timeline(state_dir, task_id)
+    assert tl["rounds"], "Expected timeline rounds"
+    for r in tl["rounds"]:
+        assert "msg" in r, f"Missing msg in round {r!r}"
+        assert render_en(r["msg"]) == r["label"]
+        for s in r["steps"]:
+            assert "msg" in s, f"Missing msg in step {s!r}"
+            assert render_en(s["msg"]) == s["what"]
+
+    # Truncated timeline carries notice_msg matching notice
+    many = [{"at": "2026-12-19T10:00:00Z", "event": "checkpoint", "state": {}} for _ in range(505)]
+    (state_dir / f"{task_id}.events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in many) + "\n", encoding="utf-8"
+    )
+    tl_trunc = timeline.task_timeline(state_dir, task_id)
+    assert tl_trunc["truncated"] is True
+    assert "notice_msg" in tl_trunc
+    assert render_en(tl_trunc["notice_msg"]) == tl_trunc["notice"]
+
+
+def test_board_js_translates_roles_and_enums() -> None:
+    js_dir = _board_dir() / "js"
+    drawer_js = (js_dir / "drawer.js").read_text(encoding="utf-8")
+    development_js = (js_dir / "development.js").read_text(encoding="utf-8")
+    actions_js = (js_dir / "actions.js").read_text(encoding="utf-8")
+
+    # Roles in drawer.js and development.js must go through trRole(), not raw r.role
+    assert "cap(r.role" not in drawer_js
+    assert "{ role: r.role }" not in drawer_js
+    assert "unstarted(task).role ||" not in development_js
+
+    # Raw underscore-to-space enum formatting must not appear outside core.js's trEnum fallback
+    for name, text in (("drawer.js", drawer_js), ("development.js", development_js), ("actions.js", actions_js)):
+        assert 'replaceAll("_", " ")' not in text, f"Raw enum replaceAll in {name}"
+        assert '.replace(/_/g, " ")' not in text, f"Raw enum replace in {name}"

@@ -129,7 +129,6 @@ const publishTask = (task) => act("publish:" + task.id, "api/tasks/publish", { t
 // New code scanning alerts of the PR (`[git] code_scanning`): warn shows them, block says auto-merge stopped.
 const scanning = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.count > 0 ? task.code_scanning : null;
 const scanningPending = (task) => task.state === "to_merge" && task.code_scanning && task.code_scanning.status === "pending" ? task.code_scanning : null;
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function scanLine(task) {
   const scan = scanning(task);
   if (!scan) return scanningPending(task) ? h("div", { class: "dim", style: "font-size:12px" }, tr("Code scanning: pending")) : null;

@@ -34,12 +34,12 @@ function developmentView() {
     quickBlock(quickItems));
 }
 function quickRow(q) {
-  const stateLabel = { open: tr("Open"), published: tr("Waiting to merge"), merged: tr("Merged") }[q.state] || q.state;
+  const stateLabel = { open: tr("Open"), published: tr("Waiting to merge"), merged: tr("Merged|quick") }[q.state] || q.state;
   const ringKind = q.state === "merged" ? "done" : q.state === "published" ? "waiting" : "working";
   const marks = [];
   if (q.checks && q.checks.status) {
     const ok = q.checks.status === "passed";
-    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "bad") }, ok ? tr("checks passed") : tr("checks {status}", { status: q.checks.status })));
+    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "bad") }, ok ? tr("checks passed") : tr("checks {status}", { status: trEnum(q.checks.status, "checks") })));
   }
   if (q.proof && (q.proof.before || q.proof.after)) {
     const ok = Boolean(q.proof.after && q.proof.after.status === "passed");
@@ -99,7 +99,7 @@ function attentionText(task) {
     if (asks && asks.detail) return tr("Asks you: {detail}", { detail: asks.detail });
     const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting");
     if (waiting) return waiting.detail ? tr("Waiting for you in its terminal: {detail}", { detail: waiting.detail }) : tr("Waiting for you in its terminal");
-    if (unstarted(task)) return tr("The {role} waits for you to start it in a terminal", { role: unstarted(task).role || tr("agent") });
+    if (unstarted(task)) return tr("The {role} waits for you to start it in a terminal", { role: unstarted(task).role ? trRole(unstarted(task).role) : tr("agent") });
   }
   return msgText(task.attention);
 }

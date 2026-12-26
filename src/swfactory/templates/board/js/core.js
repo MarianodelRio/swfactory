@@ -36,6 +36,65 @@ function msgText(obj) {
   if (!m || !m.key) return obj.text || "";
   return typeof m.count === "number" ? trn(m.key, m.count, m.params) : tr(m.key, m.params);
 }
+const ROLE_LABELS = {
+  lead: tr("lead"),
+  reviewer: tr("reviewer"),
+  agent: tr("agent"),
+  designer: tr("designer"),
+  analyst: tr("analyst"),
+  subagent: tr("subagent"),
+  validation: tr("validation"),
+  review: tr("review"),
+};
+const trRole = (role) => ROLE_LABELS[role] || role || tr("agent");
+const ENUM_LABELS = {
+  pending: tr("pending"),
+  deferred: tr("deferred"),
+  failed: tr("failed"),
+  not_run: tr("not run"),
+  stale: tr("stale"),
+  trivial: tr("trivial"),
+  normal: tr("normal"),
+  complex: tr("complex"),
+  unknown: tr("unknown"),
+  missing: tr("missing"),
+  running: tr("running"),
+  reserved: tr("reserved"),
+  launch_unknown: tr("launch unknown"),
+  reviewer_ended: tr("reviewer ended"),
+  evidence_missing: tr("evidence missing"),
+  passed: tr("passed"),
+  ready: tr("ready"),
+  in_progress: tr("in progress"),
+  in_review: tr("in review"),
+  blocked: tr("blocked"),
+  interrupted: tr("interrupted"),
+  to_merge: tr("to merge"),
+  done: tr("done"),
+};
+const ENUM_CONTEXTS = {
+  "passed|checks": tr("passed|checks"),
+  "failed|checks": tr("failed|checks"),
+  "not_run|checks": tr("not run|checks"),
+  "pending|checks": tr("pending|checks"),
+  "running|checks": tr("running|checks"),
+  "passed|review": tr("passed|review"),
+  "failed|review": tr("failed|review"),
+  "missing|review": tr("missing|review"),
+  "stale|review": tr("stale|review"),
+  "running|review": tr("running|review"),
+  "pending|review": tr("pending|review"),
+  "unknown|review": tr("unknown|review"),
+};
+function trEnum(value, context) {
+  if (!value) return "";
+  if (context) {
+    const key = `${value}|${context}`;
+    if (Object.prototype.hasOwnProperty.call(ENUM_CONTEXTS, key)) return ENUM_CONTEXTS[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(ENUM_LABELS, value)) return ENUM_LABELS[value];
+  return String(value).replaceAll("_", " ");
+}
 const fmtDateTime = (iso) => {
   const d = iso instanceof Date ? iso : new Date(iso);
   return isNaN(d.getTime()) ? "" : DTF.format(d);

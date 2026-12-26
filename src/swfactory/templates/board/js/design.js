@@ -101,7 +101,7 @@ function designSummary(change, summary, offered) {
       h("ul", { class: "sum-list" }, tasks.map((t) => h("li", { class: "sum-item" + (dropped.has(t.id) ? " dropped" : "") },
         h("div", { class: "sum-title" }, h("span", { class: "mono" }, t.id), " ", t.title),
         t.brief ? h("div", { class: "faint", style: "font-size:12px" }, t.brief) : null,
-        h("div", { class: "sum-meta" }, t.complexity ? h("span", {}, t.complexity) : null,
+        h("div", { class: "sum-meta" }, t.complexity ? h("span", {}, trEnum(t.complexity)) : null,
           t.review === null || t.review === undefined ? null : h("span", {}, t.review ? tr("review: yes") : tr("review: no")),
           (t.depends_on || []).length ? h("span", {}, tr("depends on {deps}", { deps: t.depends_on.join(", ") })) : null,
           offered ? reqLink(tr("Drop"), "reqdrop:" + t.id, dropped.has(t.id), () => reqDrop(change, t.id)) : null,
