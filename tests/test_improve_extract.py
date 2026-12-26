@@ -22,8 +22,8 @@ def seed(store, task_id, workspace, *, agent="claude", attempts=1, reviews=()):
                  "workspace": {"orca_id": f"r::{workspace}", "branch": f"{task_id.lower()}"}}
         state["attempts"] = [
             {"id": n, "agent": agent, "model": "m", "effort": None, "reviewer": None, "terminal": None,
-             "reviewer_model": None, "reviewer_effort": None, "run": None, "started_at": "2026-01-01T00:00:00+00:00",
-             "ended_at": None, "result": None}
+             "reviewer_model": None, "reviewer_effort": None, "run": None, "started_at": "2000-01-01T00:00:00+00:00",
+             "ended_at": "2000-01-01T00:00:01+00:00", "result": None}  # before any session: no time window
             for n in range(1, attempts + 1)
         ]
         state["reviews"] = list(reviews)
