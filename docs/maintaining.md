@@ -72,6 +72,11 @@ where worktrees go. Nothing personal goes into the repository.
 - Skills under `.agents/skills/`: `dev-lead` (this loop) and one per step: `dev-issue`,
   `dev-design`, `dev-build`, `dev-review`, `dev-release`, `dev-github`. Claude Code finds them
   after `uv run scripts/dev.py link`.
+- `uv run scripts/dev/move_modules.py OLD=NEW...` moves modules into other packages (`output=core.output`)
+  and rewrites every import, dotted name, source path and `tests/test_structure.py` allow-list that names
+  them. Bound names are kept, so code that uses a module is untouched. It is idempotent: after a conflicted
+  rebase, run it again. Then `uv run ruff check --fix .` for import order. Use it alone, with no other PR
+  open on the files it touches, and add the squash commit to `.git-blame-ignore-revs` afterwards.
 
 ## Media and browser checks
 
