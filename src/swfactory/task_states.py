@@ -11,7 +11,8 @@ from collections.abc import Callable
 from typing import Any, NoReturn
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.state import State
+
+State = dict[str, Any]
 
 # Reasons for `blocked` that the CLI sets itself; any other text comes from `task block --reason`.
 PAUSED = "paused"

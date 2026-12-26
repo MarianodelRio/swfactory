@@ -9,11 +9,12 @@ from __future__ import annotations
 import re
 import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 from swfactory import hosts
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.verification import Check as Check
 
 SCHEMA_VERSION = 1
 
@@ -92,17 +93,6 @@ AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
-
-
-class Check(TypedDict):
-    """One `[checks]` entry (or `[verify] ready`) as `load_config` returns it, however it was written."""
-
-    command: str
-    cwd: str  # relative to the checkout the check runs in; "" is its root
-    timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
-    ci: NotRequired[bool]  # only when true: the PR's CI proves this check
-    quick: NotRequired[str]  # optional fast command (same cwd and timeout)
-    slot: NotRequired[bool]  # only when false: runs outside the shared verify slot
 
 
 def load_config(path: Path) -> dict[str, Any]:

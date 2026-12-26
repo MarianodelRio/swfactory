@@ -5,12 +5,22 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
-from swfactory.config import Check
 from swfactory.output import EXIT_PRECONDITION, FactoryError
 
 NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+
+
+class Check(TypedDict):
+    """One `[checks]` entry (or `[verify] ready`) as `load_config` returns it, however it was written."""
+
+    command: str
+    cwd: str  # relative to the checkout the check runs in; "" is its root
+    timeout_minutes: NotRequired[int]  # absent: `verify.timeout_minutes`
+    ci: NotRequired[bool]  # only when true: the PR's CI proves this check
+    quick: NotRequired[str]  # optional fast command (same cwd and timeout)
+    slot: NotRequired[bool]  # only when false: runs outside the shared verify slot
 
 
 def reference(value: Any) -> tuple[str, str] | None:

@@ -862,3 +862,10 @@ def test_task_resume_interrupted_concurrent_starts_only_one_agent(working):
         thread.join(timeout=30)
     assert results.count("ok") == 1 and len(results) == 2
     assert len(runs.list_runs(store.root)) == before_runs + 1
+
+
+def test_limit_text_describe_uses_supplied_labels():
+    text = limit_text.describe({"provider": "claude", "resets_at": None}, labels={"claude": "Claude"})
+    assert text == "⏸ Claude limit (reset time unknown)"
+    unknown = limit_text.describe({"provider": "nope", "resets_at": None}, labels={})
+    assert unknown == "⏸ Usage limit (reset time unknown)"

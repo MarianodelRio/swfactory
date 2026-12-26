@@ -55,7 +55,7 @@ def test_renaming_code_into_memory_still_invalidates_checks(repo):
     (repo.root / "docs").mkdir()
     git.run(["mv", "src/runtime.py", "docs/lesson.md"], repo.root)
     git.run(["commit", "-m", "move runtime into prose"], repo.root)
-    assert git.last_code_commit(base, repo.root) != base
+    assert git.last_code_commit(base, repo.root, config.load_config(repo.root / ".factory/config.toml")) != base
 
 
 @pytest.mark.parametrize("text", ["[memory]\npaths = 'docs/**'", "[memory]\npaths = ['../outside']",

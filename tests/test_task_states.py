@@ -105,3 +105,9 @@ def test_dependency_merged_and_branch_deleted_is_ready(project, store, capsys):
     git("worktree", "remove", "--force", str(path), cwd=project.root)
     git("branch", "-D", "user/CHG-0012-01", cwd=project.root)
     assert tasks_by_id(capsys)["CHG-0012-02"]["state"] == "ready"
+
+
+def test_state_type_is_defined_in_task_states_and_reexported():
+    from swfactory import state, task_states
+
+    assert task_states.State is state.State
