@@ -132,10 +132,6 @@ class Compact(NamedTuple):
     payload: tuple[str, ...] = ()  # keys whose lists and strings are what the command is for; ALL: everything
 
 
-COMPACT: dict[str, Compact] = {
-}
-
-
 def compact(rule: Compact, data: Mapping[str, Any]) -> Mapping[str, Any]:
     """`data` as an agent needs it: the command's own projection (`rule`), then a
     long list of objects as `{count, latest}` and a long string as its first line."""

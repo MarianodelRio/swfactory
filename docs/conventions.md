@@ -31,6 +31,22 @@
 4. Add golden tests in `tests/test_provider_golden.py` (launch/resume argv, hook settings, `init` plan,
    trust edits) and run `tests/test_provider_contract.py` so every registered provider satisfies the contract.
 
+## How to add a command
+
+1. Define a `Command` (and any `Group`) in the matching `src/swfactory/cli/<group>.py` module with a
+   thin handler (keep heavy imports lazy inside the handler) and `examples` (the first entry is the
+   minimal valid argv after the command name).
+2. Declare options and positionals with `arg(...)` or `OneOf(...)`, and cross-flag checks with
+   `Rule(wrong, message)`.
+3. Set `compact=Compact(...)` for the default projection, `markdown=...` (with
+   `markdown_unless_full=True` when `--full` should bypass it) or `line=...` for human output, and
+   `output="exit_code"` or `"silent"` when the command does not emit data.
+4. Register top-level `Command` / `Group` entries in `REGISTRY` in `src/swfactory/cli/registry.py`
+   (or inside the parent `Group.commands`); the position in `REGISTRY` sets the `--help` order.
+5. Add a wiring call in `tests/test_interface_golden.py` (`WIRING_CALLS`, plus `SHAPED_EXTRA` if it
+   has custom output) and regenerate `tests/fixtures/interface/*.json` with
+   `uv run python tests/test_interface_golden.py --write`.
+
 ## Commits and branches
 
 - Every change is a branch and a pull request to `main`, squash-merged by the maintainer; `main` is

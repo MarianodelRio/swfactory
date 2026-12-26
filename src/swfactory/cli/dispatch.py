@@ -8,13 +8,11 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from swfactory.cli.registry import COMMANDS, REGISTRY
-from swfactory.cli.spec import Command, Group, Handler, Legacy, OneOf, Parser, UsageError
+from swfactory.cli.spec import Command, Group, Handler, OneOf, Parser, UsageError
 from swfactory.output import (
-    COMPACT,
     EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,
-    Compact,
     FactoryError,
     compact,
     error_envelope,
@@ -30,48 +28,28 @@ LEVELS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _iter_commands(nodes: tuple[Command | Group | Legacy, ...]) -> Iterator[Command]:
+def _iter_commands(nodes: tuple[Command | Group, ...]) -> Iterator[Command]:
     for node in nodes:
         if isinstance(node, Group):
             yield from _iter_commands(node.commands)
-        elif isinstance(node, Command):
+        else:
             yield node
 
 
 def _build_handlers() -> dict[str, Handler]:
-    handlers: dict[str, Handler] = {}
-    for node in REGISTRY:
-        if isinstance(node, Legacy):
-            handlers.update(node.handlers)
-        elif isinstance(node, Group):
-            for cmd in _iter_commands((node,)):
-                handlers[cmd.name] = cmd.handler
-        else:
-            handlers[node.name] = node.handler
-    return handlers
+    return {cmd.name: cmd.handler for cmd in _iter_commands(REGISTRY)}
 
 
 def _build_flag_rules() -> tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...]:
-    rules: list[tuple[str, Callable[[argparse.Namespace], object], str]] = []
-    for node in REGISTRY:
-        if isinstance(node, Legacy):
-            rules.extend(node.rules)
-        else:
-            for cmd in _iter_commands((node,)):
-                rules.extend((cmd.name, r.wrong, r.message) for r in cmd.rules)
-    return tuple(rules)
+    return tuple(
+        (cmd.name, r.wrong, r.message)
+        for cmd in _iter_commands(REGISTRY)
+        for r in cmd.rules
+    )
 
 
 def _build_markdown() -> dict[str, Callable[[dict[str, Any]], str]]:
-    markdown: dict[str, Callable[[dict[str, Any]], str]] = {}
-    for node in REGISTRY:
-        if isinstance(node, Legacy):
-            markdown.update(node.markdown)
-        else:
-            for cmd in _iter_commands((node,)):
-                if cmd.markdown is not None:
-                    markdown[cmd.name] = cmd.markdown
-    return markdown
+    return {cmd.name: cmd.markdown for cmd in _iter_commands(REGISTRY) if cmd.markdown is not None}
 
 
 HANDLERS: dict[str, Handler] = _build_handlers()
@@ -127,10 +105,7 @@ def build_parser() -> Parser:
                 target.add_argument(*a.flags, **a.options)
 
     for entry in REGISTRY:
-        if isinstance(entry, Legacy):
-            entry.build(groups, command)
-        else:
-            add(groups, entry, 1)
+        add(groups, entry, 1)
     return parser
 
 
@@ -162,25 +137,18 @@ def main(argv: list[str] | None = None) -> int:
         error = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
         return _emit(error_envelope(error), as_json, EXIT_ERROR)
 
-    spec = COMMANDS.get(args.command)
-    output_mode = spec.output if spec else (
-        "exit_code" if args.command == "agent run" else
-        "silent" if args.command == "agent-event" else "data"
-    )
-    if output_mode == "exit_code":  # the agent's own exit code; the banner was the output
+    spec = COMMANDS[args.command]
+    if spec.output == "exit_code":  # the agent's own exit code; the banner was the output
         return int(data["exit_code"])
-    if output_mode == "silent":  # silent: whatever a hook prints reaches the agent
+    if spec.output == "silent":  # silent: whatever a hook prints reaches the agent
         return EXIT_OK
     # A renderer gets the whole data; `task wait --full` prints it as any other command.
-    markdown_unless_full = spec.markdown_unless_full if spec else False
-    markdown = None if as_json or (args.full and markdown_unless_full) else MARKDOWN.get(args.command)
+    markdown = None if as_json or (args.full and spec.markdown_unless_full) else MARKDOWN.get(args.command)
     handled = data
     if not args.full and markdown is None:
-        rule = spec.compact if spec else COMPACT.get(args.command, Compact())
-        data = compact(rule, data)
+        data = compact(spec.compact, data)
     envelope = ok_envelope(data, warnings)
-    line_fn = spec.line if spec else None
-    if not as_json and not args.full and line_fn is not None and (line := line_fn(dict(handled))):
+    if not as_json and not args.full and spec.line is not None and (line := spec.line(dict(handled))):
         markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
     return _emit(envelope, as_json, EXIT_OK, markdown)
 
