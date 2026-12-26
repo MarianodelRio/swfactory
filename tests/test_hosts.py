@@ -42,6 +42,7 @@ def test_workspace_host_base_defaults() -> None:
     assert plain.update_card(Path("/wt"), "CHG-1", "Title", "in_progress", "next", discover=True) == []
     assert plain.link_pull_request(Path("/wt"), 7) == []
     assert plain.open_url("http://127.0.0.1:8765/", Path("/repo")) is False
+    assert plain.accounts() == {}
 
 
 def test_registered_workspace_hosts_have_unique_names() -> None:
@@ -95,3 +96,49 @@ def test_hosts_helpers_delegate_to_usable_hosts(monkeypatch) -> None:
         ("usable", (None,)),
         ("open_url", ("http://127.0.0.1:8765/", Path("/repo"))),
     ]
+
+
+def test_orca_host_accounts_delegates_to_orca_accounts(monkeypatch) -> None:
+    sample = {"claude": {"accounts": [{"id": "a1", "home": "/h", "active": True}]}}
+    monkeypatch.setattr(orca, "accounts", lambda: sample)
+    assert orca.OrcaHost().accounts() == sample
+
+
+def test_hosts_accounts_returns_the_first_non_empty_answer_without_asking_usable(monkeypatch) -> None:
+    called: list[str] = []
+
+    def make(name: str, found: dict) -> workspace_host.WorkspaceHost:
+        class Host(workspace_host.WorkspaceHost):
+            def usable(self, min_version: str | None = None) -> bool:
+                raise AssertionError("accounts() must not probe usable(): each host answers {} by itself")
+
+            def accounts(self):
+                called.append(name)
+                return found
+
+        host = Host()
+        host.name = name
+        return host
+
+    first = {"claude": {"accounts": [{"id": "a1"}]}}
+    monkeypatch.setattr(hosts, "HOSTS", (make("empty", {}), make("active", first),
+                                         make("trailing", {"claude": {"accounts": [{"id": "a2"}]}})))
+    assert hosts.accounts() == first
+    assert called == ["empty", "active"]
+
+    monkeypatch.setattr(hosts, "HOSTS", (make("empty", {}),))
+    assert hosts.accounts() == {}
+
+
+def test_context_and_claude_roots_use_hosts_accounts(monkeypatch, tmp_path) -> None:
+    from swfactory import state, task_context
+    from swfactory.adapters.agents import claude as claude_adapter
+
+    account_home = tmp_path / "acct"
+    sample = {"claude": {"accounts": [{"id": "a1", "home": str(account_home), "active": True}]}}
+    monkeypatch.setattr(hosts, "accounts", lambda: sample)
+    monkeypatch.setattr(orca, "accounts", lambda: (_ for _ in ()).throw(AssertionError("direct orca.accounts call")))
+
+    ctx = task_context.Context(tmp_path, state.TaskStore(tmp_path / "state"))
+    assert ctx.accounts() == sample
+    assert account_home / "projects" in claude_adapter.roots(tmp_path)

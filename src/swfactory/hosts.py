@@ -105,3 +105,13 @@ def open_url(url: str, main: Path) -> tuple[str | None, list[str]]:
         except FactoryError as exc:
             warnings.append(f"{exc.message}; opening the system browser")
     return None, warnings
+
+
+def accounts() -> dict[str, Any]:
+    """The first non-empty accounts map a workspace host gives, or {}. Every host is asked, not only the usable
+    ones: `accounts()` answers {} by itself when its host cannot say (Orca only needs to be installed)."""
+    for candidate in HOSTS:
+        found = candidate.accounts()
+        if found:
+            return found
+    return {}

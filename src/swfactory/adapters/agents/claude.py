@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, system
+from swfactory import hosts, system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
@@ -85,9 +85,9 @@ def project_dir(home: Path, workspace: Path) -> Path:
 
 
 def roots(home: Path, accounts: dict[str, Any] | None = None) -> list[Path]:
-    """Every folder Claude Code may keep transcripts in: the default one, each Orca-managed
-    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `orca.accounts()` if already read."""
-    listed = (orca.accounts() if accounts is None else accounts).get("claude") or {}
+    """Every folder Claude Code may keep transcripts in: the default one, each host-managed
+    account's and `$CLAUDE_CONFIG_DIR`'s. `accounts` is `hosts.accounts()` if already read."""
+    listed = (hosts.accounts() if accounts is None else accounts).get("claude") or {}
     bases = [home / ".claude", *(Path(a["home"]) for a in listed.get("accounts", []) if a.get("home"))]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         bases.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
