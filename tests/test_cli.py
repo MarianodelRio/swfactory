@@ -3,36 +3,11 @@ import json
 import pytest
 
 from swfactory import __version__
-from swfactory.cli import dispatch, spec
+from swfactory.cli import dispatch, registry, spec
 from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 
-# Every command path.
-COMMANDS = [
-    ["install-skill"],
-    ["doctor"],
-    ["init"],
-    ["design", "register"],
-    ["design", "show"],
-    ["design", "approve"],
-    ["design", "reject"],
-    ["task", "list"],
-    ["task", "show"],
-    ["task", "claim"],
-    ["task", "launch"],
-    ["task", "checkpoint"],
-    ["task", "note"],
-    ["task", "block"],
-    ["task", "unblock"],
-    ["task", "verify"],
-    ["task", "wait"],
-    ["task", "review"],
-    ["task", "finish"],
-    ["task", "publish"],
-    ["task", "recover"],
-    ["memory", "check"],
-    ["status"],
-]
+COMMANDS = [name.split() for name in registry.COMMANDS]
 
 
 def run(capsys, argv):

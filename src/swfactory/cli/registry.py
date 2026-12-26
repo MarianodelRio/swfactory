@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from swfactory.cli import agent, board, design, env, idea, quick, repo, setup, task
-from swfactory.cli.spec import Command, Group, Legacy
+from swfactory.cli.spec import Command, Group
 
-REGISTRY: tuple[Command | Group | Legacy, ...] = (
+REGISTRY: tuple[Command | Group, ...] = (
     setup.INSTALL_SKILL,
     setup.DOCTOR,
     setup.REPORT,
@@ -29,7 +29,7 @@ REGISTRY: tuple[Command | Group | Legacy, ...] = (
 )
 
 
-def walk(nodes: tuple[Command | Group | Legacy, ...]) -> Iterator[Command]:
+def walk(nodes: tuple[Command | Group, ...]) -> Iterator[Command]:
     """Yield every `Command` in `nodes`, rejecting duplicate command names."""
     seen: set[str] = set()
 
@@ -38,11 +38,7 @@ def walk(nodes: tuple[Command | Group | Legacy, ...]) -> Iterator[Command]:
             raise ValueError(f"duplicate CLI command {name!r}")
         seen.add(name)
 
-    def _visit(node: Command | Group | Legacy) -> Iterator[Command]:
-        if isinstance(node, Legacy):
-            for name in node.handlers:
-                _claim(name)
-            return
+    def _visit(node: Command | Group) -> Iterator[Command]:
         if isinstance(node, Group):
             for child in node.commands:
                 yield from _visit(child)

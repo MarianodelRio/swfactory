@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
@@ -98,13 +98,3 @@ class Group:
     help: str
     commands: tuple[Command | Group, ...]
     common_flags: bool = False
-
-
-@dataclass(frozen=True)
-class Legacy:
-    """Temporary wrapper for unmigrated top-level CLI slots."""
-
-    build: Callable[[Any, Callable[[Any, str, str, str], Parser]], None]
-    handlers: Mapping[str, Handler]
-    rules: tuple[tuple[str, Callable[[argparse.Namespace], object], str], ...] = ()
-    markdown: Mapping[str, Callable[[dict[str, Any]], str]] = field(default_factory=dict)

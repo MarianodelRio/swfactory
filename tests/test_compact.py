@@ -43,40 +43,15 @@ def subset(small, big):
     return small == big
 
 
-ARGUMENTS = {
-    "design register": [], "design critique start": [CHANGE],
-    "design critique result": [CHANGE, "--verdict", "pass"], "design show": [CHANGE],
-    "design approve": [CHANGE], "design reject": [CHANGE, "--reason", "r"],
-    "idea add": ["x"], "idea drop": ["I-1"], "idea design": ["I-1"],
-    "design group": [CHANGE, "g"], "task checkpoint": [TASK, "--done", "d", "--next", "n"],
-    "task note": [TASK, "--text", "t"], "task block": [TASK, "--reason", "r"], "task redesign": [TASK, "--reason", "r"],
-    "task review": [TASK],
-    "task review-complete": [TASK, "--review", "r", "--file", "f"],
-    "task review-cancel": [TASK, "--review", "r", "--reason", "r"],
-    "task session-attach": [TASK, "--provider", "claude", "--session", "s", "--role", "lead"],
-    "task finish": [TASK, "--memory", "none"], "task approve-category": [TASK, "c", "--note", "n"],
-    "task rework": [TASK, "--feedback", "f"], "improve extract": ["--tasks", TASK], "improve start": ["--all"],
-    "init": ["--plan"],
-    "env lock": ["e", "--task", TASK], "env unlock": ["e", "--task", TASK],
-    "env heartbeat": ["e", "--task", TASK], "env status": ["e"], "board snapshot": ["f"],
-    "quick start": ["x"], "quick proof": ["Q-1", "--passes"], "quick check": ["Q-1"],
-    "quick finish": ["Q-1", "--why", "w"], "quick drop": ["Q-1"], "agent reply": ["r", "--stdin"],
-}
-TASKLESS = {"idea list", "quick list", "task list", "status", "sync", "check", "memory check", "improve audit",
-            "doctor", "report", "models", "install-skill", "board start", "board open", "board status",
-            "board stop", "board serve"}
+COMMANDS = registry.COMMANDS
+WITH_DATA = sorted(n for n, c in COMMANDS.items() if c.output == "data")
 
 
-# Commands whose output is not their data: `agent run` ends with the agent's exit code and
-# `agent-event` prints nothing (tests/test_launcher.py and tests/test_agent_event.py).
-NO_DATA_OUTPUT = {"agent run", "agent-event"}
-
-
-@pytest.mark.parametrize("command", sorted(set(swfactory_cli.HANDLERS) - NO_DATA_OUTPUT))
+@pytest.mark.parametrize("command", WITH_DATA)
 def test_full_returns_the_handler_data_and_compact_is_a_part_of_it(command, monkeypatch, capsys):
     data = SHAPED.get(command, GENERIC)
     monkeypatch.setitem(swfactory_cli.HANDLERS, command, lambda args: (data, []))
-    argv = [*command.split(), *ARGUMENTS.get(command, [] if command in TASKLESS else [TASK]), "--json"]
+    argv = [*command.split(), *COMMANDS[command].examples[0], "--json"]
     assert swfactory_cli.main([*argv, "--full"]) == 0
     assert json.loads(capsys.readouterr().out)["data"] == data
     assert swfactory_cli.main(argv) == 0
@@ -86,6 +61,18 @@ def test_full_returns_the_handler_data_and_compact_is_a_part_of_it(command, monk
     if command == "check":
         assert short["checks"]["unit"].pop("output").splitlines() == [str(n) for n in range(30, 50)]
     assert subset(short, data)
+
+
+@pytest.mark.parametrize(("name", "example"), [(n, e) for n, c in COMMANDS.items() for e in c.examples])
+def test_every_example_parses_and_passes_its_flag_rules(name, example):
+    args = swfactory_cli.build_parser().parse_args([*name.split(), *example])
+    args.full = False
+    swfactory_cli._validate(args)
+    assert args.command == name
+
+
+def test_every_command_has_an_example():
+    assert not [n for n, c in COMMANDS.items() if not c.examples]
 
 
 def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():

@@ -171,7 +171,7 @@ published to PyPI via GitHub Actions trusted publishing.
   everything else goes to `cli.dispatch`.
 - `agent_events.py` — hook event sink for `swfactory agent-event <event>`.
 - `output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
-  data (`COMPACT`; `--full` skips it) and `mask_secrets`, shared by every command.
+  data (`Compact` rules on each command spec; `--full` skips it) and `mask_secrets`, shared by every command.
 - `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
 
