@@ -9,7 +9,7 @@ from typing import Any
 
 from swfactory import board_audit
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 TIMELINE_EVENT_LIMIT = 500
 _TIMELINE_SKIP = frozenset({

@@ -12,20 +12,12 @@ from launcher_support import FakeLauncher, set_liveness
 from review_support import commit_work, prove, report_data
 from test_claim_launch import orca_calls
 
-from swfactory import (
-    improve,
-    limits,
-    orca,
-    reviews,
-    runs,
-    task_cards,
-    task_catalog,
-    task_context,
-    task_resume,
-)
+from swfactory import improve, limits, reviews, task_cards, task_catalog, task_context, task_resume
+from swfactory.adapters import orca
 from swfactory.core.output import FactoryError
 from swfactory.domain import limit_text, task_states
-from swfactory.state import TaskStore
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 
 def iso(moment):
@@ -273,8 +265,9 @@ def test_usage_limit_detected_reset_text(text, expected):
 def test_usage_limit_detected_and_resumed_for_antigravity_from_run_record(working, home):
     from types import SimpleNamespace
 
-    from swfactory import agent_events, launcher, runs
+    from swfactory import agent_events, launcher
     from swfactory.adapters.agents import get
+    from swfactory.store import runs
 
     store = store_of(working)
     ctx = context(working)
@@ -841,7 +834,7 @@ def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
 
 
 def test_task_resume_unconfirmed_non_orca_opener_uses_its_label(working, monkeypatch):
-    from swfactory import hosts, terminals
+    from swfactory.adapters import hosts, terminals
     from swfactory.core.output import EXIT_UNAVAILABLE
 
     class CustomOpener(terminals.TerminalOpener):

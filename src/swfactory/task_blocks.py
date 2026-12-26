@@ -14,11 +14,12 @@ from __future__ import annotations
 import copy
 from typing import Any, cast
 
-from swfactory import planning, run_control, runs, task_cards, task_catalog
+from swfactory import planning, run_control, task_cards, task_catalog
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import design_model, task_states
 from swfactory.domain.records import TaskBlockedSuggestion
-from swfactory.state import State, now
+from swfactory.store import runs
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")

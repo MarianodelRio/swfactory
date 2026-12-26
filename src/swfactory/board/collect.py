@@ -11,14 +11,10 @@ from swfactory import (
     activity,
     board_merges,
     board_starts,
-    config,
-    git,
     improve_run,
     limits,
-    locks,
     planning,
     quick_records,
-    runs,
     task_approvals,
     task_cards,
     task_catalog,
@@ -29,13 +25,15 @@ from swfactory import (
     trust,
 )
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import git
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
-from swfactory.state import State, empty_state, iso, now
-from swfactory.state import parse as parse_stamp
+from swfactory.store import config, locks, runs
+from swfactory.store.state import State, empty_state, iso, now
+from swfactory.store.state import parse as parse_stamp
 from swfactory.task_context import Context
 
 QUICK_OPEN_DAYS = 7

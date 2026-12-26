@@ -46,7 +46,7 @@ from swfactory.core.output import (
     mask_secrets,
     ok_envelope,
 )
-from swfactory.state import TaskStore, now
+from swfactory.store.state import TaskStore, now
 from swfactory.task_context import Context
 
 IDLE_CHECK_SECONDS = 15.0

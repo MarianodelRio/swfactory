@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from swfactory import runner
+from swfactory.adapters import runner
 
 # printed in two pieces, so that the command line itself does not hold a whole key
 PRINT_KEY = "print('-----BEGIN '+'OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXk\\n-----END OPENSSH PRIVATE KEY-----')"

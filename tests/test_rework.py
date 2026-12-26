@@ -147,6 +147,6 @@ def test_failed_launch_after_rework_keeps_the_inherited_choice(finished, monkeyp
     def refused(*args, **kwargs):
         raise FactoryError("orca_failed", "refused")
 
-    monkeypatch.setattr("swfactory.orca.open_terminal", refused)
+    monkeypatch.setattr("swfactory.adapters.orca.open_terminal", refused)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "codex")[0] != 0
     assert store.read_task(TASK)["attempts"][1] == before

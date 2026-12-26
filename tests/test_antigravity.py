@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 from launcher_support import fake_environment, make_run
 
-from swfactory import agent_events, antigravity, runs
+from swfactory import agent_events
+from swfactory.adapters.agents import antigravity
 from swfactory.adapters.agents import antigravity as antigravity_adapter
+from swfactory.store import runs
 
 
 def test_write_hooks_writes_atomically_for_posix_and_windows(tmp_path: Path) -> None:

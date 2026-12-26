@@ -18,24 +18,21 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory import (
-    agents,
-    antigravity,
-    config,
     design,
     freshness,
-    git,
     limits,
     models,
-    paths,
     review_status,
     reviewers,
-    runs,
     spawn,
     task_cards,
     task_catalog,
     task_context,
     task_evidence,
 )
+from swfactory.adapters import git
+from swfactory.adapters.agents import antigravity
+from swfactory.adapters.agents import commands as agents
 from swfactory.core import file_policy
 from swfactory.core.output import (
     EXIT_CONFLICT,
@@ -47,7 +44,8 @@ from swfactory.core.output import (
 from swfactory.domain import design_model, proof, review_policy, task_states, verification
 from swfactory.domain.records import ReviewReport, ReviewRun, ReviewRunDelta, RunSubject
 from swfactory.domain.review_policy import REVIEW
-from swfactory.state import State, TaskStore, empty_state, now
+from swfactory.store import config, paths, runs
+from swfactory.store.state import State, TaskStore, empty_state, now
 from swfactory.task_context import Context
 
 # Longer prompts break as a command-line argument (about 32 K on Windows).

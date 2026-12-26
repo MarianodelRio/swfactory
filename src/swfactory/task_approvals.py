@@ -12,11 +12,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import git, review_status, task_catalog, task_context, task_views
+from swfactory import review_status, task_catalog, task_context, task_views
+from swfactory.adapters import git
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import sensitive, task_states
 from swfactory.domain.records import CategoryApproval
-from swfactory.state import State, iso, now
+from swfactory.store.state import State, iso, now
 from swfactory.task_context import Context
 
 WAIT_APPROVAL_POLL = 1.0

@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import (
-    config,
     planning,
     reviews,
     sessions,
@@ -31,7 +30,8 @@ from swfactory import task_show as _task_show
 from swfactory import task_verify as _task_verify
 from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, state_dir, task_context, task_id
 from swfactory.core.output import Compact
-from swfactory.state import TaskStore
+from swfactory.store import config
+from swfactory.store.state import TaskStore
 
 TASK_ARG = arg("task", type=task_id)
 

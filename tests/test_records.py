@@ -14,7 +14,7 @@ from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 from review_support import commit_work, prove
 
-from swfactory import critiques, planning, pr_body, quick_records, review_status, runs
+from swfactory import planning, pr_body, quick_records, review_status
 from swfactory.board import collect
 from swfactory.domain import review_policy
 from swfactory.domain.records import (
@@ -26,7 +26,8 @@ from swfactory.domain.records import (
     RunRecord,
     TaskRecord,
 )
-from swfactory.state import TaskStore
+from swfactory.store import critiques, runs
+from swfactory.store.state import TaskStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "records"
 

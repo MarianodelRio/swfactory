@@ -8,8 +8,8 @@ from test_integrate import set_git
 from test_landing import GREEN, clock, env  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import git as swgit
 from swfactory import landing
+from swfactory.adapters import git as swgit
 
 PR_REF, PR_HEAD_REF, BASE_REF = "refs/pull/1/merge", "refs/pull/1/head", "refs/heads/main"
 

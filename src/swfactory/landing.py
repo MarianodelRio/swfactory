@@ -23,8 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from swfactory import git, locks
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError
+from swfactory.store import locks
 
 CI_TIMEOUT = 30.0
 CI_POLL_SECONDS = 30

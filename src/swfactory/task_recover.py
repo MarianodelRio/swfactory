@@ -17,10 +17,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from swfactory import (
-    config,
-    git,
     run_control,
-    runs,
     task_cards,
     task_catalog,
     task_context,
@@ -29,10 +26,12 @@ from swfactory import (
     task_views,
     workspaces,
 )
+from swfactory.adapters import git
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import task_states
 from swfactory.domain.records import Attempt, Workspace
-from swfactory.state import State, now
+from swfactory.store import config, runs
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 RECOVERABLE = (*task_states.WORKING, "interrupted", "blocked")

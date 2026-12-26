@@ -22,7 +22,7 @@ from swfactory import improve
 from swfactory.cli.dispatch import main
 from swfactory.cli.registry import COMMANDS
 from swfactory.core.output import FactoryError, compact
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 SINCE = datetime(2026, 12, 1, tzinfo=UTC)
 UNTIL = datetime(2026, 12, 8, tzinfo=UTC)
@@ -429,7 +429,7 @@ def test_window_echoed_and_all_flag(tmp_path, monkeypatch, repo, capsys):
 
 
 def test_repo_includes_antigravity_main_checkout_runs(tmp_path):
-    from swfactory import runs
+    from swfactory.store import runs
 
     store = TaskStore(tmp_path / "state")
     home, main_checkout = tmp_path / "home", tmp_path / "main"
@@ -478,7 +478,7 @@ def test_resolved_key_handles_symlink_loop(tmp_path):
 
 
 def test_repo_antigravity_dedupes_shared_transcript(tmp_path):
-    from swfactory import runs
+    from swfactory.store import runs
 
     store = TaskStore(tmp_path / "state")
     home, main_checkout = tmp_path / "home", tmp_path / "main"
@@ -501,7 +501,7 @@ def test_repo_antigravity_dedupes_shared_transcript(tmp_path):
 
 
 def test_antigravity_integer_tokens_stay_ints(tmp_path):
-    from swfactory import runs
+    from swfactory.store import runs
 
     store = TaskStore(tmp_path / "state")
     home, work = tmp_path / "home", tmp_path / "work" / TASK

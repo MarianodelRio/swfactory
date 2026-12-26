@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, facts, init_skills
+from swfactory import facts, init_skills
 from swfactory.adapters import agents as agent_providers
 from swfactory.core import languages, system
 from swfactory.core.output import mask_secrets
+from swfactory.store import config
 
 
 def permission_warnings(root: Path) -> list[str]:

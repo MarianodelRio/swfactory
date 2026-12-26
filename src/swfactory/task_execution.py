@@ -18,9 +18,11 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, locks, runner, task_context
+from swfactory import task_context
+from swfactory.adapters import git, runner
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.store import config, locks
 from swfactory.task_context import Context
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up

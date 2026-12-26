@@ -8,7 +8,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import merge, set_git
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import orca
+from swfactory.adapters import orca
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE
 
 

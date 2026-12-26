@@ -15,9 +15,10 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, hosts
+from swfactory.adapters import hosts
 from swfactory.core import system
 from swfactory.core.output import EXIT_ERROR, FactoryError
+from swfactory.store import config
 
 START_TIMEOUT = 10.0
 INFO_FILE = "board.json"

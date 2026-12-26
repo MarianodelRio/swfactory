@@ -5,9 +5,10 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from swfactory import runs, task_cards, task_context, workspaces
+from swfactory import task_cards, task_context, workspaces
 from swfactory.domain import task_states
-from swfactory.state import State, parse
+from swfactory.store import runs
+from swfactory.store.state import State, parse
 from swfactory.task_context import Context
 
 ACTIVE = ("in_progress", "in_review", "blocked", "interrupted")

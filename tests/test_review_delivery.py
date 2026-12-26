@@ -18,17 +18,16 @@ from test_review_runs import reserve
 
 from swfactory import (
     launcher,
-    paths,
     review_status,
     reviews,
     run_control,
-    runs,
     task_catalog,
     task_context,
     task_status,
 )
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
-from swfactory.state import TaskStore, iso
+from swfactory.store import paths, runs
+from swfactory.store.state import TaskStore, iso
 
 
 def saved_report(ctx, started, text=None):

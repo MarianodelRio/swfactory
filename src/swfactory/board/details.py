@@ -9,7 +9,7 @@ from typing import Any
 from swfactory import design, tokens
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import design_model
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 from swfactory.task_context import Context
 
 

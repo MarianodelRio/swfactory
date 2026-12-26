@@ -9,7 +9,7 @@ from test_verify import DESIGN, configure
 
 from swfactory import task_catalog, task_context
 from swfactory.cli.dispatch import main
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 def build_ready_to_finish(repo, tmp_path):
@@ -416,7 +416,7 @@ def test_an_approval_keeps_the_commit_and_the_digest_of_the_files_that_triggered
 
 
 def git_head(workspace):
-    from swfactory import git
+    from swfactory.adapters import git
     return git.head(workspace)
 
 
@@ -570,7 +570,7 @@ def test_finish_with_pr_on_done_always_and_integrate_pr_publishes_in_process(rea
 
 
 def test_finish_with_pr_on_done_always_publish_error_still_finishes(ready_to_finish, monkeypatch, capsys):
-    from swfactory import git as swgit
+    from swfactory.adapters import git as swgit
     from swfactory.core.output import FactoryError
 
     _set_git_config(ready_to_finish["repo"], "always", "pr")

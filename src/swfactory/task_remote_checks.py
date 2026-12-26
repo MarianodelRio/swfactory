@@ -11,11 +11,13 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import config, git, landing, runner, task_catalog, task_context
+from swfactory import landing, task_catalog, task_context
+from swfactory.adapters import git, runner
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.records import DeployEntry, DeployStatus
-from swfactory.state import State, now
+from swfactory.store import config
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 CI_TIMEOUT_SHOW = 10.0

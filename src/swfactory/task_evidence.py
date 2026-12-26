@@ -6,11 +6,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import freshness, git, review_status, task_approvals, task_context
+from swfactory import freshness, review_status, task_approvals, task_context
+from swfactory.adapters import git
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 from swfactory.domain import verification
-from swfactory.state import State
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 

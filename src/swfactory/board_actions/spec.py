@@ -6,9 +6,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from swfactory import config, design
+from swfactory import design
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain import design_model
+from swfactory.store import config
 from swfactory.task_context import Context
 
 Result = tuple[Mapping[str, Any], list[str]]

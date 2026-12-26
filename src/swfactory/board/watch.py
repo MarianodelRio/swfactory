@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from swfactory import task_remote_checks
-from swfactory.state import State
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 CI_WORKERS = 3  # `gh` calls at once

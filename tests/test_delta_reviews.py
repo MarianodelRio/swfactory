@@ -13,7 +13,7 @@ from test_review_runs import ctx as ctx  # noqa: F401
 
 from swfactory import review_status, reviews, task_catalog, task_context
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 def workspace(ctx):

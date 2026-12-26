@@ -11,14 +11,15 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import config, sync, task_catalog, task_context
-from swfactory import git as swgit
+from swfactory import sync, task_catalog, task_context
+from swfactory.adapters import git as swgit
 from swfactory.board import cache
 from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
 from swfactory.core import file_policy
 from swfactory.domain import design_model, verification
-from swfactory.state import TaskStore, empty_state
+from swfactory.store import config
+from swfactory.store.state import TaskStore, empty_state
 
 STATES = ["in_progress"] * 6 + ["in_review"] * 4 + ["to_merge"] * 4 + ["done"] * 4 + [None] * 2
 ACTIVE = 10

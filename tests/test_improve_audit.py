@@ -131,7 +131,7 @@ def test_installed_without_skills_is_all_missing_or_empty(tmp_path):
 
 
 def test_installed_cli_flag(capsys, monkeypatch, tmp_path):
-    monkeypatch.setattr("swfactory.paths.repo_root", lambda cwd=None: tmp_path)
+    monkeypatch.setattr("swfactory.store.paths.repo_root", lambda cwd=None: tmp_path)
     code = main(["improve", "audit", "--installed", "--json", "--full"])
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out

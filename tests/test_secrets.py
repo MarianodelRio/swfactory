@@ -9,7 +9,7 @@ from test_verify import claimed as claimed  # noqa: F401
 from test_verify import configure
 
 from swfactory.core.output import is_secret_file, mask_secrets
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 TOKENS = [
     "ghp_" + "a" * 36,

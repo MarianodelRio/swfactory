@@ -29,11 +29,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, critiques, git, sync, task_catalog, workspaces
+from swfactory import sync, task_catalog, workspaces
+from swfactory.adapters import git
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, language, verification
-from swfactory.state import TaskStore, now
+from swfactory.store import config, critiques
+from swfactory.store.state import TaskStore, now
 from swfactory.task_context import Context
 
 SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,5}$")

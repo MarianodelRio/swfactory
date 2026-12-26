@@ -7,7 +7,8 @@ import time
 
 from launcher_support import fake_environment, make_run
 
-from swfactory import agent_events, runs
+from swfactory import agent_events
+from swfactory.store import runs
 
 
 def hook(state, event, payload, run_id=None, stdin=None, **env):

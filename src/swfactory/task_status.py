@@ -7,11 +7,8 @@ from typing import Any
 from swfactory import (
     activity,
     limits,
-    locks,
-    names,
     review_status,
     reviewers,
-    runs,
     sync,
     task_cards,
     task_catalog,
@@ -21,9 +18,11 @@ from swfactory import (
     task_remote_checks,
     task_views,
 )
+from swfactory.adapters import names
 from swfactory.core import file_policy
 from swfactory.domain import design_model, limit_text, review_policy, task_states
-from swfactory.state import State
+from swfactory.store import locks, runs
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 _review_status = review_status

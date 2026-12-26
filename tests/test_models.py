@@ -11,10 +11,11 @@ import pytest
 from conftest import TASK, cli, set_home
 from test_claim_launch import launched_run
 
-from swfactory import models, orca
+from swfactory import models
+from swfactory.adapters import orca
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 CATALOG = {"version": 3, "entries": [
     {"agent": "claude", "discovered": {"models": [

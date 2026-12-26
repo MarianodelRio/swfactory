@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs
+from swfactory.store import runs
 
 FAKE_AGENT = Path(__file__).parent / "fakes" / "agent"
 

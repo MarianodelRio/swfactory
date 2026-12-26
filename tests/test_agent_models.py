@@ -15,9 +15,9 @@ from test_models import home as home  # noqa: F401
 from swfactory import board_page, task_context
 from swfactory.board import collect, server
 from swfactory.cli.dispatch import main
-from swfactory.config import load_config
 from swfactory.core import output
-from swfactory.state import TaskStore
+from swfactory.store.config import load_config
+from swfactory.store.state import TaskStore
 
 MODELS = """
 [agents]

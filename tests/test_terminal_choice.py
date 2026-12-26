@@ -11,10 +11,12 @@ from typing import Any
 import pytest
 from conftest import TASK, cli
 
-from swfactory import orca, planning, runs, spawn, task_context, terminals
+from swfactory import planning, spawn, task_context
+from swfactory.adapters import orca, terminals
 from swfactory.cli.dispatch import main
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
-from swfactory.state import TaskStore
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
 
@@ -133,7 +135,7 @@ def test_the_opener_of_an_earlier_run_is_kept_while_usable(fake_orca: Any, os_te
 
 
 def test_config_validates_the_value(project: Any) -> None:
-    from swfactory import config
+    from swfactory.store import config
 
     path = project.root / ".factory/config.toml"
     path.write_text('[terminal]\nopen = "xterm"\n')
@@ -540,7 +542,7 @@ def test_resolve_matrix_errors(fake_orca: Any, monkeypatch: pytest.MonkeyPatch, 
 
 
 def test_config_terminal_open_error_text(project: Any) -> None:
-    from swfactory import config
+    from swfactory.store import config
 
     path = project.root / ".factory/config.toml"
     path.write_text('[terminal]\nopen = "alacritty"\n')

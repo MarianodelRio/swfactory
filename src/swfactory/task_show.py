@@ -12,9 +12,7 @@ from typing import Any
 
 from swfactory import (
     design,
-    git,
     limits,
-    locks,
     models,
     review_status,
     reviewers,
@@ -30,9 +28,11 @@ from swfactory import (
     task_views,
 )
 from swfactory import memory as project_memory
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states
-from swfactory.state import State, empty_state
+from swfactory.store import locks
+from swfactory.store.state import State, empty_state
 from swfactory.task_context import Context
 
 

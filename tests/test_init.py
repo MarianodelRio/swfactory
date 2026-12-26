@@ -7,8 +7,9 @@ import pytest
 from conftest import cli, git, load_fixture, set_home
 from test_doctor import snapshot
 
-from swfactory import __version__, config, init_config, trust
+from swfactory import __version__, init_config, trust
 from swfactory.cli.dispatch import main
+from swfactory.store import config
 
 SKILLS = ["factory-init", "factory-design", "factory-build", "factory-quick", "factory-status", "factory-board",
           "factory-help", "factory-improve", "factory-swarm", "factory-deploy"]

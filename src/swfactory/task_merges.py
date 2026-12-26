@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import (
-    git,
-    hosts,
     quick_records,
     task_cards,
     task_catalog,
@@ -20,9 +18,10 @@ from swfactory import (
     task_remote_checks,
     workspaces,
 )
+from swfactory.adapters import git, hosts
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import task_states
-from swfactory.state import State, now
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 

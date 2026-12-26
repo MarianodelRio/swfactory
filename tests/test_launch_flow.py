@@ -8,8 +8,10 @@ import pytest
 from conftest import TASK, cli
 from launcher_support import FAKE_AGENT, fake_environment, wait_for, wait_for_status
 
-from swfactory import agents, run_control, runs, spawn
-from swfactory.state import TaskStore
+from swfactory import run_control, spawn
+from swfactory.adapters.agents import commands as agents
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="the fake Orca runs the command in a POSIX shell")
 

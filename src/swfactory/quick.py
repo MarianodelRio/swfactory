@@ -13,7 +13,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, planning, quick_records, runner, task_approvals, task_execution, task_publish
+from swfactory import planning, quick_records, task_approvals, task_execution, task_publish
+from swfactory.adapters import git, runner
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain.records import (
     QuickChecks,
@@ -25,7 +26,8 @@ from swfactory.domain.records import (
     QuickPullRequest,
     QuickState,
 )
-from swfactory.state import now
+from swfactory.store import config
+from swfactory.store.state import now
 from swfactory.task_context import Context
 
 WHAT_MAX = 200

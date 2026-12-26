@@ -5,7 +5,7 @@ import sys
 import pytest
 from conftest import load_fixture, orca_error
 
-from swfactory import orca
+from swfactory.adapters import orca
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 # The `orca` process boundary itself: arguments, exit codes and JSON parsing, with a real process.

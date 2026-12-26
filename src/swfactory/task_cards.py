@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import hosts, names, review_status, task_context
+from swfactory import review_status, task_context
+from swfactory.adapters import hosts, names
 from swfactory.domain import limit_text, task_states
 from swfactory.domain.records import ReworkEntry
-from swfactory.state import State
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 

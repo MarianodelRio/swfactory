@@ -16,11 +16,11 @@ published to PyPI via GitHub Actions trusted publishing.
 - `design.py` — changes: validation, approval/rejection, critiques and the task block of `design.md`.
 - `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest,
   cached YAML loading and approval state.
-- `state.py` — the only module that writes task state files in `.factory/state/`.
+- `store/state.py` — the only module that writes task state files in `.factory/state/`.
 - `core/clock.py` — the time format of everything stored or shown (`now`, `iso`, `parse`), UTC.
-- `names.py` — display names of the agent providers.
-- `transcripts.py` — reads the JSONL files agents keep their sessions in (bounded head or tail).
-- `locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
+- `adapters/names.py` — display names of the agent providers.
+- `adapters/transcripts.py` — reads the JSONL files agents keep their sessions in (bounded head or tail).
+- `store/locks.py` — `swfactory env lock/unlock/heartbeat/status`: exclusive, TTL-based per-environment
   locks in `.factory/state/locks/` for shared declared environments; also the OS locks of
   `task verify` (one per task, and one per slot with `[verify] max_parallel` or `exclusive`, taken
   in the order the verifies asked) and the landing turn.
@@ -66,17 +66,17 @@ published to PyPI via GitHub Actions trusted publishing.
 - `domain/review_policy.py` — one accounting/diagnosis policy for review results.
 - `domain/proof.py` — requirement sources, structured review coverage.
 - `domain/verification.py` — explicit execution identities and their acceptance/check obligations.
-- `runner.py` — runs one check or AC command: time limit, output saved as it arrives.
+- `adapters/runner.py` — runs one check or AC command: time limit, output saved as it arrives.
 - `core/file_policy.py` — shared scope/freshness policy for project memory.
 - `freshness.py` — one rule for what to repeat when the base branch moved (ADR 0002): `decide(since, head, ...)`
   classifies the files that came in from the base after a piece of evidence (`git.incoming_files`) and says whether
   verify and review are kept or repeated; `task_show.py` and `task_evidence.py` (verify, checks, finish, `task show`/`update`), `reviews.py`
   (the delta) and `review_status.py` (`gates`, through `task_context`) use it and keep no classifier of their own. Runs no `git` itself.
 - `domain/sensitive.py` — pure: which `[approvals.categories]` a change touches (with the files) and whether an approval
-  (commit + digest of those files) still covers them; `task_approvals.py` feeds it through `git.py`.
+  (commit + digest of those files) still covers them; `task_approvals.py` feeds it through `adapters/git.py`.
 - `memory.py` — `swfactory memory check`: mechanical, read-only checks of project memory.
 - `sessions.py` — explicit task/session membership and read-only provider metadata discovery.
-- `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
+- `adapters/telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex/Antigravity session transcripts.
 - `board/` — local board package (empty `__init__.py`):
@@ -116,34 +116,34 @@ published to PyPI via GitHub Actions trusted publishing.
   backup beside the file; also how `doctor` and `report` check it. Reads and writes only those files.
 - `facts.py` — the repository facts `doctor` reports: projects, commands, CI jobs, Compose services,
   `orca.yaml` hooks and GitHub settings; read-only and masked.
-- `workspaces.py` — task workspaces: `git worktree add/remove` (through `git.py`) in `<repo>-worktrees/`,
+- `workspaces.py` — task workspaces: `git worktree add/remove` (through `adapters/git.py`) in `<repo>-worktrees/`,
   `[workspace] copy`, the base branch (`[git] base`, `origin/HEAD`, `main`/`master`), and the setup and
   archive hooks (`[workspace]` or `orca.yaml`, with Orca's environment variables) run through the system
   shell. The launcher runs a run's `setup` hook before its first agent.
 - `trial.py` — `swfactory init --trial`: the setup hook and the checks in a throwaway workspace
   holding the uncommitted changes, always removed.
-- `config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
+- `store/config.py` — loads `.factory/config.toml`, fills defaults, validates known values.
 - `domain/language.py` — the few texts swfactory writes in `[language] artifacts` (commits, PR body): English, and Spanish.
 - `models.py` — Orca's model catalog (its database, then `orca agent models`); turns what a person says ("opus 5.5") into a model id.
 - `planning.py` — the person's local planning data (ideas, change groups, to-do) for the board's Planning tab.
 - `quick.py` — `/factory-quick` workflow: start, bug-fix proof checks, project checks, review suggestions, finish and drop.
 - `quick_records.py` — short local record of `/factory-quick` changes (`<state_dir>/quick.json`), atomic locked read/update, and merge tracking (`record_merges`).
-- `git.py` / `orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
-  with argument lists (`git.py`) or `--json` (`orca.py`), never a shell string.
-- `terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
+- `adapters/git.py` / `adapters/orca.py` — the only modules that run `git`/`gh` and `orca`, respectively; always
+  with argument lists (`adapters/git.py`) or `--json` (`adapters/orca.py`), never a shell string.
+- `adapters/terminals.py` — the only module that runs terminal programs; one opener per terminal (Windows Terminal,
   console, Terminal.app, ptyxis, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator, xterm) with
   `open`/`focus`, `detect`, and `Manual` (opens nothing; `command_line` is what the person runs).
 - `core/system.py` — platform differences (locks, atomic replace, finding/running programs, paths, whether
   a process is alive by pid and start time), and the PowerShell quoting of a command (`powershell`).
-- `critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
+- `store/critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only
   writer): each round's start and result tied to the design's digest, so approving can warn.
-- `runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
+- `store/runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer): who runs
   where, the launcher's and the agent's processes, how it ended, what the agent is doing (from hook
   events). Liveness is the record plus the wrapper's pid and start time, never a terminal.
-- `agents.py` — the command line of each agent program (`claude`, `codex`, `agy`), with their hook settings, to start or resume a
-  session; pure, no process is started.
-- `antigravity.py` — what only Antigravity needs: its hooks file and settings for a launch, its hook and title
-  events turned into those of `runs.py`, and the approval guard.
+- `adapters/agents/commands.py` — the command line of each agent program (`claude`, `codex`, `agy`), with their hook settings, to start
+  or resume a session; pure, no process is started.
+- `adapters/agents/antigravity.py` — what only Antigravity needs: its hooks file and settings for a launch, its hook
+  and title events turned into those of `store/runs.py`, and the approval guard.
 - `launcher.py` — `swfactory agent run --run <id>`: supervises one agent in the terminal it is
   started in (the agent keeps the terminal; Ctrl+C reaches it, not the wrapper), records how it
   ends and serves a token-protected control channel on 127.0.0.1 (`status`, `stop`, `restart`, `reply`) that
@@ -161,7 +161,7 @@ published to PyPI via GitHub Actions trusted publishing.
   (`runs/<id>.prompt`, read and deleted by the launcher at its first start; the record keeps only a masked
   copy) and opens a terminal that runs the launcher (`swfactory agent run --run <id>`). Which terminal is the
   `[terminal] open` setting, resolved by `spawn.resolve` to an `Opener`: `orca.OrcaTerminal` (an adapter of
-  `orca terminal create`), an operating system terminal from `terminals.py`, or `terminals.Manual`. The run
+  `orca terminal create`), an operating system terminal from `adapters/terminals.py`, or `terminals.Manual`. The run
   stores `terminal = {"opener", "ref"}`. Lead, reviewer and designer launches all go through it.
 - `activity.py` — what runs in a task's workspace, for the board and `status`: the task's run records
   (state from the hooks, `needs_you`) and the subagents (the runs' own plus Claude's and Codex's session
@@ -172,7 +172,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `agent_events.py` — hook event sink for `swfactory agent-event <event>`.
 - `core/output.py` — JSON envelope, exit codes, human formatting, the compact projection of each command's
   data (`Compact` rules on each command spec; `--full` skips it) and `mask_secrets`, shared by every command.
-- `paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
+- `store/paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
 - `sync.py` — keeps the main checkout in step with `origin` (fetch, fast-forward, push approvals).
 
 ## Agent providers
@@ -180,7 +180,7 @@ published to PyPI via GitHub Actions trusted publishing.
 Each coding agent is wrapped by an adapter: a subclass of `AgentProvider` (`src/swfactory/adapters/agents/base.py`,
 where every default means "nothing") living under `src/swfactory/adapters/agents/` (`claude.py`, `codex.py`,
 `antigravity.py`) and registered in `PROVIDERS` in `src/swfactory/adapters/agents/__init__.py` (`names()`, `get()`,
-`find()`). `agents.py` stays a thin facade over the registry.
+`find()`). `adapters/agents/commands.py` stays a thin facade over the registry.
 
 `AgentProvider` groups its attributes and methods by concern:
 
@@ -198,25 +198,25 @@ where every default means "nothing") living under `src/swfactory/adapters/agents
 Core modules must not name a provider: `tests/test_structure.py` (`test_no_new_provider_literals`,
 `ALLOWED_PROVIDER_LITERALS`) fails if a provider name literal appears outside `src/swfactory/adapters/agents/`, and
 the existing allow-list only shrinks. What is left there is on purpose: `improve.py` parses each agent's evidence in
-its own format, and `orca.py` uses Orca's ids for the agents.
+its own format, and `adapters/orca.py` uses Orca's ids for the agents.
 
 ## Terminal openers and workspace hosts
 
 Two narrow ports decouple launching terminals and host-side workspace decoration from Orca:
 
-- **`TerminalOpener`** (`terminals.py`) — opens, and optionally focuses or closes, a terminal running an `argv` in a
+- **`TerminalOpener`** (`adapters/terminals.py`) — opens, and optionally focuses or closes, a terminal running an `argv` in a
   working directory (`name`, `label`, `available()`, `require()`, `open()`, `focus()`, `close()`, `opened_message()`,
-  `conversation_message()`). `terminals.py` holds the OS openers, `Manual`, and `Tmux`; `orca.py` holds `OrcaTerminal`.
-- **`WorkspaceHost`** (`workspace_host.py`) — what a host adds around a plain Git worktree (`name`, `usable()`,
+  `conversation_message()`). `adapters/terminals.py` holds the OS openers, `Manual`, and `Tmux`; `adapters/orca.py` holds `OrcaTerminal`.
+- **`WorkspaceHost`** (`adapters/workspace_host.py`) — what a host adds around a plain Git worktree (`name`, `usable()`,
   `register_repo()`, `update_card()`, `link_pull_request()`, `open_url()`, `accounts()`). Every method defaults to a
   safe no-op; plain Git is what happens when no host is usable.
 
-Both registries live in `hosts.py` so `terminals.py`, `workspace_host.py`, and `orca.py` do not import each other
+Both registries live in `adapters/hosts.py` so `adapters/terminals.py`, `adapters/workspace_host.py`, and `adapters/orca.py` do not import each other
 (`tests/test_structure.py` forbids import cycles): `NAMED` and `AUTO_FIRST` (with `opener_names()`, `opener()`, and
 `is_os_opener()`) for openers, and `HOSTS` (with `host()`, `usable_hosts()`, and the delegation helpers) for workspace
-hosts. `config.py`, `report.py`, and `spawn.py` read opener choices from `hosts.py`.
+hosts. `store/config.py`, `report.py`, and `spawn.py` read opener choices from `adapters/hosts.py`.
 
-Orca implements both ports in `orca.py`: `OrcaTerminal` wraps `orca terminal create|switch|close` and `orca.ready`,
+Orca implements both ports in `adapters/orca.py`: `OrcaTerminal` wraps `orca terminal create|switch|close` and `orca.ready`,
 while `OrcaHost` wraps `show_external_worktrees`, sidebar cards (`update_card` and `CARDS`), PR links
 (`link_pull_request`), opening the board URL in an Orca tab (`open_url`), and the agent accounts it manages with
 their usage (`accounts`, read by `Context.accounts`, Claude's transcript folders and init's trust facts).
@@ -266,7 +266,7 @@ diagram (design → approve → build → verify → review → publish → done
 ## Integrations
 
 - **Orca** (optional) — shows the Git-made workspaces (`external-worktree-visibility`), can open the agents'
-  terminals (when it is the opener), the sidebar cards (by `path:` selector); reached only via `orca.py`.
-- **GitHub** (`gh`) — PRs, merges, CI status; reached only via `git.py`.
+  terminals (when it is the opener), the sidebar cards (by `path:` selector); reached only via `adapters/orca.py`.
+- **GitHub** (`gh`) — PRs, merges, CI status; reached only via `adapters/git.py`.
 - **PyPI** — release publishing via GitHub Actions OIDC trusted publishing, no stored token (see
   `docs/releasing.md`).

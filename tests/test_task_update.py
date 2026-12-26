@@ -10,7 +10,8 @@ from conftest import git as run_git
 from review_support import deliver_review
 from test_finish import ready_to_finish  # noqa: F401 (fixture)
 
-from swfactory import git, task_catalog, task_context
+from swfactory import task_catalog, task_context
+from swfactory.adapters import git
 from swfactory.cli.dispatch import main
 
 
@@ -188,7 +189,7 @@ def test_task_update_warns_when_the_branch_moves_in_review_or_to_merge(ready_to_
 
 
 def test_task_update_waits_for_no_verify(ready_to_finish, capsys):
-    from swfactory import locks
+    from swfactory.store import locks
 
     store = ready_to_finish["store"]
     advance_remote(ready_to_finish["repo"], {"a.txt": "a\n"})

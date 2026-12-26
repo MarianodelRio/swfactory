@@ -3,7 +3,7 @@ from conftest import TASK, cli
 from test_claim_launch import orca_calls
 
 from swfactory.cli.dispatch import main
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 @pytest.fixture

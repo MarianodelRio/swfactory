@@ -11,11 +11,13 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
-from swfactory import locks, runner, task_context
+from swfactory import task_context
+from swfactory.adapters import runner
 from swfactory.board import collect
-from swfactory.config import load_config, verify_slots
 from swfactory.core import system
-from swfactory.state import TaskStore, iso
+from swfactory.store import locks
+from swfactory.store.config import load_config, verify_slots
+from swfactory.store.state import TaskStore, iso
 
 A, B, C = "CHG-0012-02", "CHG-0012-03", "CHG-0012-04"
 
@@ -105,7 +107,7 @@ def test_the_ticket_of_a_dead_waiter_is_skipped_and_removed(tmp_path, has_lock_f
 
 
 def test_a_killed_waiter_does_not_block_the_next(tmp_path):
-    script = ("import sys, pathlib\nfrom swfactory import locks\n"
+    script = ("import sys, pathlib\nfrom swfactory.store import locks\n"
               f"with locks.shared_verify(pathlib.Path(sys.argv[1]), {B!r}):\n    pass\n")
     order = []
     holder = Waiter(tmp_path, TASK, order)
@@ -303,7 +305,7 @@ def test_the_first_slot_is_the_lock_an_older_swfactory_takes(tmp_path):
 
 
 def test_a_killed_holder_frees_its_slot(tmp_path):
-    script = ("import sys, pathlib, time\nfrom swfactory import locks\n"
+    script = ("import sys, pathlib, time\nfrom swfactory.store import locks\n"
               f"with locks.shared_verify(pathlib.Path(sys.argv[1]), {B!r}, slots=2):\n    time.sleep(60)\n")
     order = []
     holder = Waiter(tmp_path, A, order, slots=2)

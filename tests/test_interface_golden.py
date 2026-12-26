@@ -21,23 +21,19 @@ from test_compact import GENERIC, LONG, SHAPED
 
 from swfactory import (
     agent_events,
-    config,
     design,
     improve,
     improve_run,
     init,
     launcher,
-    locks,
     memory,
     models,
-    paths,
     planning,
     quick,
     replies,
     report,
     reviews,
     run_control,
-    runs,
     sessions,
     task_approvals,
     task_blocks,
@@ -62,7 +58,8 @@ from swfactory.board import daemon as board_daemon
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
 from swfactory.cli import dispatch as cli
-from swfactory.state import TaskStore
+from swfactory.store import config, locks, paths, runs
+from swfactory.store.state import TaskStore
 from swfactory.task_context import Context
 
 FIXTURES = Path(__file__).parent / "fixtures" / "interface"

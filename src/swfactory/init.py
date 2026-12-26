@@ -11,9 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import (
-    config,
     facts,
-    git,
     init_apply,
     init_config,
     init_detect,
@@ -24,11 +22,12 @@ from swfactory import (
     init_warnings,
     memory,
     models,
-    orca,
     trust,
 )
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import git, orca
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.store import config
 
 
 def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:

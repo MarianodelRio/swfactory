@@ -10,10 +10,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, terminals
+from swfactory.adapters import orca, terminals
+from swfactory.adapters.terminals import TerminalOpener
+from swfactory.adapters.workspace_host import WorkspaceHost
 from swfactory.core.output import FactoryError
-from swfactory.terminals import TerminalOpener
-from swfactory.workspace_host import WorkspaceHost
 
 LEGACY_OPENER = "orca"
 

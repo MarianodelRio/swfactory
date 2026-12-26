@@ -6,10 +6,11 @@ import argparse
 import sys
 from typing import Any
 
-from swfactory import design, paths, planning
+from swfactory import design, planning
 from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir, task_context
 from swfactory.core.output import EXIT_PRECONDITION, Compact, FactoryError
-from swfactory.state import TaskStore
+from swfactory.store import paths
+from swfactory.store.state import TaskStore
 
 CHANGE = arg("change", type=change_id)
 CHANGE_ID = "CHG-1"

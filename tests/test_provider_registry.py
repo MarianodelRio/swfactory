@@ -11,14 +11,17 @@ from pathlib import Path
 import pytest
 from launcher_support import make_run
 
-from swfactory import agent_events, agents, config, names, runs
+from swfactory import agent_events
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import names
 from swfactory.adapters.agents import PROVIDERS, AgentProvider, find, get
+from swfactory.adapters.agents import commands as agents
 from swfactory.adapters.agents.antigravity import Antigravity
 from swfactory.adapters.agents.base import EventOutcome
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
 from swfactory.core.output import EXIT_USAGE, FactoryError
+from swfactory.store import config, runs
 
 
 def test_registry_order_and_names() -> None:

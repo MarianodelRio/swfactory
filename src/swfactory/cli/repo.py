@@ -6,10 +6,11 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, improve_run, paths, task_branch, task_execution, task_status
+from swfactory import improve_run, task_branch, task_execution, task_status
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.core.output import EXIT_USAGE, Compact, FactoryError, compact_checks
-from swfactory.state import TaskStore
+from swfactory.store import config, paths
+from swfactory.store.state import TaskStore
 
 _EXTRACT_EVIDENCE = ("sessions", "subagents", "tool_calls", "repeated_failing_commands", "command_outcomes", "tokens")
 _EXTRACT_TOKEN_DROP = ("models", "subagent_cost_states", "scope")

@@ -34,7 +34,7 @@ def record_event(
     payload: dict[str, Any],
 ) -> dict[str, Any] | None:
     """Ask `provider` to handle `event`, record any resulting run event, and return any stdout JSON."""
-    from swfactory import runs
+    from swfactory.store import runs
 
     current = runs.read(root, run_id)
     if current is None or current.get("status") == "finished":
@@ -51,9 +51,9 @@ def agent_event(event: str) -> None:
     prints reaches the agent's context, and one that fails disturbs the agent.
     A provider's `handle_event` may return a dict to write as JSON on stdout."""
     try:
-        from swfactory import runs
         from swfactory.adapters import agents as agent_providers
         from swfactory.adapters.agents.base import AgentProvider
+        from swfactory.store import runs
 
         prefix, sep, rest = event.partition(".")
         provider = agent_providers.find(prefix) if sep else None

@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from swfactory import git, init_files, init_plan, init_skills, memory
+from swfactory import init_files, init_plan, init_skills, memory
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import git
 
 SMALL_REPO_FILES = 30
 DOCS_SMALL = ("conventions.md",)

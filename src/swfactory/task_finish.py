@@ -10,7 +10,6 @@ import fnmatch
 from typing import Any
 
 from swfactory import (
-    git,
     review_status,
     task_approvals,
     task_branch,
@@ -22,10 +21,11 @@ from swfactory import (
     task_publish,
     task_views,
 )
+from swfactory.adapters import git
 from swfactory.core import file_policy
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
-from swfactory.state import State
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 

@@ -3,9 +3,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from swfactory import locks, state
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
+from swfactory.store import locks, state
 
 
 class Clock:

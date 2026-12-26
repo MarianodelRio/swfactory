@@ -6,7 +6,7 @@ import yaml
 from conftest import CHANGE, cli
 from test_design_parse import VALID
 
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 @pytest.fixture

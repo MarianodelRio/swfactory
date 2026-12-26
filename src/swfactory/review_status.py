@@ -6,14 +6,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import git, runs, task_catalog, task_context
+from swfactory import task_catalog, task_context
+from swfactory.adapters import git
+from swfactory.adapters.names import NAMES
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 from swfactory.domain import design_model, review_policy, task_states, verification
 from swfactory.domain.records import ReviewReport, ReviewRun
 from swfactory.domain.review_policy import REVIEW
-from swfactory.names import NAMES
-from swfactory.state import State, parse
+from swfactory.store import runs
+from swfactory.store.state import State, parse
 from swfactory.task_context import Context
 
 STALL_SECONDS = 45  # a reviewer's agent idle or ended this long without a valid report: the review stalled

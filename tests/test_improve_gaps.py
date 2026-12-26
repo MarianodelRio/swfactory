@@ -13,8 +13,9 @@ from test_improve_extract import (
     tool_use_assistant,
 )
 
-from swfactory import improve, runs
-from swfactory.state import TaskStore
+from swfactory import improve
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "telemetry"
 

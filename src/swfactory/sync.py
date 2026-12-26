@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from swfactory import git
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError
 
 FETCH_EVERY_SECONDS = 60.0  # read-only views (status, board) fetch at most this often

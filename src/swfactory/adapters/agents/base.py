@@ -11,7 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from swfactory import transcripts
+from swfactory.adapters import transcripts
 from swfactory.core import clock, system
 from swfactory.core.output import mask_secrets
 from swfactory.domain.records import RunRecord

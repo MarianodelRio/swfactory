@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from test_improve_extract import TASK, claude_project_dir, cost_state, seed, tool_use_assistant, write
 
-from swfactory import improve, sessions, telemetry
+from swfactory import improve, sessions
+from swfactory.adapters import telemetry
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 FIXTURES = Path(__file__).parent / "fixtures/telemetry"
 

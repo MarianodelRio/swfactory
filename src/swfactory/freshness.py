@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from swfactory import git
+from swfactory.adapters import git
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 

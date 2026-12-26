@@ -6,11 +6,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, models, task_context
+from swfactory import models, task_context
+from swfactory.adapters.names import NAMES
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain.records import ReviewRun
-from swfactory.names import NAMES
-from swfactory.state import State
+from swfactory.store import config
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 

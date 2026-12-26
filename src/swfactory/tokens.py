@@ -13,8 +13,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from swfactory import runs
 from swfactory.adapters import agents as agent_providers
+from swfactory.store import runs
 
 KINDS = ("new", "cached", "written", "output")
 ROLES = ("lead", "helpers", "reviewers")

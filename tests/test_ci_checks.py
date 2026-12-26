@@ -14,7 +14,7 @@ from swfactory import landing, reviews, task_context
 from swfactory.board import collect, watch
 from swfactory.cli.dispatch import main
 from swfactory.domain import proof
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 LINT = 'python -c "print(1)"'
 BOOKINGS = '[approvals.categories.bookings]\npaths = ["src/bookings/*"]\n'

@@ -23,13 +23,9 @@ from test_publish import done as finished  # noqa: F401
 from swfactory import (
     board_merges,
     board_starts,
-    critiques,
-    git,
-    orca,
     planning,
     review_status,
     run_control,
-    runs,
     spawn,
     task_claim,
     task_context,
@@ -37,6 +33,7 @@ from swfactory import (
     task_remote_checks,
     task_resume,
 )
+from swfactory.adapters import git, orca
 from swfactory.board import attention, daemon, details, timeline, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
@@ -45,7 +42,8 @@ from swfactory.board import server as board_server
 from swfactory.core import system
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import design_model, task_states
-from swfactory.state import TaskStore, iso
+from swfactory.store import critiques, runs
+from swfactory.store.state import TaskStore, iso
 
 Q = "'"  # commands are compared without quotes: Windows prints `& 'prog' 'arg'` for PowerShell
 
@@ -1634,7 +1632,7 @@ def test_board_collects_quick_changes_and_page_renders_them(working, home, capsy
         working.commit(f"m{i}.txt", "x\n", "merged work", cwd=working.root)
         cli(capsys, "quick", "finish", out["data"]["id"], "--why", "Small fix.")
     _, pub = cli(capsys, "quick", "start", "Published quick")
-    from swfactory import git as swgit
+    from swfactory.adapters import git as swgit
     working.commit("q.txt", "x\n", "quick work", cwd=working.root)
     swgit.run(["switch", "-q", "-c", "quick/pub-board"], working.root)
     working.commit("q2.txt", "y\n", "quick branch work", cwd=working.root)
@@ -2708,7 +2706,7 @@ if (!posted || posted.route !== "api/tasks/recover" || posted.body.agent !== "co
 
 
 def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
-    from swfactory import config
+    from swfactory.store import config
 
     # Set cleanup = "always" and leave an uncommitted file so merge produces a warning.
     cfg_path = finished["repo"].root / ".factory" / "config.toml"

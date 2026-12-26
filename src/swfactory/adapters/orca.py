@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import terminals, workspace_host
+from swfactory.adapters import terminals, workspace_host
 from swfactory.core import system
 from swfactory.core.clock import iso
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError, mask_secrets

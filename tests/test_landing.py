@@ -9,8 +9,9 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import set_git
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import git as swgit
-from swfactory import landing, locks
+from swfactory import landing
+from swfactory.adapters import git as swgit
+from swfactory.store import locks
 
 GREEN = [{"name": "test", "bucket": "pass"}]
 RED = [{"name": "test", "bucket": "fail"}]

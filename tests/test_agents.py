@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from swfactory import agents
+from swfactory.adapters.agents import commands as agents
 from swfactory.core.output import FactoryError
 
 

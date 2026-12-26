@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from swfactory import hosts, orca, terminals, workspace_host
+from swfactory.adapters import hosts, orca, terminals, workspace_host
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 
@@ -131,8 +131,9 @@ def test_hosts_accounts_returns_the_first_non_empty_answer_without_asking_usable
 
 
 def test_context_and_claude_roots_use_hosts_accounts(monkeypatch, tmp_path) -> None:
-    from swfactory import state, task_context
+    from swfactory import task_context
     from swfactory.adapters.agents import claude as claude_adapter
+    from swfactory.store import state
 
     account_home = tmp_path / "acct"
     sample = {"claude": {"accounts": [{"id": "a1", "home": str(account_home), "active": True}]}}

@@ -6,10 +6,12 @@ from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import config, git, task_context, task_finish
+from swfactory import task_context, task_finish
+from swfactory.adapters import git
 from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 from swfactory.domain import proof
+from swfactory.store import config
 
 
 def test_requirements_include_assigned_acs_and_global_constraints():

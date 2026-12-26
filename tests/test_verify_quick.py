@@ -15,10 +15,12 @@ from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import git, locks, task_context
+from swfactory import task_context
+from swfactory.adapters import git
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
-from swfactory.state import TaskStore
+from swfactory.store import locks
+from swfactory.store.state import TaskStore
 
 LINT = f'"{sys.executable}" -c "print(1)"'
 BOOKINGS = '[approvals.categories.bookings]\npaths = ["src/bookings/*"]\n'

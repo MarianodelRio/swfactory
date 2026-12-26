@@ -43,10 +43,12 @@ def test_imports_keep_the_bound_names_so_the_code_using_them_is_untouched() -> N
 
 
 def test_text_rewrites_dotted_names_and_paths_and_is_idempotent() -> None:
-    text = 'patch("swfactory.output.run"); see src/swfactory/task_states.py; swfactory.outputs stays\n'
+    text = ('patch("swfactory.output.run"); see src/swfactory/task_states.py; swfactory.outputs stays\n'
+            'script = "import sys\\nfrom swfactory import task_states\\n"\n')
     once = move_modules.rewrite_text(text, MOVES)
     assert once == ('patch("swfactory.core.output.run"); see src/swfactory/domain/lifecycle.py; '
-                    "swfactory.outputs stays\n")
+                    "swfactory.outputs stays\n"
+                    'script = "import sys\\nfrom swfactory.domain import lifecycle as task_states\\n"\n')
     assert move_modules.rewrite_text(once, MOVES) == once
     assert move_modules.rewrite_imports(once, MOVES) == once
 
