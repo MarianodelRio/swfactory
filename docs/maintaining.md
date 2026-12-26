@@ -59,6 +59,61 @@ everyone.
 - Workers inherit the critical rules of `AGENTS.md`. The lead checks those rules again in review.
 - Never trust a worker's summary of what it ran: run the checks yourself.
 
+## Running many workers
+
+- **How many.** As many as the machine takes. The local run is only the touched tests, so a worker
+  takes minutes, and CI (about two minutes on Linux) is the bottleneck, not the machine. Watch the load.
+  A full suite run locally by several workers at once is what slows everything down.
+- **Order.** Pull requests that touch the same files land one after another. Plan the order before
+  assigning. A change that rewrites imports everywhere (a folder move) goes alone, with no other
+  pull request open.
+- **Bring a worker up to date.** `uv run scripts/dev.py rebase <worktree>` puts the uncommitted work
+  on the latest `main`. It merges the board's language catalogs by itself and stops on any other
+  conflict. A file both sides deleted from (two splits of the same module): keep neither old block,
+  and take the union of the imports. Then run the touched tests again.
+- **Generated lists.** `tests/test_structure.py` keeps allow-lists that only shrink and the size
+  limit of each large file. After a rebase, regenerate them with `uv run python tests/test_structure.py
+  --write`. Never raise a size limit: make the code shorter or split the file.
+- **After a restart.** Worktrees and their uncommitted work survive. Add a short "Resume note" at
+  the end of the worker's `.dev/assignment.md`, saying what was done and what is left, and launch it
+  again.
+- **Notes.** Keep the lead's running notes (status, decisions, what to do next) outside the
+  repository, or under `.dev/`, which git ignores. The repository holds only what everyone needs.
+
+## Reviewing a worker's change
+
+What reviews of worker changes keep finding, besides the checks of `dev-review`:
+
+- **Reads that became strict.** `record.get("x")` turned into `record["x"]`. A type checker allows both,
+  but an old or partial task record without the key now raises. Keep the old way of reading unless
+  the key is always there.
+- **New calls on the way.** A probe or check added before an existing call (for example asking
+  whether Orca is ready before reading its accounts) changes what runs and when. Compare the fake
+  `orca` and `gh` call logs of the tests before and after.
+- **Made-up test data.** A fixture with a key a real record never has, or a value it never takes.
+  The test suite checks the shape of task records (`allow_unknown_record_keys` marks the rare test
+  that needs a broken one). Fix the fixture, not the check.
+- **Two sources of truth.** The same sentence, list or rule written twice (an English string and its
+  translation key, a CLI table and a doc table). Ask for one source that the others come from.
+- **Weakened guards.** A raised size limit, a test loosened to pass, a warning silenced. Send it back.
+- **Output.** When the change could alter what a command prints, compare its output before and after
+  in a throwaway git repository: `HOME` and the repository in a scratch folder, and
+  `SWFACTORY_ORCA=/nonexistent/orca`.
+- **What the worker could not run.** Some agents work in a sandbox without `git`. Read the diff
+  yourself and run its tests.
+
+## Large refactors
+
+- **Pure moves go alone.** A pull request that only moves code changes nothing else, so it can be
+  checked mechanically: `uv run scripts/dev.py moved --from old.py --to new.py,other.py` compares
+  every definition before and after.
+- **Folder moves** use `scripts/dev/move_modules.py` (see Tools). Run the full suite locally before
+  the pull request: it touches almost every file, and a few things (imports inside strings, paths
+  built from `__file__`) only fail at run time.
+- **After the merge**, add the squash commit to `.git-blame-ignore-revs` so `git blame` skips it.
+- **Code scanning.** Fix real alerts (a regular expression that can backtrack, for example). Dismiss
+  false positives with the reason; a pure move often re-reports old alerts as new ones.
+
 ## Settings
 
 `.dev.local.toml` (git-ignored; example in `scripts/dev/dev.local.example.toml`) holds what is
