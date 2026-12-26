@@ -249,6 +249,12 @@ def test_environments_default_to_none(tmp_path):
     assert load_config(tmp_path / "config.toml")["environments"] == []
 
 
+def test_check_type_is_defined_in_verification_and_reexported():
+    from swfactory import config, verification
+
+    assert verification.Check is config.Check
+
+
 def test_environments_parsed_with_their_commands(tmp_path):
     cfg = load_config(write(tmp_path, """
 [[environments]]

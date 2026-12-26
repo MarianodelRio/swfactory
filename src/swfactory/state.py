@@ -27,8 +27,7 @@ from swfactory.clock import iso as iso  # re-exported: other modules import the 
 from swfactory.clock import now as now
 from swfactory.clock import parse as parse
 from swfactory.output import EXIT_CONFLICT, EXIT_ERROR, EXIT_PRECONDITION, FactoryError, mask_secrets
-
-State = dict[str, Any]
+from swfactory.task_states import State as State
 
 # Every task state a task can show: the two computed ones (no state file yet) and those in
 # `task_states.TRANSITIONS`.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, limit_text, task_states
+from swfactory import activity, limit_text, names, task_states
 
 
 def _approval_attention(row: dict[str, Any]) -> dict[str, str] | None:
@@ -35,7 +35,7 @@ def attention(row: dict[str, Any]) -> dict[str, str] | None:
         return {"kind": "needs_you", "text": row["needs_text"]}
     if state == "blocked":
         if reason == task_states.REASON:
-            return {"kind": reason, "text": limit_text.describe(row.get("limit"))}
+            return {"kind": reason, "text": limit_text.describe(row.get("limit"), labels=names.NAMES)}
         if reason == task_states.DESIGN_CHANGED:
             return {"kind": "design_changed", "text": "The design changed: approve it again to continue"}
         if reason == "design_change_requested":

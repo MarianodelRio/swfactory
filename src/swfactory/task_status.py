@@ -11,6 +11,7 @@ from swfactory import (
     limit_text,
     limits,
     locks,
+    names,
     review_policy,
     review_status,
     reviewers,
@@ -150,7 +151,8 @@ def _attention(row: dict[str, Any]) -> list[str]:
     if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
         notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
     if state == "blocked" and reason == task_states.REASON:
-        notes.append(f"{task}: {limit_text.describe(row.get('limit'))}; resume it with swfactory task resume {task}")
+        summary = limit_text.describe(row.get("limit"), labels=names.NAMES)
+        notes.append(f"{task}: {summary}; resume it with swfactory task resume {task}")
     elif state == "blocked":
         notes.append(f"{task} is blocked: {reason}")
     if state == "interrupted" and not row.get("needs_you"):

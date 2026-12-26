@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import limit_text, orca, review_status, task_context, task_states
+from swfactory import limit_text, names, orca, review_status, task_context, task_states
 from swfactory.state import State
 from swfactory.task_context import Context
 
@@ -38,7 +38,7 @@ def card_detail(record: State, pending: bool = False) -> str | None:
         return "review pending" if pending else "review passed: finish"
     if state == "blocked":
         if record["blocked_reason"] == task_states.REASON:
-            return limit_text.describe(record.get("limit"))
+            return limit_text.describe(record.get("limit"), labels=names.NAMES)
         return str(record["blocked_reason"])
     if state in ("to_merge", "done"):
         pr = (record.get("pull_request") or {}).get("number")

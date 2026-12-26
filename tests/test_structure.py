@@ -112,7 +112,7 @@ FLAT_LAYER: dict[str, str] = {
     "locks": "store",
     "memory": "app",
     "models": "app",
-    "names": "core",
+    "names": "adapters",
     "orca": "adapters",
     "output": "core",
     "paths": "store",
@@ -175,12 +175,6 @@ ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {
     ('adapters.agents.antigravity', 'runs'),
     ('adapters.agents.base', 'runs'),
     ('adapters.agents.claude', 'runs'),
-    ('git', 'config'),
-    ('git', 'state'),
-    ('names', 'adapters.agents'),
-    ('review_policy', 'state'),
-    ('task_states', 'state'),
-    ('verification', 'config'),
 }
 
 DEFAULT_SRC_MAX_LINES = 800

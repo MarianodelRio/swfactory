@@ -17,6 +17,7 @@ from typing import Any
 from swfactory import (
     limit_text,
     limits,
+    names,
     orca,
     replies,
     reviewers,
@@ -126,7 +127,8 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
 
 def _still_limited(record: State, hint: str) -> FactoryError:
     limit = record.get("limit") or {}
-    return FactoryError("agent_limited", f"{limit_text.describe(limit).removeprefix('⏸ ')}: {hint}", EXIT_PRECONDITION,
+    summary = limit_text.describe(limit, labels=names.NAMES).removeprefix("⏸ ")
+    return FactoryError("agent_limited", f"{summary}: {hint}", EXIT_PRECONDITION,
                         next=f"swfactory task resume {record['task']}, once the limit resets")
 
 

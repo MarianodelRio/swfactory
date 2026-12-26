@@ -8,7 +8,7 @@ from typing import Any, cast
 from swfactory import task_states
 from swfactory.proof import invalid, nonempty
 from swfactory.records import ReviewDiagnosis, ReviewReport, TrackedFinding
-from swfactory.state import State
+from swfactory.task_states import State
 
 CAUSES = ("omitted_requirement", "incomplete_fix", "regression", "insufficient_evidence",
           "unclear_contract", "review_workflow", "undetermined")
