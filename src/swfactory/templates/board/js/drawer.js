@@ -122,7 +122,7 @@ function taskDrawer(task) {
     h("span", { style: `color:${c.status === "verified" ? "var(--green)" : c.status === "failed" ? "var(--red)" : "var(--n8)"}` },
       c.status === "verified" ? "✓" : c.status === "failed" ? "✕" : "○"),
     h("span", { class: "mono faint" }, c.id),
-    h("span", { class: "how", title: c.status === "verified" ? tr("Verified") : cap(c.status.replaceAll("_", " ")) }, howText(c.how))));
+    h("span", { class: "how", title: c.status === "verified" ? tr("Verified") : cap(trEnum(c.status)) }, howText(c.how))));
   return h("div", { class: "d-in" },
     h("div", { class: "d-top" }, h("span", { class: "mono" }, task.id), "·",
       h("button", { class: "link", onclick: () => openChange(task.change, task.id) }, change.title || task.change),
@@ -154,8 +154,8 @@ function taskDrawer(task) {
       h("div", { class: "kv" },
         h("span", {}, tr("Branch")), h("span", { class: "mono" }, task.branch || "—"),
         h("span", {}, tr("Attempts")), h("span", { class: "num" }, task.attempts ? fmtNumber(task.attempts) : "—"),
-        h("span", {}, tr("Complexity")), h("span", {}, task.complexity || "—"),
-        h("span", {}, tr("Review|noun")), h("span", {}, ((task.review_status || {}).review || "").replaceAll("_", " ") || ((task.required_reviews || []).length ? tr("required") : tr("none"))),
+        h("span", {}, tr("Complexity")), h("span", {}, task.complexity ? trEnum(task.complexity) : "—"),
+        h("span", {}, tr("Review|noun")), h("span", {}, (task.review_status || {}).review ? trEnum(task.review_status.review, "review") : ((task.required_reviews || []).length ? tr("required") : tr("none"))),
         h("span", {}, tr("Next step")), h("span", { class: "mono", style: "word-break:break-word" }, task.next_step || "—"),
         h("span", {}, tr("Subagents")), h("span", {}, (task.runs || []).filter((r) => r.kind === "subagent").map((r) => r.label || r.type || "subagent").join(", ") || "—")),
       canAct() && task.state === "blocked" ? h("div", { class: "actions", style: "margin-top:8px" },
@@ -227,7 +227,7 @@ function agentsSection(task) {
         if (r.status !== "created") actions.push(button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + r.run,
           onclick: () => focusTerminal({ run: r.run }, "term:" + r.run) }));
         actions.push(armedButton("stop:" + r.run, tr("Stop"), tr("Stop agent?"),
-          () => act("stop:" + r.run, "api/runs/stop", { run: r.run }, () => toast(tr("{role} stopped", { role: cap(r.role || "agent") }))), "sm", true));
+          () => act("stop:" + r.run, "api/runs/stop", { run: r.run }, () => toast(tr("{role} stopped", { role: cap(trRole(r.role)) }))), "sm", true));
       }
       if (r.status === "created") {
         actions.push(button(r.state === "unstarted" ? tr("Show command") : tr("Open again"), { cls: "sm", key: "open:" + r.run,
@@ -239,10 +239,10 @@ function agentsSection(task) {
     }
     return h("div", { class: "agent-card" },
       h("div", { class: "agent-top" },
-        avatar(r.provider, { role: r.role }),
+        avatar(r.provider, { role: r.role ? trRole(r.role) : "" }),
         h("div", { class: "agent-info" },
           h("div", { class: "agent-head" },
-            h("span", {}, cap(r.role || "agent")),
+            h("span", {}, cap(trRole(r.role))),
             r.model ? h("span", { class: "faint mono" }, r.model) : null),
           h("div", { class: "agent-meta" },
             h("span", { class: `st ${tone}`, style: "font-size:12px" },
@@ -355,15 +355,15 @@ function timeline(task) {
   const dotColor = (s) => s.tone === "red" ? "var(--red-dot)" : s.tone === "amber" ? "var(--amber-dot)"
     : s.tone === "green" ? "var(--green-dot)" : "var(--n8)";
   return h("div", { class: "sec" }, h("h3", {}, tr("History")),
-    data.truncated ? h("div", { class: "faint", style: "font-size:11px" }, data.notice || tr("Older events not shown")) : null,
+    data.truncated ? h("div", { class: "faint", style: "font-size:11px" }, data.notice_msg ? msgText({ text: data.notice, msg: data.notice_msg }) : (data.notice || tr("Older events not shown"))) : null,
     rounds.map((r) => h("div", {},
-      h("div", { class: "tl-round" }, r.label || tr("Round {n}", { n: r.round })),
+      h("div", { class: "tl-round" }, r.msg ? msgText(r) : (r.label || tr("Round {n}", { n: r.round }))),
       h("div", { class: "timeline" }, (r.steps || []).map((s) => {
         const cls = "ev" + (s.stand_out ? (s.tone === "amber" ? " stand-out-amber" : " stand-out-red") : s.folded ? " folded" : "");
         const dur = s.seconds != null ? formatSeconds(s.seconds) : "";
         return h("div", { class: cls },
           h("i", { class: "dot", style: `background:${dotColor(s)}` }),
-          h("div", {}, h("div", { class: "what" }, s.what,
+          h("div", {}, h("div", { class: "what" }, msgText({ text: s.what, msg: s.msg }),
             s.via === "board" ? h("span", { class: "faint" }, " · ", tr("from board")) : null)),
           h("time", { datetime: s.when || "", title: s.when ? fmtDateTime(s.when) : "" },
             dur, dur && s.when ? " · " : "", s.when ? when(s.when) : null));

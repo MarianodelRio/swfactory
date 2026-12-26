@@ -27,6 +27,10 @@
     "one": "Resumed {count} task",
     "other": "Resumed {count} tasks"
   },
+  "Review failed · {count} finding": {
+    "one": "Review failed · {count} finding",
+    "other": "Review failed · {count} findings"
+  },
   "Sent {count} task to To do": {
     "one": "Sent {count} task to To do",
     "other": "Sent {count} tasks to To do"
@@ -70,6 +74,10 @@
   "{count} blocker open": {
     "one": "{count} blocker open",
     "other": "{count} blockers open"
+  },
+  "{count} checkpoint": {
+    "one": "{count} checkpoint",
+    "other": "{count} checkpoints"
   },
   "{count} completed": {
     "one": "{count} completed",
@@ -138,5 +146,9 @@
   "{label}: {count} session unknown ({reasons}), not counted": {
     "one": "{label}: {count} session unknown ({reasons}), not counted",
     "other": "{label}: {count} sessions unknown ({reasons}), not counted"
+  },
+  "{type} review failed · {count} finding": {
+    "one": "{type} review failed · {count} finding",
+    "other": "{type} review failed · {count} findings"
   }
 }

@@ -251,7 +251,7 @@ const recoverDialog = (task, preferredAgent) => explainDialog(task, { heading: (
   done: (r) => toast(tr("{id} recovered", { id: shortId(task.id) })) });
 const unblockDialog = (task) => explainDialog(task, { heading: (id) => tr("Unblock {id}", { id }), confirm: tr("Unblock task"), key: "unblock", route: "api/tasks/unblock",
   body: (d) => [h("div", {}, d.blocked_reason ? tr("Blocked: {reason}", { reason: d.blocked_reason }) : tr("Blocked")), stepList(d.steps)],
-  done: (r) => toast(r.state ? tr("{id} unblocked ({state})", { id: shortId(task.id), state: String(r.state).replace(/_/g, " ") }) : tr("{id} unblocked", { id: shortId(task.id) })) });
+  done: (r) => toast(r.state ? tr("{id} unblocked ({state})", { id: shortId(task.id), state: trEnum(r.state) }) : tr("{id} unblocked", { id: shortId(task.id) })) });
 const cleanupDialog = (task) => explainDialog(task, { heading: (id) => tr("Clean up {id}", { id }), confirm: tr("Remove workspace"), key: "cleanup", route: "api/tasks/cleanup",
   body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), " · ", d.uncommitted_count ? trn("{count} uncommitted file", d.uncommitted_count) : tr("no uncommitted files")),
     stepList(d.steps),

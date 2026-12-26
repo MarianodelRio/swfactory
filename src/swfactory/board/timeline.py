@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.board import audit as board_audit
+from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.store.state import TaskStore
 
@@ -61,28 +62,44 @@ def _timeline_step(event_name: str, at: str, state: dict[str, Any],
         return None, False, prev_verify_passed
     provider, model = _last_attempt_provider(state)
     if event_name == "launch":
-        what = f"Launched {provider}" if provider else "Launched"
-        if model:
-            what += f" ({model})"
-        return {"what": what, "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
+        if provider and model:
+            said = say("Launched {provider} ({model})", provider=provider, model=model)
+        elif provider:
+            said = say("Launched {provider}", provider=provider)
+        elif model:
+            said = say("Launched ({model})", model=model)
+        else:
+            said = say("Launched")
+        return {"what": said["text"], "msg": said["msg"],
+                "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
     if event_name == "rework":
         last = _last_dict(state.get("rework"))
         feedback = last.get("feedback") if isinstance(last.get("feedback"), str) else ""
-        what = f"Changes asked for: {feedback}" if feedback else "Changes asked for"
+        said = say("Changes asked for: {feedback}", feedback=feedback) if feedback else say("Changes asked for")
         when = last.get("at") if isinstance(last.get("at"), str) else at
-        return {"what": what, "who": {"role": "person", "provider": None}, "when": when,
+        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when,
                 "stand_out": True, "tone": "amber"}, False, False
     if event_name == "checkpoint":
-        return {"what": "checkpoint", "who": {"role": "lead", "provider": None}, "when": at}, True, prev_verify_passed
+        said = say("checkpoint")
+        return {"what": said["text"], "msg": said["msg"],
+                "who": {"role": "lead", "provider": None}, "when": at}, True, prev_verify_passed
     if event_name == "verify":
         checks = _as_dict(state.get("checks"))
         status = _as_str(checks.get("status"), "unknown")
         runs_list = _as_list(state.get("verification_runs"))
         secs = [r["seconds"] for r in runs_list if isinstance(r, dict) and isinstance(r.get("seconds"), (int, float))]
         passed = status == "passed"
-        what = "Verify passed" if passed else f"Verify {status}"
+        if passed:
+            said = say("Verify passed")
+        elif status == "failed":
+            said = say("Verify failed")
+        elif status == "unknown":
+            said = say("Verify unknown")
+        else:
+            said = say("Verify {status}", status=status)
         when = _as_str(checks.get("at"), at)
-        step: dict[str, Any] = {"what": what, "who": {"role": "lead", "provider": None}, "when": when}
+        step: dict[str, Any] = {"what": said["text"], "msg": said["msg"],
+                                "who": {"role": "lead", "provider": None}, "when": when}
         if secs:
             step["seconds"] = round(sum(secs), 1)
         if not passed and status != "unknown":
@@ -92,18 +109,27 @@ def _timeline_step(event_name: str, at: str, state: dict[str, Any],
     if event_name == "review":
         rev = _last_dict(state.get("reviews"))
         rtype = _as_str(rev.get("type"), "review")
-        label = "Review" if rtype == "review" else f"{rtype.capitalize()} review"
         verdict = rev.get("verdict") if isinstance(rev.get("verdict"), str) else None
         findings = _as_list(rev.get("findings"))
         reviewer = rev.get("reviewer") if isinstance(rev.get("reviewer"), str) else None
-        if verdict == "pass":
-            what = f"{label} passed"
-        elif verdict:
-            what = f"{label} failed · {len(findings)} finding{'s' if len(findings) != 1 else ''}"
+        if rtype == "review":
+            if verdict == "pass":
+                said = say("Review passed")
+            elif verdict:
+                said = say("Review failed · {count} finding", count=len(findings))
+            else:
+                said = say("Review")
         else:
-            what = label
+            rlabel = rtype.capitalize()
+            if verdict == "pass":
+                said = say("{type} review passed", type=rlabel)
+            elif verdict:
+                said = say("{type} review failed · {count} finding", count=len(findings), type=rlabel)
+            else:
+                said = say("{type} review", type=rlabel)
         when = _as_str(rev.get("at"), at)
-        step = {"what": what, "who": {"role": "reviewer", "provider": reviewer}, "when": when}
+        step = {"what": said["text"], "msg": said["msg"],
+                "who": {"role": "reviewer", "provider": reviewer}, "when": when}
         run_id = rev.get("run_id")
         rev_runs = _as_list(state.get("review_runs"))
         matched = next((r for r in rev_runs if isinstance(r, dict) and r.get("id") == run_id), None) if run_id else None
@@ -120,46 +146,53 @@ def _timeline_step(event_name: str, at: str, state: dict[str, Any],
     if event_name == "publish":
         pr = _as_dict(state.get("pull_request"))
         num = pr.get("number")
-        what = f"Published PR #{num}" if num is not None else "Published"
+        said = say("Published PR #{number}", number=num) if num is not None else say("Published")
         when = _as_str(state.get("published_at"), at)
-        return {"what": what, "who": {"role": "lead", "provider": provider}, "when": when}, False, prev_verify_passed
+        return {"what": said["text"], "msg": said["msg"],
+                "who": {"role": "lead", "provider": provider}, "when": when}, False, prev_verify_passed
     if event_name == "merged":
         pr = _as_dict(state.get("pull_request"))
         num = pr.get("number")
-        what = f"Merged PR #{num}" if num is not None else "Merged"
+        said = say("Merged PR #{number}", number=num) if num is not None else say("Merged")
         when = _as_str(state.get("merged_at"), at)
-        return {"what": what, "who": {"role": "person", "provider": None}, "when": when,
+        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when,
                 "tone": "green"}, False, prev_verify_passed
     if event_name == "pr_closed":
-        return {"what": "PR closed without merging", "who": {"role": "person", "provider": None}, "when": at,
+        said = say("PR closed without merging")
+        return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": at,
                 "stand_out": True, "tone": "red"}, False, prev_verify_passed
     if event_name == "finish":
-        return {"what": "Finished", "who": {"role": "lead", "provider": provider}, "when": at,
+        said = say("Finished")
+        return {"what": said["text"], "msg": said["msg"], "who": {"role": "lead", "provider": provider}, "when": at,
                 "tone": "green"}, False, prev_verify_passed
     if event_name in ("note", "pause_note"):
         last = _last_dict(state.get("notes"))
         text = last.get("text") if isinstance(last.get("text"), str) else ""
-        prefix = "Paused with note" if event_name == "pause_note" else "Note"
-        what = f"{prefix}: {text}" if text else prefix
+        if event_name == "pause_note":
+            said = say("Paused with note: {text}", text=text) if text else say("Paused with note")
+        else:
+            said = say("Note: {text}", text=text) if text else say("Note")
         when = last.get("at") if isinstance(last.get("at"), str) else at
-        step = {"what": what, "who": {"role": "person", "provider": None}, "when": when}
+        step = {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when}
         if event_name == "pause_note":
             step["stand_out"] = True
             step["tone"] = "amber"
         return step, False, prev_verify_passed
-    simple: dict[str, tuple[str, str, bool, str | None]] = {
-        "block": (f"Blocked: {state.get('blocked_reason')}" if state.get("blocked_reason") else "Blocked",
+    blocked_reason = state.get("blocked_reason")
+    simple: dict[str, tuple[dict[str, Any], str, bool, str | None]] = {
+        "block": (say("Blocked: {reason}", reason=blocked_reason) if blocked_reason else say("Blocked"),
                   "person", True, "red"),
-        "unblock": ("Unblocked", "person", False, None),
-        "interrupted": ("Interrupted", "lead", True, "red"),
-        "recover": ("Recovered", "person", False, None),
-        "design_changed": ("Design changed", "person", True, "amber"),
-        "reapproved": ("Design reapproved", "person", False, None),
-        "resume": ("Resumed", "lead", False, None),
+        "unblock": (say("Unblocked"), "person", False, None),
+        "interrupted": (say("Interrupted"), "lead", True, "red"),
+        "recover": (say("Recovered"), "person", False, None),
+        "design_changed": (say("Design changed"), "person", True, "amber"),
+        "reapproved": (say("Design reapproved"), "person", False, None),
+        "resume": (say("Resumed"), "lead", False, None),
     }
     if event_name in simple:
-        what, role, stand_out, tone = simple[event_name]
-        step = {"what": what, "who": {"role": role, "provider": provider if role == "lead" else None}, "when": at}
+        said, role, stand_out, tone = simple[event_name]
+        step = {"what": said["text"], "msg": said["msg"],
+                "who": {"role": role, "provider": provider if role == "lead" else None}, "when": at}
         if stand_out:
             step["stand_out"] = True
         if tone:
@@ -179,8 +212,9 @@ def _build_rounds(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def flush_routine() -> None:
         nonlocal routine_count, routine_when
         if routine_count > 0 and current is not None:
-            label = f"{routine_count} checkpoint{'s' if routine_count != 1 else ''}"
-            current["steps"].append({"what": label, "who": {"role": "lead", "provider": None},
+            said = say("{count} checkpoint", count=routine_count)
+            current["steps"].append({"what": said["text"], "msg": said["msg"],
+                                     "who": {"role": "lead", "provider": None},
                                      "when": routine_when, "folded": True})
             routine_count = 0
             routine_when = ""
@@ -189,8 +223,15 @@ def _build_rounds(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         nonlocal current, has_launch, prev_verify_passed
         flush_routine()
         number = len(rounds) + 1
-        label = f"Round {number}" if reason is None else f"Round {number} · {reason}"
-        current = {"round": number, "label": label, "reason": reason, "steps": []}
+        if reason is None:
+            said = say("Round {n}", n=number)
+        elif reason == "changes asked for":
+            said = say("Round {n} · changes asked for", n=number)
+        elif reason == "relaunch":
+            said = say("Round {n} · relaunch", n=number)
+        else:
+            said = say("Round {n} · {reason}", n=number, reason=reason)
+        current = {"round": number, "label": said["text"], "msg": said["msg"], "reason": reason, "steps": []}
         rounds.append(current)
         has_launch = False
         prev_verify_passed = False
@@ -252,6 +293,8 @@ def task_timeline(state_dir: Path, task_id: str) -> dict[str, Any]:
                 entries.append(parsed)
     result: dict[str, Any] = {"rounds": _build_rounds(entries), "truncated": truncated}
     if truncated:
-        result["notice"] = "Older events not shown"
+        notice = say("Older events not shown")
+        result["notice"] = notice["text"]
+        result["notice_msg"] = notice["msg"]
     masked: dict[str, Any] = json.loads(mask_secrets(json.dumps(result)))
     return masked

@@ -26,9 +26,9 @@ def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     cached = ci_cache.get(key)
     if cached and cached[0] == changed and time.monotonic() - cached[1] < CI_SECONDS:
         return cached[2]
-    ci = task_remote_checks.ci_status(record, ctx)
-    ci_cache[key] = (changed, time.monotonic(), ci)
-    return ci
+    status = task_remote_checks.ci_status(record, ctx)
+    ci_cache[key] = (changed, time.monotonic(), status)
+    return status
 
 
 def code_scanning(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
