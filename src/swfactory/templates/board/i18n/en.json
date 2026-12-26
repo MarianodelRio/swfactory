@@ -3,9 +3,77 @@
     "one": "Check: {names}",
     "other": "Checks: {names}"
   },
+  "Relaunch {count} task?": {
+    "one": "Relaunch {count} task?",
+    "other": "Relaunch {count} tasks?"
+  },
+  "Sent {count} task to To do": {
+    "one": "Sent {count} task to To do",
+    "other": "Sent {count} tasks to To do"
+  },
+  "Show {count} older": {
+    "one": "Show {count} older",
+    "other": "Show {count} older"
+  },
+  "Start {count} task": {
+    "one": "Start {count} task",
+    "other": "Start {count} tasks"
+  },
+  "Started {count} task": {
+    "one": "Started {count} task",
+    "other": "Started {count} tasks"
+  },
   "Verification: {names}": {
     "one": "Verification: {names}",
     "other": "Verifications: {names}"
+  },
+  "{count} acceptance criteria": {
+    "one": "{count} acceptance criteria",
+    "other": "{count} acceptance criteria"
+  },
+  "{count} active task": {
+    "one": "{count} active task",
+    "other": "{count} active tasks"
+  },
+  "{count} agent running": {
+    "one": "{count} agent running",
+    "other": "{count} agents running"
+  },
+  "{count} blocker": {
+    "one": "{count} blocker",
+    "other": "{count} blockers"
+  },
+  "{count} completed": {
+    "one": "{count} completed",
+    "other": "{count} completed"
+  },
+  "{count} feature": {
+    "one": "{count} feature",
+    "other": "{count} features"
+  },
+  "{count} idea": {
+    "one": "{count} idea",
+    "other": "{count} ideas"
+  },
+  "{count} merged": {
+    "one": "{count} merged",
+    "other": "{count} merged"
+  },
+  "{count} merged this week": {
+    "one": "{count} merged this week",
+    "other": "{count} merged this week"
+  },
+  "{count} problem in the design": {
+    "one": "{count} problem in the design",
+    "other": "{count} problems in the design"
+  },
+  "{count} quick change": {
+    "one": "{count} quick change",
+    "other": "{count} quick changes"
+  },
+  "{count} scanning alert": {
+    "one": "{count} scanning alert",
+    "other": "{count} scanning alerts"
   },
   "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.": {
     "one": "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.",
@@ -18,6 +86,10 @@
   "{count} task is still blocked": {
     "one": "{count} task is still blocked",
     "other": "{count} tasks are still blocked"
+  },
+  "{count} task stopped at a usage limit": {
+    "one": "{count} task stopped at a usage limit",
+    "other": "{count} tasks stopped at a usage limit"
   },
   "{count} uncommitted file": {
     "one": "{count} uncommitted file",
