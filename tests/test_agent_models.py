@@ -167,7 +167,8 @@ def test_the_board_asks_only_for_the_providers(project, home, fake_orca):  # noq
     providers = collect.collect(ctx, home)["providers"]
     assert (providers["agent"], providers["reviewer"]) == ("claude", "codex")
     page = board_page.template()
-    for words in ('providerForm(values, true)', '"f-reviewer", tr("Reviews|verb")', 'tr("Implements")', "avatar(values[name])"):
+    for words in ('providerForm(values, true)', '"f-reviewer", tr("Reviews|verb")', 'tr("Implements")',
+                  "avatar(values[name])"):
         assert words in page
     assert "f-model" not in page and "f-effort" not in page and "values.model" not in page
     data, _ = server.act(server.LAUNCH_TASK, {"task": TASK, "agent": "codex", "reviewer": "claude",
