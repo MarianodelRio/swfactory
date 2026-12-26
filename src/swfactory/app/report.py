@@ -47,16 +47,20 @@ UNAVAILABLE = "unavailable"
 VERSION_FLOOR = re.compile(r"\d+(\.\d+)*")
 # swfactory's config schema: section -> the key names it knows. Anything else is only counted.
 KNOWN_KEYS: dict[str, tuple[str, ...]] = {
-    "orca": ("min_version",),
-    "terminal": ("open",),
-    "review": ("mode", *config.OLD_REVIEW_KEYS, "max_rounds", "max_failed_rounds", "instructions"),
-    "git": ("pr_on_done", "integrate", "cleanup"),
-    "language": ("artifacts",),
-    "board": ("port", "idle_minutes"),
-    "agents": ("lead", "reviewer", *config.OLD_MODEL_KEYS),
+    "orca": tuple(config.DEFAULTS["orca"]),
+    "terminal": tuple(config.DEFAULTS["terminal"]),
+    "review": (*config.DEFAULTS["review"], *config.OLD_REVIEW_KEYS, "max_rounds", "instructions"),
+    "git": (*config.DEFAULTS["git"], "base"),
+    "workspace": (*config.DEFAULTS["workspace"], "root", "setup", "archive"),
+    "language": tuple(config.DEFAULTS["language"]),
+    "board": tuple(config.DEFAULTS["board"]),
+    "agents": (*config.DEFAULTS["agents"], *config.OLD_MODEL_KEYS),
     "models": config.AGENT_NAMES,
     "memory": ("paths", "behavior_paths"),
-    "docs": ("adr",),
+    "freshness": tuple(config.DEFAULTS["freshness"]),
+    "docs": tuple(config.DEFAULTS["docs"]),
+    "verify": (*config.DEFAULTS["verify"], "max_parallel", "ready"),
+    "init": ("swfactory_version", "agent_settings"),
 }
 # Known sections whose entries the person names (check names, environments, approval categories,
 # template paths): only counted, never listed.

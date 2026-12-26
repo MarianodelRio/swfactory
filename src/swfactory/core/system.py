@@ -229,7 +229,10 @@ def command_line(command: str) -> list[str] | str:
     POSIX it is split like a shell would; on Windows the program is resolved on PATH (so `.exe`
     and `.cmd` work) and the rest is left for the program to parse, as Windows does."""
     if not WINDOWS:
-        return shlex.split(command)
+        tokens = shlex.split(command)
+        if not tokens:
+            raise ValueError("empty command")
+        return tokens
     text = command.strip()
     tokens = shlex.split(text, posix=False)
     if not tokens:
@@ -264,7 +267,10 @@ def shell_only(command: str) -> str | None:
 def program(command: str) -> str:
     """The program a check or acceptance command runs, split as `command_line` splits it."""
     if not WINDOWS:
-        return shlex.split(command)[0]
+        tokens = shlex.split(command)
+        if not tokens:
+            raise ValueError("empty command")
+        return tokens[0]
     return shlex.split(command.strip(), posix=False)[0].strip('"')
 
 

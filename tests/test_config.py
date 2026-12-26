@@ -377,6 +377,13 @@ def test_adr_dir_must_be_relative(tmp_path):
     assert "docs.adr.dir" in message
 
 
+@pytest.mark.parametrize("bad", [r"..\x", r"\x", r"C:\x", "/etc/x", ""])
+def test_memory_and_adr_paths_reject_traversal_and_absolute_paths(tmp_path, bad):
+    assert "memory.paths" in invalid(write(tmp_path, f'[memory]\npaths = [{bad!r}]\n'))
+    assert "memory.behavior_paths" in invalid(write(tmp_path, f'[memory]\nbehavior_paths = [{bad!r}]\n'))
+    assert "docs.adr.dir" in invalid(write(tmp_path, f'[docs.adr]\ndir = {bad!r}\n'))
+
+
 def test_adr_filename_regex_must_be_valid(tmp_path):
     message = invalid(write(tmp_path, '[docs.adr]\nfilename_regex = "(unclosed"\n'))
     assert "docs.adr.filename_regex" in message

@@ -103,7 +103,7 @@ class TaskStore:
         except FileNotFoundError:
             if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
                 return None
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             pass
         with self._locked(task_id):
             state = self.rebuild_from_events(task_id)
@@ -135,12 +135,12 @@ class TaskStore:
 
     def rebuild_from_events(self, task_id: str) -> State:
         path = self._events(task_id)
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines = path.read_bytes().splitlines() if path.exists() else []
         for line in reversed(lines):
             try:
-                state: State = json.loads(line)["state"]
+                state: State = json.loads(line.decode("utf-8"))["state"]
                 return state
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
                 continue
         message = f"{self._json(task_id)} is unreadable and has no events to rebuild it"
         raise FactoryError("state_corrupted", message, EXIT_ERROR)
@@ -183,7 +183,7 @@ class TaskStore:
             if self._events(task_id).stat().st_size == 0:
                 return empty_state(task_id)
             return self.rebuild_from_events(task_id)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return self.rebuild_from_events(task_id)
 
     def _write_json(self, task_id: str, state: State) -> None:

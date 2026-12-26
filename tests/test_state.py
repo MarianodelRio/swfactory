@@ -184,3 +184,15 @@ def test_corrupted_json_with_an_empty_events_file_is_an_error(tmp_path):
 def test_empty_events_file_without_json_is_no_task(tmp_path):
     (tmp_path / f"{TASK}.events.jsonl").write_text("")
     assert TaskStore(tmp_path).read_task(TASK) is None
+
+
+def test_non_utf8_bytes_in_json_and_events_are_recovered(tmp_path):
+    store = TaskStore(tmp_path)
+    store.update_task(TASK, lambda s: {**s, "state": "pending"}, "init")
+    with (tmp_path / f"{TASK}.events.jsonl").open("ab") as f:
+        f.write(b'{"state": "\xff\xfe"}\n')
+    (tmp_path / f"{TASK}.json").write_bytes(b"\xff\xfe")
+    assert store.read_task(TASK)["state"] == "pending"
+    (tmp_path / f"{TASK}.json").write_bytes(b"\xff\xfe")
+    updated = store.update_task(TASK, lambda s: {**s, "state": "ready"}, "ready")
+    assert updated["state"] == "ready"

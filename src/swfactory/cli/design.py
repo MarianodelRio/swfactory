@@ -9,7 +9,7 @@ from typing import Any
 from swfactory.app import design, planning
 from swfactory.cli.spec import Command, Group, Result, Rule, arg, change_id, state_dir, task_context
 from swfactory.core.output import EXIT_PRECONDITION, Compact, FactoryError
-from swfactory.store import paths
+from swfactory.store import config, paths
 from swfactory.store.state import TaskStore
 
 CHANGE = arg("change", type=change_id)
@@ -131,7 +131,7 @@ DESIGN = Group(
                     help="the critical review of the design begins",
                     args=(
                         CHANGE,
-                        arg("--agent", help="who reviews (claude, codex, antigravity)"),
+                        arg("--agent", choices=config.AGENT_NAMES, help="who reviews"),
                     ),
                     handler=design_critique_start,
                     examples=((CHANGE_ID,),),

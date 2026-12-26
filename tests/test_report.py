@@ -371,6 +371,34 @@ def test_a_config_key_that_looks_like_a_token_is_not_listed(project: Any, capsys
     assert data["repo"]["config"]["custom_keys"] == 3
 
 
+def test_known_config_keys_are_not_counted_as_custom(project: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    write_config(project, """
+[git]
+base = "main"
+code_scanning = "warn"
+[agents]
+mcp = "all"
+[verify]
+exclusive = false
+max_parallel = 2
+timeout_minutes = 30
+ci_checks = "defer"
+after_update = "local"
+[workspace]
+root = "../wt"
+copy = []
+setup = "uv sync"
+archive = "echo bye"
+[freshness]
+extra_risky_paths = []
+[init]
+swfactory_version = "0.1.0"
+agent_settings = "applied"
+""")
+    data = leaks(capsys)
+    assert data["repo"]["config"]["custom_keys"] == 0
+
+
 @pytest.mark.parametrize("weird", [f"1.2 {FAKE_TOKEN}", "/home/planted_user/orca", "v1.2.3", "1.2.3\n", ""])
 def test_a_weird_min_version_is_invalid(project: Any, capsys: pytest.CaptureFixture[str], weird: str) -> None:
     write_config(project, f"[orca]\nmin_version = {json.dumps(weird)}\n")
