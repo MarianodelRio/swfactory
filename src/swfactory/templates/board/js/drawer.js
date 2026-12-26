@@ -95,10 +95,9 @@ function renderDrawer() {
   drawerKey = key;
   drawer.scrollTop = scroll;
   document.body.classList.add("drawer-open");
-  if (!wasOpen) {  // only when it opens: a later redraw never takes focus from elsewhere
-    const target = drawer.querySelector(".d-top button[aria-label]") || drawer.querySelector("button");
-    if (target) target.focus({ preventScroll: true });
-  }
+  // Only when it opens (a later redraw never takes focus from elsewhere): the panel itself, so Tab
+  // starts inside it without drawing a focus ring on a button for mouse and touch users.
+  if (!wasOpen) drawer.focus({ preventScroll: true });
 }
 // A criterion checked by a project check or a named verification: "check:test" -> "Check: test".
 function howText(how) {
