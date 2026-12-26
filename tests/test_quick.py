@@ -8,8 +8,15 @@ import threading
 import pytest
 from conftest import cli, git
 
-from swfactory import board, planning, quick, quick_records, task_context, task_merges
 from swfactory import git as swgit
+from swfactory import (
+    planning,
+    quick,
+    quick_records,
+    task_context,
+    task_merges,
+)
+from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -400,4 +407,4 @@ def test_quick_records_monkeypatch_reaches_callers(project, state, monkeypatch):
     monkeypatch.setattr(quick_records, "read", lambda d: fake_doc)
     listed, _ = quick.list_entries(state)
     assert [e["id"] for e in listed["quick"]] == ["Q-9"]
-    assert [e["id"] for e in board._quick_items(state)] == ["Q-9"]
+    assert [e["id"] for e in collect._quick_items(state)] == ["Q-9"]

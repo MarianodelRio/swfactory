@@ -15,7 +15,7 @@ SRC = ROOT / "src" / "swfactory"
 
 # Keyed by dotted module id relative to src/swfactory (e.g. "tasks", later "app.tasks.verify").
 PROCESS_ALLOWLIST: dict[str, str] = {
-    "board": "starts the detached board server subprocess",
+    "board.daemon": "starts the detached board server subprocess",
     "git": "runs git and gh",
     "launcher": "runs agent programs (claude, codex, agy)",
     "orca": "runs the orca CLI",
@@ -44,7 +44,7 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
-    ('board', 'design._task_block'),
+    ('board.details', 'design._task_block'),
     ('planning', 'design._refuse_rejected'),
     ('trial', 'facts._read_meminfo'),
 }
@@ -188,7 +188,6 @@ DEFAULT_TEST_MAX_LINES = 1000
 
 # Current largest files (POSIX relative path -> limit rounded up to the next 50 lines).
 SIZE_LIMITS: dict[str, int] = {
-    'src/swfactory/board.py': 1700,
     'src/swfactory/design.py': 850,
     'src/swfactory/improve.py': 1050,
     'tests/test_board.py': 3050,

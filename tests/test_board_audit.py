@@ -8,7 +8,7 @@ import pytest
 from conftest import TASK
 from test_board import home, live, post, run_page  # noqa: F401 (home and live are fixtures)
 
-from swfactory import board
+from swfactory.board import server, timeline
 from swfactory.state import TaskStore
 
 TOKEN_LIKE = "ghp_" + "a1b2c3d4e5" * 3
@@ -60,7 +60,7 @@ def test_timeline_says_who(tmp_path, event, by, role, via):
     if by:
         line["by"] = by
     (tmp_path / f"{TASK}.events.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
-    step = board.task_timeline(tmp_path, TASK)["rounds"][0]["steps"][0]
+    step = timeline.task_timeline(tmp_path, TASK)["rounds"][0]["steps"][0]
     assert step["who"]["role"] == role
     assert step.get("via") == via
     if role == "person":
@@ -70,16 +70,16 @@ def test_timeline_says_who(tmp_path, event, by, role, via):
 def test_board_actions_are_stamped_and_logged(live):  # noqa: F811
     url, token, state = live
     TaskStore(state).update_task(TASK, keep, "claim")
-    status, _ = post(url + board.DISMISS_MERGE_WARNINGS[1:], {
+    status, _ = post(url + server.DISMISS_MERGE_WARNINGS[1:], {
         "task": TASK, "group": f"g\n{TOKEN_LIKE}", "keep": True, "change": "x" * 500,
         "feedback": "private words", "note": "private words", "title": "private words"}, token)
     assert status == 200
     assert events(state)[-1]["by"] == {"via": "board"}
-    status, _ = post(url + board.DISMISS_MERGE_WARNINGS[1:], {}, token)
+    status, _ = post(url + server.DISMISS_MERGE_WARNINGS[1:], {}, token)
     assert status != 200
     log = (state / "board.log").read_text(encoding="utf-8")
     ok, failed = [line for line in log.splitlines() if " action " in line]
-    assert f"action POST {board.DISMISS_MERGE_WARNINGS} task={TASK} " in ok
+    assert f"action POST {server.DISMISS_MERGE_WARNINGS} task={TASK} " in ok
     assert ok.endswith("status=200 ok")
     assert "keep=true" in ok and "change=" + "x" * 80 + " " in ok and "x" * 81 not in ok
     assert "private" not in log and TOKEN_LIKE not in log and token not in log

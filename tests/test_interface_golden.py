@@ -21,7 +21,6 @@ from test_compact import GENERIC, LONG, SHAPED
 
 from swfactory import (
     agent_events,
-    board,
     config,
     design,
     improve,
@@ -59,6 +58,9 @@ from swfactory import (
     task_verify,
     trial,
 )
+from swfactory.board import daemon as board_daemon
+from swfactory.board import page as board_page
+from swfactory.board import server as board_server
 from swfactory.cli import dispatch as cli
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
@@ -521,8 +523,9 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (run_control, "run_control", {"status": {}, "command": {}}),
             (replies, "replies", {"send": {}}),
             (agent_events, "agent_events", {"agent_event": None}),
-            (board, "board", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {},
-                              "snapshot": {}, "serve": None}),
+            (board_daemon, "board.daemon", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {}}),
+            (board_page, "board.page", {"snapshot": {}}),
+            (board_server, "board.server", {"serve": None}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():

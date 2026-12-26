@@ -11,8 +11,18 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import board, config, design_model, file_policy, sync, task_catalog, task_context, verification
+from swfactory import (
+    config,
+    design_model,
+    file_policy,
+    sync,
+    task_catalog,
+    task_context,
+    verification,
+)
 from swfactory import git as swgit
+from swfactory.board import cache
+from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore, empty_state
 
@@ -89,7 +99,7 @@ def counted(monkeypatch):
 
     monkeypatch.setattr(swgit, "run", git_run)
     monkeypatch.setattr(yaml, "load", yaml_load)
-    board._rows.clear()
+    board_collect._rows.clear()
     design_model.load_yaml.cache_clear()
     return counts
 
@@ -140,7 +150,7 @@ def test_a_row_is_computed_again_when_its_inputs_change(twenty, home, counted, m
     assert counted["git"] == 3
     settings.write_text('[review]\nmode = "always"\n')
     collect(repo, home)
-    monkeypatch.setattr(board, "ROW_SECONDS", 0.0)  # the cap
+    monkeypatch.setattr(board_collect, "ROW_SECONDS", 0.0)  # the cap
     counted["git"] = 0
     collect(repo, home)
     assert counted["git"] > ACTIVE + 1
@@ -171,7 +181,7 @@ def settled(snapshot):
 
 def test_snapshot_serves_the_last_board_and_recomputes_behind_it():
     clock, compute = [0.0], Computing()
-    snapshot = board.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
     body, etag = snapshot.get()
     assert (compute.jobs, json.loads(body)["value"]) == ([False], 0)  # the first, in the request, without jobs
     clock[0] = 1.0
@@ -190,7 +200,7 @@ def test_snapshot_serves_the_last_board_and_recomputes_behind_it():
 
 def test_snapshot_keeps_the_etag_while_only_the_time_changes_and_waits_after_an_action():
     clock, compute = [0.0], Computing()
-    snapshot = board.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
     _, etag = snapshot.get()
     clock[0] = 3.0
     snapshot.get()
@@ -205,7 +215,7 @@ def test_snapshot_keeps_the_etag_while_only_the_time_changes_and_waits_after_an_
 def test_snapshot_keeps_the_last_good_board_and_reports_the_error():
     clock, compute = [0.0], Computing()
     compute.fail = True
-    snapshot = board.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
     with pytest.raises(RuntimeError):
         snapshot.get()
     compute.fail = False
@@ -224,7 +234,7 @@ def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(li
     url = live[0]
     fetched = []
     monkeypatch.setattr(sync, "fetch", lambda *_, **__: fetched.append(threading.current_thread().name))
-    monkeypatch.setattr(board, "CACHE_SECONDS", 60.0)
+    monkeypatch.setattr(cache, "CACHE_SECONDS", 60.0)
     with urllib.request.urlopen(url + "api/board", timeout=60) as reply:
         etag = reply.headers["ETag"]
         assert reply.headers["Cache-Control"] == "no-cache" and etag
@@ -267,7 +277,7 @@ def test_a_folder_is_listed_again_only_when_it_changes(tmp_path, monkeypatch):
 def test_a_refresh_that_dies_does_not_wedge_the_snapshot(monkeypatch):
     monkeypatch.setattr(threading, "excepthook", lambda args: None)  # the dying thread is the point
     clock, compute = [0.0], Computing()
-    snapshot = board.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
     body, _ = snapshot.get()
     clock[0] = 100.0
 
@@ -291,7 +301,7 @@ def test_the_etag_ignores_what_the_page_never_prints_at_any_depth():
                 "tasks": [{"minutes_since_checkpoint": minutes, "runs": [{"last_activity": last, "active": True}]}]}
 
     boards, clock = iter([shown(1, "a", 1), shown(2, "b", 1), shown(2, "b", 2)]), [0.0]
-    snapshot = board.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
     _, first = snapshot.get()
     clock[0] = 3.0
     snapshot.get()
@@ -306,7 +316,7 @@ def test_collect_falls_back_to_git_head_when_workspace_is_missing_from_worktree_
     twenty, home, monkeypatch,  # noqa: F811
 ):
     repo, _, workspaces = twenty
-    board._rows.clear()
+    board_collect._rows.clear()
     first = collect(repo, home)
     head_calls = []
     real_head = swgit.head
@@ -324,8 +334,8 @@ def test_sensitive_reads_each_workspace_head_for_its_cache_key(twenty, home, mon
     repo, _, _ = twenty
     settings = repo.root / ".factory" / "config.toml"
     settings.write_text('[approvals.categories.auth]\npaths = ["src/auth/**"]\n')
-    board._rows.clear()
-    board._sensitive_cache.clear()
+    board_collect._rows.clear()
+    board_collect._sensitive_cache.clear()
     collect(repo, home)
     head_calls = []
     real_head = swgit.head

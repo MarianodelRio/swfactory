@@ -1,0 +1,332 @@
+"""Standard-library HTTP server and action dispatch for the local board."""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import json
+import os
+import secrets
+import signal
+import socketserver
+import threading
+import time
+import urllib.request
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from swfactory import board_audit, board_merges, board_starts, design, sync, system, task_merges, task_remote_checks
+from swfactory.adapters import agents as agent_providers
+from swfactory.board import cache as board_cache
+from swfactory.board import collect as board_collect
+from swfactory.board import daemon, details, timeline
+from swfactory.board import page as board_page_mod
+from swfactory.board import usage as board_usage
+from swfactory.board_actions import registry as board_actions_registry
+from swfactory.board_actions import spec as board_actions_spec
+from swfactory.output import (
+    EXIT_CONFLICT,
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    EXIT_UNAVAILABLE,
+    EXIT_USAGE,
+    FactoryError,
+    error_envelope,
+    mask_secrets,
+    ok_envelope,
+)
+from swfactory.state import TaskStore, now
+from swfactory.task_context import Context
+
+IDLE_CHECK_SECONDS = 15.0
+MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
+APPROVE_DESIGN = "/api/changes/approve"
+REJECT_DESIGN = "/api/changes/reject"
+SET_GROUP = "/api/changes/group"
+REQUEST_CHANGES = "/api/changes/request-changes"
+TODO_TASK = "/api/tasks/todo"
+LAUNCH_TASK = "/api/tasks/launch"
+REWORK_TASK = "/api/tasks/rework"
+RESUME_TASK = "/api/tasks/resume"
+APPROVE_CATEGORY = "/api/tasks/approve-category"
+FOCUS_TERMINAL = "/api/terminal"
+STOP_RUN = "/api/runs/stop"
+OPEN_RUN = "/api/runs/open"
+CHECK_MERGE = "/api/tasks/check-merge"
+PUBLISH_TASK = "/api/tasks/publish"
+ADD_IDEA = "/api/ideas/add"
+EDIT_IDEA = "/api/ideas/edit"
+DROP_IDEA = "/api/ideas/drop"
+DESIGN_IDEA = "/api/ideas/design"
+IMPROVE_START = "/api/improve/start"
+DISMISS_START = "/api/tasks/dismiss-start"
+DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
+UNBLOCK_TASK = "/api/tasks/unblock"
+RECOVER_TASK = "/api/tasks/recover"
+CLEANUP_TASK = "/api/tasks/cleanup"
+ACTIONS = tuple(board_actions_registry.ACTIONS)
+MAX_BODY = 16 * 1024
+
+
+def act(route: str, body: dict[str, Any], ctx: Context) -> tuple[Mapping[str, Any], list[str]]:
+    """Run one board action; a bad or impossible request is a FactoryError, like in the CLI."""
+    return board_actions_registry.act(route, body, ctx)
+
+
+def _http_status(error: FactoryError) -> int:
+    if error.code.endswith("_not_found"):
+        return 404
+    return {EXIT_USAGE: 400, EXIT_PRECONDITION: 409, EXIT_CONFLICT: 409, EXIT_UNAVAILABLE: 503}.get(
+        error.exit_code, 500)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # HTTPServer looks up the host's name (socket.getfqdn), which can hang for a long time on
+        # macOS; the board only listens on 127.0.0.1 and never needs that name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
+
+def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, home: Path) -> None:
+    """Serve the board in the foreground until stopped (`POST /stop` with the token in
+    `board.json`, Ctrl-C or SIGTERM) or idle for `idle_minutes`."""
+    other = daemon.running(main_checkout, state_dir)
+    if other:
+        raise FactoryError("board_running", f"a board is already running at {other['url']}", EXIT_CONFLICT)
+    last_seen = [time.monotonic()]
+    token = secrets.token_urlsafe(24)
+    # The page's own token for its actions: only in the page this process serves (read same-origin
+    # only, thanks to the Host check), never in board.json, a snapshot or the CLI's answers.
+    action_token = secrets.token_urlsafe(24)
+    acting = threading.Lock()
+    stopping = threading.Event()
+    usage: dict[str, Any] = {"at": 0.0, "accounts": None, "base": None, "as_of": None}
+    usage_caches = {provider.name: board_usage.UsageCache(functools.partial(board_usage.fetch_provider_usage, provider))
+                    for provider in agent_providers.PROVIDERS if provider.usage_args}
+    merges_at = [float("-inf")]
+
+    def compute(jobs: bool) -> dict[str, Any]:
+        ctx = Context(main_checkout, TaskStore(state_dir, {"via": "board_sync"}))  # fresh: Orca may have recovered
+        if jobs and time.monotonic() - merges_at[0] > MERGES_SECONDS:
+            # Recording a merge is a fact, not a decision: the one change the board makes on its
+            # own (the person's clicks go through `act`).
+            sync.fetch(main_checkout, state_dir, force=False)
+            task_merges.record_merges(ctx)
+            task_remote_checks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
+            merges_at[0] = time.monotonic()
+        if jobs:
+            board_merges.watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
+        if usage["accounts"] is None or time.monotonic() - usage["at"] > board_usage.USAGE_SECONDS:
+            usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
+        ctx.use_accounts(usage["accounts"])
+        if usage["base"]:  # asked to Orca once a minute, with the usage; a failure is asked again at once
+            ctx.use_base(usage["base"])
+        orca_found = {name: (usage["accounts"] or {}).get(name) or {} for name in usage_caches}
+        local_usage = {name: got for name, cache in usage_caches.items() if not (orca_found[name].get("session")
+                       or orca_found[name].get("weekly")) and (got := cache.get()) is not None}
+        return board_collect.collect(ctx, home, local_usage=local_usage, fetch_antigravity=False,
+                                     orca_at=usage["as_of"])
+
+    snapshot_cache = board_cache.Snapshot(compute)
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # an idle connection must not hold a thread forever
+
+        def _allowed(self) -> bool:
+            bound = self.server.server_port  # type: ignore[attr-defined]
+            if self.headers.get("Host") in (f"127.0.0.1:{bound}", f"localhost:{bound}"):
+                return True
+            self._drain()
+            self._send(403, "text/plain", b"forbidden")  # another site through DNS rebinding
+            return False
+
+        def do_GET(self) -> None:  # noqa: N802 (http.server API)
+            if not self._allowed():
+                return
+            path = self.path.split("?", 1)[0]
+            if path == "/health":
+                health = {"factory_board": True, "pid": os.getpid(), "repo": str(main_checkout)}
+                return self._send(200, "application/json", json.dumps(health).encode("utf-8"))
+            last_seen[0] = time.monotonic()
+            if path == "/":
+                html = board_page_mod.page(token=action_token).encode("utf-8")
+                return self._send(200, "text/html; charset=utf-8", html)
+            if path == "/api/board":
+                try:
+                    body, etag = snapshot_cache.get()
+                    headers = {"Cache-Control": "no-cache", "ETag": etag}
+                    if self.headers.get("If-None-Match") == etag:
+                        return self._send(304, "application/json", b"", headers)
+                    return self._send(200, "application/json", body, headers)
+                except Exception as exc:  # the page shows it and keeps polling
+                    error = {"error": mask_secrets(f"{type(exc).__name__}: {exc}")}
+                    return self._send(500, "application/json", json.dumps(error).encode("utf-8"))
+            if path == "/api/design":
+                change = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("change") or [""])[0]
+                try:
+                    found = details.design_text(Context(main_checkout, TaskStore(state_dir)), change)
+                except FactoryError as exc:
+                    refused = mask_secrets(json.dumps({"error": exc.message})).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            if path == "/api/tokens":
+                if not self._valid_token(action_token):
+                    return self._send(403, "text/plain", b"forbidden")
+                task_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("task") or [""])[0]
+                try:
+                    found = details.task_tokens(state_dir, task_id)
+                except FactoryError as exc:
+                    refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            if path == "/api/timeline":
+                if not self._valid_token(action_token):
+                    return self._send(403, "text/plain", b"forbidden")
+                task_id = (urllib.parse.parse_qs(self.path.partition("?")[2]).get("task") or [""])[0]
+                try:
+                    found = timeline.task_timeline(state_dir, task_id)
+                except FactoryError as exc:
+                    refused = mask_secrets(json.dumps({"code": exc.code, "error": exc.message})).encode("utf-8")
+                    return self._send(_http_status(exc), "application/json", refused)
+                return self._send(200, "application/json", json.dumps(found).encode("utf-8"))
+            self._send(404, "text/plain", b"not found")
+
+        def _valid_token(self, expected: str | None) -> bool:
+            sent = self.headers.get(daemon.TOKEN_HEADER, "")
+            return expected is not None and sent.isascii() and secrets.compare_digest(sent, expected)
+
+        def _drain(self) -> None:
+            """Read a refused request's body first: answering without reading it makes some
+            systems (Windows) reset the connection before the client reads the answer."""
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return
+            if 0 < length <= MAX_BODY:
+                self.rfile.read(length)
+
+        def do_POST(self) -> None:  # noqa: N802 (http.server API)
+            if not self._allowed():
+                return
+            # `/stop` takes the token in board.json (the CLI's); the page's actions take the action
+            # token embedded in the live page. Neither one opens the other's door.
+            expected = token if self.path == "/stop" else action_token if self.path in ACTIONS else None
+            if not self._valid_token(expected):
+                self._drain()
+                return self._send(403, "text/plain", b"forbidden")
+            if self.path in ACTIONS:
+                return self._action()
+            try:
+                self._send(200, "application/json", b'{"stopping": true}')
+            finally:
+                # An authenticated stop remains valid if the client disconnects mid-response.
+                stopping.set()
+
+        def _action(self) -> None:
+            bound = self.server.server_port  # type: ignore[attr-defined]
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in (f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"):
+                self._drain()
+                return self._send(403, "text/plain", b"forbidden")
+            last_seen[0] = time.monotonic()
+            starting: str | None = None
+            failure: FactoryError | None = None
+            body: dict[str, Any] = {}
+            store = TaskStore(state_dir, {"via": "board"})  # a person's click
+            action = board_actions_registry.ACTIONS[self.path]
+            try:
+                body = self._json_body()
+                if action.tracks_start:  # the card moves now, and a second Start is refused
+                    task_id = design.full_id(board_actions_spec.read_text(body, "task"))
+                    agent = board_actions_spec.read_agent(body, "agent")
+                    board_actions_spec.read_agent(body, "reviewer")
+                    starting = board_starts.begin_start(state_dir, task_id, agent, Context(main_checkout, store))
+                    snapshot_cache.invalidate()
+                # One action at a time: each reads state, then changes it. Requesting changes waits for the
+                # launcher (up to its grace) and the launcher already takes one reply at a time, so it holds nobody.
+                with contextlib.nullcontext() if not action.locked else acting:
+                    data, warnings = act(self.path, body, Context(main_checkout, store))
+                status, envelope = 200, ok_envelope(data, warnings)
+            except FactoryError as exc:
+                status, envelope, failure = _http_status(exc), error_envelope(exc), exc
+            except Exception as exc:  # noqa: BLE001 - still answer with the contract
+                failure = FactoryError("unexpected_error", f"{type(exc).__name__}: {exc}", EXIT_ERROR)
+                status, envelope = 500, error_envelope(failure)
+            if starting:
+                board_starts.end_start(state_dir, starting, failure)
+            snapshot_cache.invalidate()  # the next poll shows what the action changed
+            board_audit.log_action(state_dir / daemon.LOG_FILE, self.path, body, status,
+                                   failure.code if failure else None)
+            self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
+
+        def _json_body(self) -> dict[str, Any]:
+            if self.headers.get_content_type() != "application/json":
+                raise FactoryError("usage_error", "send the action as application/json", EXIT_USAGE)
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                raise FactoryError("usage_error", "Content-Length is required", EXIT_USAGE) from None
+            if not 0 <= length <= MAX_BODY:
+                raise FactoryError("usage_error", f"the action body must be at most {MAX_BODY} bytes", EXIT_USAGE)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                raise FactoryError("usage_error", "the action body is not JSON", EXIT_USAGE) from None
+            if not isinstance(body, dict):
+                raise FactoryError("usage_error", "the action body must be a JSON object", EXIT_USAGE)
+            return body
+
+        def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+                for name, value in (headers or {"Cache-Control": "no-store"}).items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True  # the client went away: nobody to answer, nothing to report
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    try:
+        server = _Server(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        raise FactoryError("board_port_busy", f"cannot listen on 127.0.0.1:{port}: {exc}", EXIT_UNAVAILABLE) from exc
+    bound = server.server_address[1]
+    info_path = state_dir / daemon.INFO_FILE
+    info = {"pid": os.getpid(), "port": bound, "url": f"http://127.0.0.1:{bound}/", "started_at": now(),
+            "repo": str(main_checkout), "token": token, "launch": os.environ.get(daemon.LAUNCH_VARIABLE)}
+    pending = state_dir / f".{daemon.INFO_FILE}.{os.getpid()}.tmp"  # readers never see a half-written file
+    pending.write_text(json.dumps(info) + "\n", encoding="utf-8")
+    system.replace(pending, info_path)
+
+    def watch() -> None:
+        while not stopping.wait(IDLE_CHECK_SECONDS):
+            if time.monotonic() - last_seen[0] > idle_minutes * 60:
+                stopping.set()
+        server.shutdown()
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stopping.set()
+        server.server_close()
+        snapshot_cache.close()
+        if daemon.read_info(state_dir).get("token") == token:
+            info_path.unlink(missing_ok=True)

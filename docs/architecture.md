@@ -79,22 +79,19 @@ published to PyPI via GitHub Actions trusted publishing.
 - `telemetry.py` — Codex rollout adapter: parses known envelopes, never executes transcript code.
 - `improve.py` — `swfactory improve extract`/`audit [--installed]`: deterministic evidence for improving
   swfactory itself, from task state + Claude Code/Codex/Antigravity session transcripts.
-- `board.py` — local board HTTP server (127.0.0.1, polls `/api/board`; `/api/design` serves a
-  change's `design.md`; `/api/tokens` serves a task's tokens behind the action token) with two tabs, Planning (ideas, changes as features, their designs and
-  tasks) and Development (To do, In progress, In review, Done). On its own it only records observed
-  facts (merges, deploys). The person's clicks POST actions (approve a design, group a change, send
-  a task to To do, claim+launch a task, request changes on a finished one, resume a task, approve a
-  sensitive category, add/drop/design an idea, ask a designer for changes,
-  reject a design, unblock, recover or clean up a task, focus/stop/reopen a run's terminal) that call exactly the
-  `design`/`tasks`/`planning` functions the CLI calls, authenticated by a per-process action token
-  embedded only in the live page (distinct from `/stop`'s token in `board.json`) behind the
-  Host/Origin checks. It stays cheap beside the agents, with no loop of its own: `Snapshot` serves
-  the last board and recomputes it in one thread behind a request (the first request, and the one
-  after an action, wait), the periodic jobs (fetch, merges, deploys, accounts) run in that thread,
-  an unchanged board is a 304 (`ETag` of the body without `generated_at`), a task's row is reused
-  until its state, definition, design, config, base or workspace commit change (60 s at most), and
-  parsed YAML and the agents' folder listings are cached. The page re-renders only when what it
-  shows changes; relative times are updated in place. Its HTML/CSS/JS live under `templates/board/`
+- `board/` — local board package (empty `__init__.py`):
+  - `board/attention.py` — attention items (`needs_you`, `agent_stopped`, approvals, designer state) for tasks, changes, and designers.
+  - `board/cache.py` — in-memory `Snapshot` cache and `ETag` hashing (`UNSHOWN` keys excluded).
+  - `board/changes.py` — change and idea view models for the Planning tab.
+  - `board/collect.py` — collects and assembles the `/api/board` snapshot payload (reusing task rows up to `ROW_SECONDS`).
+  - `board/daemon.py` — detached board server lifecycle (`start`, `stop`, `status`, `running`, `open_board`, `TOKEN_HEADER`).
+  - `board/details.py` — design text, summary, and task token counts for `/api/design` and `/api/tokens`.
+  - `board/page.py` — renders the board HTML page and offline HTML `snapshot`.
+  - `board/server.py` — standard-library HTTP server (127.0.0.1, polls `/api/board`, `/api/design`, `/api/tokens`, `/api/timeline`, action routes) and action dispatch (`act`).
+  - `board/timeline.py` — run timeline builder for `/api/timeline` and board snapshots.
+  - `board/usage.py` — provider usage polling and `UsageCache` for the board.
+  - `board/watch.py` — background CI and code-scanning status cache for finished tasks.
+  Its HTML/CSS/JS live under `templates/board/`
   (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, and `js/*.js` ordered by
   `board_page.PARTS` in `board_page.py`): add a new UI piece to the matching `js/*.js` module (or register a new one in `PARTS`).
 - `board_starts.py` — in-memory start markers for the board: tracks tasks currently starting and
@@ -102,7 +99,7 @@ published to PyPI via GitHub Actions trusted publishing.
 - `board_merges.py` — merge checks and `MERGE_WAIT_SECONDS` polling cache for ready-to-merge tasks on
   the board.
 - `board_actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`,
-  `task.py`, `run.py`, `idea.py`), and registry/dispatcher (`registry.py`) used by `board.py`.
+  `task.py`, `run.py`, `idea.py`), and registry/dispatcher (`registry.py`) used by `board/server.py`.
 - `report.py` — `swfactory report`: a redacted, allowlisted, read-only block to paste into a bug
   report (versions, tool and Orca status, repo counts and key names, doctor's problems/warnings);
   home/repo paths, user and host names replaced, secrets masked, replacements counted.

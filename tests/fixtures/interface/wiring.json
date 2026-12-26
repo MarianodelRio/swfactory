@@ -1245,7 +1245,7 @@
   ],
   "board start": [
     {
-      "fn": "board.start",
+      "fn": "board.daemon.start",
       "args": [
         "<MAIN>",
         "<STATE>",
@@ -1256,7 +1256,7 @@
   ],
   "board open": [
     {
-      "fn": "board.open_board",
+      "fn": "board.daemon.open_board",
       "args": [
         "<MAIN>",
         "<STATE>",
@@ -1274,7 +1274,7 @@
       "kwargs": {}
     },
     {
-      "fn": "board.serve",
+      "fn": "board.server.serve",
       "args": [
         "<MAIN>",
         "<STATE>",
@@ -1287,7 +1287,7 @@
   ],
   "board status": [
     {
-      "fn": "board.status",
+      "fn": "board.daemon.status",
       "args": [
         "<MAIN>",
         "<STATE>"
@@ -1297,7 +1297,7 @@
   ],
   "board stop": [
     {
-      "fn": "board.stop",
+      "fn": "board.daemon.stop",
       "args": [
         "<MAIN>",
         "<STATE>"
@@ -1307,7 +1307,7 @@
   ],
   "board snapshot": [
     {
-      "fn": "board.snapshot",
+      "fn": "board.page.snapshot",
       "args": [
         {
           "__type__": "Context",

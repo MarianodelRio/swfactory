@@ -11,7 +11,6 @@ from test_review_runs import report, reserve
 from test_review_runs import working as working  # noqa: F401
 
 from swfactory import (
-    board,
     git,
     improve,
     proof,
@@ -24,6 +23,7 @@ from swfactory import (
     task_status,
     task_verify,
 )
+from swfactory.board import collect
 from swfactory.output import FactoryError
 
 
@@ -220,7 +220,7 @@ def test_old_review_types_are_history_and_do_not_satisfy_the_gate(ctx):
     ctx.store.update_task(TASK, lambda s: {**s, "review_runs": [old, quality], "reviews": [report]}, "legacy")
     assert status(ctx) == {"review": "missing"}
     # history in the views: no gate of theirs, and one review everywhere
-    row = next(t for t in board.collect(ctx, ctx.main_checkout.parent / "home")["tasks"] if t["id"] == TASK)
+    row = next(t for t in collect.collect(ctx, ctx.main_checkout.parent / "home")["tasks"] if t["id"] == TASK)
     assert row["review_status"] == {"review": "missing"}
     assert [r["type"] for r in row["review_details"]] == ["conformance"]
     listed = next(t for t in task_status.status(ctx)[0]["tasks"] if t["id"] == TASK)

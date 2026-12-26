@@ -1,0 +1,46 @@
+"""Render the board HTML page and offline HTML snapshot."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from swfactory import board_page
+from swfactory.board import collect as board_collect
+from swfactory.board import details, timeline
+from swfactory.output import FactoryError
+from swfactory.task_context import Context
+
+
+def page(data: dict[str, Any] | None = None, token: str = "") -> str:
+    """The board page; with `data` the board is embedded (a snapshot) and does not poll. `token` is
+    the running board's action token: only the live page gets it (a snapshot has no actions)."""
+    html = board_page.template()
+    embedded = "null" if data is None else _script_json(data)
+    return html.replace("__BOARD_DATA__", embedded).replace("__BOARD_TOKEN__", _script_json(token))
+
+
+def _script_json(value: Any) -> str:
+    """JSON safe inside <script>: no "<", ">" or "&" can end it or start a comment."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def snapshot(ctx: Context, home: Path, out: Path) -> dict[str, Any]:
+    data = board_collect.collect(ctx, home)
+    designs = {}  # a snapshot has no server to read a design from: it carries them, masked
+    for change in data["changes"]:
+        try:
+            designs[change["id"]] = details.design_text(ctx, change["id"])
+        except FactoryError:  # no design.md yet
+            continue
+    data["designs"] = designs
+    timelines = {}
+    for task in data["tasks"]:
+        try:
+            timelines[task["id"]] = timeline.task_timeline(ctx.store.root, task["id"])
+        except FactoryError:
+            continue
+    data["timelines"] = timelines
+    out.write_text(page(data), encoding="utf-8")
+    return {"snapshot": str(out)}

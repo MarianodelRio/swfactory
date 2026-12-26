@@ -13,10 +13,18 @@ import pytest
 from conftest import cli, set_home
 from launcher_support import make_run
 
-from swfactory import agents, board, config, limits, sessions, system, tokens
+from swfactory import (
+    agents,
+    config,
+    limits,
+    sessions,
+    system,
+    tokens,
+)
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
 from swfactory.adapters.agents.base import RepoPlan
+from swfactory.board import collect
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 
@@ -244,7 +252,7 @@ def test_fake_provider_board_usage_and_sources(
     ctx = Context(repo.root, store)
     ctx.use_base("main")
     ctx.use_accounts({})
-    data = board.collect(ctx, tmp_path / "home", fetch_antigravity=False)
+    data = collect.collect(ctx, tmp_path / "home", fetch_antigravity=False)
 
     assert data["sources"]["fakeagent"] == "unavailable"
     fake_usage = [entry for entry in data["usage"] if entry["provider"] == "fakeagent"]

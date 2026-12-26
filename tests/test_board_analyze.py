@@ -5,7 +5,8 @@ import json
 from test_board import get, home, live, post, run_page  # noqa: F401
 from test_claim_launch import orca_calls
 
-from swfactory import board, runs
+from swfactory import runs
+from swfactory.board import collect, server
 from swfactory.cli import spec as swcli
 
 DOM_HARNESS = """
@@ -30,27 +31,27 @@ Element.prototype.querySelector = function(sel) {
 
 def test_board_improve_start_validation_and_launch(live, fake_orca):  # noqa: F811
     url, token, _state = live
-    status, data = post(url + board.IMPROVE_START, {}, token)
+    status, data = post(url + server.IMPROVE_START, {}, token)
     assert status == 400 and data["error"]["code"] == "usage_error"
 
-    status, data = post(url + board.IMPROVE_START, {"since": "2026-12-01", "all": True}, token)
+    status, data = post(url + server.IMPROVE_START, {"since": "2026-12-01", "all": True}, token)
     assert status == 400 and data["error"]["code"] == "usage_error"
 
-    status, data = post(url + board.IMPROVE_START, {"all": "yes"}, token)
+    status, data = post(url + server.IMPROVE_START, {"all": "yes"}, token)
     assert status == 400 and data["error"]["code"] == "usage_error"
 
-    status, data = post(url + board.IMPROVE_START, {"since": 123}, token)
+    status, data = post(url + server.IMPROVE_START, {"since": 123}, token)
     assert status == 400 and data["error"]["code"] == "usage_error"
 
-    status, data = post(url + board.IMPROVE_START, {"since": "2026-12-01", "agent": "unknown"}, token)
+    status, data = post(url + server.IMPROVE_START, {"since": "2026-12-01", "agent": "unknown"}, token)
     assert status == 400 and data["error"]["code"] == "usage_error"
 
-    status, data = post(url + board.IMPROVE_START, {"since": "2026-12-01", "agent": "claude"}, token)
+    status, data = post(url + server.IMPROVE_START, {"since": "2026-12-01", "agent": "claude"}, token)
     assert status == 200 and data["ok"], data
     assert data["data"]["agent"] == "claude"
     assert len(orca_calls(fake_orca, "terminal create")) == 1
 
-    status, data = post(url + board.IMPROVE_START, {"all": True, "agent": "claude"}, token)
+    status, data = post(url + server.IMPROVE_START, {"all": True, "agent": "claude"}, token)
     assert status == 409 and data["error"]["code"] == "improve_running"
 
 
@@ -58,7 +59,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
     ctx = swcli.task_context()
 
     # 1. none
-    assert board.collect(ctx, home)["analysis"] is None
+    assert collect.collect(ctx, home)["analysis"] is None
 
     # 2. working
     run = runs.create(store.root, {"kind": "improve", "id": "repo"}, "analyst", "claude",
@@ -66,7 +67,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
     runs.update(store.root, run["id"], lambda r: r.update(
         status="running", agent_state="working", terminal={"opener": "orca", "ref": "term-1"},
     ))
-    collected = board.collect(ctx, home)
+    collected = collect.collect(ctx, home)
     assert collected["analysis"] is not None
     assert collected["analysis"]["agent"]["run"] == run["id"]
     assert collected["analysis"]["agent"]["active"] is True
@@ -78,7 +79,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
         "session_id": "s1",
         "last_assistant_message": "Which issues should I file?",
     })
-    collected = board.collect(ctx, home)
+    collected = collect.collect(ctx, home)
     assert collected["analysis"]["agent"]["state"] == "asking"
     assert collected["analysis"]["attention"]["kind"] == "needs_you"
 
@@ -87,7 +88,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
         "session_id": "s1",
         "last_assistant_message": "Waiting for your next instruction.",
     })
-    collected = board.collect(ctx, home)
+    collected = collect.collect(ctx, home)
     assert collected["analysis"]["agent"]["state"] == "idle"
     assert collected["analysis"]["attention"]["kind"] == "agent_stopped"
 
@@ -95,7 +96,7 @@ def test_board_collect_analysis_states(project, store, home):  # noqa: F811
     runs.update(store.root, run["id"], lambda r: r.update(
         status="finished", end_reason="stopped", ended_at="2026-12-20T10:00:00Z",
     ))
-    collected = board.collect(ctx, home)
+    collected = collect.collect(ctx, home)
     assert collected["analysis"]["agent"]["active"] is False
     assert collected["analysis"]["attention"] is None
     assert collected["analysis"]["last_at"] == "2026-12-20T10:00:00Z"
