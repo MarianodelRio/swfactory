@@ -388,3 +388,9 @@ def test_non_account_errors_have_no_account_error_kind(tmp_path, error):
     run = create(tmp_path)
     runs.record_event(tmp_path, run["id"], "StopFailure", {"error": error})
     assert runs.read(tmp_path, run["id"]).get("error_kind") is None
+
+
+def test_list_runs_skips_stray_non_run_id_files(tmp_path):
+    run = create(tmp_path)
+    (tmp_path / "runs" / f"._{run['id']}.json").write_bytes(b"\x00\x05\x16\x07")
+    assert [r["id"] for r in runs.list_runs(tmp_path)] == [run["id"]]

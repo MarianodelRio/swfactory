@@ -107,6 +107,9 @@ def test_batch_shims_never_get_text_cmd_would_reinterpret(arg):
 def test_check_commands_on_posix_are_split_like_a_shell(monkeypatch):
     monkeypatch.setattr(system, "WINDOWS", False)
     assert system.command_line('python -c "print(1)" tests/x.py') == ["python", "-c", "print(1)", "tests/x.py"]
+    for blank in ("", "   "):
+        with pytest.raises(ValueError):
+            system.command_line(blank)
 
 
 def test_check_commands_on_windows_keep_their_text(monkeypatch):

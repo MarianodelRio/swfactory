@@ -122,8 +122,7 @@ def load_config(path: Path) -> dict[str, Any]:
         raise _invalid("memory must be a table")
     for name in ("paths", "behavior_paths"):
         value = memory.get(name, [])
-        if not isinstance(value, list) or not all(isinstance(p, str) and p.strip() and not p.startswith("/")
-                                                and ".." not in p.split("/") for p in value):
+        if not isinstance(value, list) or not all(_relative_path(p) for p in value):
             raise _invalid(f"memory.{name} must contain relative repository path globs")
 
     _validate(config)
@@ -348,7 +347,7 @@ def _validate_adr_config(adr: Any) -> None:
     for field in ("dir", "filename_regex", "superseded_marker"):
         if field in adr:
             _str(f"docs.adr.{field}", adr[field])
-    if "dir" in adr and (adr["dir"].startswith("/") or ".." in adr["dir"].split("/")):
+    if "dir" in adr and not _relative_path(adr["dir"]):
         raise _invalid(f"docs.adr.dir must be a relative repository path, got {adr['dir']!r}")
     for field in ("filename_regex", "superseded_marker"):
         if field in adr:

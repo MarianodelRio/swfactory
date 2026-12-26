@@ -18,6 +18,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from swfactory.core.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
     EXIT_PRECONDITION,
+    EXIT_USAGE,
     FactoryError,
     mask_secrets,
 )
@@ -78,6 +80,9 @@ def empty_state(task_id: str) -> State:
     }
 
 
+TASK_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # one path component, never `..`
+
+
 class TaskStore:
     def __init__(self, root: Path, actor: dict[str, str] | None = None) -> None:
         """`actor` is written as `by` on every event: by default the agent run in SWFACTORY_RUN, else the CLI."""
@@ -85,14 +90,20 @@ class TaskStore:
         run = os.environ.get("SWFACTORY_RUN")
         self.actor = actor or ({"via": "agent", "run": run} if run else {"via": "cli"})
 
+    def _file(self, task_id: str, suffix: str) -> Path:
+        """`<root>/<task_id><suffix>`, refusing an id that is not a plain file name (`../x`, `a/b`)."""
+        if not TASK_FILE_NAME.fullmatch(task_id):
+            raise FactoryError("invalid_task_id", f"not a task id: {task_id!r}", EXIT_USAGE)
+        return self.root / f"{task_id}{suffix}"
+
     def _json(self, task_id: str) -> Path:
-        return self.root / f"{task_id}.json"
+        return self._file(task_id, ".json")
 
     def _events(self, task_id: str) -> Path:
-        return self.root / f"{task_id}.events.jsonl"
+        return self._file(task_id, ".events.jsonl")
 
     def _claim(self, task_id: str) -> Path:
-        return self.root / f"{task_id}.lock"
+        return self._file(task_id, ".lock")
 
     def read_task(self, task_id: str) -> State | None:
         """The current state, rebuilt from the events if the JSON is missing or corrupted; None if
@@ -103,7 +114,7 @@ class TaskStore:
         except FileNotFoundError:
             if not self._events(task_id).exists() or self._events(task_id).stat().st_size == 0:
                 return None
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             pass
         with self._locked(task_id):
             state = self.rebuild_from_events(task_id)
@@ -135,12 +146,12 @@ class TaskStore:
 
     def rebuild_from_events(self, task_id: str) -> State:
         path = self._events(task_id)
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines = path.read_bytes().splitlines() if path.exists() else []
         for line in reversed(lines):
             try:
-                state: State = json.loads(line)["state"]
+                state: State = json.loads(line.decode("utf-8"))["state"]
                 return state
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
                 continue
         message = f"{self._json(task_id)} is unreadable and has no events to rebuild it"
         raise FactoryError("state_corrupted", message, EXIT_ERROR)
@@ -183,7 +194,7 @@ class TaskStore:
             if self._events(task_id).stat().st_size == 0:
                 return empty_state(task_id)
             return self.rebuild_from_events(task_id)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return self.rebuild_from_events(task_id)
 
     def _write_json(self, task_id: str, state: State) -> None:
