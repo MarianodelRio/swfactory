@@ -21,7 +21,6 @@ from swfactory.output import (
     mask_secrets,
     ok_envelope,
     render,
-    verify_line,
 )
 
 LEVELS: tuple[tuple[str, str], ...] = (
@@ -173,14 +172,14 @@ def main(argv: list[str] | None = None) -> int:
     if output_mode == "silent":  # silent: whatever a hook prints reaches the agent
         return EXIT_OK
     # A renderer gets the whole data; `task wait --full` prints it as any other command.
-    markdown_unless_full = spec.markdown_unless_full if spec else (args.command == "task wait")
+    markdown_unless_full = spec.markdown_unless_full if spec else False
     markdown = None if as_json or (args.full and markdown_unless_full) else MARKDOWN.get(args.command)
     handled = data
     if not args.full and markdown is None:
         rule = spec.compact if spec else COMPACT.get(args.command, Compact())
         data = compact(rule, data)
     envelope = ok_envelope(data, warnings)
-    line_fn = spec.line if spec else (verify_line if args.command == "task verify" else None)
+    line_fn = spec.line if spec else None
     if not as_json and not args.full and line_fn is not None and (line := line_fn(dict(handled))):
         markdown = lambda _: "\n".join([line, *(f"warning: {w}" for w in warnings)])  # noqa: E731
     return _emit(envelope, as_json, EXIT_OK, markdown)

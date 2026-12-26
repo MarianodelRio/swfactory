@@ -110,54 +110,6 @@ LINE_KEPT = 200
 FAILURE_LINES = 20
 
 
-def _task_list(data: dict[str, Any]) -> dict[str, Any]:
-    return {"tasks": [{key: task[key] for key in ("id", "title", "state")} for task in data["tasks"]]}
-
-
-def _wait(data: dict[str, Any]) -> dict[str, Any]:
-    """`task wait` without `--full`."""
-    if "sensitive" in data:  # `--approval`
-        return {key: data[key] for key in ("pending", "sensitive", "next_step") if key in data}
-    if data["pending"]:
-        return {"pending": True, **{key: data[key] for key in ("waiting_for_person", "next_step") if key in data}}
-    if "limited" in data:
-        return {key: data[key] for key in ("pending", "limited", "next_step")}
-    if "stalled" in data:
-        return {key: data[key] for key in ("pending", "stalled", "next_step")}
-    review = data["review"]
-    if not review:
-        return {"pending": False, "status": data["run"]["status"]}
-    counts = {severity: sum(f["severity"] == severity for f in review["findings"])
-              for severity in ("blocker", "major", "minor")}
-    summary = {"verdict": review["verdict"], "round": review["round"], "findings": counts, "open": data["open"]}
-    return {**summary, "historical": True} if review.get("historical") else summary
-
-
-def wait_line(data: dict[str, Any]) -> str:
-    """`task wait` for a person: one line."""
-    summary = _wait(data)
-    if "sensitive" in summary:
-        waiting = ", ".join(f"{c['category']} ({', '.join(c['files'])})" for c in summary["sensitive"]
-                            if c["state"] != "approved")
-        return f"approval pending: {waiting}" if waiting else "sensitive categories approved"
-    if summary.get("pending"):
-        return "review pending" + (f": {summary['waiting_for_person']}" if "waiting_for_person" in summary else "")
-    if "stalled" in summary:
-        return f"review stalled: {summary['stalled']}; {summary['next_step']}"
-    if "limited" in summary:
-        stopped = summary["limited"]
-        return (f"reviewer limited ({stopped['provider']}, resets {stopped['resets_at'] or 'unknown'}): "
-                f"{summary['next_step']}")
-    if "status" in summary:
-        return f"review {summary['status']}"
-    counts = ", ".join(f"{count} {severity}" for severity, count in summary["findings"].items())
-    line = f"review {summary['verdict']}, round {summary['round']}: {counts}"
-    if summary.get("historical"):
-        line += " (historical: it does not cover the current work)"
-    for finding in summary["open"]:
-        where = ":".join(str(finding[key]) for key in ("file", "line") if finding[key])
-        line += f"; open {finding['id']} {where}: {' '.join(finding['problem'].split())}"
-    return line
 
 
 def compact_checks(data: dict[str, Any]) -> dict[str, Any]:
@@ -172,67 +124,7 @@ def compact_checks(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "checks": checks}
 
 
-def _acceptance(entries: dict[str, Any]) -> dict[str, Any]:
-    """Criteria verified here, out of all; those left to the PR's CI are not pending."""
-    status = {ac: entry.get("status") for ac, entry in entries.items()}
-    return {"verified": sum(s == "verified" for s in status.values()), "total": len(status),
-            "pending": [ac for ac, s in status.items() if s not in ("verified", "deferred")]}
-
-
-def _verify(data: dict[str, Any]) -> dict[str, Any]:
-    """`task verify` after a run; `--manual` and `--refresh` are left as they are."""
-    if "executions" not in data:
-        return data
-    out: dict[str, Any] = {
-        "status": data["status"], "ran": data["ran"], "reused": data["reused"],
-        "failed": [{"id": f["id"], "evidence": f["evidence"]} for f in data["failed"]],
-        "seconds": data["seconds"],
-    }
-    if data.get("quick"):
-        out["quick"] = True
-    if "acceptance" in data:
-        out["acceptance"] = _acceptance(data["acceptance"])
-    return out
-
-
-def verify_line(data: Mapping[str, Any]) -> str | None:
-    """The one line a person reads after `task verify`; None for `--manual` and `--refresh`."""
-    if "executions" not in data:
-        return None
-    if data.get("quick"):
-        if data["status"] == "pass":
-            return (f"{data['task']} verify --quick: PASS — ran {len(data['ran'])} checks "
-                    f"(no evidence recorded); {data['seconds']} s")
-        failed = ", ".join(f"{f['id'].removeprefix('check:')} ({f['reason']})"
-                           + (f" — log: {f['evidence']}" if f["evidence"] else "") for f in data["failed"])
-        return f"{data['task']} verify --quick: FAIL {failed}"
-    ac = _acceptance(data["acceptance"])
-    criteria = f"AC {ac['verified']}/{ac['total']} verified"
-    if deferred := ac["total"] - ac["verified"] - len(ac["pending"]):
-        criteria += f", {deferred} left to CI"
-    if ac["pending"]:
-        criteria += f" (pending: {', '.join(ac['pending'])})"
-    if data["status"] == "pass":
-        return (f"{data['task']} verify: PASS — ran {len(data['ran'])}, reused {len(data['reused'])} checks; "
-                f"{criteria}; {data['seconds']} s")
-    failed = ", ".join(f"{f['id'].removeprefix('check:')} ({f['reason']})"
-                       + (f" — evidence: {f['evidence']}" if f["evidence"] else "") for f in data["failed"])
-    return f"{data['task']} verify: FAIL {failed}; {criteria}"
-
-
 ALL = "*"
-
-
-def _review_started(data: dict[str, Any]) -> dict[str, Any]:
-    """`task review` without the reviewer's prompt and the reserved run: the lead never relays them."""
-    return {k: v for k, v in data.items() if k not in ("prompt", "run")}
-
-
-def _review_completed(data: dict[str, Any]) -> dict[str, Any]:
-    """`task review-complete` without what the report repeats (`submitted_report`), the diagnosis and the digest."""
-    drop = ("submitted_report", "diagnosis", "design_digest")
-    review = {k: v for k, v in data.get("review", {}).items() if k not in drop}
-    return {**data, "review": review} if "review" in data else data
 
 
 class Compact(NamedTuple):
@@ -241,15 +133,6 @@ class Compact(NamedTuple):
 
 
 COMPACT: dict[str, Compact] = {
-    "task list": Compact(_task_list, ("tasks",)),
-    "task show": Compact(payload=("rework",)),  # `task_show.brief_task` already built the compact shape
-    "task checkpoint": Compact(payload=("notes",)),
-    "task finish": Compact(payload=("notes", "open_findings")),
-    "task verify": Compact(_verify, ("failed",)),
-    "task review": Compact(_review_started, ("findings", "notes")),
-    "task review-complete": Compact(_review_completed, ("findings",)),
-    "task wait": Compact(_wait, ("findings", "open", "limited", "stalled", "waiting_for_person", "next_step")),
-    "task recover": Compact(payload=("reviews", "commits", "git_status")),
 }
 
 
