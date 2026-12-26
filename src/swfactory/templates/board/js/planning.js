@@ -190,7 +190,7 @@ function featureRow(change) {
     actions = [button(tr("Read design"), { cls: "sm", onclick: () => openChange(change.id) }),
       approveControl(change, tr("Approve"), tr("Approve {id}?", { id: change.id }), "sm")];
   } else if (canAct() && sendable.length) {
-    actions = button(sendable.length === 1 ? tr("Send to To do") : tr("Send {count} to To do", { count: sendable.length }), { cls: "sm desk", key: "send:" + change.id,
+    actions = button(sendable.length === 1 ? tr("Send to To do") : tr("Send {count} to To do", { count: sendable.length }), { cls: "sm", key: "send:" + change.id,
       onclick: () => sendable.length === 1 ? sendToDo(sendable[0]) : runBatch(sendable, (t) => "todo:" + t.id, "api/tasks/todo",
         (t) => ({ task: t.id, remove: false }), (n) => trn("Sent {count} task to To do", n)) });
   }

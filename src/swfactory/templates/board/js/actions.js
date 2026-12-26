@@ -141,13 +141,14 @@ function providerPick(id, label, values, name, onchange) {
 }
 function providerForm(values, withReviewer) {
   const { installed, agent, reviewer } = data.providers;
-  values.agent = values.agent || agent || installed[0];
+  const pickInstalled = (wanted, fallback) => (!installed.length || installed.includes(wanted)) ? wanted : fallback;
+  values.agent = pickInstalled(values.agent || agent, installed[0]);
   const warning = h("div", { class: "warn-line", role: "status" });
   const warn = () => { warning.textContent = usageWarning(values.agent); };
   warn();
   // With no reviewer configured it follows the lead until the person picks one.
   let follows = !reviewer && !values.reviewer;
-  values.reviewer = values.reviewer || reviewer || values.agent;
+  values.reviewer = pickInstalled(values.reviewer || reviewer, values.agent);
   const reviews = h("div", { class: "form" });
   const showReviewer = () => reviews.replaceChildren(...providerPick("f-reviewer", tr("Reviews|verb"), values, "reviewer",
     () => { follows = false; }));
