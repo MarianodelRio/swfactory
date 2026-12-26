@@ -29,14 +29,16 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, init_skills, runs, task_context, telemetry
+from swfactory import init_skills, task_context
+from swfactory.adapters import git, telemetry
 from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.agents import codex as codex_adapter
+from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core import clock, system
 from swfactory.core.output import EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.state import State, TaskStore
-from swfactory.telemetry import BAD, jsonl
+from swfactory.store import config, runs
+from swfactory.store.state import State, TaskStore
 
 REPEATED_LIMIT = 20
 
@@ -282,10 +284,8 @@ def _lifecycle(record: State, store: TaskStore) -> dict[str, Any]:
         "review_period": record.get("review_period", 0),
         "review_diagnosis": record.get("review_diagnosis"),
         "review_history_scope": "recorded results only; unrecorded historical reviews are unknown",
-        "state": record.get("state"),
-        "blocked_reason": record.get("blocked_reason"),
-        "attempts": len(attempts),
-        "recoveries": max(0, len(attempts) - 1),
+        "state": record.get("state"), "blocked_reason": record.get("blocked_reason"),
+        "attempts": len(attempts), "recoveries": max(0, len(attempts) - 1),
         "agents": [a.get("agent") for a in attempts],
         "models": [a.get("model") for a in attempts],
         "reviews": by_type,

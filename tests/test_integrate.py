@@ -138,7 +138,7 @@ def test_only_a_merged_task_is_cleaned_up(finished, capsys):  # noqa: F811
 
 def merged_ctx(finished, capsys):  # noqa: F811
     from swfactory import task_context
-    from swfactory.state import TaskStore
+    from swfactory.store.state import TaskStore
 
     merge(finished, capsys)
     return task_context.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
@@ -187,8 +187,8 @@ def test_cleanup_preview_shows_the_refusal_for_uncommitted_files(finished, capsy
 def test_cleanup_is_refused_while_an_agent_runs_in_the_workspace(finished, capsys):  # noqa: F811
     from launcher_support import set_liveness
 
-    from swfactory import runs
     from swfactory.board import server
+    from swfactory.store import runs
 
     ctx = merged_ctx(finished, capsys)
     state = finished["repo"].root / ".factory" / "state"
@@ -208,7 +208,7 @@ def test_cleanup_is_refused_while_an_agent_runs_in_the_workspace(finished, capsy
 def test_cleanup_always_closes_ended_terminals_and_cleans_up(finished, fake_orca, capsys):  # noqa: F811
     from launcher_support import set_liveness
 
-    from swfactory import runs
+    from swfactory.store import runs
 
     set_git(finished["repo"], cleanup="always")
     state = finished["repo"].root / ".factory" / "state"
@@ -224,7 +224,7 @@ def test_cleanup_always_closes_ended_terminals_and_cleans_up(finished, fake_orca
 def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finished, fake_orca, capsys):  # noqa: F811
     from launcher_support import set_liveness
 
-    from swfactory import config, runs
+    from swfactory.store import config, runs
 
     set_git(finished["repo"], cleanup="always")
     state = finished["repo"].root / ".factory" / "state"

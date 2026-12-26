@@ -15,7 +15,6 @@ from test_review_runs import working as working  # noqa: F401
 from test_shared_verification import command
 
 from swfactory import (
-    config,
     freshness,
     landing,
     reviews,
@@ -25,7 +24,8 @@ from swfactory import (
     task_finish,
     task_show,
 )
-from swfactory import git as gitmod
+from swfactory.adapters import git as gitmod
+from swfactory.store import config
 
 KEEP = ("keep", "keep")
 CODE = ("repeat", "keep")

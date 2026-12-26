@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from swfactory import terminals
+from swfactory.adapters import terminals
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 ARGV = ["swfactory", "agent", "run", "--run", "r1"]

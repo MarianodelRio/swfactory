@@ -26,17 +26,18 @@ import pytest
 from records_check import check as check_record
 from test_design_parse import VALID
 
-from swfactory import critiques as swcritiques
-from swfactory import git as swgit
-from swfactory import models, terminals, trust
-from swfactory import orca as sworca
+from swfactory import models, trust
 from swfactory import planning as swplanning
 from swfactory import quick_records as swquick_records
-from swfactory import runs as swruns
 from swfactory import spawn as swspawn
+from swfactory.adapters import git as swgit
+from swfactory.adapters import orca as sworca
+from swfactory.adapters import terminals
 from swfactory.cli.dispatch import main
 from swfactory.domain import records as swrecords
-from swfactory.state import TaskStore, now
+from swfactory.store import critiques as swcritiques
+from swfactory.store import runs as swruns
+from swfactory.store.state import TaskStore, now
 
 CHANGE = "CHG-0012"
 TASK = "CHG-0012-01"
@@ -131,7 +132,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
             monkeypatch.delenv(name)
     monkeypatch.delenv("TMUX", raising=False)  # tests that want an inside-tmux session set it explicitly
     real_which = shutil.which  # an installed swfactory is never the one a test's hooks or launcher run
-    monkeypatch.setattr("swfactory.agents.shutil.which",
+    monkeypatch.setattr("swfactory.adapters.agents.commands.shutil.which",
                         lambda name, *args, **kw: None if name == "swfactory" else real_which(name, *args, **kw))
     # No test reads or writes an agent's real settings (~/.claude.json, $CLAUDE_CONFIG_DIR, ~/.codex): swfactory's
     # first-time trust step edits them. HOME and CODEX_HOME point into a temporary folder of the test

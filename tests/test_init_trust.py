@@ -10,7 +10,8 @@ import pytest
 from conftest import cli
 from test_init import plan
 
-from swfactory import hosts, init_detect, orca, trust, workspace_host
+from swfactory import init_detect, trust
+from swfactory.adapters import hosts, orca, workspace_host
 from swfactory.adapters.agents import get
 
 

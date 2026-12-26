@@ -2,10 +2,10 @@
 
 Raises FactoryError with these codes:
 - task_not_found (EXIT_PRECONDITION): no approved change has a task with that id.
-- task_claimed (EXIT_CONFLICT): the task is already claimed (from swfactory.state).
+- task_claimed (EXIT_CONFLICT): the task is already claimed (from swfactory.store.state).
 - task_not_ready (EXIT_PRECONDITION): claim of a task that is not `ready` (the reason is given).
 - approval_not_on_base (EXIT_PRECONDITION): the approval commit is not on the base branch.
-Plus the codes of swfactory.orca (Orca unavailable, not local, ...).
+Plus the codes of swfactory.adapters.orca (Orca unavailable, not local, ...).
 """
 
 from __future__ import annotations
@@ -17,8 +17,6 @@ from typing import Any
 
 from swfactory import (
     design,
-    git,
-    hosts,
     planning,
     task_branch,
     task_catalog,
@@ -26,9 +24,10 @@ from swfactory import (
     task_views,
     workspaces,
 )
+from swfactory.adapters import git, hosts
 from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, task_states
-from swfactory.state import State
+from swfactory.store.state import State
 from swfactory.task_context import Context
 
 

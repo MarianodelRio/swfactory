@@ -9,19 +9,11 @@ from typing import Any
 import pytest
 from conftest import TASK, cli
 
-from swfactory import (
-    config,
-    hosts,
-    orca,
-    runs,
-    spawn,
-    task_cards,
-    task_catalog,
-    terminals,
-    workspace_host,
-)
+from swfactory import spawn, task_cards, task_catalog
+from swfactory.adapters import hosts, orca, terminals, workspace_host
 from swfactory.core.output import FactoryError
-from swfactory.state import State, TaskStore
+from swfactory.store import config, runs
+from swfactory.store.state import State, TaskStore
 from swfactory.task_context import Context
 
 

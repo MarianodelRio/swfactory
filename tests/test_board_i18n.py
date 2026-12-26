@@ -5,7 +5,8 @@ import re
 from importlib import resources
 from pathlib import Path
 
-from swfactory import activity, board_page, names
+from swfactory import activity, board_page
+from swfactory.adapters import names
 from swfactory.board import attention
 from swfactory.board import page as board_page_mod
 from swfactory.cli.dispatch import main

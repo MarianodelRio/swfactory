@@ -3,7 +3,7 @@ from __future__ import annotations
 from conftest import cli
 from test_claim_launch import orca_calls
 
-from swfactory import runs
+from swfactory.store import runs
 
 
 def test_analyst_role_and_question_event(store):

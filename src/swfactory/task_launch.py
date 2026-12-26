@@ -11,7 +11,7 @@ Raises FactoryError with these codes:
 - no_setup_hook (EXIT_PRECONDITION): `task setup` without a setup hook configured.
 - workspace_missing (EXIT_PRECONDITION): `task setup` when the workspace no longer exists.
 - setup_failed (EXIT_PRECONDITION): the setup hook failed or timed out.
-Plus the codes of swfactory.orca (Orca unavailable, not local, ...) and swfactory.models (model_unknown, ...).
+Plus the codes of swfactory.adapters.orca (Orca unavailable, not local, ...) and swfactory.models (model_unknown, ...).
 """
 
 from __future__ import annotations
@@ -19,22 +19,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from swfactory import (
-    agents,
-    hosts,
-    reviewers,
-    runs,
-    spawn,
-    task_catalog,
-    task_context,
-    task_views,
-    workspaces,
-)
+from swfactory import reviewers, spawn, task_catalog, task_context, task_views, workspaces
+from swfactory.adapters import hosts
+from swfactory.adapters.agents import commands as agents
 from swfactory.core import system
 from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import task_states
 from swfactory.domain.records import RunSubject
-from swfactory.state import State, empty_state, now
+from swfactory.store import runs
+from swfactory.store.state import State, empty_state, now
 from swfactory.task_context import Context
 
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.

@@ -46,9 +46,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from swfactory import state
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.store import state
 
 DEFAULT_TTL_SECONDS = 900
 VERIFY_WAIT_SECONDS = 3600.0  # how long a verify waits for a slot

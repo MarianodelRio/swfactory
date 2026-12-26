@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.core.output import mask_secrets
-from swfactory.state import now
+from swfactory.store.state import now
 
 # The only keys of an action's body that are logged: ids and switches, never what a person wrote.
 LOGGED_KEYS = ("task", "change", "run", "idea", "agent", "reviewer", "category", "group", "preview",

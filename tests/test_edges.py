@@ -7,11 +7,13 @@ import pytest
 from conftest import TASK
 from conftest import git as run_git
 
-from swfactory import config, git, init_config, orca, workspaces
+from swfactory import init_config, workspaces
+from swfactory.adapters import git, orca
 from swfactory.cli import dispatch as cli
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store import config
+from swfactory.store.state import TaskStore
 
 
 def test_git_names_come_back_unquoted(repo):

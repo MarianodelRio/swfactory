@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from conftest import cli, set_home
 
-from swfactory import agents, launcher, trust
+from swfactory import launcher, trust
+from swfactory.adapters.agents import commands as agents
 from swfactory.core import system
 from swfactory.core.output import FactoryError
 

@@ -1,7 +1,7 @@
 import pytest
 
-from swfactory.config import load_config
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.store.config import load_config
 
 DEFAULTS = {
     "schema_version": 1,
@@ -250,8 +250,8 @@ def test_environments_default_to_none(tmp_path):
 
 
 def test_check_type_is_defined_in_verification_and_reexported():
-    from swfactory import config
     from swfactory.domain import verification
+    from swfactory.store import config
 
     assert verification.Check is config.Check
 

@@ -22,8 +22,8 @@ from swfactory.adapters.agents.base import (
     jsonl_entries,
     text_limit_window,
 )
+from swfactory.adapters.telemetry import BAD, jsonl
 from swfactory.core import clock, system
-from swfactory.telemetry import BAD, jsonl
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
 SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"

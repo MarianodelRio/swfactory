@@ -9,7 +9,7 @@ from test_verify import configure
 from swfactory import review_status, task_context
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def workspace_head():
 
     from conftest import git
 
-    from swfactory.state import TaskStore
+    from swfactory.store.state import TaskStore
     record = TaskStore(Path.cwd() / ".factory" / "state").read_task("CHG-0012-01")
     return git("rev-parse", "HEAD", cwd=record["workspace"]["path"])
 
@@ -119,7 +119,7 @@ def test_failed_launch_keeps_the_notes_in_the_error(proven, store, monkeypatch, 
     def lost(*args, **kwargs):
         raise FactoryError("orca_unavailable", "lost reply")
 
-    monkeypatch.setattr("swfactory.orca.open_terminal", lost)
+    monkeypatch.setattr("swfactory.adapters.orca.open_terminal", lost)
     cli(capsys, "task", "note", TASK, "--text", "mind the dates")
     _, out = cli(capsys, "task", "review", TASK, "--agent", "codex")
     assert "note from the person: mind the dates" in out["error"]["details"]

@@ -7,7 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import git, init_files, init_plan, trust
+from swfactory import init_files, init_plan, trust
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError
 from swfactory.domain import language
 

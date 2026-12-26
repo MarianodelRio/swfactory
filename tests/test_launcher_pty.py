@@ -11,8 +11,9 @@ import time
 import pytest
 from launcher_support import fake_environment, make_run, wait_for, wait_for_status
 
-from swfactory import run_control, runs
+from swfactory import run_control
 from swfactory.core import system
+from swfactory.store import runs
 
 pty = pytest.importorskip("pty", reason="needs a POSIX pseudo-terminal")
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="needs a POSIX pseudo-terminal")

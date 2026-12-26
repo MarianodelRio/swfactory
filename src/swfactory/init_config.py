@@ -8,8 +8,10 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, init_files
+from swfactory import init_files
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError
+from swfactory.store import config
 
 # The [templates] header (maybe with a comment) and its `"path" = "hash"` lines.
 TEMPLATES_SECTION = re.compile(r'^[ \t]*\[templates\][^\n]*\n(?:[ \t]*(?:"[^"\n]*"[ \t]*=[^\n]*)?\n?)*', re.MULTILINE)

@@ -6,9 +6,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, paths
 from swfactory.cli.spec import Command, OneOf, Result, Rule, arg
 from swfactory.core.output import ALL, Compact
+from swfactory.store import config, paths
 
 _PLAN_LISTS = (
     "create", "modify", "delete", "respect", "migrate", "detected_adr_location",

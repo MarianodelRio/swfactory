@@ -33,7 +33,6 @@ from swfactory import (
     planning,
     reviewers,
     run_control,
-    runs,
     spawn,
     task_approvals,
     task_blocks,
@@ -47,7 +46,8 @@ from swfactory import (
 )
 from swfactory.board import daemon, server
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
-from swfactory.state import TaskStore
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 from swfactory.task_context import Context
 
 FIXTURES = Path(__file__).parent / "fixtures" / "interface"

@@ -16,14 +16,11 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory import (
-    hosts,
     limits,
-    names,
     replies,
     reviewers,
     reviews,
     run_control,
-    runs,
     spawn,
     task_cards,
     task_catalog,
@@ -31,11 +28,13 @@ from swfactory import (
     task_launch,
     workspaces,
 )
+from swfactory.adapters import hosts, names
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
 from swfactory.domain import limit_text, task_states
 from swfactory.domain.records import Attempt
-from swfactory.state import State, now
+from swfactory.store import runs
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 RESUME_LEAD = ("The usage limit has reset. Continue {task} where you left off; check "

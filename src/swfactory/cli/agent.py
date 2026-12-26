@@ -6,15 +6,16 @@ import argparse
 import sys
 from pathlib import Path
 
-from swfactory import paths, reviews, task_launch
+from swfactory import reviews, task_launch
 from swfactory.cli.spec import Command, Group, Result, arg, state_dir, task_context
+from swfactory.store import paths
 
 RUN_ID = arg("run_id", metavar="run", help="run id")
 
 
 def agent_root() -> Path:
     """Where the runs live: the folder an agent's launcher passed on, else the repository's state."""
-    from swfactory import runs
+    from swfactory.store import runs
 
     return runs.root_from_env() or state_dir()
 

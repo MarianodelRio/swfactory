@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, names
+from swfactory import activity
+from swfactory.adapters import names
 from swfactory.core.languages import say
 from swfactory.domain import limit_text, task_states
 

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory import activity, improve, reviewers, runs, spawn, task_context
+from swfactory import activity, improve, reviewers, spawn, task_context
 from swfactory.core import languages, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import records
+from swfactory.store import runs
 from swfactory.task_context import Context
 
 SUBJECT: records.RunSubject = {"kind": "improve", "id": "repo"}

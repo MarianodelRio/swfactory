@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from swfactory import git
+from swfactory.adapters import git
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 

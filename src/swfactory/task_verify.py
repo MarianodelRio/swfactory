@@ -18,16 +18,8 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import (
-    config,
-    git,
-    locks,
-    runner,
-    task_catalog,
-    task_context,
-    task_evidence,
-    task_execution,
-)
+from swfactory import task_catalog, task_context, task_evidence, task_execution
+from swfactory.adapters import git, runner
 from swfactory.core import file_policy
 from swfactory.core.output import (
     EXIT_PRECONDITION,
@@ -39,7 +31,8 @@ from swfactory.core.output import (
 )
 from swfactory.domain import task_states, verification
 from swfactory.domain.records import AcceptanceStatus, ChecksStatus, PlanEntry, VerificationResult
-from swfactory.state import State, now
+from swfactory.store import config, locks
+from swfactory.store.state import State, now
 from swfactory.task_context import Context
 
 TEXT_EVIDENCE = (".txt", ".log", ".md", ".json")  # evidence stored masked; anything else is copied as is

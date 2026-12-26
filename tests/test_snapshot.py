@@ -7,7 +7,7 @@ from pathlib import Path
 
 from conftest import restore_snapshot, save_snapshot
 
-from swfactory import runs
+from swfactory.store import runs
 
 
 def git(*args: str, cwd: Path) -> None:

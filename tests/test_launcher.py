@@ -19,9 +19,11 @@ from launcher_support import (
     without_hooks,
 )
 
-from swfactory import agents, launcher, run_control, runs
+from swfactory import launcher, run_control
+from swfactory.adapters.agents import commands as agents
 from swfactory.core import system
 from swfactory.core.output import FactoryError
+from swfactory.store import runs
 
 
 def test_pure_helpers():

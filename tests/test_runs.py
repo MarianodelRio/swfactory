@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from swfactory import runs
 from swfactory.core import system
 from swfactory.core.output import FactoryError
+from swfactory.store import runs
 
 SUBJECT = {"kind": "task", "id": "CHG-0012-01"}
 
@@ -231,7 +231,7 @@ def test_old_prompt_files_of_runs_that_will_never_start_are_swept(tmp_path):
     import os
     import time
 
-    from swfactory import runs
+    from swfactory.store import runs
 
     state = tmp_path / "state"
     subject = {"kind": "task", "id": "CHG-0012-01"}
@@ -253,7 +253,7 @@ def test_old_prompt_files_of_runs_that_will_never_start_are_swept(tmp_path):
 
 
 def test_abandon_ends_a_run_that_never_started_and_leaves_others(tmp_path):
-    from swfactory import runs
+    from swfactory.store import runs
 
     state = tmp_path / "state"
     subject = {"kind": "task", "id": "CHG-0012-01"}

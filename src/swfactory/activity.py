@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import run_control, workspaces
-from swfactory import runs as run_records
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import clean_text as _text
-from swfactory.names import NAMES
-from swfactory.state import State
+from swfactory.adapters.names import NAMES
+from swfactory.store import runs as run_records
+from swfactory.store.state import State
 
 NEEDS_YOU = ("unstarted", "waiting", "asking", "limited", "error", "setup_failed")  # live, and waiting for the person
 # by the run's end reason; else "ended"

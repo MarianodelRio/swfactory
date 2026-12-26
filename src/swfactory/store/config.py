@@ -11,8 +11,8 @@ import tomllib
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from swfactory import hosts
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import hosts
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.verification import Check as Check
 

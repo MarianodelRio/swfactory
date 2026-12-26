@@ -32,8 +32,8 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import TrustError
 from swfactory.adapters.agents.claude import set_claude_trust
 from swfactory.adapters.agents.codex import set_codex_trust
-from swfactory.config import AGENT_PROGRAMS
 from swfactory.core import system
+from swfactory.store.config import AGENT_PROGRAMS
 
 __all__ = [
     "BACKUP_INFIX",

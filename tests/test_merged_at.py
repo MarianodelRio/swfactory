@@ -9,7 +9,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_merge import row
 from test_publish import done as finished  # noqa: F401
 
-from swfactory import git as factory_git
+from swfactory.adapters import git as factory_git
 
 HOUR_AGO = "2026-01-02T10:00:00Z"
 LATER = "2026-01-03T10:00:00Z"

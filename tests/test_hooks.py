@@ -6,7 +6,7 @@ import pytest
 from launcher_support import agent_command, make_run, wait_for
 from test_launcher import start_waiting_agent
 
-from swfactory import runs
+from swfactory.store import runs
 
 
 def play(state, run_id, folder, steps):

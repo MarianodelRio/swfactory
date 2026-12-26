@@ -6,10 +6,10 @@ from conftest import FOLDER, TASK, build_once, cli
 from launcher_support import FakeLauncher, set_liveness
 from test_claim_launch import orca_calls
 
-from swfactory import runs
 from swfactory.cli.dispatch import main
 from swfactory.domain.task_states import transition
-from swfactory.state import TaskStore
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 
 @pytest.fixture
@@ -286,7 +286,7 @@ def test_a_spawn_failure_on_disk_frees_the_attempt(project, monkeypatch, capsys)
     def broken(*args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr("swfactory.runs.put_prompt", broken)
+    monkeypatch.setattr("swfactory.store.runs.put_prompt", broken)
     code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
     assert code != 0 and out["error"]["code"] == "launch_failed"
     assert store.read_task(TASK)["attempts"][0]["agent"] is None  # nothing stuck as already_launched

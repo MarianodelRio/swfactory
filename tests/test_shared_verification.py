@@ -11,7 +11,8 @@ from test_verify import DESIGN, configure
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
-from swfactory import design, runner
+from swfactory import design
+from swfactory.adapters import runner
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
 from swfactory.domain import verification
@@ -75,7 +76,7 @@ def test_shared_nonpass_propagates_to_every_obligation(claimed, store, capsys, c
 def test_missing_reference_fails_before_any_execution(claimed, capsys):
     configure(claimed, {"test": 'python -c "print(1)"'})
     define(claimed, {"AC-01": {"check": "missing"}})
-    with patch("swfactory.runner.run") as execute:
+    with patch("swfactory.adapters.runner.run") as execute:
         code, out = cli(capsys, "task", "verify", TASK)
     assert code == 3 and out["error"]["code"] == "verification_invalid"
     execute.assert_not_called()

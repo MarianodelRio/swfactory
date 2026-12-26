@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from swfactory import planning, run_control, runs, spawn, task_cards, task_launch
+from swfactory import planning, run_control, spawn, task_cards, task_launch
 from swfactory.board_actions.spec import TASK_ID, Action, Params, Result, task_id, text
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.store import runs
 from swfactory.task_context import Context
 
 

@@ -8,9 +8,10 @@ import pytest
 from launcher_support import set_liveness
 from test_improve_extract import write
 
-from swfactory import activity, runs
+from swfactory import activity
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.agents import codex as codex_adapter
+from swfactory.store import runs
 
 WORKSPACE = Path("/work/repo-CHG-0012-01")
 

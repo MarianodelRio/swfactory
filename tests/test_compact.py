@@ -5,7 +5,8 @@ import json
 import pytest
 from conftest import CHANGE, TASK, cli
 
-from swfactory import git, limits, orca, task_context, task_merges, task_show
+from swfactory import limits, task_context, task_merges, task_show
+from swfactory.adapters import git, orca
 from swfactory.cli import dispatch as swfactory_cli
 from swfactory.cli import registry
 from swfactory.core.output import Compact, FactoryError, compact, error_envelope, render

@@ -16,12 +16,12 @@ SRC = ROOT / "src" / "swfactory"
 # Keyed by dotted module id relative to src/swfactory (e.g. "tasks", later "app.tasks.verify").
 PROCESS_ALLOWLIST: dict[str, str] = {
     "board.daemon": "starts the detached board server subprocess",
-    "git": "runs git and gh",
+    "adapters.git": "runs git and gh",
     "launcher": "runs agent programs (claude, codex, agy)",
-    "orca": "runs the orca CLI",
-    "runner": "runs the repository's check commands",
+    "adapters.orca": "runs the orca CLI",
+    "adapters.runner": "runs the repository's check commands",
     "core.system": "process helpers shared by the modules above",
-    "terminals": "runs terminal programs (wt, gnome-terminal, osascript, xdotool...)",
+    "adapters.terminals": "runs terminal programs (wt, gnome-terminal, osascript, xdotool...)",
     "workspaces": "runs the workspace setup commands",
 }
 
@@ -32,7 +32,7 @@ FORMAT_ONLY: dict[str, str] = {
 
 FORBIDDEN_PROCESS_IMPORTS = {"subprocess", "pty", "multiprocessing"}
 
-CLI_LITERAL_ALLOWLIST = {"git", "orca"}
+CLI_LITERAL_ALLOWLIST = {"adapters.git", "adapters.orca"}
 CLI_BINARIES = {"git", "gh", "orca"}
 # Module-level TOML config table/key constants whose tuples happen to start with "git"/"orca".
 NON_ARGV_CONSTANTS = {("init_config", "RECONCILED_TABLES"), ("init_config", "UNWRITTEN_KEYS")}
@@ -69,8 +69,6 @@ FLAT_LAYER: dict[str, str] = {
     "": "entry",
     "activity": "app",
     "agent_events": "app",
-    "agents": "adapters",
-    "antigravity": "adapters",
     "board_actions": "board",
     "board_actions.design": "board",
     "board_actions.idea": "board",
@@ -83,13 +81,9 @@ FLAT_LAYER: dict[str, str] = {
     "board_merges": "board",
     "board_page": "board",
     "board_starts": "board",
-    "config": "store",
-    "critiques": "store",
     "design": "app",
     "facts": "app",
     "freshness": "app",
-    "git": "adapters",
-    "hosts": "adapters",
     "improve": "app",
     "improve_run": "app",
     "init": "app",
@@ -104,12 +98,8 @@ FLAT_LAYER: dict[str, str] = {
     "landing": "app",
     "launcher": "supervisor",
     "limits": "app",
-    "locks": "store",
     "memory": "app",
     "models": "app",
-    "names": "adapters",
-    "orca": "adapters",
-    "paths": "store",
     "planning": "app",
     "pr_body": "app",
     "quick": "app",
@@ -120,11 +110,8 @@ FLAT_LAYER: dict[str, str] = {
     "reviewers": "app",
     "reviews": "app",
     "run_control": "app",
-    "runner": "adapters",
-    "runs": "store",
     "sessions": "app",
     "spawn": "app",
-    "state": "store",
     "sync": "app",
     "task_approvals": "app",
     "task_blocks": "app",
@@ -147,13 +134,9 @@ FLAT_LAYER: dict[str, str] = {
     "task_status": "app",
     "task_verify": "app",
     "task_views": "app",
-    "telemetry": "adapters",
-    "terminals": "adapters",
     "tokens": "app",
-    "transcripts": "adapters",
     "trial": "app",
     "trust": "app",
-    "workspace_host": "adapters",
     "workspaces": "app",
 }
 
@@ -177,7 +160,7 @@ SIZE_LIMITS: dict[str, int] = {
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
     'improve.py': 17,
-    'orca.py': 3,
+    'adapters/orca.py': 3,
 }
 
 

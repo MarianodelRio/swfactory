@@ -8,7 +8,7 @@ from typing import Any
 
 from swfactory import task_catalog, task_merges
 from swfactory.core.output import FactoryError, mask_secrets
-from swfactory.state import State, iso
+from swfactory.store.state import State, iso
 from swfactory.task_context import Context
 
 CI_WORKERS = 3  # `gh` calls at once

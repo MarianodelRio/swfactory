@@ -9,7 +9,7 @@ from typing import Any
 
 from swfactory import launcher
 from swfactory.adapters import agents as agent_providers
-from swfactory.state import now
+from swfactory.store.state import now
 
 USAGE_SECONDS = 60.0  # how often the server asks Orca / agy for the accounts' usage
 USAGE_BACKOFF_SECONDS = 300.0  # back off to 5 minutes when agy is missing or fails

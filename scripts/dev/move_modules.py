@@ -152,6 +152,11 @@ def rewrite_text(text: str, moves: dict[str, str]) -> str:
     """Dotted names and source paths anywhere in a file (strings, comments, docs)."""
     for old, new in moves.items():
         text = re.sub(rf"(?<![\w.]){PACKAGE}\.{re.escape(old)}(?![\w])", f"{PACKAGE}.{new}", text)
+        parent, _, leaf = new.rpartition(".")
+        if "." not in old and parent:  # a one-name import inside a string, e.g. a `python -c` script
+            alias = "" if leaf == old else f" as {old}"
+            text = re.sub(rf"(?:(?<=\\n)|(?<!\w))from {PACKAGE} import {re.escape(old)}\b(?![ \t]*[,.])",
+                          f"from {PACKAGE}.{parent} import {leaf}{alias}", text)
         old_path, new_path = old.replace(".", "/"), new.replace(".", "/")
         text = re.sub(rf"src/{PACKAGE}/{re.escape(old_path)}\.py\b", f"src/{PACKAGE}/{new_path}.py", text)
     return text

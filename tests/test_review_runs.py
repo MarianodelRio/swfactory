@@ -9,12 +9,13 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import review_status, reviews, runs, task_catalog, task_context, task_recover
+from swfactory import review_status, reviews, task_catalog, task_context, task_recover
+from swfactory.adapters.orca import OrcaError
 from swfactory.cli.dispatch import build_parser, main
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.domain import design_model
-from swfactory.orca import OrcaError
-from swfactory.state import TaskStore
+from swfactory.store import runs
+from swfactory.store.state import TaskStore
 
 
 @pytest.fixture
@@ -65,7 +66,7 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
     def lost(*args, **kwargs):
         raise OrcaError("lost reply")
 
-    monkeypatch.setattr("swfactory.orca.open_terminal", lost)
+    monkeypatch.setattr("swfactory.adapters.orca.open_terminal", lost)
     with pytest.raises(FactoryError):
         reserve(ctx, agent="codex")
     run = ctx.store.read_task(TASK)["review_runs"][-1]
@@ -74,7 +75,7 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
 
 
 def test_unconfirmed_non_orca_opener_marks_review_launch_unknown(ctx, monkeypatch):
-    from swfactory import terminals
+    from swfactory.adapters import terminals
     from swfactory.core.output import EXIT_UNAVAILABLE
 
     class CustomOpener(terminals.TerminalOpener):
@@ -197,7 +198,7 @@ def test_result_delivered_before_launch_reply_keeps_receipt(ctx, tmp_path, monke
         reviews.complete(TASK, run["id"], report(tmp_path, data), ctx)
         return "term-fast"
 
-    monkeypatch.setattr("swfactory.orca.open_terminal", launch)
+    monkeypatch.setattr("swfactory.adapters.orca.open_terminal", launch)
     run = reserve(ctx, agent="codex")["run"]
     assert run["status"] == "completed" and run["agent_run"]
     assert runs.terminal_ref(ctx.store.root, run["agent_run"]) == "term-fast"

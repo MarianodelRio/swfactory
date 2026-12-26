@@ -1,4 +1,4 @@
-"""Tests for git helpers (`swfactory.git`)."""
+"""Tests for git helpers (`swfactory.adapters.git`)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import Repo
 
-from swfactory import git
+from swfactory.adapters import git
 
 
 def test_parse_worktree_heads_handles_detached_bare_and_windows_paths() -> None:

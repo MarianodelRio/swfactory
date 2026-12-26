@@ -108,7 +108,7 @@ def test_dependency_merged_and_branch_deleted_is_ready(project, store, capsys):
 
 
 def test_state_type_is_defined_in_task_states_and_reexported():
-    from swfactory import state
     from swfactory.domain import task_states
+    from swfactory.store import state
 
     assert task_states.State is state.State

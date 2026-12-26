@@ -7,10 +7,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory import config, freshness, hosts, runs, spawn, terminals, workspaces
+from swfactory import freshness, spawn, workspaces
+from swfactory.adapters import hosts, terminals
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain.records import Attempt, RunSetup, RunSubject
-from swfactory.state import State, TaskStore, now
+from swfactory.store import config, runs
+from swfactory.store.state import State, TaskStore, now
 
 
 class Context:

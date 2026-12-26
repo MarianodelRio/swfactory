@@ -8,7 +8,6 @@ import threading
 import pytest
 from conftest import cli, git
 
-from swfactory import git as swgit
 from swfactory import (
     planning,
     quick,
@@ -16,10 +15,11 @@ from swfactory import (
     task_context,
     task_merges,
 )
+from swfactory.adapters import git as swgit
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.core.output import FactoryError
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 
 def py_cmd(code: str) -> str:

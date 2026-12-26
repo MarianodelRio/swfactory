@@ -11,11 +11,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, Protocol, TypeVar, cast
 
-from swfactory import git
+from swfactory.adapters import git
 from swfactory.core import system
 from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
 from swfactory.domain.records import QuickDocument, QuickEntry
-from swfactory.state import TaskStore, now
+from swfactory.store.state import TaskStore, now
 
 _T = TypeVar("_T")
 SCHEMA_VERSION = 1

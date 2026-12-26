@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from swfactory import paths, quick
+from swfactory import quick
 from swfactory.cli.spec import Command, Group, OneOf, arg, state_dir, task_context
 from swfactory.core.output import Compact, compact_checks
+from swfactory.store import paths
 
 QUICK_ID = arg("id")
 

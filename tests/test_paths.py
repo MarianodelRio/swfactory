@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from conftest import Repo
 
-from swfactory import git, paths
+from swfactory.adapters import git
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.store import paths
 
 
 def test_main_checkout_and_state_dir_are_the_same_from_main_and_worktree(repo: Repo) -> None:
@@ -71,7 +72,7 @@ def test_git_missing_is_git_unavailable(
 
 
 def test_main_checkout_asks_git_once_per_directory(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
-    from swfactory import git
+    from swfactory.adapters import git
 
     paths._MAIN.clear()
     calls: list[Path | None] = []

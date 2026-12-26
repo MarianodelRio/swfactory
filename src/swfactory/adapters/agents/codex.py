@@ -32,9 +32,9 @@ from swfactory.adapters.agents.base import (
     tail_limit_sessions,
     text_limit_window,
 )
+from swfactory.adapters.telemetry import TOKEN_FIELDS, jsonl
 from swfactory.core import system
 from swfactory.core.clock import iso
-from swfactory.telemetry import TOKEN_FIELDS, jsonl
 
 ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"
 CODEX_DAYS = 3  # Codex sessions older than this are not scanned

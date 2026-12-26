@@ -27,11 +27,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from swfactory import config, git, hosts, init_skills, init_warnings, orca, paths, spawn, trust
+from swfactory import init_skills, init_warnings, spawn, trust
 from swfactory.adapters import agents as agent_providers
+from swfactory.adapters import git, hosts, orca
 from swfactory.core import system
 from swfactory.core.output import MASK, FactoryError, mask_secrets
-from swfactory.state import TASK_STATES
+from swfactory.store import config, paths
+from swfactory.store.state import TASK_STATES
 
 REPORT_VERSION = 1
 VERSION_TIMEOUT = 3.0

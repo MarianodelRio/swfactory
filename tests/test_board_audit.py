@@ -9,7 +9,7 @@ from conftest import TASK
 from test_board import home, live, post, run_page  # noqa: F401 (home and live are fixtures)
 
 from swfactory.board import server, timeline
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 TOKEN_LIKE = "ghp_" + "a1b2c3d4e5" * 3
 

@@ -10,8 +10,10 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, store  # noqa: F401 - fixtures
 
-from swfactory import locks, runner, task_execution
+from swfactory import task_execution
+from swfactory.adapters import runner
 from swfactory.cli.dispatch import main
+from swfactory.store import locks
 
 OTHER = "CHG-0012-02"
 PASSES = 'python -c "pass"'

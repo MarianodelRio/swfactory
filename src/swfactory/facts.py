@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 import yaml
 
-from swfactory import git
+from swfactory.adapters import git
 from swfactory.core.output import FactoryError, mask_secrets
 
 STACKS = ("python", "node", "go", "rust")

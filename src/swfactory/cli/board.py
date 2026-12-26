@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from swfactory import config, paths
 from swfactory.cli.spec import Command, Group, Result, arg, task_context
+from swfactory.store import config, paths
 
 PORT = arg("--port", type=int, help="default: board.port in .factory/config.toml")
 

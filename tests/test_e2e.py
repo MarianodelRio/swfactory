@@ -8,7 +8,7 @@ from conftest import git, worktree_paths
 from launcher_support import set_liveness
 
 from swfactory.cli.dispatch import main
-from swfactory.state import TaskStore
+from swfactory.store.state import TaskStore
 
 DESIGN = """# {change} — Recurring bookings
 

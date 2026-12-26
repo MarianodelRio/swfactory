@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 
-from swfactory import config, hosts, orca, spawn, terminals
+from swfactory import spawn
+from swfactory.adapters import hosts, orca, terminals
 from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.store import config
 
 ARGV = ["swfactory", "agent", "run", "--run", "r1"]
 CWD = Path("/work/tree")
