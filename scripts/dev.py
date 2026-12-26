@@ -6,12 +6,16 @@ Standard library only (Python 3.11+). Run from the main checkout or any linked w
     uv run scripts/dev.py assign [<issue>|-] <slug> [--issue N]
         [--type feat|fix|docs|test|chore|refactor|perf] [--brief FILE]
     uv run scripts/dev.py launch <worktree> [--agent claude|codex|antigravity] [--model M] [--read-only] [--brief FILE]
+    uv run scripts/dev.py read <worktree> [--lines N]
+    uv run scripts/dev.py rebase <worktree>
+    uv run scripts/dev.py clean <worktree> [--force]
     uv run scripts/dev.py pr <worktree> --title T --body FILE [--assisted-by "Tool (model)"]
-    uv run scripts/dev.py queue <pr>[:<worktree>]...
+    uv run scripts/dev.py queue <pr>[:<worktree>]... [--clean]
     uv run scripts/dev.py wait [<pr>...] [--main]
     uv run scripts/dev.py status
     uv run scripts/dev.py changelog [--write]
     uv run scripts/dev.py link
+    uv run scripts/dev.py moved --from A.py[,B.py] --to C.py[,D.py] [--base origin/main] [--rename old:new,...]
 
 Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local.example.toml`):
     [worker]
@@ -32,6 +36,7 @@ Local settings live in `.dev.local.toml` (gitignored; see `scripts/dev/dev.local
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -353,11 +358,203 @@ def cmd_launch(args: argparse.Namespace) -> int:
             return 1
         payload = json.loads(res.stdout)
         handle = payload.get("result", {}).get("terminal", {}).get("handle", "")
+        if handle:
+            term_file = wt_path / ".dev" / "terminal"
+            term_file.parent.mkdir(parents=True, exist_ok=True)
+            term_file.write_text(f"{handle}\n", encoding="utf-8")
         print(handle)
         return 0
 
     print(cmd_str)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# read
+# ---------------------------------------------------------------------------
+
+
+def cmd_read(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    opener = str(cfg.get("worker", {}).get("opener", "terminal"))
+    if opener != "orca":
+        print("Cannot read terminal: opener is not 'orca'.", file=sys.stderr)
+        return 1
+
+    wt_path = Path(args.worktree).resolve()
+    term_file = wt_path / ".dev" / "terminal"
+    handle = term_file.read_text(encoding="utf-8").strip() if term_file.is_file() else ""
+    if not handle:
+        print(f"Cannot read terminal: no saved handle in {term_file}.", file=sys.stderr)
+        return 1
+
+    res = _orca("terminal", "read", "--terminal", handle, "--json", cfg=cfg, cwd=main_root)
+    if res.returncode != 0:
+        print(res.stderr or res.stdout or "orca terminal read failed", file=sys.stderr)
+        return 1
+
+    payload = json.loads(res.stdout)
+    result = payload.get("result", {}) if isinstance(payload, dict) else {}
+    if not isinstance(result, dict):
+        result = {}
+    raw = result.get("screen") or result.get("tail") or ""
+    if not raw and isinstance(result.get("terminal"), dict):
+        term = result["terminal"]
+        raw = term.get("screen") or term.get("tail") or ""
+
+    if isinstance(raw, list):
+        lines = [str(line) for line in raw if str(line).strip()]
+    else:
+        lines = [line for line in str(raw).splitlines() if line.strip()]
+
+    if args.lines > 0:
+        for line in lines[-args.lines :]:
+            print(line)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# rebase
+# ---------------------------------------------------------------------------
+
+
+def _find_stash_ref(wt_path: Path, message: str) -> str | None:
+    out = _git("stash", "list", "--format=%gd%x00%s", cwd=wt_path).stdout
+    for line in out.splitlines():
+        if "\x00" not in line:
+            continue
+        ref, subject = line.split("\x00", 1)
+        if subject == message or subject.endswith(f": {message}"):
+            return ref.strip()
+    return None
+
+
+def _conflicted_files(wt_path: Path) -> list[str]:
+    out = _git("diff", "--name-only", "--diff-filter=U", cwd=wt_path).stdout
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _resolve_i18n_conflict(wt_path: Path, rel: str) -> bool:
+    ours_res = _git("show", f":2:{rel}", cwd=wt_path, check=False)
+    theirs_res = _git("show", f":3:{rel}", cwd=wt_path, check=False)
+    try:
+        ours = json.loads(ours_res.stdout) if ours_res.returncode == 0 and ours_res.stdout.strip() else {}
+        theirs = json.loads(theirs_res.stdout) if theirs_res.returncode == 0 and theirs_res.stdout.strip() else {}
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(ours, dict) or not isinstance(theirs, dict):
+        return False
+
+    merged: dict[str, Any] = dict(theirs)
+    for key, val in ours.items():
+        if key in theirs and theirs[key] != val:
+            print(f"i18n conflict {rel} key {key!r}: main={val!r} worker={theirs[key]!r} (kept main)")
+        merged[key] = val
+
+    (wt_path / rel).write_text(
+        json.dumps(merged, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    _git("add", rel, cwd=wt_path)
+    return True
+
+
+def cmd_rebase(args: argparse.Namespace) -> int:
+    wt_path = Path(args.worktree).resolve()
+    _git("fetch", "-q", "origin", cwd=wt_path)
+
+    stash_msg: str | None = None
+    stash_ref: str | None = None
+    if _git("status", "--porcelain", cwd=wt_path).stdout.strip():
+        stash_msg = f"dev-rebase-{wt_path.name}-{os.getpid()}"
+        _git("add", "-A", cwd=wt_path)
+        _git("stash", "push", "-m", stash_msg, cwd=wt_path)
+        stash_ref = _find_stash_ref(wt_path, stash_msg)
+
+    rebase_res = _git("rebase", "origin/main", cwd=wt_path, check=False)
+    if rebase_res.returncode != 0:
+        print(rebase_res.stderr or rebase_res.stdout or "git rebase origin/main failed", file=sys.stderr)
+        if stash_ref:
+            print(f"Kept stash {stash_ref}; drop it after resolving with: git stash drop {stash_ref}", file=sys.stderr)
+        return 3
+
+    if stash_ref and stash_msg:
+        apply_res = _git("stash", "apply", stash_ref, cwd=wt_path, check=False)
+        if apply_res.returncode != 0:
+            for rel in _conflicted_files(wt_path):
+                norm = rel.replace("\\", "/")
+                if norm.startswith("src/swfactory/templates/board/i18n/") and norm.endswith(".json"):
+                    _resolve_i18n_conflict(wt_path, rel)
+            remaining = _conflicted_files(wt_path)
+            if remaining:
+                print("Conflicts remain:")
+                for rel in remaining:
+                    print(f"  {rel}")
+                print("To finish after resolving:")
+                print("  git reset")
+                print(f"  git stash drop {stash_ref}")
+                return 3
+
+        _git("reset", "-q", cwd=wt_path)
+        drop_ref = _find_stash_ref(wt_path, stash_msg) or stash_ref
+        _git("stash", "drop", drop_ref, cwd=wt_path)
+
+    struct_script = wt_path / "tests" / "test_structure.py"
+    if struct_script.is_file():
+        _run([sys.executable, str(struct_script), "--write"], cwd=wt_path, check=True)
+
+    diff_stat = _git("diff", "--stat", cwd=wt_path).stdout
+    if diff_stat:
+        print(diff_stat, end="")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# clean
+# ---------------------------------------------------------------------------
+
+
+def _clean_worktree(wt_path: Path, main_root: Path, cfg: dict[str, Any], *, force: bool) -> int:
+    wt_resolved = wt_path.resolve()
+    branch = ""
+    for path, wt_branch in _list_worktrees(main_root):
+        if path == wt_resolved:
+            branch = wt_branch
+            break
+    if not branch and wt_resolved.is_dir():
+        branch = _git("branch", "--show-current", cwd=wt_resolved, check=False).stdout.strip()
+
+    if not force:
+        if not branch:
+            print(f"Refusing to clean {wt_resolved}: detached HEAD (use --force to override).", file=sys.stderr)
+            return 1
+        res = _gh("pr", "list", "--head", branch, "--state", "merged", "--json", "number", cwd=main_root)
+        merged_prs = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
+        if not merged_prs:
+            print(
+                f"Refusing to clean {wt_resolved}: no merged PR for branch {branch} (use --force to override).",
+                file=sys.stderr,
+            )
+            return 1
+
+    term_file = wt_resolved / ".dev" / "terminal"
+    if term_file.is_file():
+        handle = term_file.read_text(encoding="utf-8").strip()
+        if handle:
+            _orca("terminal", "close", "--terminal", handle, "--json", cfg=cfg, cwd=main_root, check=False)
+
+    _git("worktree", "remove", "--force", str(wt_resolved), cwd=main_root)
+    if branch and branch != "main":
+        _git("branch", "-D", branch, cwd=main_root)
+    print(f"Cleaned {wt_resolved.name} ({branch or 'detached'})")
+    return 0
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    current_root, main_root, _ = _repo_roots()
+    cfg = _load_config(current_root, main_root)
+    return _clean_worktree(Path(args.worktree), main_root, cfg, force=bool(args.force))
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +851,9 @@ def cmd_queue(args: argparse.Namespace) -> int:
         merge_sha = str((data.get("mergeCommit") or {}).get("oid") or head)
         print(f"MERGED {merge_sha[:7]}")
         merged.append((pr_num, merge_sha))
+        if args.clean:
+            if _clean_worktree(wt_path, main_root, cfg, force=False) != 0:
+                return 1
 
     for pr_num, sha in merged:
         macos, windows = _os_ci_summary(sha, main_root)
@@ -962,6 +1162,148 @@ def cmd_link(_args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# moved
+# ---------------------------------------------------------------------------
+
+
+def _attr_parts(node: ast.expr) -> list[str] | None:
+    parts: list[str] = []
+    cur: ast.expr = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+        parts.reverse()
+        return parts
+    return None
+
+
+class _MovedNormalizer(ast.NodeTransformer):
+    def __init__(self, moved_modules: set[str], renames: dict[str, str]) -> None:
+        self.moved_modules = moved_modules
+        self.renames = renames
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        parts = _attr_parts(node.value)
+        if parts and parts[-1] in self.moved_modules:
+            new_id = self.renames.get(node.attr, node.attr)
+            return ast.Name(id=new_id, ctx=node.ctx)
+        self.generic_visit(node)
+        node.attr = self.renames.get(node.attr, node.attr)
+        return node
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        node.id = self.renames.get(node.id, node.id)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        self.generic_visit(node)
+        node.name = self.renames.get(node.name, node.name)
+        return node
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
+        self.generic_visit(node)
+        node.name = self.renames.get(node.name, node.name)
+        return node
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+        self.generic_visit(node)
+        node.name = self.renames.get(node.name, node.name)
+        return node
+
+    def visit_arg(self, node: ast.arg) -> ast.AST:
+        self.generic_visit(node)
+        node.arg = self.renames.get(node.arg, node.arg)
+        return node
+
+    def visit_keyword(self, node: ast.keyword) -> ast.AST:
+        self.generic_visit(node)
+        if node.arg is not None:
+            node.arg = self.renames.get(node.arg, node.arg)
+        return node
+
+
+def _extract_top_level(
+    source: str,
+    moved_modules: set[str],
+    renames: dict[str, str],
+) -> dict[str, str]:
+    tree = ast.parse(source)
+    normalizer = _MovedNormalizer(moved_modules, renames)
+    items: dict[str, str] = {}
+    for stmt in tree.body:
+        name: str | None = None
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = renames.get(stmt.name, stmt.name)
+        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            name = renames.get(stmt.targets[0].id, stmt.targets[0].id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            name = renames.get(stmt.target.id, stmt.target.id)
+        if name is None:
+            continue
+        transformed = normalizer.visit(stmt)
+        items[name] = ast.dump(transformed)
+    return items
+
+
+def cmd_moved(args: argparse.Namespace) -> int:
+    current_root, _, _ = _repo_roots()
+    from_paths = [p.strip() for p in args.from_files.split(",") if p.strip()]
+    to_paths = [p.strip() for p in args.to_files.split(",") if p.strip()]
+    renames: dict[str, str] = {}
+    if args.rename:
+        for pair in args.rename.split(","):
+            pair = pair.strip()
+            if not pair:
+                continue
+            if ":" not in pair:
+                print(f"Invalid --rename entry (expected old:new): {pair}", file=sys.stderr)
+                return 2
+            old_name, new_name = pair.split(":", 1)
+            renames[old_name.strip()] = new_name.strip()
+
+    moved_modules: set[str] = set()
+    for raw in (*from_paths, *to_paths):
+        p = Path(raw)
+        mod = p.parent.name if p.stem == "__init__" else p.stem
+        if mod:
+            moved_modules.add(mod)
+
+    old_items: dict[str, str] = {}
+    for rel in from_paths:
+        norm = Path(rel).as_posix()
+        res = _git("show", f"{args.base}:{norm}", cwd=current_root, check=False)
+        if res.returncode != 0:
+            print(f"Cannot read {norm} at {args.base}: {res.stderr.strip()}", file=sys.stderr)
+            return 2
+        old_items.update(_extract_top_level(res.stdout, moved_modules, renames))
+
+    new_items: dict[str, str] = {}
+    for rel in to_paths:
+        target = current_root / rel
+        if not target.is_file():
+            print(f"File not found: {target}", file=sys.stderr)
+            return 2
+        new_items.update(_extract_top_level(target.read_text(encoding="utf-8"), moved_modules, {}))
+
+    changed = [name for name, dump in old_items.items() if name in new_items and new_items[name] != dump]
+    missing = [name for name in old_items if name not in new_items]
+    added = [name for name in new_items if name not in old_items]
+
+    for name in changed:
+        print(f"changed {name}")
+    for name in missing:
+        print(f"missing {name}")
+    for name in added:
+        print(f"new {name}")
+    if not changed and not missing:
+        print("same")
+
+    return 1 if (changed or missing) else 0
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -986,6 +1328,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_launch.add_argument("--brief", help="Path to a markdown brief to copy over .dev/assignment.md")
     p_launch.set_defaults(func=cmd_launch)
 
+    p_read = sub.add_parser("read", help="Read the last N non-empty lines from a worker's Orca terminal")
+    p_read.add_argument("worktree", help="Path to the worker worktree")
+    p_read.add_argument("--lines", type=int, default=30, help="Number of non-empty lines to show (default: 30)")
+    p_read.set_defaults(func=cmd_read)
+
+    p_rebase = sub.add_parser("rebase", help="Rebase a worker's uncommitted work onto origin/main")
+    p_rebase.add_argument("worktree", help="Path to the worker worktree")
+    p_rebase.set_defaults(func=cmd_rebase)
+
+    p_clean = sub.add_parser("clean", help="Close terminal, remove worktree, and delete branch")
+    p_clean.add_argument("worktree", help="Path to the worker worktree")
+    p_clean.add_argument("--force", action="store_true", help="Remove even if PR is not merged")
+    p_clean.set_defaults(func=cmd_clean)
+
     p_pr = sub.add_parser("pr", help="Check title, commit with trailers, push, and open a PR")
     p_pr.add_argument("worktree", help="Path to the worker worktree")
     p_pr.add_argument("--title", required=True, help="Pull request title (Conventional Commits)")
@@ -995,6 +1351,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_queue = sub.add_parser("queue", help="Land PRs one at a time in order")
     p_queue.add_argument("items", nargs="+", help="PR numbers or <pr>:<worktree> pairs")
+    p_queue.add_argument("--clean", action="store_true", help="Clean each worktree after its PR merges")
     p_queue.set_defaults(func=cmd_queue)
 
     p_wait = sub.add_parser("wait", help="Wait for PR checks and/or main CI, then print results")
@@ -1011,6 +1368,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_link = sub.add_parser("link", help="Link .claude/skills/dev-* to .agents/skills/dev-*")
     p_link.set_defaults(func=cmd_link)
+
+    p_moved = sub.add_parser("moved", help="Compare top-level ASTs for pure module moves/splits")
+    p_moved.add_argument("--from", dest="from_files", required=True, help="Comma-separated old file paths")
+    p_moved.add_argument("--to", dest="to_files", required=True, help="Comma-separated new file paths")
+    p_moved.add_argument("--base", default="origin/main", help="Git ref for old files (default: origin/main)")
+    p_moved.add_argument("--rename", help="Comma-separated old:new renames")
+    p_moved.set_defaults(func=cmd_moved)
 
     return parser
 

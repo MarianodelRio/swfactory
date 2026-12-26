@@ -68,7 +68,11 @@ where worktrees go. Nothing personal goes into the repository.
 ## Tools
 
 - `scripts/dev.py` (standard library only; `uv run` gives it Python 3.11+): `assign`, `launch`,
-  `pr`, `queue`, `wait` (for checks of pull requests or `main`), `status`, `changelog`, `link`.
+  `pr`, `queue` (`--clean`), `wait` (for checks of pull requests or `main`), `status`, `changelog`, `link`:
+  - `read <worktree> [--lines N]` — print the last N non-empty lines from the worker's Orca terminal.
+  - `rebase <worktree>` — rebase a worker's uncommitted work onto `origin/main` (auto-merging `i18n/*.json` keys).
+  - `clean <worktree> [--force]` — close the saved Orca terminal, remove the worktree, and delete its merged branch.
+  - `moved --from A.py[,B.py] --to C.py[,D.py]` — compare top-level ASTs across pure module moves or splits.
 - Skills under `.agents/skills/`: `dev-lead` (this loop) and one per step: `dev-issue`,
   `dev-design`, `dev-build`, `dev-review`, `dev-release`, `dev-github`. Claude Code finds them
   after `uv run scripts/dev.py link`.

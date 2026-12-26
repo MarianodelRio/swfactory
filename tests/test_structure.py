@@ -3,7 +3,9 @@
 To regenerate the shrink-only allow-lists (ALLOWED_CYCLE_EDGES, ALLOWED_PRIVATE_USES,
 ALLOWED_UPWARD_EDGES, SIZE_LIMITS, ALLOWED_PROVIDER_LITERALS) after a rebase or refactor, run:
 
-    uv run python tests/test_structure.py
+    uv run python tests/test_structure.py --write
+
+Omit --write to print the regenerated blocks to stdout instead of updating this file in place.
 """
 
 import ast
@@ -44,9 +46,9 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
-    ('board.details', 'app.design._task_block'),
     ('app.planning', 'app.design._refuse_rejected'),
     ('app.trial', 'app.facts._read_meminfo'),
+    ('board.details', 'app.design._task_block'),
 }
 
 # Target layer hierarchy (lower number = lower layer; imports may only point downward or sideways).
@@ -88,8 +90,8 @@ SIZE_LIMITS: dict[str, int] = {
 # (POSIX path under src/swfactory -> count). Shrink-only: the provider port moves them into the adapters.
 PROVIDER_LITERALS = frozenset({"claude", "codex", "antigravity", "agy"})
 ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
-    'app/improve.py': 17,
     'adapters/orca.py': 3,
+    'app/improve.py': 17,
 }
 
 
@@ -590,48 +592,174 @@ def test_no_new_provider_literals() -> None:
     assert not shrank, f"fewer provider names than allowed, lower ALLOWED_PROVIDER_LITERALS: {shrank} -> {actual}"
 
 
-def _print_allowlists() -> None:
-    print("ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {")
-    for u, v in sorted(_cycle_edges(SRC)):
-        print(f"    ({u!r}, {v!r}),")
-    print("}\n")
+def test_write_allowlists_replaces_blocks_and_never_raises_size_limits(tmp_path: Path) -> None:
+    import subprocess
+    import sys
 
-    print("ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {")
-    for mod, name in sorted(_private_uses(SRC)):
-        print(f"    ({mod!r}, {name!r}),")
-    print("}\n")
+    pkg = tmp_path / "src" / "swfactory"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "big.py").write_text("x = 1\n" * 900, encoding="utf-8")
+    (pkg / "new_big.py").write_text("x = 1\n" * 900, encoding="utf-8")
+    (pkg / "shrunk.py").write_text("x = 1\n" * 820, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
 
-    edges = sorted(_upward_edges(SRC))
-    if not edges:  # `{}` would be a dict
-        print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = set()  # shrink-only: keep it empty\n")
+    fake_struct = tmp_path / "tests" / "test_structure.py"
+    fake_struct.write_text(
+        "ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {('a', 'b')}\n"
+        "ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {('a', 'b._c')}\n"
+        "ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = set()\n"
+        "SIZE_LIMITS: dict[str, int] = {\n"
+        "    'src/swfactory/big.py': 850,\n"
+        "    'src/swfactory/shrunk.py': 950,\n"
+        "}\n"
+        "ALLOWED_PROVIDER_LITERALS: dict[str, int] = {'big.py': 2}\n",
+        encoding="utf-8",
+    )
+    _write_allowlists(fake_struct, root=tmp_path, src=pkg)
+    updated = fake_struct.read_text(encoding="utf-8")
+    assert "ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()" in updated
+    assert "'src/swfactory/big.py': 850" in updated  # never raised from 850 to 900
+    assert "'src/swfactory/shrunk.py': 850" in updated  # lowered from 950 to 850
+    assert "new_big.py" not in updated  # a new large file is never added: the ratchet test still fails
+    assert "ALLOWED_PROVIDER_LITERALS: dict[str, int] = {\n}" in updated
+    res = subprocess.run([sys.executable, str(Path(__file__)), "--help"], capture_output=True, text=True)
+    assert res.returncode == 0
+    assert "--write" in res.stdout
+
+
+def _format_allowlists(
+    root: Path = ROOT,
+    src: Path = SRC,
+    current_limits: dict[str, int] | None = None,
+) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+
+    cycle_edges = sorted(_cycle_edges(src))
+    if not cycle_edges:
+        blocks["ALLOWED_CYCLE_EDGES"] = "ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()"
     else:
-        print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {")
-        for importer, imported in edges:
-            print(f"    ({importer!r}, {imported!r}),")
-        print("}\n")
+        lines = ["ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = {"]
+        lines.extend(f"    ({u!r}, {v!r})," for u, v in cycle_edges)
+        lines.append("}")
+        blocks["ALLOWED_CYCLE_EDGES"] = "\n".join(lines)
+
+    priv_uses = sorted(_private_uses(src))
+    if not priv_uses:
+        blocks["ALLOWED_PRIVATE_USES"] = "ALLOWED_PRIVATE_USES: set[tuple[str, str]] = set()"
+    else:
+        lines = ["ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {"]
+        lines.extend(f"    ({mod!r}, {name!r})," for mod, name in priv_uses)
+        lines.append("}")
+        blocks["ALLOWED_PRIVATE_USES"] = "\n".join(lines)
+
+    up_edges = sorted(_upward_edges(src))
+    if not up_edges:  # `{}` would be a dict
+        blocks["ALLOWED_UPWARD_EDGES"] = (
+            "ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = set()  # shrink-only: keep it empty"
+        )
+    else:
+        lines = ["ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {"]
+        lines.extend(f"    ({importer!r}, {imported!r})," for importer, imported in up_edges)
+        lines.append("}")
+        blocks["ALLOWED_UPWARD_EDGES"] = "\n".join(lines)
 
     limits: dict[str, int] = {}
-    for path in _discover_modules(SRC).values():
-        lines = _line_count(path)
-        if lines > DEFAULT_SRC_MAX_LINES:
-            limits[path.relative_to(ROOT).as_posix()] = _round_up_50(lines)
-    board_html = SRC / "templates" / "board" / "board.html"
+    for path in _discover_modules(src).values():
+        count = _line_count(path)
+        if count > DEFAULT_SRC_MAX_LINES:
+            rel = path.relative_to(root).as_posix()
+            limit = _round_up_50(count)
+            if current_limits and rel in current_limits:
+                limit = min(limit, current_limits[rel])
+            limits[rel] = limit
+    board_html = src / "templates" / "board" / "board.html"
     if board_html.exists():
-        limits[board_html.relative_to(ROOT).as_posix()] = _round_up_50(_line_count(board_html))
-    for path in sorted((ROOT / "tests").glob("*.py")):
-        lines = _line_count(path)
-        if lines > DEFAULT_TEST_MAX_LINES:
-            limits[path.relative_to(ROOT).as_posix()] = _round_up_50(lines)
-    print("SIZE_LIMITS: dict[str, int] = {")
-    for rel, limit in sorted(limits.items()):
-        print(f"    {rel!r}: {limit},")
-    print("}\n")
+        rel = board_html.relative_to(root).as_posix()
+        limit = _round_up_50(_line_count(board_html))
+        if current_limits and rel in current_limits:
+            limit = min(limit, current_limits[rel])
+        limits[rel] = limit
+    tests_dir = root / "tests"
+    if tests_dir.is_dir():
+        for path in sorted(tests_dir.glob("*.py")):
+            count = _line_count(path)
+            if count > DEFAULT_TEST_MAX_LINES:
+                rel = path.relative_to(root).as_posix()
+                limit = _round_up_50(count)
+                if current_limits and rel in current_limits:
+                    limit = min(limit, current_limits[rel])
+                limits[rel] = limit
 
-    print("ALLOWED_PROVIDER_LITERALS: dict[str, int] = {")
-    for rel, count in sorted(_provider_literals(SRC).items()):
-        print(f"    {rel!r}: {count},")
-    print("}")
+    size_lines = ["SIZE_LIMITS: dict[str, int] = {"]
+    size_lines.extend(f"    {rel!r}: {limit}," for rel, limit in sorted(limits.items()))
+    size_lines.append("}")
+    blocks["SIZE_LIMITS"] = "\n".join(size_lines)
+
+    prov_lines = ["ALLOWED_PROVIDER_LITERALS: dict[str, int] = {"]
+    prov_lines.extend(f"    {rel!r}: {count}," for rel, count in sorted(_provider_literals(src).items()))
+    prov_lines.append("}")
+    blocks["ALLOWED_PROVIDER_LITERALS"] = "\n".join(prov_lines)
+
+    return blocks
+
+
+def _print_allowlists() -> None:
+    blocks = _format_allowlists()
+    order = (
+        "ALLOWED_CYCLE_EDGES",
+        "ALLOWED_PRIVATE_USES",
+        "ALLOWED_UPWARD_EDGES",
+        "SIZE_LIMITS",
+        "ALLOWED_PROVIDER_LITERALS",
+    )
+    print("\n\n".join(blocks[name] for name in order))
+
+
+def _literal(node: ast.expr | None) -> object:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "set" and not node.args:
+        return set()
+    return ast.literal_eval(node) if node is not None else None
+
+
+def _write_allowlists(structure_path: Path, *, root: Path = ROOT, src: Path = SRC) -> None:
+    """Rewrite the generated blocks in place, only ever shrinking them: an entry that is no longer needed
+    goes and a size limit goes down, but nothing is added or raised (a new violation still fails)."""
+    text = structure_path.read_text(encoding="utf-8")
+    tree = ast.parse(text, str(structure_path))
+    names = ("ALLOWED_CYCLE_EDGES", "ALLOWED_PRIVATE_USES", "ALLOWED_UPWARD_EDGES", "SIZE_LIMITS",
+             "ALLOWED_PROVIDER_LITERALS")
+    nodes = {s.target.id: s for s in tree.body
+             if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.target.id in names}
+    current = {name: _literal(node.value) for name, node in nodes.items()}
+    limits = current.get("SIZE_LIMITS")
+    blocks = _format_allowlists(root=root, src=src, current_limits=limits if isinstance(limits, dict) else None)
+    lines = text.splitlines(keepends=True)
+    for name, node in sorted(nodes.items(), key=lambda item: item[1].lineno, reverse=True):
+        computed = _literal(ast.parse(blocks[name]).body[0].value)  # type: ignore[attr-defined]
+        old = current[name]
+        if isinstance(old, set) and isinstance(computed, set):
+            kept = sorted(old & computed)
+            body = (f"{name}: set[tuple[str, str]] = set()" + ("  # shrink-only: keep it empty"
+                    if name == "ALLOWED_UPWARD_EDGES" else "")) if not kept else "\n".join(
+                [f"{name}: set[tuple[str, str]] = {{", *(f"    {item!r}," for item in kept), "}"])
+        elif isinstance(old, dict) and isinstance(computed, dict):
+            kept_items = sorted((k, min(v, old[k])) for k, v in computed.items() if k in old)
+            body = "\n".join([f"{name}: dict[str, int] = {{", *(f"    {k!r}: {v}," for k, v in kept_items), "}"])
+        else:
+            continue
+        assert node.end_lineno is not None
+        lines[node.lineno - 1 : node.end_lineno] = [line + "\n" for line in body.splitlines()]
+    structure_path.write_text("".join(lines), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    _print_allowlists()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Print or update test_structure.py allow-lists.")
+    parser.add_argument("--write", action="store_true", help="Replace generated blocks in place")
+    parsed = parser.parse_args()
+    if parsed.write:
+        _write_allowlists(Path(__file__))
+    else:
+        _print_allowlists()
