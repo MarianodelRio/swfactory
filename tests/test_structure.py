@@ -47,7 +47,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
     ('app.planning', 'app.design._refuse_rejected'),
-    ('app.trial', 'app.facts._read_meminfo'),
     ('board.details', 'app.design._task_block'),
 }
 

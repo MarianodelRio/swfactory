@@ -233,7 +233,7 @@ PARALLEL_TEST_FLAG = re.compile(r"(?:^|\s)(?:-n(?:\s|\d|=)|--shard(?:\s|=|$))")
 PYTEST_WORD = re.compile(r"\bpytest\b")
 
 
-def _read_meminfo() -> tuple[int, int] | None:
+def read_meminfo() -> tuple[int, int] | None:
     """`(MemTotal, MemAvailable)` in kB from `/proc/meminfo` on Linux, or None."""
     if sys.platform != "linux":
         return None
@@ -258,7 +258,7 @@ def _read_meminfo() -> tuple[int, int] | None:
 
 def machine() -> dict[str, int | None]:
     """Host CPU cores and Linux memory in MB (None off Linux or when `/proc/meminfo` is unreadable)."""
-    mem = _read_meminfo()
+    mem = read_meminfo()
     return {
         "cores": os.cpu_count(),
         "total_memory_mb": mem[0] // 1024 if mem is not None else None,

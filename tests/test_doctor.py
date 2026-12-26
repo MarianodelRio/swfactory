@@ -493,7 +493,7 @@ def test_doctor_reports_machine_cores_and_memory(project, capsys, monkeypatch):
 
     with monkeypatch.context() as mp:
         mp.setattr(facts.os, "cpu_count", lambda: 4)
-        mp.setattr(facts, "_read_meminfo", lambda: (8192 * 1024, 4096 * 1024))
+        mp.setattr(facts, "read_meminfo", lambda: (8192 * 1024, 4096 * 1024))
         assert doctor(capsys)["machine"] == {"cores": 4, "total_memory_mb": 8192, "available_memory_mb": 4096}
 
     monkeypatch.setattr(facts.os, "cpu_count", lambda: 8)

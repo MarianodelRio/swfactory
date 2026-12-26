@@ -1,6 +1,6 @@
 """What a task has cost in tokens, from the sessions on disk its run records point to.
 
-Each run of the task (`runs.py`) has a `role` and a `transcript_path`; a Claude run's subagents are the
+Each run of the task (`store/runs.py`) has a `role` and a `transcript_path`; a Claude run's subagents are the
 `subagents/*.jsonl` files beside its transcript. Tokens are counted per role (`lead`, `helpers` = the
 lead's subagents, `reviewers`) and by kind (`new` input, `cached` read, `written` to the cache, `output`).
 A session that cannot be read, or that has no token counts, is reported as unknown with a short reason,

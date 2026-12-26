@@ -1,11 +1,11 @@
 """The person's text to the agent of a run (a lead or a designer that asks or is idle), from the CLI.
 
-A run whose launcher is alive gets it through the launcher (`launcher.reply`: the agent stops and resumes the
+A run whose launcher is alive gets it through `run_control.reply` (the agent stops and resumes the
 same session in the same terminal). A run that is not alive but left a session is resumed in a new run, in the
 terminal opener of the old one (a manual opener returns the command to run). The text is never kept: the run
 holds a short masked excerpt (`runs.note_reply`), and no message names it.
 
-Raises FactoryError with the codes of `launcher.reply`, plus run_not_found and session_unknown.
+Raises FactoryError with the codes of `run_control.reply`, plus run_not_found and session_unknown.
 """
 
 from __future__ import annotations

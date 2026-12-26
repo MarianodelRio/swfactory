@@ -5,7 +5,8 @@ Raises FactoryError with these codes:
 - task_claimed (EXIT_CONFLICT): the task is already claimed (from swfactory.store.state).
 - task_not_ready (EXIT_PRECONDITION): claim of a task that is not `ready` (the reason is given).
 - approval_not_on_base (EXIT_PRECONDITION): the approval commit is not on the base branch.
-Plus the codes of swfactory.adapters.orca (Orca unavailable, not local, ...).
+Plus the codes of workspace hosts via `adapters/hosts.py` (for example `adapters/orca.py`:
+Orca unavailable, not local, ...).
 """
 
 from __future__ import annotations

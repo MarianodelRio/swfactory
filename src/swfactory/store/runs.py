@@ -1,7 +1,7 @@
 """Agent run records in `<state>/runs/<run_id>.json`: the only module that writes them.
 
 A run is one supervised agent session (a lead, a reviewer or a designer). The record is what the
-launcher (`launcher.py`), the hook sink (`swfactory agent-event`) and the rest of swfactory share:
+launcher (`supervisor/launcher.py`), the hook sink (`swfactory agent-event`) and the rest of swfactory share:
 who runs where, the wrapper and child processes, how it ended, what the agent is doing now. It
 holds the control token of the launcher, so the file is private to the user (mode 0600, where the
 OS has modes). One lock per run makes the writers take turns; every string goes through

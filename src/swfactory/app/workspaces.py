@@ -1,8 +1,8 @@
 """Task workspaces: Git worktrees that swfactory itself creates, fills, prepares and removes.
 
-Uses `git.py` for Git; the one thing here that runs through a shell is a configured setup or archive
+Uses `adapters/git.py` for Git; the one thing here that runs through a shell is a configured setup or archive
 hook (`run_hook`): POSIX `/bin/sh -c <command>`, Windows `cmd.exe /d /s /c "<command>"`.
-Orca, when used, only shows the worktrees (see `orca.py`).
+Orca, when used, only shows the worktrees (see `adapters/orca.py`).
 
 Where: `<repo>-worktrees/<name>` next to the main checkout, or under `[workspace] root` (relative to the
 main checkout, or absolute). The branch is named like the workspace.
@@ -16,7 +16,7 @@ Raises FactoryError with these codes:
 - base_branch_unknown (EXIT_PRECONDITION): no base branch is configured, `origin/HEAD` has none and there
   is no `main` or `master`.
 - workspace_exists (EXIT_PRECONDITION): the folder of a new workspace is already there.
-- Whatever `git.py` raises (git_failed ...) when Git refuses to create or remove the worktree.
+- Whatever `adapters/git.py` raises (git_failed ...) when Git refuses to create or remove the worktree.
 """
 
 from __future__ import annotations
