@@ -6,13 +6,13 @@ Raises FactoryError with these codes:
 - task_not_started (EXIT_PRECONDITION): the task has no state yet (it was never claimed).
 - already_launched (EXIT_CONFLICT): the current attempt already has a lead agent, or a launch
   whose result is unknown.
-- launch_unconfirmed (EXIT_UNAVAILABLE): Orca did not answer a launch; an agent may have started.
+- launch_unconfirmed (EXIT_UNAVAILABLE): a workspace host did not answer a launch; an agent may have started.
 - agent_missing (EXIT_USAGE): `task launch` without `--agent` and without `agents.lead` in the config.
 - no_setup_hook (EXIT_PRECONDITION): `task setup` without a setup hook configured.
 - workspace_missing (EXIT_PRECONDITION): `task setup` when the workspace no longer exists.
 - setup_failed (EXIT_PRECONDITION): the setup hook failed or timed out.
-Plus the codes of swfactory.adapters.orca (Orca unavailable, not local, ...) and swfactory.app.models
-(model_unknown, ...).
+Plus the codes of workspace hosts via `adapters/hosts.py` (for example `adapters/orca.py`:
+Orca unavailable, not local, ...) and `app/models.py` (model_unknown, ...).
 """
 
 from __future__ import annotations

@@ -168,7 +168,7 @@ def _read_proc() -> tuple[int, int, int, int] | None:
         return None
     idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
     total = sum(fields[:8])
-    mem = facts._read_meminfo()
+    mem = facts.read_meminfo()
     if mem is None:
         return None
     return total - idle, total, mem[0], mem[1]

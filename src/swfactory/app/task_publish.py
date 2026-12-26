@@ -11,7 +11,6 @@ from typing import Any, cast
 
 from swfactory.adapters import git, hosts
 from swfactory.app import (
-    activity,
     landing,
     pr_body,
     sync,
@@ -154,7 +153,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
                         if left_checks or left_acceptance else "")
             landed = landing.land(
-                branch=branch, worktree=activity.workspace_path(record), number=pull_request["number"],
+                branch=branch, worktree=task_context.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
                 checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode)

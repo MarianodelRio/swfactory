@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-from swfactory.adapters import git
+from swfactory.adapters import git, hosts
 from swfactory.app import spawn, task_catalog, task_context, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
@@ -48,7 +48,7 @@ def try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
     seen_terminals: set[tuple[str, str]] = set()
     for run in task_runs:
         terminal = run.get("terminal")
-        opener_name = str((terminal.get("opener") if terminal else None) or "orca")
+        opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
         ref = terminal.get("ref") if terminal else None
         if not ref or opener_name == "manual":
             continue
