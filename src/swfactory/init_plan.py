@@ -8,7 +8,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, git, init_detect, init_files, init_skills, memory, trust, workspaces
+from swfactory import config, git, init_detect, init_files, init_skills, languages, memory, trust, workspaces
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
@@ -80,7 +80,9 @@ class Plan:
                 "migrate": self.migrate, "detected_adr_location": self.detected_adr_location,
                 "agent_settings": self.agent_settings, "customized": self.customized, "config": self.config,
                 "obsolete": self.obsolete, "orca": self.orca, "terminal": self.terminal, "trust": self.trust,
-                "workspaces": self.workspaces, "warnings": self.warnings}
+                "workspaces": self.workspaces, "warnings": self.warnings,
+                "languages": [{"code": lang.code, "name": lang.name, "native": lang.native}
+                              for lang in languages.LANGUAGES.values()]}
         fingerprint = json.dumps([body, self.writes, self.tracked, self.deleted_content, self.workspace_writes],
                                  sort_keys=True)
         return {"plan_id": hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:12], **body}

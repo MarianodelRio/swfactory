@@ -852,3 +852,14 @@ def test_init_adds_the_base_to_a_config_without_a_git_table(project, capsys):
     apply(capsys, plan(capsys)["plan_id"])
     loaded = tomllib.loads(cfg.read_text())
     assert loaded["git"]["base"] == "main" and loaded["review"]["mode"] == "auto"
+
+
+def test_plan_includes_catalog_languages(project, capsys):
+    from swfactory import languages
+
+    data = plan(capsys)
+    expected = [{"code": lang.code, "name": lang.name, "native": lang.native}
+                for lang in languages.LANGUAGES.values()]
+    assert data["languages"] == expected
+    full = plan(capsys, "--full")
+    assert full["languages"] == expected
