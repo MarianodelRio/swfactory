@@ -1,1 +1,38 @@
-{}
+{
+  "Check: {names}": {
+    "one": "Check: {names}",
+    "other": "Checks: {names}"
+  },
+  "Verification: {names}": {
+    "one": "Verification: {names}",
+    "other": "Verifications: {names}"
+  },
+  "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.": {
+    "one": "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.",
+    "other": "{count} tasks in this period — under ~8 tasks it is hard to tell a pattern from one bad task."
+  },
+  "{count} task in this period.": {
+    "one": "{count} task in this period.",
+    "other": "{count} tasks in this period."
+  },
+  "{count} task is still blocked": {
+    "one": "{count} task is still blocked",
+    "other": "{count} tasks are still blocked"
+  },
+  "{count} uncommitted file": {
+    "one": "{count} uncommitted file",
+    "other": "{count} uncommitted files"
+  },
+  "{count} uncommitted file kept": {
+    "one": "{count} uncommitted file kept",
+    "other": "{count} uncommitted files kept"
+  },
+  "{label}: {count} session unknown ({reasons})": {
+    "one": "{label}: {count} session unknown ({reasons})",
+    "other": "{label}: {count} sessions unknown ({reasons})"
+  },
+  "{label}: {count} session unknown ({reasons}), not counted": {
+    "one": "{label}: {count} session unknown ({reasons}), not counted",
+    "other": "{label}: {count} sessions unknown ({reasons}), not counted"
+  }
+}
