@@ -26,6 +26,8 @@ merging, for one task or for the repository.
 
 ![A feature from idea to merge on the swfactory board: write an idea, design it, approve, start, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
 
+See [the life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) for the full flow.
+
 ## Getting started
 
 You need Python 3.11+, Git 2.31+, [uv](https://docs.astral.sh/uv/), and
@@ -43,14 +45,14 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
    It shows one plan and applies it after you confirm.
 3. **Open the board** with `/factory-board`.
 4. **Write an idea** in Planning and press **Design**; pick the agent. It turns the idea into a
-   design with acceptance criteria, split into tasks, and asks you what it needs: answer from
-   the idea's row, no terminal needed.
+   design with acceptance criteria, split into tasks. If it needs you, the row lights up, says
+   what it wants, and gives you a button to open its terminal.
 5. **Read the design's summary and press Approve.** Not right? **Request changes**, item by
    item, or **Reject** it.
 6. **Send a task to To do and press Start** in Development. Choose who implements and who
    reviews. Each task gets its own branch and workspace, and each agent opens in a terminal: in
    [Orca](https://github.com/stablyai/orca) if you use it, else in your system's. If the lead
-   asks something, answer on its card.
+   needs you, its card lights up with what it wants and a button to open its terminal.
 7. The task moves through In progress and In review, where another agent reviews it, then is
    **Ready to merge** with its pull request and its evidence. Merge the PR and the card moves
    to Done.
