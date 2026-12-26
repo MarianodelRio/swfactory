@@ -171,11 +171,7 @@ FLAT_LAYER: dict[str, str] = {
 
 # Directed import edges (importer, imported) where importer's layer is strictly below imported's layer.
 # Shrink-only: never add new upward edges; remove entries as dependencies are inverted or moved.
-ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {
-    ('adapters.agents.antigravity', 'runs'),
-    ('adapters.agents.base', 'runs'),
-    ('adapters.agents.claude', 'runs'),
-}
+ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = set()  # shrink-only: keep it empty
 
 DEFAULT_SRC_MAX_LINES = 800
 DEFAULT_TEST_MAX_LINES = 1000
@@ -705,10 +701,14 @@ def _print_allowlists() -> None:
         print(f"    ({mod!r}, {name!r}),")
     print("}\n")
 
-    print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {")
-    for importer, imported in sorted(_upward_edges(SRC)):
-        print(f"    ({importer!r}, {imported!r}),")
-    print("}\n")
+    edges = sorted(_upward_edges(SRC))
+    if not edges:  # `{}` would be a dict
+        print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = set()  # shrink-only: keep it empty\n")
+    else:
+        print("ALLOWED_UPWARD_EDGES: set[tuple[str, str]] = {")
+        for importer, imported in edges:
+            print(f"    ({importer!r}, {imported!r}),")
+        print("}\n")
 
     limits: dict[str, int] = {}
     for path in _discover_modules(SRC).values():

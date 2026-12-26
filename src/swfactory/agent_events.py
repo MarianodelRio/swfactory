@@ -6,7 +6,12 @@ import contextlib
 import json
 import os
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from swfactory.adapters.agents.base import AgentProvider
 
 MAX_PAYLOAD = 1 << 20  # a hook's JSON is never read past 1 MiB
 
@@ -19,6 +24,26 @@ def _read_payload() -> dict[str, Any]:
         if isinstance(payload, dict):
             return payload
     return {}
+
+
+def record_event(
+    provider: AgentProvider,
+    root: Path,
+    run_id: str,
+    event: str,
+    payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Ask `provider` to handle `event`, record any resulting run event, and return any stdout JSON."""
+    from swfactory import runs
+
+    current = runs.read(root, run_id)
+    if current is None or current.get("status") == "finished":
+        return provider.handle_event(event, payload).response if event in provider.answers_without_run else None
+    outcome = provider.handle_event(event, payload, current_state=current.get("agent_state"))
+    if outcome.record is not None:
+        mapped_event, mapped_payload = outcome.record
+        runs.record_event(root, run_id, mapped_event, mapped_payload)
+    return outcome.response
 
 
 def agent_event(event: str) -> None:
@@ -39,9 +64,12 @@ def agent_event(event: str) -> None:
             event_name = event
 
         run_id, root = os.environ.get(runs.RUN_VARIABLE, "").strip(), runs.root_from_env()
-        if (not run_id or root is None) and event_name not in provider.answers_without_run:
-            return  # nothing to record: the payload is not even read
-        response = provider.handle_event(event_name, _read_payload(), root, run_id)
+        if not run_id or root is None:
+            if event_name not in provider.answers_without_run:
+                return  # nothing to record: the payload is not even read
+            response = provider.handle_event(event_name, _read_payload()).response
+        else:
+            response = record_event(provider, root, run_id, event_name, _read_payload())
         if response is not None:
             sys.stdout.write(json.dumps(response) + "\n")
             sys.stdout.flush()

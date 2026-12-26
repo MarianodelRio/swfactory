@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from launcher_support import fake_environment, make_run
 
-from swfactory import antigravity, runs
+from swfactory import agent_events, antigravity, runs
 from swfactory.adapters.agents import antigravity as antigravity_adapter
 
 
@@ -128,21 +128,22 @@ def test_stop_variants_and_last_planner_response(tmp_path: Path) -> None:
 
 def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
     run = make_run(tmp_path, tmp_path, provider="antigravity")
-    antigravity_adapter.record_event(tmp_path, run["id"], "SessionStart", {
+    agy = antigravity_adapter.Antigravity()
+    agent_events.record_event(agy, tmp_path, run["id"], "SessionStart", {
         "conversationId": "conv-1", "transcriptPath": "/real/transcript.jsonl",
     })
     started = runs.read(tmp_path, run["id"])
     assert started is not None and started["agent_state"] == "starting"
 
     # Authenticating is ignored
-    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "authenticating",
         "transcript_path": "/wrong/title.jsonl", "email": "person@example.com",
     })
     assert runs.read(tmp_path, run["id"]) == started
 
     # Working updates state, ignores Title transcript_path and email
-    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "tool_use",
         "transcript_path": "/wrong/title.jsonl", "email": "person@example.com",
     })
@@ -153,21 +154,21 @@ def test_title_translation_and_no_op_avoids_writes(tmp_path: Path) -> None:
 
     # Same state ("working") writes nothing (not even last_event_at)
     runs.update(tmp_path, run["id"], lambda r: r.update(last_event_at="2020-01-01T00:00:00Z"))
-    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "working",
     })
     unchanged = runs.read(tmp_path, run["id"])
     assert unchanged is not None and unchanged["last_event_at"] == "2020-01-01T00:00:00Z"
 
     # Permission confirmation -> waiting
-    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1", "agent_state": "working", "tool_confirmation_pending": True,
     })
     waiting = runs.read(tmp_path, run["id"])
     assert waiting is not None and waiting["agent_state"] == "waiting"
 
     # Idle with exhausted gemini quota -> limited with reset time
-    antigravity_adapter.record_event(tmp_path, run["id"], "Title", {
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", {
         "conversation_id": "conv-1",
         "agent_state": "idle",
         "quota": {

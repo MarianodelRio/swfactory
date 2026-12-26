@@ -23,7 +23,7 @@ from swfactory import (
 )
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider
-from swfactory.adapters.agents.base import RepoPlan
+from swfactory.adapters.agents.base import EventOutcome, RepoPlan
 from swfactory.board import collect
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
@@ -124,9 +124,10 @@ def test_provider_launch_hooks_and_events_contract(
     assert provider.prepare_launch(state, ["swfactory"], False) is None
     assert isinstance(provider.answers_without_run, tuple)
 
-    run = make_run(tmp_path, tmp_path, provider=provider.name)
-    handled = provider.handle_event("Stop", {"last_assistant_message": "done"}, tmp_path, run["id"])
-    assert handled is None or isinstance(handled, dict)
+    handled = provider.handle_event("Stop", {"last_assistant_message": "done"})
+    assert isinstance(handled, EventOutcome)
+    assert handled.response is None or isinstance(handled.response, dict)
+    assert handled.record is None or (isinstance(handled.record, tuple) and len(handled.record) == 2)
 
 
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)

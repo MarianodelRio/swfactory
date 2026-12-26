@@ -11,10 +11,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from swfactory import clock, runs, system
+from swfactory import clock, system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     AgentProvider,
+    EventOutcome,
     Mcp,
     RepoPlan,
     Settings,
@@ -280,18 +281,6 @@ def translate(event: str, payload: dict[str, Any],
     return None
 
 
-def record_event(root: Path, run_id: str, event: str, payload: dict[str, Any]) -> None:
-    """Translate an Antigravity event and record it only when it changes something."""
-    current = runs.read(root, run_id)
-    if current is None or current.get("status") == "finished":
-        return
-    translated = translate(event, payload, current.get("agent_state"))
-    if translated is None:
-        return
-    mapped_event, mapped_payload = translated
-    runs.record_event(root, run_id, mapped_event, mapped_payload)
-
-
 def pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
     """Answer `antigravity.PreToolUse` on stdout: guard `swfactory design approve|reject`."""
     tool_call = payload.get("toolCall")
@@ -351,12 +340,10 @@ class Antigravity(AgentProvider):
     answers_without_run = ("PreToolUse",)  # the design-approval guard answers in any session
 
     def handle_event(self, event: str, payload: dict[str, Any],
-                     root: Path | None = None, run_id: str = "") -> dict[str, Any] | None:
+                     *, current_state: str | None = None) -> EventOutcome:
         if event == "PreToolUse":
-            return pre_tool_use(payload)
-        if root is not None and run_id:
-            record_event(root, run_id, event, payload)
-        return None
+            return EventOutcome(response=pre_tool_use(payload))
+        return EventOutcome(record=translate(event, payload, current_state))
 
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         return jsonl_entries(path, size, tail=tail)

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import orca, runs, system
+from swfactory import orca, system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
@@ -29,6 +29,7 @@ from swfactory.adapters.agents.base import (
     text_limit_window,
 )
 from swfactory.clock import iso
+from swfactory.records import RunRecord
 from swfactory.telemetry import jsonl
 
 CLAUDE_FILE = ".claude.json"
@@ -335,7 +336,7 @@ class Claude(AgentProvider):
         return {"new": found.get("input", 0), "cached": found.get("cache_read", 0),
                 "written": found.get("cache_creation", 0), "output": found.get("output", 0)} if found else {}
 
-    def helper_files(self, run: runs.Run, path: Path) -> tuple[list[Path], list[str]]:
+    def helper_files(self, run: RunRecord, path: Path) -> tuple[list[Path], list[str]]:
         """A Claude run's subagent session files, and the reasons for the recorded subagents without one."""
         folder = path.parent / path.stem / "subagents"
         files = sorted(folder.glob("*.jsonl")) if folder.is_dir() else []

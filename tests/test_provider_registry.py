@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from launcher_support import make_run
 
-from swfactory import agents, config, names, runs
+from swfactory import agent_events, agents, config, names, runs
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents import PROVIDERS, AgentProvider, find, get
 from swfactory.adapters.agents.antigravity import Antigravity
+from swfactory.adapters.agents.base import EventOutcome
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
 from swfactory.output import EXIT_USAGE, FactoryError
@@ -118,17 +119,23 @@ def test_provider_launch_flags_notes_and_warnings(tmp_path: Path) -> None:
 def test_handle_event_base_and_antigravity(tmp_path: Path) -> None:
     run = make_run(tmp_path, tmp_path)
     base = AgentProvider()
-    assert base.handle_event("Stop", {"last_assistant_message": "done"}, tmp_path, run["id"]) is None
+    assert base.handle_event("Stop", {"last_assistant_message": "done"}) == EventOutcome(
+        record=("Stop", {"last_assistant_message": "done"}),
+    )
+    assert agent_events.record_event(base, tmp_path, run["id"], "Stop", {"last_assistant_message": "done"}) is None
     assert (runs.read(tmp_path, run["id"]) or {})["last_message"] == "done"
 
     agy = get("antigravity")
     assert agy.handle_event("PreToolUse", {
         "toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design approve CHG-1"}},
-    }) == {
+    }) == EventOutcome(response={
         "decision": "force_ask",
         "reason": "Approving or rejecting a design needs the person's explicit permission.",
-    }
-    assert agy.handle_event("SessionStart", {"conversationId": "c-1"}, tmp_path, run["id"]) is None
+    })
+    assert agy.handle_event("SessionStart", {"conversationId": "c-1"}) == EventOutcome(
+        record=("SessionStart", {"session_id": "c-1"}),
+    )
+    assert agent_events.record_event(agy, tmp_path, run["id"], "SessionStart", {"conversationId": "c-1"}) is None
     assert (runs.read(tmp_path, run["id"]) or {})["session_id"] == "c-1"
 
 

@@ -11,8 +11,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from swfactory import clock, runs, system, transcripts
+from swfactory import clock, system, transcripts
 from swfactory.output import mask_secrets
+from swfactory.records import RunRecord
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
 # command-line arguments. None adds nothing.
@@ -114,6 +115,14 @@ class RepoPlan:
     warnings: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class EventOutcome:
+    """Outcome of handling one provider hook event: optional stdout JSON and optional `(event, payload)` to record."""
+
+    response: dict[str, Any] | None = None
+    record: tuple[str, dict[str, Any]] | None = None
+
+
 def env_dir(variable: str) -> Path | None:
     """Return an expanded directory path from environment `variable`, or None when unset/blank."""
     value = os.environ.get(variable, "").strip()
@@ -186,11 +195,9 @@ class AgentProvider:
     answers_without_run: tuple[str, ...] = ()  # events answered on stdout even outside a run
 
     def handle_event(self, event: str, payload: dict[str, Any],
-                     root: Path | None = None, run_id: str = "") -> dict[str, Any] | None:
-        """Handle one hook event for this provider; return a JSON response for stdout, or None."""
-        if root is not None and run_id:
-            runs.record_event(root, run_id, event, payload)
-        return None
+                     *, current_state: str | None = None) -> EventOutcome:
+        """Handle one hook event for this provider; return stdout JSON and/or a `(event, payload)` to record."""
+        return EventOutcome(record=(event, payload))
 
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         """Read transcript entries from `path` (up to `size` bytes from start or `tail`, or all if None)."""
@@ -210,7 +217,7 @@ class AgentProvider:
         """Token counts in `path` by kind (`new`, `cached`, `written`, `output`), or empty when none."""
         return {}
 
-    def helper_files(self, run: runs.Run, path: Path) -> tuple[list[Path], list[str]]:
+    def helper_files(self, run: RunRecord, path: Path) -> tuple[list[Path], list[str]]:
         """Subagent session files beside `path` for `run`, and reasons for any missing recorded ones."""
         return [], []
 
