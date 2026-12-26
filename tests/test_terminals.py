@@ -258,3 +258,14 @@ def test_real_terminal_smoke() -> None:
         for window in found.stdout.split():
             subprocess.run(["xdotool", "windowclose", window], check=False)
     assert ref is not None
+
+
+def test_a_missing_chosen_terminal_names_tmux_among_the_choices(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    platform(monkeypatch, "linux")
+    with pytest.raises(FactoryError) as caught:
+        terminals.Xterm().require()
+    assert caught.value.code == "terminal_unavailable"
+    assert caught.value.next == ("set [terminal] open to one of: auto, orca, manual, tmux, ptyxis, gnome-terminal, "
+                                 "konsole, xfce4-terminal, x-terminal-emulator, xterm")
+    platform(monkeypatch, "win32")
+    assert "tmux" not in terminals.open_choices_hint()

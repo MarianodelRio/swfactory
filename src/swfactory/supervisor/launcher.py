@@ -2,7 +2,7 @@
 
 The only module that starts agent sessions (claude, codex, agy). The agent inherits the terminal (no pipes),
 so the person talks to it directly; this wrapper only watches it. It records the wrapper and child
-processes in the run's record (`runs.py`), serves a small control channel on 127.0.0.1 (one JSON line
+processes in the run's record (`store/runs.py`), serves a small control channel on 127.0.0.1 (one JSON line
 per request: `status`, `stop`, `restart`, `reply`, each with the run's random token) and tells how the agent
 ended: it exited, it was stopped, the terminal was closed or the wrapper was killed.
 

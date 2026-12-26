@@ -100,7 +100,7 @@ class TerminalOpener:
                 "terminal_unavailable",
                 f"the terminal '{self.name}' is not available here",
                 EXIT_UNAVAILABLE,
-                next=f"set [terminal] open to one of: auto, orca, manual, {', '.join(o.name for o in openers())}",
+                next=open_choices_hint(),
             )
 
     def focus(self, ref: str) -> bool:
@@ -476,6 +476,13 @@ HINTS = {
 def openers() -> tuple[TerminalOpener, ...]:
     """The openers of this operating system, in the order `detect` prefers them."""
     return ORDER.get(platform(), ())
+
+
+def open_choices_hint() -> str:
+    """The `next` hint of `terminal_unavailable`: every `[terminal] open` value usable on this OS."""
+    tmux = [Tmux.name] if platform() != "win32" else []
+    names = ["auto", "orca", "manual", *tmux, *(o.name for o in openers())]
+    return f"set [terminal] open to one of: {', '.join(names)}"
 
 
 def names() -> list[str]:

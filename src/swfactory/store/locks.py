@@ -6,7 +6,7 @@ throttle. `<root>/locks/<environment>.json` (`root` is the state directory) hold
 `{"holder_task_id", "acquired_at", "heartbeat_at", "ttl_seconds"}`; a lock whose `heartbeat_at`
 is more than `ttl_seconds` old is stale and the next `acquire` takes it over.
 
-Writers take turns on `.<environment>.mutex` (`system.exclusive_lock`, as `state.py` does), so
+Writers take turns on `.<environment>.mutex` (`system.exclusive_lock`, as `store/state.py` does), so
 read-check-write is race-safe; the file itself is written to a temp file in the same directory
 and moved into place with `system.replace`, so a reader never sees half a lock. The text still
 goes through `mask_secrets` like every other write, although a task id and an environment name

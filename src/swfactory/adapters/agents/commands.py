@@ -1,6 +1,6 @@
 """The command line of each agent program: pure functions, no process is started here.
 
-`launcher.py` runs what these return. The program comes from `system.tool_command`, so a test (or a
+`supervisor/launcher.py` runs what these return. The program comes from `system.tool_command`, so a test (or a
 person) can point `SWFACTORY_CLAUDE` / `SWFACTORY_CODEX` at another program.
 
 Raises FactoryError `session_unknown` (EXIT_PRECONDITION) when a session cannot be resumed because

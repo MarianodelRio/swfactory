@@ -1,6 +1,6 @@
 """Start an agent: create its run record and open a terminal that runs `swfactory agent run` (see
-`launcher.py`). Where the terminal opens is the `[terminal] open` setting (`resolve`): Orca
-(`orca.OrcaTerminal`), an operating system terminal (`terminals`) or nowhere (`terminals.Manual`: the
+`supervisor/launcher.py`). Where the terminal opens is the `[terminal] open` setting (`resolve`): Orca
+(`orca.OrcaTerminal`), an operating system terminal (`adapters/terminals.py`) or nowhere (`terminals.Manual`: the
 person runs the command). Whatever opened it is stored in the run as `terminal = {"opener", "ref"}`,
 and `focus` and a relaunch use that opener.
 
@@ -68,8 +68,7 @@ def resolve(setting: str, min_version: str | None = None, prefer: str | None = N
     found = detect(setting)  # no_graphical_session when there is no desktop
     if found.name != setting:
         raise FactoryError("terminal_unavailable", f"the terminal '{setting}' is not available here",
-                           EXIT_UNAVAILABLE, next=f"set [terminal] open to one of: auto, orca, manual, "
-                           f"{', '.join(o.name for o in terminals.openers())}")
+                           EXIT_UNAVAILABLE, next=terminals.open_choices_hint())
     return found
 
 
