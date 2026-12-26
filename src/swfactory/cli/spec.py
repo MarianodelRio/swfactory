@@ -99,4 +99,3 @@ class Group:
     name: str
     help: str
     commands: tuple[Command | Group, ...]
-    common_flags: bool = False

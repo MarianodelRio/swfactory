@@ -43,7 +43,8 @@ def _find(data: QuickDocument, quick_id: str) -> QuickEntry:
     for entry in data["entries"]:
         if isinstance(entry, dict) and entry.get("id") == wanted:
             return entry
-    raise FactoryError("quick_not_found", f"there is no quick change {wanted}", EXIT_PRECONDITION)
+    raise FactoryError("quick_not_found", f"there is no quick change {wanted}", EXIT_PRECONDITION,
+                       next="swfactory quick list")
 
 
 def _clean_text(text: str, limit: int, label: str) -> str:

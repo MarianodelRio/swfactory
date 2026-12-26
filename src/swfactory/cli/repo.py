@@ -27,7 +27,9 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
         if row.get("unpublished"):
             kept["unpublished"] = True
         rows.append({**kept, "attention": notes} if notes else kept)
-    return {"summary": data["summary"], "tasks": rows}
+    ids = tuple(prefix for row in data["tasks"] for prefix in (f"{row['id']} ", f"{row['id']}:"))
+    general = [n for n in data["attention"] if not n.startswith(ids)] if ids else list(data["attention"])
+    return {"summary": data["summary"], "tasks": rows, **({"attention": general} if general else {})}
 
 
 def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:

@@ -105,7 +105,7 @@ def _find(data: PlanningDocument, idea_id: str) -> IdeaRecord:
     for idea in data["ideas"]:
         if idea.get("id") == wanted:
             return idea
-    raise FactoryError("idea_not_found", f"there is no idea {wanted}", EXIT_PRECONDITION)
+    raise FactoryError("idea_not_found", f"there is no idea {wanted}", EXIT_PRECONDITION, next="swfactory idea list")
 
 
 def _idea_text(text: str) -> str:
