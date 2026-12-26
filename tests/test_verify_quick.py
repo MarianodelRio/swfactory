@@ -15,7 +15,8 @@ from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, git, locks, task_context
+from swfactory import git, locks, task_context
+from swfactory.board import collect
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
@@ -323,7 +324,7 @@ def test_finish_pr_body_and_board_texts_with_quick_ci(project, tmp_path, capsys,
     body = json.loads((fake_gh.state / "prs.json").read_text())[0]["body"]
     assert "Related tests passed locally; full suite in CI" in body
 
-    row = next(r for r in board.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
+    row = next(r for r in collect.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
     assert row["checks_quick_ci"] is True
 
     run_page(tmp_path, """

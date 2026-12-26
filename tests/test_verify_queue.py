@@ -11,7 +11,8 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
-from swfactory import board, locks, runner, system, task_context
+from swfactory import locks, runner, system, task_context
+from swfactory.board import collect
 from swfactory.config import load_config, verify_slots
 from swfactory.state import TaskStore, iso
 
@@ -146,7 +147,7 @@ def test_the_board_row_says_who_waits(claimed, tmp_path):  # noqa: F811
     ctx = task_context.Context(claimed.root, TaskStore(root))
 
     def row():
-        return next(r for r in board.collect(ctx, tmp_path, fetch_antigravity=False)["tasks"] if r["id"] == TASK)
+        return next(r for r in collect.collect(ctx, tmp_path, fetch_antigravity=False)["tasks"] if r["id"] == TASK)
 
     assert "verify_lock" not in row()
     with locks.shared_verify(root, A), locks._place(root, TASK):

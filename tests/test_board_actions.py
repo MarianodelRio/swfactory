@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from swfactory import (
-    board,
     board_page,
     design,
     improve_run,
@@ -21,6 +20,7 @@ from swfactory import (
     task_publish,
     task_recover,
 )
+from swfactory.board import server
 from swfactory.board_actions import registry, spec
 from swfactory.output import FactoryError
 from swfactory.state import TaskStore
@@ -85,5 +85,5 @@ def test_js_only_posts_to_registered_routes_and_board_actions_match() -> None:
     get_routes = {"board", "design", "tokens", "timeline"}
     registered = {route.removeprefix("/api/") for route in registry.ACTIONS}
     assert called == registered | get_routes
-    assert set(registry.ACTIONS) == set(board.ACTIONS)
-    assert list(registry.ACTIONS) == list(board.ACTIONS)
+    assert set(registry.ACTIONS) == set(server.ACTIONS)
+    assert list(registry.ACTIONS) == list(server.ACTIONS)

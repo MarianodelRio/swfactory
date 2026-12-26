@@ -43,7 +43,7 @@ from board_stage import (  # noqa: E402
     set_runs,
 )
 
-from swfactory import board  # noqa: E402  (only its page() is used: the real HTML)
+from swfactory.board import page as board_html  # noqa: E402  (only its page() is used: the real HTML)
 
 W, H, CAP = 1100, 500, 52
 
@@ -151,7 +151,7 @@ class Tour:
 
 
 def record_tour() -> None:
-    page_html = board.page(token="stub-token")
+    page_html = board_html.page(token="stub-token")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         ctx = browser.new_context(viewport={"width": W, "height": H}, color_scheme="light", device_scale_factor=1)

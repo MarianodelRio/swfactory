@@ -38,7 +38,7 @@ from board_stage import (  # noqa: E402
     now,
 )
 
-from swfactory import board  # noqa: E402
+from swfactory.board import page as board_html  # noqa: E402
 
 
 def _staged_data() -> dict:
@@ -179,7 +179,7 @@ def _staged_data() -> dict:
 
 def capture_shots(out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
-    page_html = board.page(token="stub-token")
+    page_html = board_html.page(token="stub-token")
     state = _staged_data()
     handler = make_handler(page_html, state=state)
     errors: list[str] = []

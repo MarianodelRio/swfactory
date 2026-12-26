@@ -1,0 +1,72 @@
+"""Design text, summary, and token counts for the board."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from swfactory import design, design_model, tokens
+from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.state import TaskStore
+from swfactory.task_context import Context
+
+
+def design_text(ctx: Context, change_id: str) -> dict[str, Any]:
+    """A change's `design.md`, masked, for the page's design reader."""
+    change_id = design.full_id(change_id)
+    folder = design_model.change_folder(ctx.changes_dir, change_id) if design_model.CHANGE_ID.match(change_id) else None
+    path = folder / "design.md" if folder else None
+    if path is None or not path.exists():
+        raise FactoryError("change_not_found", f"{change_id} has no design yet", EXIT_PRECONDITION)
+    text = path.read_text(encoding="utf-8")
+    title = design.TITLE.search(design_model.normalize(text))
+    return {"id": change_id, "title": title.group(1).strip() if title else change_id, "markdown": mask_secrets(text),
+            "summary": design_summary(text)}
+
+
+def _line(value: Any, limit: int) -> str:
+    plain = re.sub(r"[`*_]", "", " ".join(str(value).split()))
+    return mask_secrets(plain if len(plain) <= limit else plain[:limit - 1].rstrip() + "…")
+
+
+def design_summary(text: str) -> dict[str, Any] | None:
+    """What a person reads first in a design, built from the design alone and without validating it: the
+    first lines of its goal, its tasks as short lines and its acceptance criteria. A part that is missing or
+    does not parse is left empty; None when nothing could be built. Masked."""
+    text = design_model.normalize(text)
+    body = re.sub(r"<!--.*?-->", "", design_model.section(text, "Goal and scope") or "", flags=re.DOTALL)
+    lines = [_line(line.strip().lstrip("-* ").strip(), 200) for line in body.splitlines() if line.strip()]
+    goal = "\n".join(line for line in lines[:3] if line) or None
+    found: list[dict[str, Any]] = []
+    try:
+        block = design._task_block(text, [])
+    except Exception:  # noqa: BLE001 - a design being written may have anything in its task block
+        block = None
+    for task in block or []:
+        if not task.get("id"):
+            continue
+        brief = next((ln.strip() for ln in str(task.get("brief") or "").splitlines() if ln.strip()), "")
+        needs = task.get("depends_on")
+        review = task.get("review")
+        found.append({"id": _line(task["id"], 40), "title": _line(task.get("title") or "", 120),
+                      "brief": _line(brief, 200) or None,
+                      "complexity": _line(task["complexity"], 20) if task.get("complexity") else None,
+                      "review": None if review is None else bool(review),
+                      "depends_on": [_line(d, 40) for d in needs] if isinstance(needs, list) else []})
+    criteria = [{"id": m.group(1), "text": _line(m.group(2), 240)}
+                for line in (design_model.section(text, "Acceptance criteria") or "").splitlines()
+                if (m := design.AC_LINE.match(line))]
+    if not (goal or found or criteria):
+        return None
+    return {"goal": goal, "tasks": found, "criteria": criteria}
+
+
+def task_tokens(state_dir: Path, task_id: str) -> dict[str, Any]:
+    """What a task has cost in tokens, by role and kind, for `GET /api/tokens`."""
+    task_id = task_id.strip()
+    if not task_id:
+        raise FactoryError("invalid_task_id", "'task' is required", EXIT_USAGE)
+    if TaskStore(state_dir).read_task(task_id) is None:
+        raise FactoryError("task_not_found", f"no task '{task_id}'", EXIT_PRECONDITION)
+    return tokens.for_task(state_dir, task_id)

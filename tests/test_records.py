@@ -14,7 +14,16 @@ from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 from review_support import commit_work, prove
 
-from swfactory import board, critiques, planning, pr_body, quick_records, review_policy, review_status, runs
+from swfactory import (
+    critiques,
+    planning,
+    pr_body,
+    quick_records,
+    review_policy,
+    review_status,
+    runs,
+)
+from swfactory.board import collect
 from swfactory.records import (
     CritiqueRecord,
     PlanningDocument,
@@ -144,7 +153,7 @@ def test_legacy_quick_fixture_loads_and_renders(tmp_path: Path) -> None:
     (state / "quick.json").write_text(json.dumps(raw), encoding="utf-8")
     loaded = quick_records.read(state)
     check(loaded, QuickDocument, require_all=True)
-    items = board._quick_items(state)
+    items = collect._quick_items(state)
     assert [i["id"] for i in items] == ["Q-1"]
 
 

@@ -4,7 +4,8 @@ import pytest
 from conftest import TASK, build_once, cli, set_home
 from launcher_support import set_liveness
 
-from swfactory import board, launcher, runs, task_context
+from swfactory import launcher, runs, task_context
+from swfactory.board import collect
 from swfactory.state import TaskStore
 
 
@@ -45,7 +46,7 @@ def finish_lead(repo, reason, returncode=1):
 
 def collect_task(repo, home):
     ctx = task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
-    return next(t for t in board.collect(ctx, home)["tasks"] if t["id"] == TASK)
+    return next(t for t in collect.collect(ctx, home)["tasks"] if t["id"] == TASK)
 
 
 def test_account_error_stays_visible_after_process_exits(working, home):

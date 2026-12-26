@@ -10,7 +10,8 @@ from test_finish import failing_gates, finish
 from test_shared_verification import command
 from test_verify import DESIGN
 
-from swfactory import board, landing, proof, reviews, task_context
+from swfactory import landing, proof, reviews, task_context
+from swfactory.board import collect, watch
 from swfactory.cli.dispatch import main
 from swfactory.state import TaskStore
 
@@ -170,8 +171,8 @@ def test_ci_check_board_shows_the_pr_ci(project, tmp_path, capsys, fake_gh, monk
     assert finish(capsys)[0] == 0
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail"}])
-    monkeypatch.setattr(board, "_ci_cache", {})
-    row = next(r for r in board.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
+    monkeypatch.setattr(watch, "ci_cache", {})
+    row = next(r for r in collect.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
     assert row["ci"]["status"] == "failed"
     assert "CI failed" in row["attention"]["text"]
 

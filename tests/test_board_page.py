@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from importlib import resources
 
-from swfactory import board, board_page
+from swfactory import board_page
+from swfactory.board import page as board_page_mod
 
 
 def _board_dir():
@@ -41,13 +42,13 @@ def test_board_template_uses_each_part_once_and_leaves_no_placeholders() -> None
 
 
 def test_board_page_embeds_data_and_token() -> None:
-    empty = board.page()
+    empty = board_page_mod.page()
     assert "__BOARD_DATA__" not in empty
     assert "__BOARD_TOKEN__" not in empty
     assert "const EMBEDDED = null;" in empty
     assert 'const TOKEN = "";' in empty
 
-    live = board.page({"tasks": [{"id": "T-1", "note": "<script>&</script>"}]}, "tok-123")
+    live = board_page_mod.page({"tasks": [{"id": "T-1", "note": "<script>&</script>"}]}, "tok-123")
     assert "__BOARD_DATA__" not in live
     assert "__BOARD_TOKEN__" not in live
     assert 'const TOKEN = "tok-123";' in live

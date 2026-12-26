@@ -149,7 +149,7 @@ def tree(root):
 
 
 def test_cleanup_preview_changes_nothing_and_lists_ignored_files(finished, capsys):  # noqa: F811
-    from swfactory import board
+    from swfactory.board import server
 
     workspace = finished["workspace"]
     (workspace / ".gitignore").write_text(".env\nnode_modules/\n")
@@ -160,39 +160,41 @@ def test_cleanup_preview_changes_nothing_and_lists_ignored_files(finished, capsy
     (workspace / "node_modules").mkdir()
     (workspace / "node_modules" / "x.js").write_text("x\n")
     before, state = tree(workspace), tree(finished["repo"].root / ".factory" / "state")
-    data, _ = board.act(board.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
+    data, _ = server.act(server.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
     assert data["path"] == str(workspace) and data["branch"] == BRANCH and data["archive_hook"] is False
     assert data["refusal"] is None and data["uncommitted_count"] == 0
     assert data["ignored_count"] == 2 and set(data["ignored"]) == {".env", "node_modules/"}
     assert data["steps"][0].startswith("Remove the workspace") and BRANCH in data["steps"][1]
     assert (tree(workspace), tree(finished["repo"].root / ".factory" / "state")) == (before, state)
     assert git("branch", "--list", BRANCH, cwd=finished["repo"].root) != ""
-    removed, _ = board.act(board.CLEANUP_TASK, {"task": TASK}, ctx)  # no preview: the CLI's code
+    removed, _ = server.act(server.CLEANUP_TASK, {"task": TASK}, ctx)  # no preview: the CLI's code
     assert removed["workspace_removed"] is True and not workspace.exists()
 
 
 def test_cleanup_preview_shows_the_refusal_for_uncommitted_files(finished, capsys):  # noqa: F811
-    from swfactory import board
+    from swfactory.board import server
+    from swfactory.output import FactoryError
 
     ctx = merged_ctx(finished, capsys)
     (finished["workspace"] / "notes.txt").write_text("not committed\n")
-    data, _ = board.act(board.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
+    data, _ = server.act(server.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
     assert data["refusal"]["code"] == "workspace_not_clean" and data["refusal"]["details"] == ["?? notes.txt"]
-    with pytest.raises(board.FactoryError) as refused:
-        board.act(board.CLEANUP_TASK, {"task": TASK}, ctx)
+    with pytest.raises(FactoryError) as refused:
+        server.act(server.CLEANUP_TASK, {"task": TASK}, ctx)
     assert refused.value.code == "workspace_not_clean" and finished["workspace"].exists()
 
 
 def test_cleanup_is_refused_while_an_agent_runs_in_the_workspace(finished, capsys):  # noqa: F811
     from launcher_support import set_liveness
 
-    from swfactory import board, runs
+    from swfactory import runs
+    from swfactory.board import server
 
     ctx = merged_ctx(finished, capsys)
     state = finished["repo"].root / ".factory" / "state"
     run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
     set_liveness(state, run["id"], "alive")
-    data, _ = board.act(board.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
+    data, _ = server.act(server.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
     assert data["refusal"]["code"] == "workspace_in_use" and run["id"] in data["refusal"]["details"][0]
     assert run["role"] in data["refusal"]["message"]
     code, out = cli(capsys, "task", "cleanup", TASK)

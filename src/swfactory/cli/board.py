@@ -12,43 +12,43 @@ PORT = arg("--port", type=int, help="default: board.port in .factory/config.toml
 
 
 def board_start(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import daemon
 
-    return board.start(paths.main_checkout(), paths.state_dir(), args.port), []
+    return daemon.start(paths.main_checkout(), paths.state_dir(), args.port), []
 
 
 def board_open(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import daemon
 
-    return board.open_board(paths.main_checkout(), paths.state_dir(), args.port)
+    return daemon.open_board(paths.main_checkout(), paths.state_dir(), args.port)
 
 
 def board_serve(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import server
 
     main_checkout, state = paths.main_checkout(), paths.state_dir()
     cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-    board.serve(main_checkout, state, args.port or cfg["board"]["port"], cfg["board"]["idle_minutes"],
-                Path.home())
+    server.serve(main_checkout, state, args.port or cfg["board"]["port"], cfg["board"]["idle_minutes"],
+                 Path.home())
     return {"stopped": True}, []
 
 
 def board_status(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import daemon
 
-    return board.status(paths.main_checkout(), paths.state_dir()), []
+    return daemon.status(paths.main_checkout(), paths.state_dir()), []
 
 
 def board_stop(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import daemon
 
-    return board.stop(paths.main_checkout(), paths.state_dir()), []
+    return daemon.stop(paths.main_checkout(), paths.state_dir()), []
 
 
 def board_snapshot(args: argparse.Namespace) -> Result:
-    from swfactory import board
+    from swfactory.board import page
 
-    return board.snapshot(task_context(), Path.home(), Path(args.file).resolve()), []
+    return page.snapshot(task_context(), Path.home(), Path(args.file).resolve()), []
 
 
 BOARD = Group(

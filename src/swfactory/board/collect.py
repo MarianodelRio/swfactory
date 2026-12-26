@@ -1,0 +1,415 @@
+"""Collect and assemble the `/api/board` snapshot payload."""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from swfactory import (
+    activity,
+    board_merges,
+    board_starts,
+    config,
+    git,
+    improve_run,
+    limits,
+    locks,
+    planning,
+    quick_records,
+    runs,
+    task_approvals,
+    task_cards,
+    task_catalog,
+    task_context,
+    task_evidence,
+    task_states,
+    task_status,
+    task_views,
+    trust,
+    verification,
+)
+from swfactory.adapters import agents as agent_providers
+from swfactory.adapters.agents import claude as claude_adapter
+from swfactory.board import attention, usage, watch
+from swfactory.board import changes as board_changes
+from swfactory.output import FactoryError, mask_secrets
+from swfactory.state import iso, now
+from swfactory.state import parse as parse_stamp
+from swfactory.task_context import Context
+
+QUICK_OPEN_DAYS = 7
+ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+
+
+def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
+            fetch_antigravity: bool = True, orca_at: str | None = None,
+            local_usage: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
+    one state it applies is a usage limit an agent stopped at. The server records merges separately."""
+    cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
+    categories = cfg["approvals"]["categories"]
+    base = ctx.base()
+    plan_error: str | None = None
+    try:
+        plan = planning.read(ctx.store.root)
+    except FactoryError as exc:  # the board still shows the tasks; the page shows the problem
+        plan = {"schema_version": planning.SCHEMA_VERSION, "next_idea": 1, "ideas": [], "groups": {}, "todo": []}
+        plan_error = exc.message
+    todo = {t for t in plan.get("todo") or [] if isinstance(t, str)}
+    accounts = ctx.accounts()
+    orca_stamp = orca_at or now()
+    if local_usage is None:  # each provider with its own usage command, when Orca does not report it
+        local_usage = {}
+        for provider in (p for p in agent_providers.PROVIDERS if p.usage_args):
+            found = accounts.get(provider.name) or {}
+            if found.get("session") or found.get("weekly"):
+                continue
+            got = antigravity_usage if antigravity_usage is not None else (
+                usage.fetch_provider_usage(provider) if fetch_antigravity else None)
+            if got is not None:
+                local_usage[provider.name] = got
+    transcripts = claude_adapter.roots(home, accounts)
+    rows = []
+    catalog = task_catalog.catalog(ctx, sync=False)
+    stamps, records = {}, {}
+    for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
+        stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
+        records[task_id] = limits.refresh(task_id, ctx, home)
+    _prune(ctx, catalog)
+    watch.fetch_ci(ctx, records)
+    shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
+              git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
+              if base and any(records.values()) else "")
+    heads = (git.worktree_heads(ctx.main_checkout)
+             if any(r is not None and r["state"] in task_views.ACTIVE for r in records.values()) else {})
+    run_index = runs.by_subject(ctx.store.root)
+    places = locks.verify_places(ctx.store.root)
+    for task in catalog.values():
+        record = records[task["id"]]
+        stamp = stamps[task["id"]]
+        working = record is not None and record["state"] in task_states.WORKING
+        active = record is not None and record["state"] in task_views.ACTIVE
+        live = activity.liveness(record, ctx.store.root) if working and record else None
+        missing = activity.workspace_missing(record) if active and record else False
+        finished = record is not None and record["state"] == "to_merge"
+        row = _row(task, record, live, missing, cfg, ctx, (stamp, *shared), heads)
+        row["ci"] = watch.ci(ctx, task["id"], record) if finished and record else None
+        row["code_scanning"] = watch.code_scanning(ctx, task["id"], record) if finished and record else None
+        row["merge_wait"] = board_merges.merge_wait(ctx, task["id"], record)
+        if place := places.get(task["id"]):  # set every time: it changes without the task changing
+            row["verify_lock"] = place
+        row["design_changed"] = active and not task["approved"]
+        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
+                       if record and record.get("workspace") else [])
+        if (row["review_status"] or {}).get("review") in ("running", "pending") and row["state"] == "in_review":
+            activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
+        needing = activity.needing(row["runs"]) if active else None
+        row["needs_you"] = needing is not None
+        row["needs_text"] = activity.needs_words(needing) if needing else None
+        row["account_error"] = _exited_account_error(task["id"], run_index) if active and not needing else None
+        row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
+        board_starts.mark_start(row, ctx.store.root)
+        row["column"] = _column(row)
+        row["can_resume"] = record is not None and limits.can_resume(record, accounts)
+        row["can_relaunch"] = record is not None and limits.can_relaunch(record, accounts)
+        row["can_cleanup"] = (record is not None and record["state"] == "done" and record.get("cleanup") != "done"
+                              and bool(record.get("workspace")) and task_context.workspace_path(record).is_dir())
+        row["can_continue"] = _can_continue(task, record, missing, run_index)
+        row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
+        row["approval_waiting"] = _approval_waiting(record)
+        row["attention"] = attention.attention(row)
+        row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
+                                if record and record["state"] in task_views.ACTIVE else None)
+        row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
+        row["merged_at"] = record.get("merged_at") if record else None
+        row["merge_warnings"] = list((record or {}).get("merge_warnings") or [])
+        row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
+                                     for entry in (record or {}).get("category_approvals") or []]
+        rows.append(row)
+    rows.sort(key=_order)
+
+    groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
+    designers = plan.get("designers")
+    designers = designers if isinstance(designers, dict) else {}
+    changes = board_changes.changes(ctx, rows, groups, cfg, designers)
+    for change in changes:  # a change that came from an idea: who designs it, while in design
+        found = designers.get(change["id"])
+        if change["phase"] == "in_design" and isinstance(found, dict) and found.get("agent") in config.AGENT_NAMES:
+            change["designer"] = found["agent"]
+        agent = activity.designer(run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
+        change["agent"] = board_changes.shown_agent(agent)
+        change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
+        change["attention"] = attention.change_attention(change, agent)
+    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
+              **board_changes.idea_agent(idea, run_index)}
+             for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
+    return {
+        "repo": ctx.main_checkout.name,
+        "path": str(ctx.main_checkout),
+        "base": ctx.base(),
+        "generated_at": now(),
+        "sources": {p.name: "ok" if p.has_sessions(home, accounts) else "unavailable"
+                    for p in agent_providers.PROVIDERS},
+        "usage": usage.usage_entries(accounts, local_usage, orca_stamp),
+        "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
+                   "development": sum(1 for r in rows if r["attention"])},
+        "ideas": ideas,
+        "quick": _quick_items(ctx.store.root),
+        "planning_error": plan_error,
+        "groups": sorted({c["group"] for c in changes if c["group"]}, key=lambda name: (name.casefold(), name)),
+        "changes": changes,
+        "rejected": [{"id": c["id"], "title": c["title"], "rejected_at": c["rejection"]["at"],
+                      "reason": c["rejection"]["reason"], "path": c["path"]}
+                     for c in sorted(changes, key=lambda c: str(c["rejection"]["at"] if c["rejection"] else ""),
+                                     reverse=True) if c["phase"] == "rejected" and c["rejection"]],
+        "tasks": [_shown(row) for row in rows],
+        "approval_categories": [{"name": name, "description": category.get("description")}
+                                for name, category in categories.items()],
+        "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
+                      "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
+        "analysis": improve_run.board_state(run_index),
+    }
+
+
+_rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
+_sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
+UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on", "account_error"}
+UNREAD_RUN = {"started"}
+
+
+def _quick_items(state_dir: Path) -> list[dict[str, Any]]:
+    """Open and published quick changes, plus the last 5 merged (newest first)."""
+    try:
+        entries = [e for e in reversed(quick_records.read(state_dir)["entries"]) if isinstance(e, dict)]
+    except FactoryError:
+        return []
+    recent = iso(time.time() - QUICK_OPEN_DAYS * 86400)  # an older open one was forgotten
+    active = [e for e in entries if e.get("state") == "published"
+              or (e.get("state") == "open" and str(e.get("started_at")) >= recent)]
+    merged = [e for e in entries if e.get("state") == "merged"][:5]
+    items: list[dict[str, Any]] = []
+    for e in (*active, *merged):
+        proof = e.get("proof")
+        shown_proof = (
+            {"before": proof.get("before"), "after": proof.get("after")}
+            if isinstance(proof, dict) else None
+        )
+        items.append({
+            "id": e.get("id"),
+            "what": e.get("what"),
+            "why": e.get("why"),
+            "branch": e.get("branch"),
+            "state": e.get("state"),
+            "started_at": e.get("started_at"),
+            "finished_at": e.get("finished_at"),
+            "checks": e.get("checks"),
+            "proof": shown_proof,
+            "review": e.get("review"),
+            "pull_request": e.get("pull_request"),
+            "commit": e.get("commit"),
+        })
+    return items
+
+
+def _shown(row: dict[str, Any]) -> dict[str, Any]:
+    shown = {k: v for k, v in row.items() if k not in UNREAD_ROW}
+    shown["runs"] = [{k: v for k, v in run.items() if k not in UNREAD_RUN} for run in row["runs"]]
+    return shown
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _workspace_head(workspace: Path, heads: dict[Path, str] | None) -> str | None:
+    if heads is not None:
+        head = heads.get(workspace.resolve())
+        if head is not None:
+            return head
+    return git.head(workspace)
+
+
+def _row(task: dict[str, Any], record: dict[str, Any] | None, live: str | None, missing: bool | None,
+         cfg: dict[str, Any], ctx: Context, stamps: tuple[Any, ...],
+         heads: dict[Path, str] | None = None) -> dict[str, Any]:
+    """`task_row` and `_details`, reused while the task's state, definition, design, config, base and
+    (for an active task) workspace commit stay the same: the review gates cost several git calls.
+    What Orca says and what depends on the clock is set every time."""
+    merged = record is not None and record["state"] == "done"  # its reviews no longer matter: skip their git calls
+
+    def compute() -> dict[str, Any]:
+        row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
+        row.update(_details(task, record))
+        row.update(board_changes.intro(task, ctx))
+        return row
+
+    if record is None:  # no git calls, and it depends on other tasks
+        return compute()
+    workspace = task_context.workspace_path(record) if record.get("workspace") else None
+    exists = workspace is not None and workspace.is_dir()
+    head = _workspace_head(workspace, heads) if workspace and exists and record["state"] in task_views.ACTIVE else None
+    key = (*stamps, _stamp(ctx.main_checkout / task["design"]), exists, head, task)
+    cache_key = (str(ctx.store.root), task["id"])
+    cached = _rows.get(cache_key)
+    if cached is None or cached[0] != key or time.monotonic() - cached[1] >= ROW_SECONDS:
+        row = compute()
+        _rows[cache_key] = (key, time.monotonic(), row)
+        return dict(row)
+    attempt = task_cards.last_attempt(record)
+    checkpoint = record.get("last_checkpoint") or {}
+    return {**cached[2], "liveness": live, "broken_link": missing,
+            "minutes_since_checkpoint": task_views.minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
+
+
+def _approval_waiting(record: dict[str, Any] | None) -> bool:
+    """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
+    until = ((record or {}).get("approval_wait") or {}).get("until")
+    try:
+        return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
+    except (ValueError, TypeError):
+        return False
+
+
+def _sensitive(task_id: str, record: dict[str, Any] | None, cfg: dict[str, Any], ctx: Context,
+               stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
+    """The sensitive categories an active task touches (see `task_approvals.sensitive_state`), reused while its
+    record, config, base, workspace commit and uncommitted paths stay the same."""
+    if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
+        return []
+    cwd = task_context.workspace_path(record)
+    base = ctx.base()
+    if not cwd.is_dir() or base is None:
+        return []
+    try:
+        # read here, not from the poll's map: this cache has no expiry, so its key must be today's commit
+        key = (*stamps, git.head(cwd), tuple(git.pending_paths(cwd)))
+        cache_key = (str(ctx.store.root), task_id)
+        cached = _sensitive_cache.get(cache_key)
+        if cached and cached[0] == key:
+            return cached[1]
+        found = task_approvals.sensitive_state(record, base, cwd, cfg)
+    except FactoryError:  # the board shows the task anyway
+        return []
+    _sensitive_cache[cache_key] = (key, found)
+    return found
+
+
+def _prune(ctx: Context, task_ids: Any) -> None:
+    """Forget the tasks this repository no longer has."""
+    root = str(ctx.store.root)
+    stale: set[tuple[str, str]] = {k for k in [*_rows, *watch.ci_cache, *watch.scan_cache, *_sensitive_cache]
+                                 if k[0] == root and k[1] not in task_ids}
+    for key in stale:
+        _rows.pop(key, None)
+        watch.ci_cache.pop(key, None)
+        watch.scan_cache.pop(key, None)
+        _sensitive_cache.pop(key, None)
+    board_merges.prune(root, task_ids)
+
+
+def _number(task_id: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", task_id))
+
+
+def _order(row: dict[str, Any]) -> tuple[Any, ...]:
+    """Cards in each column: in Planning and To do what can start first (ready, then pending, by
+    id); the most recent first everywhere else (merged most recently, for done)."""
+    if row["column"] in ("planning", "todo"):
+        return (row["column"], row["state"] != "ready", 0.0, _number(row["id"]))
+    recent = (row.get("merged_at") if row["column"] == "done" else None) or row.get("updated_at")
+    return (row["column"], False, -_epoch(recent), _number(row["id"]))
+
+
+def _epoch(timestamp: str | None) -> float:
+    """Seconds of an ISO timestamp; 0 (oldest) when there is none."""
+    try:
+        return parse_stamp(str(timestamp)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _column(row: dict[str, Any]) -> str:
+    """Planning until the person sends a task to To do; then the state of its work. A blocked or
+    interrupted task stays In progress (marked); a finished one waits In review to be merged."""
+    state = row["state"]
+    if row.get("starting"):  # Start was pressed: it is In progress at once, while its workspace is made
+        return "in_progress"
+    if state in ("pending", "ready"):
+        return "todo" if row["todo"] else "planning"
+    if state in ("in_progress", "blocked", "interrupted"):
+        return "in_progress"
+    if state in ("in_review", "to_merge"):
+        return "in_review"
+    return "done" if state == "done" else "planning"
+
+
+def _exited_account_error(task_id: str, run_index: dict[tuple[str, str], list[runs.Run]]) -> str | None:
+    """Account-error message when the latest lead run ended with an account error (not stopped by user)."""
+    leads = [r for r in run_index.get(("task", task_id), []) if r.get("role") == "lead"]
+    if not leads:
+        return None
+    lead = leads[-1]
+    if (lead.get("end_reason") != "stopped"
+            and lead.get("agent_state") == "error"
+            and lead.get("error_kind") == "account"):
+        return activity.needs_words({
+            "state": "error",
+            "error_kind": "account",
+            "provider": lead.get("provider"),
+            "detail": lead.get("last_message") or lead.get("error"),
+        })
+    return None
+
+
+def _details(task: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
+    record = record or {}
+    stored = record.get("acceptance") or {}
+    attempt = task_cards.last_attempt(record)
+    return {
+        "criteria": [{"id": ac, "how": verification.describe(how),
+                      "status": (stored.get(ac) or {}).get("status", "pending"),
+                      "evidence": (stored.get(ac) or {}).get("evidence")}
+                     for ac, how in task["acceptance"].items()],
+        "checks": (record.get("checks") or {}).get("status"),
+        "checks_quick_ci": task_evidence.deferred_quick_passed(record),
+        "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
+                          for run in record.get("verification_runs") or []
+                          if run.get("status") in ("failed", "not_run")],
+        "review_details": [{"type": r["type"], "round": r["round"], "verdict": r["verdict"],
+                            "reviewer": r.get("reviewer"), "commit": r["commit"][:8], "at": r.get("at"),
+                            "findings": [{"severity": f.get("severity"), "file": f.get("file"),
+                                          "problem": mask_secrets(str(f.get("problem", "")))}
+                                         for f in r.get("findings", [])]}
+                           for r in record.get("reviews", [])],
+        "required_reviews": ["review"] if task.get("review") else [],
+        "complexity": task.get("complexity"),
+        "model": attempt.get("model"),
+        "reviewer_model": attempt.get("reviewer_model"),
+        "attempts": len(record.get("attempts") or []),
+        "started_at": attempt.get("started_at"),
+        "blocked_suggestion": record.get("blocked_suggestion"),
+        "blocked_detail": mask_secrets(str(record["blocked_detail"])) if record.get("blocked_detail") else None,
+    }
+
+
+def _can_continue(task: dict[str, Any], record: dict[str, Any] | None, missing: bool,
+                  run_index: dict[tuple[str, str], list[runs.Run]]) -> bool:
+    """Whether `task resume` can continue this task's lead session right now, from the runs already read."""
+    if record is None or not task["approved"] or missing or not record.get("workspace"):
+        return False
+    if record["state"] not in ("interrupted", *task_states.WORKING):
+        return False
+    lead_id = task_cards.last_attempt(record).get("run")
+    if not lead_id:
+        return False
+    lead = next((r for r in run_index.get(("task", task["id"]), []) if r["id"] == lead_id), None)
+    if lead is None or not lead.get("session_id"):
+        return False
+    live = runs.liveness(lead)
+    return live == "finished" if record["state"] in task_states.WORKING else live != "alive"
