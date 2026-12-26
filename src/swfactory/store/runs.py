@@ -220,7 +220,8 @@ def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
 
 def list_runs(root: Path, subject: RunSubject | None = None) -> list[Run]:
     """Every readable run, oldest first, optionally those of one subject ({"kind", "id"})."""
-    found = [run for path in sorted(_dir(root).glob("*.json")) if (run := read(root, path.stem))]
+    found = [run for path in sorted(_dir(root).glob("*.json"))
+             if RUN_ID.fullmatch(path.stem) and (run := read(root, path.stem))]
     if subject is not None:
         found = [r for r in found if r["subject"] == subject]
     return sorted(found, key=lambda r: (r["created_at"], r["id"]))

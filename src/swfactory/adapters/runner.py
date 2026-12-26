@@ -6,7 +6,6 @@ import os
 import subprocess
 import threading
 import time
-from collections import deque
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
@@ -47,24 +46,23 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
         except (ValueError, OSError) as exc:
             return _not_run(log, header, str(exc))
         try:
-            tail, timed_out = _follow(process, log, header, timeout_minutes * SECONDS_PER_MINUTE)
+            timed_out = _follow(process, log, header, timeout_minutes * SECONDS_PER_MINUTE)
         except BaseException:
             system.kill_tree(process)
             raise
         finally:
             _remask(log)
-    output = mask_secrets(tail)
+    head, mark, body = log.read_text(encoding="utf-8", errors="replace").partition(OUTPUT_MARK)
+    output = body[-TAIL_CHARS:]
     if timed_out:
         note = f"timed out after {timeout_minutes} minute{'s' if timeout_minutes != 1 else ''}\n"
-        lead = "" if not output or output.endswith("\n") else "\n"
+        lead = "" if not body or body.endswith("\n") else "\n"
         output += lead + note
+        body += lead + note
         status, result = "failed", ""
-        with log.open("a", encoding="utf-8") as handle:  # after the last line of the output, which may lack its own
-            handle.write(lead + note)
     else:
         status = "passed" if process.returncode == 0 else "failed"
         result = f"exit code: {process.returncode}\n"
-    head, mark, body = log.read_text(encoding="utf-8", errors="replace").partition(OUTPUT_MARK)
     log.write_text(f"{head}{result}{mark}{body}", encoding="utf-8")
     return Run(status, output, timed_out, None if timed_out else process.returncode)
 
@@ -77,11 +75,9 @@ def _remask(log: Path) -> None:
         pass
 
 
-def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: float) -> tuple[str, bool]:
-    """Copy the output to `log` while the command runs; (the tail of the output, whether it timed out).
+def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: float) -> bool:
+    """Copy the output to `log` while the command runs; whether it timed out.
     The command ends when it has exited and nothing it started still holds its output."""
-    lines: deque[str] = deque()
-    kept = 0
     done = threading.Lock()  # held while writing, so nothing is written after we stop listening
     listening = True
     with log.open("w", encoding="utf-8") as handle:
@@ -89,15 +85,10 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
         handle.flush()
 
         def read(stream: TextIO) -> None:
-            nonlocal kept
             for line in stream:
                 with done:
                     if not listening:
                         return
-                    lines.append(line[-TAIL_CHARS:])
-                    kept += len(lines[-1])
-                    while kept > TAIL_CHARS:
-                        kept -= len(lines.popleft())
                     handle.write(mask_secrets(line))
                     handle.flush()
 
@@ -111,7 +102,7 @@ def _follow(process: subprocess.Popen[str], log: Path, header: str, seconds: flo
                 listening = False
     if not reader.is_alive():  # closing under a blocked read would hang
         process.stdout.close()
-    return "".join(lines), timed_out
+    return timed_out
 
 
 def _wait(process: subprocess.Popen[str], reader: threading.Thread, deadline: float) -> bool:

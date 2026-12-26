@@ -243,3 +243,8 @@ def test_design_commands_work_when_change_exists_only_in_worktree(project, capsy
     assert code == 0, out
     code, out = cli(capsys, "design", "register", CHANGE)
     assert code == 0, out
+
+
+def test_critique_start_rejects_unknown_agent(project, capsys):
+    code, out = cli(capsys, "design", "critique", "start", CHANGE, "--agent", "unknown")
+    assert code == 2

@@ -44,3 +44,17 @@ def test_an_interrupted_run_leaves_a_masked_log(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         runner.run(command(PRINT_KEY + "; import sys, time; sys.stdout.flush(); time.sleep(30)"), tmp_path, "", log, 1)
     assert "b3BlbnNzaC1rZXk" not in log.read_text().split("--- output ---")[1]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_empty_or_blank_command_is_not_run(tmp_path, blank):
+    done = runner.run(blank, tmp_path, "", tmp_path / "out.log", 1)
+    assert done.status == "not_run" and "empty" in done.output
+
+
+def test_multiline_secret_spanning_the_tail_cut_is_masked_in_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "TAIL_CHARS", 55)
+    log = tmp_path / "out.log"
+    done = runner.run(command(PRINT_KEY), tmp_path, "", log, 1)
+    assert done.status == "passed"
+    assert "b3BlbnNzaC1rZXk" not in done.output

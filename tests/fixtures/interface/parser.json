@@ -969,9 +969,13 @@
                   "const": null,
                   "default": null,
                   "type": null,
-                  "choices": null,
+                  "choices": [
+                    "claude",
+                    "codex",
+                    "antigravity"
+                  ],
                   "required": false,
-                  "help": "who reviews (claude, codex, antigravity)",
+                  "help": "who reviews",
                   "metavar": null
                 }
               ],

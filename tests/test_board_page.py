@@ -4,11 +4,13 @@ import shutil
 import subprocess
 from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from swfactory.board import page as board_page_mod
 from swfactory.board import template as board_page
+from swfactory.core.output import EXIT_USAGE, FactoryError
 
 
 def _board_dir():
@@ -289,3 +291,10 @@ const findBtns = (n) => !n || typeof n === "string" ? []
     js_file.write_text(dom_and_checks + script + checks, encoding="utf-8")
     done = subprocess.run(["node", str(js_file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
+
+
+def test_snapshot_with_missing_folder_raises_usage_error(tmp_path) -> None:
+    ctx = SimpleNamespace(main_checkout=tmp_path, store=SimpleNamespace(root=tmp_path))
+    with pytest.raises(FactoryError) as exc:
+        board_page_mod.snapshot(ctx, tmp_path, tmp_path / "missing" / "board.html")  # type: ignore[arg-type]
+    assert exc.value.code == "usage_error" and exc.value.exit_code == EXIT_USAGE
