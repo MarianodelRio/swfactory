@@ -8,7 +8,7 @@
   terminal programs (wt, gnome-terminal, osascript, xdotool...).
 - `launcher.py` is the only module that runs agent programs (`claude`, `codex`, `agy`); `agents.py` builds
   their command lines and `runs.py` is the only writer of `.factory/state/runs/`.
-- Every value written to `.factory/state/` goes through `mask_secrets` (`output.py`).
+- Every value written to `.factory/state/` goes through `mask_secrets` (`core/output.py`).
 
 ## Tests
 
@@ -92,18 +92,18 @@
 ## Board texts
 
 The board UI renders in the repository's configured language (`[language] artifacts`, resolved via
-`languages.board_language` in `src/swfactory/languages.py`). English is the default and uses the key
+`languages.board_language` in `src/swfactory/core/languages.py`). English is the default and uses the key
 text directly; translations live in `src/swfactory/templates/board/i18n/<code>.json` (flat sorted JSON
 objects with `{name}` placeholders, or `{"one": ..., "other": ...}` objects for plurals; `en.json`
 holds only plural/context entries).
 
 - **Add a text**: wrap visible JS strings in `tr("...")` (or `trn("...", count, params)` for plurals,
   `trErr(code, fallback)` for error codes, and `data-i18n*` attributes in `templates/board/page.html`),
-  or `say("...", **params)` from `languages.py` for attention texts built in Python,
+  or `say("...", **params)` from `core/languages.py` for attention texts built in Python,
   then add the translation to every non-English catalog in `templates/board/i18n/`.
   `tests/test_board_i18n.py` fails on missing/stale keys, mismatched placeholders, or unwrapped
   capitalised UI literals.
-- **Add a language**: add a `Language` entry to `LANGUAGES` in `src/swfactory/languages.py` and create
+- **Add a language**: add a `Language` entry to `LANGUAGES` in `src/swfactory/core/languages.py` and create
   `src/swfactory/templates/board/i18n/<code>.json` with all extracted keys. `tests/test_board_i18n.py`
   enforces that every `LANGUAGES` entry has its catalog file and every key matches.
 

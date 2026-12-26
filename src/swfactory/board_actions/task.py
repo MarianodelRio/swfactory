@@ -31,7 +31,7 @@ from swfactory.board_actions.spec import (
     text,
     unless_unconfirmed,
 )
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import State
 from swfactory.task_context import Context
 

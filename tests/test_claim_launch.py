@@ -283,7 +283,7 @@ def test_launch_records_reviewer_source_and_warns_when_different_from_config(pro
 
 def test_unconfirmed_non_orca_opener_uses_its_label_in_launch_message(project, store, fake_orca, capsys, monkeypatch):
     from swfactory import task_context, terminals
-    from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+    from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
     class CustomOpener(terminals.TerminalOpener):
         name = "custom-term"

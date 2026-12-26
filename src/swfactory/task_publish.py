@@ -16,7 +16,6 @@ from swfactory import (
     landing,
     pr_body,
     sync,
-    system,
     task_cards,
     task_catalog,
     task_context,
@@ -24,11 +23,12 @@ from swfactory import (
     task_execution,
     task_merges,
     task_remote_checks,
-    task_states,
     task_views,
 )
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.records import PullRequest
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.domain import task_states
+from swfactory.domain.records import PullRequest
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

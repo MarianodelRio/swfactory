@@ -7,8 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import git, init_files, init_plan, language, trust
-from swfactory.output import FactoryError
+from swfactory import git, init_files, init_plan, trust
+from swfactory.core.output import FactoryError
+from swfactory.domain import language
 
 WORKSPACE_COMMIT = "Update the Factory skills to the current templates (swfactory init)"
 

@@ -7,8 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import design_model, language, review_policy
-from swfactory.records import ReviewReport
+from swfactory.domain import design_model, language, review_policy
+from swfactory.domain.records import ReviewReport
 from swfactory.state import State
 
 _EMPTY_MEMORY = ("", "none", "ninguna")

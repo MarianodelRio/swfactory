@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import agents, hosts, runs, terminals
-from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
-from swfactory.records import RunRole, RunSetup, RunSubject, RunTerminal
+from swfactory.core.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.domain.records import RunRole, RunSetup, RunSubject, RunTerminal
 
 
 def launcher_argv(run_id: str) -> list[str]:

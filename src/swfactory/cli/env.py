@@ -6,7 +6,7 @@ import argparse
 
 from swfactory import locks
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, Rule, arg, state_dir, task_id
-from swfactory.output import EXIT_CONFLICT, FactoryError
+from swfactory.core.output import EXIT_CONFLICT, FactoryError
 
 ENVIRONMENT = arg("environment", help="the [[environments]] name")
 TASK_FLAG = arg("--task", required=True, type=task_id)

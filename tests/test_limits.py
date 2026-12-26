@@ -14,7 +14,6 @@ from test_claim_launch import orca_calls
 
 from swfactory import (
     improve,
-    limit_text,
     limits,
     orca,
     reviews,
@@ -23,9 +22,9 @@ from swfactory import (
     task_catalog,
     task_context,
     task_resume,
-    task_states,
 )
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
+from swfactory.domain import limit_text, task_states
 from swfactory.state import TaskStore
 
 
@@ -843,7 +842,7 @@ def test_task_resume_keeps_a_lead_orca_did_not_confirm(working, monkeypatch):
 
 def test_task_resume_unconfirmed_non_orca_opener_uses_its_label(working, monkeypatch):
     from swfactory import hosts, terminals
-    from swfactory.output import EXIT_UNAVAILABLE
+    from swfactory.core.output import EXIT_UNAVAILABLE
 
     class CustomOpener(terminals.TerminalOpener):
         name = "custom-term"

@@ -9,10 +9,11 @@ from review_support import commit_work, prove, record_manual, report_data
 from test_review import MAJOR, MINOR
 from test_review import working as working  # noqa: F401
 
-from swfactory import design_model, review_status, reviews, runs, task_catalog, task_context, task_recover
+from swfactory import review_status, reviews, runs, task_catalog, task_context, task_recover
 from swfactory.cli.dispatch import build_parser, main
+from swfactory.core.output import EXIT_USAGE, FactoryError
+from swfactory.domain import design_model
 from swfactory.orca import OrcaError
-from swfactory.output import EXIT_USAGE, FactoryError
 from swfactory.state import TaskStore
 
 
@@ -74,7 +75,7 @@ def test_ambiguous_launch_is_retained_and_not_repeated(ctx, monkeypatch):
 
 def test_unconfirmed_non_orca_opener_marks_review_launch_unknown(ctx, monkeypatch):
     from swfactory import terminals
-    from swfactory.output import EXIT_UNAVAILABLE
+    from swfactory.core.output import EXIT_UNAVAILABLE
 
     class CustomOpener(terminals.TerminalOpener):
         name = "custom-term"

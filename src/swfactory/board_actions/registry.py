@@ -6,7 +6,7 @@ from typing import Any
 
 from swfactory.board_actions import design, idea, improve, run, task
 from swfactory.board_actions.spec import Action, Params, Result
-from swfactory.output import EXIT_USAGE, FactoryError
+from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.task_context import Context
 
 _ORDERED: tuple[Action, ...] = (

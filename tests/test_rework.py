@@ -10,7 +10,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
 from swfactory import task_cards
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 
 def rework(capsys, feedback="Rename the recurrence rule to weekly_rule"):

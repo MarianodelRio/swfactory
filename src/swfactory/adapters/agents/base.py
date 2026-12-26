@@ -11,9 +11,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from swfactory import clock, system, transcripts
-from swfactory.output import mask_secrets
-from swfactory.records import RunRecord
+from swfactory import transcripts
+from swfactory.core import clock, system
+from swfactory.core.output import mask_secrets
+from swfactory.domain.records import RunRecord
 
 # Hook settings: Claude takes a JSON string for `--settings`, Codex/Antigravity a list of
 # command-line arguments. None adds nothing.

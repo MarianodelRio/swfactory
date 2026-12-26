@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-from swfactory import task_states
-from swfactory.proof import invalid, nonempty
-from swfactory.records import ReviewDiagnosis, ReviewReport, TrackedFinding
-from swfactory.task_states import State
+from swfactory.domain import task_states
+from swfactory.domain.proof import invalid, nonempty
+from swfactory.domain.records import ReviewDiagnosis, ReviewReport, TrackedFinding
+from swfactory.domain.task_states import State
 
 CAUSES = ("omitted_requirement", "incomplete_fix", "regression", "insufficient_evidence",
           "unclear_contract", "review_workflow", "undetermined")

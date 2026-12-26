@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from swfactory.clock import parse_time as parse_time
-from swfactory.languages import say
+from swfactory.core.clock import parse_time as parse_time
+from swfactory.core.languages import say
 
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 

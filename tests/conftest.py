@@ -32,10 +32,10 @@ from swfactory import models, terminals, trust
 from swfactory import orca as sworca
 from swfactory import planning as swplanning
 from swfactory import quick_records as swquick_records
-from swfactory import records as swrecords
 from swfactory import runs as swruns
 from swfactory import spawn as swspawn
 from swfactory.cli.dispatch import main
+from swfactory.domain import records as swrecords
 from swfactory.state import TaskStore, now
 
 CHANGE = "CHG-0012"
@@ -158,7 +158,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
 
 @pytest.fixture(autouse=True)
 def check_written_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify every record written by existing tests matches its `swfactory.records` TypedDict."""
+    """Verify every record written by existing tests matches its `swfactory.domain.records` TypedDict."""
     if request.node.get_closest_marker("allow_unknown_record_keys"):
         return
     real_critique_write = swcritiques._write

@@ -148,7 +148,7 @@ def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
 
 def needs_say(agent: dict[str, Any], who: str = "An agent") -> dict[str, Any]:
     """Return `{"text": ..., "msg": ...}` for an agent that needs the person, by its state."""
-    from swfactory.languages import say
+    from swfactory.core.languages import say
 
     state = agent["state"]
     detail = agent.get("detail")

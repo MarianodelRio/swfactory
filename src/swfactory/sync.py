@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from swfactory import git
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 FETCH_EVERY_SECONDS = 60.0  # read-only views (status, board) fetch at most this often
 STAMP = "last_fetch"

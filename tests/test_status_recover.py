@@ -8,8 +8,8 @@ from test_claim_launch import orca_calls
 
 from swfactory import runs
 from swfactory.cli.dispatch import main
+from swfactory.domain.task_states import transition
 from swfactory.state import TaskStore
-from swfactory.task_states import transition
 
 
 @pytest.fixture

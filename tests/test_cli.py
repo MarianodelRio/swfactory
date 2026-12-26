@@ -5,7 +5,7 @@ import pytest
 from swfactory import __version__
 from swfactory.cli import dispatch, registry, spec
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 COMMANDS = [name.split() for name in registry.COMMANDS]
 

@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import config, models, task_context
+from swfactory.core.output import EXIT_USAGE, FactoryError
+from swfactory.domain.records import ReviewRun
 from swfactory.names import NAMES
-from swfactory.output import EXIT_USAGE, FactoryError
-from swfactory.records import ReviewRun
 from swfactory.state import State
 from swfactory.task_context import Context
 

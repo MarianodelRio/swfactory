@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import git, locks, sync, task_catalog, task_context, task_evidence, task_merges, task_remote_checks
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.state import State
 from swfactory.task_context import Context
 

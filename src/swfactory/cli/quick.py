@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from swfactory import paths, quick
 from swfactory.cli.spec import Command, Group, OneOf, arg, state_dir, task_context
-from swfactory.output import Compact, compact_checks
+from swfactory.core.output import Compact, compact_checks
 
 QUICK_ID = arg("id")
 

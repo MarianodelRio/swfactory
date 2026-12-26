@@ -11,7 +11,7 @@ from typing import Any
 
 from swfactory import config, facts, hosts, init_files, init_skills, orca, spawn, trust, workspaces
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 NOT_TRUSTED = "does not trust"
 CHECK_KINDS = ("test", "lint", "typecheck", "build")

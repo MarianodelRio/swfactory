@@ -6,8 +6,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from swfactory import file_policy, freshness, git, review_status, task_approvals, task_context, verification
-from swfactory.output import FactoryError
+from swfactory import freshness, git, review_status, task_approvals, task_context
+from swfactory.core import file_policy
+from swfactory.core.output import FactoryError
+from swfactory.domain import verification
 from swfactory.state import State
 from swfactory.task_context import Context
 

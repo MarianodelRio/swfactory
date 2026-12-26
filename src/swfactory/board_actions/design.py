@@ -15,7 +15,7 @@ from swfactory.board_actions.spec import (
     raw_text,
     text,
 )
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.task_context import Context
 
 

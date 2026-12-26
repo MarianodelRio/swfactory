@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from swfactory import system
-from swfactory.output import FactoryError
+from swfactory.core import system
+from swfactory.core.output import FactoryError
 
 
 def test_tool_command_from_path_or_override(monkeypatch):

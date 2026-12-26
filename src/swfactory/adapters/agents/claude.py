@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import hosts, system
+from swfactory import hosts
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
@@ -28,8 +28,9 @@ from swfactory.adapters.agents.base import (
     tail_limit_sessions,
     text_limit_window,
 )
-from swfactory.clock import iso
-from swfactory.records import RunRecord
+from swfactory.core import system
+from swfactory.core.clock import iso
+from swfactory.domain.records import RunRecord
 from swfactory.telemetry import jsonl
 
 CLAUDE_FILE = ".claude.json"

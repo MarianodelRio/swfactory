@@ -30,18 +30,24 @@ from typing import Any, TypeVar, cast
 from swfactory import (
     agents,
     design,
-    design_model,
     replies,
     reviewers,
     run_control,
     runs,
     spawn,
-    system,
     task_catalog,
     task_context,
 )
-from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.records import (
+from swfactory.core import system
+from swfactory.core.output import (
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    EXIT_USAGE,
+    FactoryError,
+    mask_secrets,
+)
+from swfactory.domain import design_model
+from swfactory.domain.records import (
     DesignerRecord,
     DesignerRevising,
     IdeaOrigin,

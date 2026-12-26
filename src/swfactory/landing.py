@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import git, locks
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 CI_TIMEOUT = 30.0
 CI_POLL_SECONDS = 30

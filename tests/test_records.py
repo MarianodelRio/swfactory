@@ -1,5 +1,5 @@
 # ruff: noqa: F811  (the imported `project` fixture is used by name as a test argument)
-"""Schema drift tests for `.factory/state/` TypedDicts in `swfactory.records`."""
+"""Schema drift tests for `.factory/state/` TypedDicts in `swfactory.domain.records`."""
 
 from __future__ import annotations
 
@@ -14,17 +14,10 @@ from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 from review_support import commit_work, prove
 
-from swfactory import (
-    critiques,
-    planning,
-    pr_body,
-    quick_records,
-    review_policy,
-    review_status,
-    runs,
-)
+from swfactory import critiques, planning, pr_body, quick_records, review_status, runs
 from swfactory.board import collect
-from swfactory.records import (
+from swfactory.domain import review_policy
+from swfactory.domain.records import (
     CritiqueRecord,
     PlanningDocument,
     QuickDocument,

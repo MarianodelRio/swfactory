@@ -6,8 +6,10 @@ from conftest import TASK
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
 
-from swfactory import config, file_policy, git, proof, task_context, task_finish
-from swfactory.output import FactoryError
+from swfactory import config, git, task_context, task_finish
+from swfactory.core import file_policy
+from swfactory.core.output import FactoryError
+from swfactory.domain import proof
 
 
 def test_requirements_include_assigned_acs_and_global_constraints():
@@ -68,7 +70,7 @@ def test_policy_and_budget_config_are_validated(tmp_path, text):
 
 
 def test_new_failure_limit_and_legacy_alias(tmp_path):
-    from swfactory.review_policy import limit
+    from swfactory.domain.review_policy import limit
 
     path = tmp_path / "config.toml"
     path.write_text("[review]\nmax_rounds = 3\nmax_failed_rounds = 4\n")

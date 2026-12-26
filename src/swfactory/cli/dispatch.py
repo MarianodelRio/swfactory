@@ -9,7 +9,7 @@ from typing import Any
 
 from swfactory.cli.registry import COMMANDS, REGISTRY
 from swfactory.cli.spec import Command, Group, Handler, OneOf, Parser, UsageError
-from swfactory.output import (
+from swfactory.core.output import (
     EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,

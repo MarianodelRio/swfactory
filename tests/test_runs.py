@@ -9,8 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from swfactory import runs, system
-from swfactory.output import FactoryError
+from swfactory import runs
+from swfactory.core import system
+from swfactory.core.output import FactoryError
 
 SUBJECT = {"kind": "task", "id": "CHG-0012-01"}
 

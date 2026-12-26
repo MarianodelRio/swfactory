@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from swfactory.output import mask_secrets
+from swfactory.core.output import mask_secrets
 
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
 UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active"}  # the page never prints them

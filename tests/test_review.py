@@ -8,7 +8,7 @@ from test_verify import configure
 
 from swfactory import review_status, task_context
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore
 
 

@@ -20,7 +20,6 @@ from typing import Any, cast
 
 from swfactory import (
     config,
-    file_policy,
     git,
     locks,
     runner,
@@ -28,10 +27,9 @@ from swfactory import (
     task_context,
     task_evidence,
     task_execution,
-    task_states,
-    verification,
 )
-from swfactory.output import (
+from swfactory.core import file_policy
+from swfactory.core.output import (
     EXIT_PRECONDITION,
     EXIT_USAGE,
     FAILURE_LINES,
@@ -39,7 +37,8 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
-from swfactory.records import AcceptanceStatus, ChecksStatus, PlanEntry, VerificationResult
+from swfactory.domain import task_states, verification
+from swfactory.domain.records import AcceptanceStatus, ChecksStatus, PlanEntry, VerificationResult
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

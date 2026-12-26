@@ -4,7 +4,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import CHANGE, DESIGN, FOLDER, cli
 
-from swfactory import critiques, design, design_model
+from swfactory import critiques, design
+from swfactory.domain import design_model
 
 
 @pytest.fixture

@@ -26,12 +26,12 @@ from swfactory import (
     task_context,
     task_launch,
     task_merges,
-    task_states,
     task_views,
     workspaces,
 )
-from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
-from swfactory.records import Attempt, Workspace
+from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.domain import task_states
+from swfactory.domain.records import Attempt, Workspace
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

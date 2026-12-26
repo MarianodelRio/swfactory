@@ -15,7 +15,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     LIMIT_NEWEST,
@@ -33,7 +32,8 @@ from swfactory.adapters.agents.base import (
     tail_limit_sessions,
     text_limit_window,
 )
-from swfactory.clock import iso
+from swfactory.core import system
+from swfactory.core.clock import iso
 from swfactory.telemetry import TOKEN_FIELDS, jsonl
 
 ACTIVE_SECONDS = 30  # a Codex session that wrote less than this ago is "running"

@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from swfactory.output import EXIT_USAGE, FactoryError
+from swfactory.core.output import EXIT_USAGE, FactoryError
 
 WINDOWS = sys.platform == "win32"
 # Characters that cmd.exe interprets inside the arguments of a .cmd/.bat file.

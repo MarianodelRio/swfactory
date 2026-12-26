@@ -10,8 +10,8 @@ import copy
 from collections.abc import Callable
 from typing import Any, NoReturn, cast
 
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import TaskRecord, TaskState
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.records import TaskRecord, TaskState
 
 State = TaskRecord
 

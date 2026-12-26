@@ -1,7 +1,7 @@
 import pytest
 
 from swfactory.config import load_config
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 
 DEFAULTS = {
     "schema_version": 1,
@@ -250,7 +250,8 @@ def test_environments_default_to_none(tmp_path):
 
 
 def test_check_type_is_defined_in_verification_and_reexported():
-    from swfactory import config, verification
+    from swfactory import config
+    from swfactory.domain import verification
 
     assert verification.Check is config.Check
 
@@ -468,7 +469,7 @@ def test_review_instructions_outside_the_repository_are_refused(tmp_path, value)
 
 
 def test_the_older_max_rounds_name_is_still_the_limit(tmp_path):
-    from swfactory import review_policy
+    from swfactory.domain import review_policy
 
     assert load_config(write(tmp_path, ""))["review"]["max_failed_rounds"] == 2
     old = load_config(write(tmp_path, "[review]\nmax_rounds = 5\n"))

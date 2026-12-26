@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from swfactory import design_model, replies, runs, task_states
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import LeadTold
+from swfactory import replies, runs
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import design_model, task_states
+from swfactory.domain.records import LeadTold
 from swfactory.state import State, TaskStore, now
 from swfactory.task_context import Context
 

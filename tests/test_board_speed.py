@@ -11,19 +11,13 @@ import yaml
 from conftest import CHANGE, DESIGN, FOLDER
 from test_board import board_task, collect, get, home, live, post  # noqa: F401
 
-from swfactory import (
-    config,
-    design_model,
-    file_policy,
-    sync,
-    task_catalog,
-    task_context,
-    verification,
-)
+from swfactory import config, sync, task_catalog, task_context
 from swfactory import git as swgit
 from swfactory.board import cache
 from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
+from swfactory.core import file_policy
+from swfactory.domain import design_model, verification
 from swfactory.state import TaskStore, empty_state
 
 STATES = ["in_progress"] * 6 + ["in_review"] * 4 + ["to_merge"] * 4 + ["done"] * 4 + [None] * 2
@@ -253,8 +247,8 @@ def test_server_answers_304_and_keeps_the_periodic_jobs_off_the_first_request(li
 
 
 def test_a_folder_is_listed_again_only_when_it_changes(tmp_path, monkeypatch):
-    from swfactory import system
     from swfactory.adapters.agents import codex as codex_adapter
+    from swfactory.core import system
 
     day = tmp_path / "2026" / "10" / "01"
     day.mkdir(parents=True)

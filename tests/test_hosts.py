@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from swfactory import hosts, orca, terminals, workspace_host
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 
 
 def test_registered_openers_have_non_empty_unique_names_and_labels() -> None:

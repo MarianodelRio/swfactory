@@ -11,9 +11,10 @@ import pytest
 from conftest import TASK, cli
 from test_verify import claimed, configure, store  # noqa: F401 - fixtures
 
-from swfactory import locks, runner, system, task_context
+from swfactory import locks, runner, task_context
 from swfactory.board import collect
 from swfactory.config import load_config, verify_slots
+from swfactory.core import system
 from swfactory.state import TaskStore, iso
 
 A, B, C = "CHG-0012-02", "CHG-0012-03", "CHG-0012-04"

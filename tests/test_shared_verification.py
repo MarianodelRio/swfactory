@@ -11,9 +11,10 @@ from test_verify import DESIGN, configure
 from test_verify import claimed as claimed  # noqa: F401
 from test_verify import store as store  # noqa: F401
 
-from swfactory import design, runner, verification
+from swfactory import design, runner
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
+from swfactory.domain import verification
 
 
 def command(counter, exit_code=0):

@@ -13,8 +13,8 @@ from typing import Any
 
 from swfactory import hosts
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.verification import Check as Check
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain.verification import Check as Check
 
 SCHEMA_VERSION = 1
 

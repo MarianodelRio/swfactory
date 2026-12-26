@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import config
-from swfactory.output import EXIT_CONFLICT, FactoryError, mask_secrets
+from swfactory.core.output import EXIT_CONFLICT, FactoryError, mask_secrets
 from swfactory.state import now
 from swfactory.task_context import Context
 

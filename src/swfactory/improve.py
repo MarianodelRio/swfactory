@@ -29,11 +29,12 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from swfactory import clock, config, git, init_skills, runs, system, task_context, telemetry
+from swfactory import config, git, init_skills, runs, task_context, telemetry
 from swfactory.adapters.agents import antigravity as antigravity_adapter
 from swfactory.adapters.agents import claude as claude_adapter
 from swfactory.adapters.agents import codex as codex_adapter
-from swfactory.output import EXIT_USAGE, FactoryError, mask_secrets
+from swfactory.core import clock, system
+from swfactory.core.output import EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.state import State, TaskStore
 from swfactory.telemetry import BAD, jsonl
 
@@ -224,8 +225,7 @@ def _extract_one(task_id: str, store: TaskStore, home: Path, index: list[dict[st
         coverage = "partial" if gaps else "full"
 
     return {
-        "task": task_id, "coverage": coverage, "coverage_gaps": gaps,
-        "lifecycle": lifecycle,
+        "task": task_id, "coverage": coverage, "coverage_gaps": gaps, "lifecycle": lifecycle,
         "session_membership": "registered_and_discovered" if record.get("sessions") else "inferred",
         "verifies": verifies,
         "swfactory_errors": claude.get("swfactory_errors"),

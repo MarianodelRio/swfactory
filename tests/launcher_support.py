@@ -71,7 +71,7 @@ def wait_for_status(state: Path, run_id: str, status: str, timeout: float = 30) 
 def set_liveness(state: Path, run_id: str, liveness: str) -> dict[str, Any]:
     """Put the run's record in the state that `runs.liveness` reads as `liveness` ("alive" with this
     process as its wrapper, "finished", or "unknown": created and never started)."""
-    from swfactory import system
+    from swfactory.core import system
 
     def apply(run: dict[str, Any]) -> None:
         if liveness == "alive":

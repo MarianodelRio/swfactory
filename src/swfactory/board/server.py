@@ -17,7 +17,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from swfactory import board_audit, board_merges, board_starts, design, sync, system, task_merges, task_remote_checks
+from swfactory import (
+    board_audit,
+    board_merges,
+    board_starts,
+    design,
+    sync,
+    task_merges,
+    task_remote_checks,
+)
 from swfactory.adapters import agents as agent_providers
 from swfactory.board import cache as board_cache
 from swfactory.board import collect as board_collect
@@ -26,7 +34,8 @@ from swfactory.board import page as board_page_mod
 from swfactory.board import usage as board_usage
 from swfactory.board_actions import registry as board_actions_registry
 from swfactory.board_actions import spec as board_actions_spec
-from swfactory.output import (
+from swfactory.core import system
+from swfactory.core.output import (
     EXIT_CONFLICT,
     EXIT_ERROR,
     EXIT_PRECONDITION,

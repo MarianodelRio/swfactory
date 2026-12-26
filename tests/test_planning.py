@@ -6,7 +6,7 @@ from conftest import TASK, cli
 from test_claim_launch import orca_calls
 
 from swfactory import orca, planning, runs
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 
 
 @pytest.fixture

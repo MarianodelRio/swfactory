@@ -5,10 +5,12 @@ import re
 from importlib import resources
 from pathlib import Path
 
-from swfactory import activity, board_page, languages, limit_text, names
+from swfactory import activity, board_page, names
 from swfactory.board import attention
 from swfactory.board import page as board_page_mod
 from swfactory.cli.dispatch import main
+from swfactory.core import languages
+from swfactory.domain import limit_text
 
 # Every board JS file is converted: keep this empty so the lint covers all of them.
 UNCONVERTED_JS_FILES: set[str] = set()

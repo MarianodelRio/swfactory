@@ -174,7 +174,7 @@ def test_pr_body_is_masked(done, fake_gh, capsys):
 
 
 def test_publish_runs_once_at_a_time(done, fake_gh, capsys):
-    from swfactory import system
+    from swfactory.core import system
 
     with system.try_lock(done["store"].root / "locks" / f"publish-{TASK}.lock") as free:
         assert free

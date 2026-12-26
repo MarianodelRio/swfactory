@@ -7,8 +7,9 @@ from conftest import TASK, cli
 from test_shared_verification import define
 from test_verify import claimed, configure, store  # noqa: F401  (fixtures)
 
-from swfactory import system, verification
 from swfactory.config import load_config
+from swfactory.core import system
+from swfactory.domain import verification
 
 MARKER = 'python -c "open(\'ran\', \'w\').close()"'
 

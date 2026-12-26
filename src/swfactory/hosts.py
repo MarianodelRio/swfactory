@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory import orca, terminals
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.terminals import TerminalOpener
 from swfactory.workspace_host import WorkspaceHost
 

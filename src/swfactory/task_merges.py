@@ -18,10 +18,10 @@ from swfactory import (
     task_cleanup,
     task_context,
     task_remote_checks,
-    task_states,
     workspaces,
 )
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import task_states
 from swfactory.state import State, now
 from swfactory.task_context import Context
 

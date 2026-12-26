@@ -27,7 +27,7 @@ from swfactory import (
     task_context,
     task_status,
 )
-from swfactory.output import EXIT_UNAVAILABLE, FactoryError
+from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
 from swfactory.state import TaskStore, iso
 
 

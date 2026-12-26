@@ -10,7 +10,7 @@ from conftest import git as run_git
 from swfactory import config, git, init_config, orca, workspaces
 from swfactory.cli import dispatch as cli
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore
 
 

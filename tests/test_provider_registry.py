@@ -18,7 +18,7 @@ from swfactory.adapters.agents.antigravity import Antigravity
 from swfactory.adapters.agents.base import EventOutcome
 from swfactory.adapters.agents.claude import Claude
 from swfactory.adapters.agents.codex import Codex
-from swfactory.output import EXIT_USAGE, FactoryError
+from swfactory.core.output import EXIT_USAGE, FactoryError
 
 
 def test_registry_order_and_names() -> None:

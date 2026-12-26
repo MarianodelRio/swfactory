@@ -8,9 +8,10 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from swfactory import config, git, init_detect, init_files, init_skills, languages, memory, trust, workspaces
+from swfactory import config, git, init_detect, init_files, init_skills, memory, trust, workspaces
 from swfactory.adapters import agents as agent_providers
-from swfactory.output import EXIT_PRECONDITION, FactoryError, is_secret_file
+from swfactory.core import languages
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, is_secret_file
 from swfactory.state import TaskStore
 
 TRUST_ID = "trust-"  # the plan items "trust-claude" and "trust-codex", for --exclude

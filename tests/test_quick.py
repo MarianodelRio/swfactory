@@ -18,7 +18,7 @@ from swfactory import (
 )
 from swfactory.board import collect
 from swfactory.cli.dispatch import main
-from swfactory.output import FactoryError
+from swfactory.core.output import FactoryError
 from swfactory.state import TaskStore
 
 

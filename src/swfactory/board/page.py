@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from swfactory import board_page, config, languages
+from swfactory import board_page, config
 from swfactory.board import collect as board_collect
 from swfactory.board import details, timeline
-from swfactory.output import FactoryError
+from swfactory.core import languages
+from swfactory.core.output import FactoryError
 from swfactory.task_context import Context
 
 

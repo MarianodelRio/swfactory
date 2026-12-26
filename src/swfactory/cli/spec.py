@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from swfactory import design, design_model, paths
-from swfactory.output import Compact
+from swfactory import design, paths
+from swfactory.core.output import Compact
+from swfactory.domain import design_model
 from swfactory.state import TaskStore
 from swfactory.task_context import Context
 

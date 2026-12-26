@@ -6,7 +6,7 @@ import difflib
 import hashlib
 from pathlib import Path
 
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 
 
 def sha(text: str) -> str:

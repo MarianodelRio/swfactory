@@ -11,7 +11,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from swfactory import clock, system
 from swfactory.adapters.agents.base import (
     HOOK_TIMEOUT,
     AgentProvider,
@@ -23,6 +22,7 @@ from swfactory.adapters.agents.base import (
     jsonl_entries,
     text_limit_window,
 )
+from swfactory.core import clock, system
 from swfactory.telemetry import BAD, jsonl
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")

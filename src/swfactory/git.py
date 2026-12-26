@@ -21,9 +21,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from swfactory import system
-from swfactory.clock import iso
-from swfactory.output import EXIT_ERROR, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError, mask_secrets
+from swfactory.core import system
+from swfactory.core.clock import iso
+from swfactory.core.output import (
+    EXIT_ERROR,
+    EXIT_PRECONDITION,
+    EXIT_UNAVAILABLE,
+    FactoryError,
+    mask_secrets,
+)
 
 # Seconds a command that talks to the network (fetch, push, `gh pr ...`) may take before it fails.
 NETWORK_TIMEOUT = 120
@@ -375,7 +381,7 @@ def show_file(ref: str, path: str, cwd: Path | None = None) -> str | None:
 def last_code_commit(base: str, cwd: Path, cfg: dict[str, Any]) -> str:
     """Last behavioral change the task's own branch made under the shared memory policy (including rename
     sources). What only came in by merging the base is not the branch's change: `freshness.decide` judges it."""
-    from swfactory import file_policy
+    from swfactory.core import file_policy
 
     start = merge_base(base, cwd)
     # One Git call for the whole range, including rename sources. `--cc` lists, for a merge, only the files

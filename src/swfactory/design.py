@@ -29,19 +29,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from swfactory import (
-    config,
-    critiques,
-    design_model,
-    git,
-    language,
-    sync,
-    system,
-    task_catalog,
-    verification,
-    workspaces,
-)
-from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory import config, critiques, git, sync, task_catalog, workspaces
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import design_model, language, verification
 from swfactory.state import TaskStore, now
 from swfactory.task_context import Context
 
