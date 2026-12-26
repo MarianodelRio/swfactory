@@ -8,7 +8,7 @@ from typing import Any
 
 from swfactory import task_catalog, task_merges
 from swfactory.output import FactoryError, mask_secrets
-from swfactory.state import iso
+from swfactory.state import State, iso
 from swfactory.task_context import Context
 
 CI_WORKERS = 3  # `gh` calls at once
@@ -24,9 +24,9 @@ def prune(root: str, task_ids: Any) -> None:
         _merge_checks.pop(key, None)
 
 
-def _waits_for_merge(record: dict[str, Any] | None) -> bool:
+def _waits_for_merge(record: State | None) -> bool:
     """A task ready to merge, with an open pull request: only these are asked to GitHub at the fast pace."""
-    pull_request = (record or {}).get("pull_request") or {}
+    pull_request = (record.get("pull_request") if record else None) or {}
     return bool(record and record["state"] == "to_merge" and pull_request.get("number")
                 and not pull_request.get("closed"))
 
@@ -66,7 +66,7 @@ def watch_merges(ctx: Context) -> list[str]:
         return [w for found in pool.map(ask, due) for w in found]
 
 
-def merge_wait(ctx: Context, task_id: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
+def merge_wait(ctx: Context, task_id: str, record: State | None) -> dict[str, Any] | None:
     """What the card says of a task waiting for its merge: when GitHub was last asked and, if it could
     not be, why."""
     if not _waits_for_merge(record):

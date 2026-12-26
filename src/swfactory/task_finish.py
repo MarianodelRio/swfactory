@@ -145,7 +145,9 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
             warnings.append(f"finished, but publishing failed: {exc.message}")
             next_step = f"swfactory task publish {task_id}"
     else:
-        warnings += task_branch.push_quietly(updated["workspace"]["branch"], ctx)
+        ws = updated["workspace"]
+        assert ws is not None
+        warnings += task_branch.push_quietly(ws["branch"], ctx)
         if pr_on_done in ("offer", "always"):
             next_step = f"swfactory task publish {task_id}"
     data = {

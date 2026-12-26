@@ -12,7 +12,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     design_model,
@@ -24,6 +24,7 @@ from swfactory import (
     task_states,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.records import TaskBlockedSuggestion
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -57,7 +58,7 @@ def block(task_id: str, reason: str, ctx: Context, suggest: str | None = None) -
     def apply(state: State) -> State:
         updated = task_states.transition(state, "block", reason=reason)
         if suggest is not None:
-            updated["blocked_suggestion"] = suggest
+            updated["blocked_suggestion"] = cast(TaskBlockedSuggestion, suggest)
         return updated
 
     record = ctx.store.update_task(task_id, apply, "block")

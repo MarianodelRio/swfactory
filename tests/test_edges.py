@@ -151,6 +151,7 @@ def test_an_interrupted_claim_leaves_no_claim(project, store, monkeypatch):
     assert store.read_claim(TASK) is None
 
 
+@pytest.mark.allow_unknown_record_keys  # writes a made-up key on purpose
 def test_a_half_written_event_line_is_kept_apart(tmp_path):
     log_store = TaskStore(tmp_path)
     log_store.update_task(TASK, lambda s: {**s, "counter": 1}, "one")

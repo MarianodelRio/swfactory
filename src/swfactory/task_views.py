@@ -22,7 +22,7 @@ def view(task: dict[str, Any], ctx: Context, ask: bool = True) -> dict[str, Any]
     for the base branch's name."""
     record = ctx.store.read_task(task["id"])
     state, reason = (record["state"], record.get("blocked_reason")) if record else _computed(task, ctx, ask)
-    workspace = (record or {}).get("workspace") or {}
+    workspace = (record.get("workspace") if record else None) or {}
     return {
         "id": task["id"],
         "title": task["title"],

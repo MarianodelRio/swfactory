@@ -70,8 +70,9 @@ def code_scanning_status(record: State, ctx: Context) -> dict[str, Any] | None:
     if mode == "off" or not pull_request or base is None:
         return None
     branch = record.get("branch")
+    commits = record.get("commits") or []
     head = (git.commit_of(f"refs/heads/{branch}", ctx.main_checkout) if branch else None) or (
-        record.get("commits") or [None])[-1]
+        commits[-1] if commits else None)
     scan = git.code_scanning_alerts(int(pull_request["number"]), base, ctx.main_checkout, CI_TIMEOUT_SHOW, head=head)
     return code_scanning_view(mode, scan, pull_request)
 
