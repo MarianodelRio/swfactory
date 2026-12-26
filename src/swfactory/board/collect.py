@@ -263,14 +263,16 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
         _rows[cache_key] = (key, time.monotonic(), row)
         return dict(row)
     attempt = task_cards.last_attempt(record)
-    checkpoint = record.get("last_checkpoint") or {}
+    checkpoint = record.get("last_checkpoint")
     return {**cached[2], "liveness": live, "broken_link": missing,
-            "minutes_since_checkpoint": task_views.minutes_since(checkpoint.get("at") or attempt.get("started_at"))}
+            "minutes_since_checkpoint": task_views.minutes_since(
+                (checkpoint.get("at") if checkpoint else None) or attempt.get("started_at"))}
 
 
 def _approval_waiting(record: State | None) -> bool:
     """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
-    until = ((record.get("approval_wait") if record else None) or {}).get("until")
+    wait = record.get("approval_wait") if record else None
+    until = wait.get("until") if wait else None
     try:
         return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
     except (ValueError, TypeError):
@@ -372,12 +374,13 @@ def _details(task: dict[str, Any], record: State | None) -> dict[str, Any]:
     rec = record if record is not None else empty_state(task["id"])
     stored = rec.get("acceptance") or {}
     attempt = task_cards.last_attempt(rec)
+    checks = rec.get("checks")
     return {
         "criteria": [{"id": ac, "how": verification.describe(how),
-                      "status": (stored.get(ac) or {}).get("status", "pending"),
-                      "evidence": (stored.get(ac) or {}).get("evidence")}
+                      "status": entry.get("status", "pending") if (entry := stored.get(ac)) else "pending",
+                      "evidence": entry.get("evidence") if entry else None}
                      for ac, how in task["acceptance"].items()],
-        "checks": (rec.get("checks") or {}).get("status"),
+        "checks": checks.get("status") if checks else None,
         "checks_quick_ci": task_evidence.deferred_quick_passed(rec),
         "checks_failed": [str(run.get("id")).removeprefix("check:").removeprefix("ac:").removeprefix("verification:")
                           for run in rec.get("verification_runs") or []

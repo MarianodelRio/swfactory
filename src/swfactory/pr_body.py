@@ -99,8 +99,8 @@ def build(task: dict[str, Any], record: State, lang: str = "en",
     ac_texts = design_model.criteria_texts(design_md) if design_md else {}
     lines += ["", f"## {say('Acceptance criteria')}", ""]
     for ac, how in task["acceptance"].items():
-        entry = record["acceptance"].get(ac) or {}
-        status = str(entry.get("status", "pending"))
+        entry = record["acceptance"].get(ac)
+        status = str(entry.get("status", "pending") if entry else "pending")
         mark = "✓ " if status == "verified" else ""
         label = _ac_status(status, how, say)
         plain = ac_texts.get(ac, "")
@@ -109,8 +109,8 @@ def build(task: dict[str, Any], record: State, lang: str = "en",
         else:
             lines.append(f"- {mark}**{ac}** ({label})")
 
-    checks = record.get("checks") or {}
-    check_status = say(str(checks.get("status", "not run")))
+    checks = record.get("checks")
+    check_status = say(str(checks.get("status", "not run") if checks else "not run"))
     lines += ["", say("Local checks: {status}.", status=check_status)]
     if deferred is not None:
         named, quick_passed = deferred

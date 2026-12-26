@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import config
 from swfactory.adapters import agents as agent_providers
 from swfactory.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
+from swfactory.records import TaskSessionRole
 from swfactory.state import State, TaskStore, now
 
 ROLES = ("lead", "review", "validation", "subagent")
@@ -24,12 +26,14 @@ def attach(task_id: str, provider: str, session_id: str, role: str, parent: str 
         raise FactoryError("session_invalid", "use the provider session id, not a file path", EXIT_PRECONDITION)
     if parent == session_id:
         raise FactoryError("session_invalid", "a session cannot be its own parent", EXIT_PRECONDITION)
-    item = {"provider": provider, "id": session_id, "role": role, "parent": parent}
+    typed_role = cast(TaskSessionRole, role)
 
     def apply(state: State) -> State:
         registered = state.setdefault("sessions", [])
         previous = next((s for s in registered if s["provider"] == provider and s["id"] == session_id), None)
-        if previous and any(previous[k] != item[k] for k in item):
+        if previous and (previous["provider"], previous["id"], previous["role"], previous["parent"]) != (
+            provider, session_id, typed_role, parent
+        ):
             raise FactoryError("session_conflict", "this session is already attached with different metadata",
                                EXIT_CONFLICT)
         if not previous:
@@ -41,7 +45,8 @@ def attach(task_id: str, provider: str, session_id: str, role: str, parent: str 
                     raise FactoryError("session_invalid", "session ancestry would contain a cycle", EXIT_PRECONDITION)
                 visited.add(ancestor)
                 ancestor = ancestry.get(ancestor)
-            registered.append({**item, "attached_at": now()})
+            registered.append({"provider": provider, "id": session_id, "role": typed_role,
+                               "parent": parent, "attached_at": now()})
         attempts = state.get("attempts")
         if role == "lead" and attempts and attempts[-1].get("agent") is None:  # started by hand, not by launch
             attempts[-1]["agent"] = provider
@@ -51,7 +56,7 @@ def attach(task_id: str, provider: str, session_id: str, role: str, parent: str 
     return {"task": task_id, "sessions": state["sessions"]}
 
 
-def session_files(provider: str, home: Path, workspace: Path, registered: list[dict[str, Any]],
+def session_files(provider: str, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                   gaps: list[str], *, folders: list[Path] | None = None,
                   index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
     """Root and child session files for `provider` in `workspace`."""

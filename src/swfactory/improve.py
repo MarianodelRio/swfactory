@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib import resources
@@ -112,7 +112,8 @@ def _tasks_in_window(store: TaskStore, since: datetime, until: datetime | None) 
         record = store.read_task(path.stem)
         if record is None:
             continue
-        stamps = [(record.get("attempts") or [{}])[0].get("started_at")]
+        attempts = record.get("attempts") or []
+        stamps = [attempts[0].get("started_at") if attempts else None]
         try:
             with (store.root / f"{path.stem}.events.jsonl").open(encoding="utf-8") as handle:
                 stamps.append(json.loads(handle.readline()).get("at"))
@@ -492,7 +493,7 @@ class _Tally:
 
 
 def _claude_evidence(home: Path, workspace: Path, gaps: list[str],
-                     registered: list[dict[str, Any]], folders: list[Path]) -> dict[str, Any]:
+                     registered: Sequence[Mapping[str, Any]], folders: list[Path]) -> dict[str, Any]:
     roots, subagent_files = claude_adapter.Claude().session_files(home, workspace, registered, gaps, folders=folders)
 
     tally = _Tally(damaged=[])

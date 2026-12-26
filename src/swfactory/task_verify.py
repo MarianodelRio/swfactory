@@ -16,7 +16,7 @@ import statistics
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     config,
@@ -39,6 +39,7 @@ from swfactory.output import (
     is_secret_file,
     mask_secrets,
 )
+from swfactory.records import AcceptanceStatus, ChecksStatus, PlanEntry, VerificationResult
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -107,7 +108,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     cwd = task_context.workspace_path(record)
     entries = verification.plan(task, cfg["checks"])
     selected = None if only is None else _selected(only, entries)
-    to_run: list[tuple[int, dict[str, Any], str]] = []
+    to_run: list[tuple[int, PlanEntry, str]] = []
     for number, entry in enumerate(entries, start=1):
         if selected is not None and entry["id"] not in selected:
             continue
@@ -129,7 +130,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
         with task_execution.changed_env(ctx.base(), cwd) as changed_env:
             env = {**task_execution.jobs_env(cfg), **changed_env}
 
-            def run_items(items: list[tuple[int, dict[str, Any], str]]) -> None:
+            def run_items(items: list[tuple[int, PlanEntry, str]]) -> None:
                 nonlocal keep
                 for number, entry, cmd in items:
                     assert folder is not None
@@ -309,8 +310,8 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     with task_execution.changed_env(base, cwd) as changed_env:
         env = {**task_execution.jobs_env(cfg), **changed_env}
 
-        def run_batch(batch_run: list[tuple[int, dict[str, Any]]],
-                      batch_quick: list[tuple[int, dict[str, Any]]],
+        def run_batch(batch_run: list[tuple[int, PlanEntry]],
+                      batch_quick: list[tuple[int, PlanEntry]],
                       batch_usual: list[float | None], rest_after: float | None = None) -> None:
             for position, (number, entry) in enumerate(batch_run):
                 assert evidence_dir is not None
@@ -435,7 +436,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
             outcome = execution["status"] if execution["id"] in up_to_date else "stale"
             for ac in execution["acceptance"]:
                 state["acceptance"][ac] = {
-                    "status": {"passed": "verified", "ci": "deferred"}.get(outcome, outcome),
+                    "status": cast(AcceptanceStatus, {"passed": "verified", "ci": "deferred"}.get(outcome, outcome)),
                     "evidence": execution["evidence"],
                     "execution": execution["id"], "commit": execution["commit"]}
         state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
@@ -443,7 +444,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                            "results": results, "evidence": check_evidence,
                            "plan_digest": plan_digest, "policy_digest": policy_digest,
                            "changed_during_run": changed_during_run}
-        state["verification_runs"] = executions
+        state["verification_runs"] = cast(list[VerificationResult], executions)
         return state
 
     updated = ctx.store.update_task(task_id, apply, "verify")
@@ -472,7 +473,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
             "checks": updated["checks"], "acceptance": updated["acceptance"], "executions": executions}, warnings
 
 
-def _usual_seconds(entries: list[dict[str, Any]], record: State, ctx: Context) -> list[float | None]:
+def _usual_seconds(entries: list[PlanEntry], record: State, ctx: Context) -> list[float | None]:
     """How long each execution usually takes: this task's last run of it, else the median of the
     last runs of the same command in the other tasks; None without history."""
 
@@ -502,7 +503,7 @@ def _total(seconds: list[float | None]) -> float | None:
     return sum(known) if len(known) == len(seconds) else None
 
 
-def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
+def _selected(only: list[str], entries: list[PlanEntry]) -> set[str]:
     """The execution ids `--only` names; a check may be named without its `check:` prefix."""
     valid = [entry["id"] for entry in entries]
     selected = set()
@@ -518,14 +519,14 @@ def _selected(only: list[str], entries: list[dict[str, Any]]) -> set[str]:
 def _kept_runs(record: State, plan_digest: str, policy_digest: str, ctx: Context) -> dict[str, dict[str, Any]]:
     """The recorded executions a partial run can keep: none after the plan or the file policy
     changed, and never one whose evidence is gone."""
-    checks = record.get("checks") or {}
-    if checks.get("plan_digest") != plan_digest or checks.get("policy_digest") != policy_digest:
+    checks = record.get("checks")
+    if not checks or checks.get("plan_digest") != plan_digest or checks.get("policy_digest") != policy_digest:
         return {}
     return {run["id"]: {"dirty": checks.get("dirty", False), **run}
             for run in record.get("verification_runs", []) if task_evidence.evidence_exists(run.get("evidence"), ctx)}
 
 
-def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]], current: set[str]) -> str:
+def _checks_status(entries: list[PlanEntry], runs: dict[str, dict[str, Any]], current: set[str]) -> ChecksStatus:
     """`not_run`, `failed`, `stale` (a result that no longer covers the code) or `passed` (counting
     those left to CI, `ci`)."""
     project = [entry["id"] for entry in entries if entry["checks"]]
@@ -537,7 +538,7 @@ def _checks_status(entries: list[dict[str, Any]], runs: dict[str, dict[str, Any]
     return "stale" if len(status) < len(runs) else "passed"
 
 
-def _partial_warnings(entries: list[dict[str, Any]], executions: list[dict[str, Any]], current: set[str],
+def _partial_warnings(entries: list[PlanEntry], executions: list[dict[str, Any]], current: set[str],
                       discarded: bool) -> list[str]:
     recorded = {e["id"] for e in executions}
     missing = [entry["id"] for entry in entries if entry["id"] not in recorded]
@@ -608,11 +609,16 @@ def refresh_manual(task_id: str, ac: str, reason: str, ctx: Context) -> tuple[di
         allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
         if state["state"] not in allowed:
             task_states.reject(state, "verify", "the task changed while refreshing evidence")
-        entry = state["acceptance"].get(ac) or {}
-        if not entry.get("commit") or not task_evidence.evidence_exists(entry.get("evidence"), ctx):
+        entry = state["acceptance"].get(ac)
+        old_commit = entry.get("commit") if entry else None
+        if not entry or not old_commit or not task_evidence.evidence_exists(entry.get("evidence"), ctx):
             message = f"{ac} has no earlier evidence to refresh: record it with --evidence"
             raise FactoryError("evidence_not_found", message, EXIT_PRECONDITION)
-        entry.update(commit=commit, dirty=dirty, previous_commit=entry["commit"], reason=reason, refreshed_at=now())
+        entry["previous_commit"] = old_commit
+        entry["commit"] = commit
+        entry["dirty"] = dirty
+        entry["reason"] = reason
+        entry["refreshed_at"] = now()
         refreshed.update(entry)
         return state
 

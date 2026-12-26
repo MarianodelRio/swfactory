@@ -22,7 +22,7 @@ def seed(store, task_id, workspace, *, agent="claude", attempts=1, reviews=()):
                  "workspace": {"orca_id": f"r::{workspace}", "branch": f"{task_id.lower()}"}}
         state["attempts"] = [
             {"id": n, "agent": agent, "model": "m", "effort": None, "reviewer": None, "terminal": None,
-             "reviewer_model": None, "reviewer_effort": None, "operation_id": None, "started_at": None,
+             "reviewer_model": None, "reviewer_effort": None, "run": None, "started_at": "2026-01-01T00:00:00+00:00",
              "ended_at": None, "result": None}
             for n in range(1, attempts + 1)
         ]

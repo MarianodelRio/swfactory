@@ -59,11 +59,11 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
                         f"({why}): run swfactory task verify {task_id} again")
     ci_execs = task_evidence.ci_kept_executions(record)
     for ac in task["acceptance"]:
-        entry = record["acceptance"].get(ac) or {}
-        status = entry.get("status", "pending")
+        entry = record["acceptance"].get(ac)
+        status = entry.get("status", "pending") if entry else "pending"
         if status != "verified" and not (status == "deferred" and mode == "defer"):
             problems.append(f"{ac} is {status}, not verified")
-        elif not task_evidence.evidence_exists(entry.get("evidence"), ctx):
+        elif not entry or not task_evidence.evidence_exists(entry.get("evidence"), ctx):
             problems.append(f"the evidence of {ac} is missing: verify it again")
         elif not task_evidence.covers_behavior(entry, code_commit, cwd, judge,
                                                ci=entry.get("execution") in ci_execs):
@@ -78,13 +78,14 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
         problems.append(f"the workspace has uncommitted changes ({', '.join(changed[:5])}"
                         f"{', ...' if len(changed) > 5 else ''}): commit or discard them")
     problems += task_evidence.check_problems(task, record, code_commit, cwd, cfg, ctx)
-    status = review_status.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW, "passed")
-    if status == "stale":
+    review_gate = review_status.gates(task, record, cfg, ctx, last_behavior=code_commit).get(review_policy.REVIEW,
+                                                                                             "passed")
+    if review_gate == "stale":
         problems.append("the review does not cover the last commit with code or current design"
                         + (f" or what came in from the base ({task_evidence.why_repeat(decision)})"
                            if (decision := task_evidence.review_decision(task, record, cfg, ctx)) else ""))
-    elif status != "passed":
-        problems.append(f"the review has no current pass verdict ({status})")
+    elif review_gate != "passed":
+        problems.append(f"the review has no current pass verdict ({review_gate})")
     if not memory.strip():
         problems.append("memory was not evaluated: pass --memory '<summary>' or --memory none")
     if not task["approved"]:

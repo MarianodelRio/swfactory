@@ -203,7 +203,7 @@ class AgentProvider:
         """Read transcript entries from `path` (up to `size` bytes from start or `tail`, or all if None)."""
         return []
 
-    def session_files(self, home: Path, workspace: Path, registered: list[dict[str, Any]],
+    def session_files(self, home: Path, workspace: Path, registered: Sequence[Mapping[str, Any]],
                       gaps: list[str], *, folders: list[Path] | None = None,
                       index: list[dict[str, Any]] | None = None) -> tuple[list[Path], list[Path]]:
         """Root and child session files for `workspace`, recording any missing registered sessions in `gaps`."""

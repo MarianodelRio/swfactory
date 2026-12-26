@@ -104,7 +104,8 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     if record["state"] != "done":
         task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
     path = task_context.workspace_path(record)
-    branch = (record.get("workspace") or {}).get("branch")
+    ws = record.get("workspace")
+    branch = ws.get("branch") if ws else None
     present = path.is_dir()
     leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
     ignored = git.ignored_paths(path) if present else []
@@ -139,7 +140,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     if keep:
         ctx.store.update_task(task_id, lambda s: {**s, "cleanup": "kept"}, "cleanup_kept")
         return {"task": task_id, "kept": True}, []
-    workspace = record.get("workspace") or {}
+    workspace = record.get("workspace")
     path = task_context.workspace_path(record)
     if alive := workspace_in_use(task_id, ctx):
         raise _in_use_refusal(task_id, alive)
@@ -157,7 +158,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     if waived:
         warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
                         f"may be left behind ({waived})")
-    branch = workspace.get("branch")
+    branch = workspace.get("branch") if workspace else None
     if branch and git.ref_exists(f"refs/heads/{branch}", ctx.main_checkout):
         try:
             git.run(["branch", "-q", "-D", branch], ctx.main_checkout)

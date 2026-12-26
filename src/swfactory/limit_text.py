@@ -22,7 +22,7 @@ def clock(value: str | None) -> str | None:
     return f"{MONTHS[local.month - 1].capitalize()} {local.day} {local.strftime('%H:%M')}"
 
 
-def describe(limit: dict[str, Any] | None, *, labels: Mapping[str, str]) -> str:
+def describe(limit: Mapping[str, Any] | None, *, labels: Mapping[str, str]) -> str:
     limit = limit or {}
     name = labels.get(str(limit.get("provider")), "Usage")
     until = clock(limit.get("resets_at"))

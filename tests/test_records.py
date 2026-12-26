@@ -338,3 +338,30 @@ def test_legacy_review_records_load_and_render() -> None:
     assert len(review_policy.findings(state)) == 1
     body = pr_body.build({"id": TASK, "change": CHANGE, "design": "design.md", "acceptance": {}}, state)
     assert "Reviewed by codex: fail" in body
+
+
+def test_nested_task_record_schemas() -> None:
+    nested_cases = [
+        {"workspace": {"branch": "b", "bogus": 1}},
+        {"attempts": [{"id": 1, "bogus": 1}]},
+        {"acceptance": {"AC-01": {"status": "pending", "evidence": None, "bogus": 1}}},
+        {"checks": {"status": "passed", "at": "t", "commit": "c", "results": {}, "evidence": {}, "bogus": 1}},
+        {"verification_runs": [{"id": "check:t", "command": "x", "checks": [], "acceptance": [], "status": "passed",
+                                "commit": "c", "evidence": "e", "bogus": 1}]},
+        {"last_checkpoint": {"at": "t", "done": [], "next": "n", "bogus": 1}},
+        {"notes": [{"at": "t", "text": "x", "pause": False, "read": False, "bogus": 1}]},
+        {"sessions": [{"provider": "claude", "id": "s1", "role": "lead", "parent": None, "attached_at": "t",
+                       "bogus": 1}]},
+        {"pull_request": {"number": 1, "url": None, "bogus": 1}},
+        {"deploy": {"prod": {"status": "succeeded", "sha": None, "checked_at": "t", "source": "s", "bogus": 1}}},
+        {"category_approvals": [{"category": "auth", "approved_at": "t", "note": "ok", "bogus": 1}]},
+        {"rework": [{"round": 1, "at": "t", "feedback": "fix", "attempt": 2, "commit": None, "bogus": 1}]},
+        {"limit": {"provider": "claude", "window": "session", "resets_at": None, "seen_at": "t", "account": None,
+                   "bogus": 1}},
+        {"approval_wait": {"until": "t", "bogus": 1}},
+        {"review_diagnosis": {"failed_rounds": 1, "limit": 3, "period": 0, "cause": "undetermined",
+                              "explanation": "x", "bogus": 1}},
+    ]
+    for case in nested_cases:
+        with pytest.raises(AssertionError, match="unexpected keys"):
+            check({"task": TASK, **case}, TaskRecord)

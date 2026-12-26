@@ -14,7 +14,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from swfactory import (
     config,
@@ -31,6 +31,7 @@ from swfactory import (
     workspaces,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
+from swfactory.records import Attempt, Workspace
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -65,9 +66,10 @@ def rework(task_id: str, feedback: str, ctx: Context) -> tuple[dict[str, Any], l
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "request changes on")
         last = state["attempts"][-1]
-        last.update(ended_at=now(), result="rework")
+        last["ended_at"] = now()
+        last["result"] = "rework"
         inherited = {key: last.get(key) for key in task_launch.AGENT_CHOICES}
-        state["attempts"].append({**task_context.new_attempt(number), **inherited, "inherited": True})
+        state["attempts"].append(cast(Attempt, {**task_context.new_attempt(number), **inherited, "inherited": True}))
         rounds = state.get("rework") or []
         commits = state.get("commits") or []
         rounds.append({"round": len(rounds) + 1, "at": now(), "feedback": feedback, "attempt": number,
@@ -130,8 +132,9 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
         if state["state"] == "blocked" and state["blocked_reason"] == task_states.REVIEW_NOT_CONVERGING:
             state["review_period"] = state.get("review_period", 0) + 1
             state["review_diagnosis"] = None
-        state["attempts"][-1].update(ended_at=now(), result="replaced" if state["state"] == "blocked" or replace
-                                     else "interrupted")
+        last = state["attempts"][-1]
+        last["ended_at"] = now()
+        last["result"] = "replaced" if state["state"] == "blocked" or replace else "interrupted"
         state["attempts"].append(task_context.new_attempt(len(state["attempts"]) + 1))
         return task_states.transition(state, "recover")
 
@@ -195,7 +198,7 @@ def _recovery_report(
         "liveness": liveness,
         "broken_link": broken,
         "workspace": str(task_context.workspace_path(record)),
-        "branch": (record["workspace"] or {})["branch"],
+        "branch": (record["workspace"] or cast(Workspace, {}))["branch"],
         "last_checkpoint": record.get("last_checkpoint"),
         "acceptance": record.get("acceptance"),
         "missing_acceptance": task_views.unverified(task, record),

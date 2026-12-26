@@ -3,13 +3,13 @@ agents open, the task's workspace and its attempts."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import config, freshness, orca, runs, spawn, terminals, workspaces
 from swfactory.output import EXIT_PRECONDITION, FactoryError
-from swfactory.records import RunSetup, RunSubject
+from swfactory.records import Attempt, RunSetup, RunSubject
 from swfactory.state import State, TaskStore, now
 
 
@@ -103,18 +103,19 @@ def short_id(task_id: str) -> str:
     return task_id.removeprefix("CHG-") if "." in task_id else task_id
 
 
-def set_attempt(ctx: Context, task_id: str, fields: dict[str, Any], event: str,
+def set_attempt(ctx: Context, task_id: str, fields: Mapping[str, Any], event: str,
                  drop: tuple[str, ...] = ()) -> None:
     def apply(state: State) -> State:
-        state["attempts"][-1].update(fields)
+        attempt = cast(dict[str, Any], state["attempts"][-1])
+        attempt.update(fields)
         for key in drop:
-            state["attempts"][-1].pop(key, None)
+            attempt.pop(key, None)
         return state
 
     ctx.store.update_task(task_id, apply, event)
 
 
-def new_attempt(number: int) -> dict[str, Any]:
+def new_attempt(number: int) -> Attempt:
     return {
         "id": number,
         "agent": None,
@@ -135,7 +136,8 @@ def setup_for(task_id: str, record: State, ctx: Context) -> RunSetup | None:
     no hook or it already succeeded (by a run, or by `task setup`)."""
     command = workspaces.hook(ctx.main_checkout, task_config(ctx), "setup")
     workspace = record.get("workspace")
-    if not command or not workspace or (workspace.get("setup") or {}).get("exit_code") == 0:
+    setup_info = workspace.get("setup") if workspace else None
+    if not command or not workspace or (setup_info.get("exit_code") if setup_info else None) == 0:
         return None
     subject: RunSubject = {"kind": "task", "id": task_id}
     here = workspace_path(record)

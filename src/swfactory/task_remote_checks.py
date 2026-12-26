@@ -7,12 +7,13 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from swfactory import config, git, landing, runner, system, task_catalog, task_context
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import DeployEntry, DeployStatus
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -39,7 +40,7 @@ def ci_status(record: State, ctx: Context) -> dict[str, Any] | None:
     return pr_call(record, lambda number: git.pr_checks(number, ctx.main_checkout, CI_TIMEOUT_SHOW))
 
 
-def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: dict[str, Any]) -> dict[str, Any]:
+def code_scanning_view(mode: str, scan: dict[str, Any], pull_request: Mapping[str, Any]) -> dict[str, Any]:
     """What `[git] code_scanning = mode` makes of a scan (`git.code_scanning_alerts`) of a PR: `status` is
     `alerts` (new ones), `ok` (none), `pending` (head not analysed yet) or `unavailable` (with `why`);
     `blocked` when `block` stops the merge."""
@@ -104,12 +105,12 @@ def _check_deploys(task_id: str, record: State, environments: list[dict[str, Any
     head: str | None = None
     for env in environments:
         name = env["name"]
-        previous = (record.get("deploy") or {}).get(name) or {}
-        if not recheck and previous.get("status") in DEPLOY_SETTLED:
+        previous = (record.get("deploy") or {}).get(name)
+        if not recheck and previous and previous.get("status") in DEPLOY_SETTLED:
             continue
         # No merged SHA is stored (a squash merge makes a new one): the base branch's head when first
         # checked stands for it, and is kept so later checks ask about the same commit.
-        sha = previous.get("checked_sha") or head or _base_head(ctx)
+        sha = (previous.get("checked_sha") if previous else None) or head or _base_head(ctx)
         if not sha:
             return checked, warnings + [f"cannot check the deploys of {task_id}: {ctx.base_error() or 'no base'}"]
         head = head or sha
@@ -118,11 +119,11 @@ def _check_deploys(task_id: str, record: State, environments: list[dict[str, Any
             warnings.append(f"the deploy check of {name} gave no usable result for {task_id}: not recorded")
             continue
         checked.append(name)
-        if {k: v for k, v in fact.items() if k != "checked_at"} == \
+        if previous and {k: v for k, v in fact.items() if k != "checked_at"} == \
                 {k: v for k, v in previous.items() if k != "checked_at"}:
             continue  # the same fact again: nothing to write
 
-        def apply(current: State, name: str = name, fact: dict[str, Any] = fact) -> State:
+        def apply(current: State, name: str = name, fact: DeployEntry = fact) -> State:
             if current["state"] != "done":
                 return current  # something else changed it meanwhile
             current["deploy"] = {**(current.get("deploy") or {}), name: fact}
@@ -140,7 +141,7 @@ def _base_head(ctx: Context) -> str | None:
     return None
 
 
-def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any] | None:
+def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> DeployEntry | None:
     """Run one environment's `deploy_check` with `{sha}` and `{environment}` filled in. It must
     exit 0 and print `{"status", "sha", "checked_at"}`; anything else is None (no fact)."""
     if system.shell_only(env["deploy_check"]):
@@ -163,7 +164,8 @@ def _run_deploy_check(env: dict[str, Any], sha: str, cwd: Path) -> dict[str, Any
     if not isinstance(output, dict) or output.get("status") not in DEPLOY_STATUSES:
         return None
     reported_sha, checked_at = output.get("sha"), output.get("checked_at")
-    return {"status": output["status"], "sha": reported_sha if isinstance(reported_sha, str) else None,
+    return {"status": cast(DeployStatus, output["status"]),
+            "sha": reported_sha if isinstance(reported_sha, str) else None,
             "checked_at": checked_at if isinstance(checked_at, str) else now(), "checked_sha": sha,
             "source": f"environments.{env['name']}.deploy_check"}
 
@@ -198,6 +200,8 @@ def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Con
     if not declared:
         return {}
     head, ref = _base_head(ctx), ctx.base()
+    deploy = record.get("deploy") or {}
     return {env["name"]: config.fill_deploy_command(
-        env["deploy_command"], ((record.get("deploy") or {}).get(env["name"]) or {}).get("checked_sha") or head, ref)
+        env["deploy_command"],
+        (entry.get("checked_sha") if (entry := deploy.get(env["name"])) else None) or head, ref)
         for env in declared}

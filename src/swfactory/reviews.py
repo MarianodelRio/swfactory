@@ -333,8 +333,9 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
                    "--manual (--refresh --reason, or new --evidence) before the review")
         raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
                            next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
-    evidence = {p for p in (record.get("checks") or {}).get("evidence", {}).values()}
-    evidence.update(e["evidence"] for e in record.get("acceptance", {}).values() if e.get("evidence"))
+    checks_rec = record.get("checks")
+    evidence = set((checks_rec.get("evidence") or {}).values()) if checks_rec else set()
+    evidence.update(ev for e in record.get("acceptance", {}).values() if (ev := e.get("evidence")))
     evidence = {p for p in evidence if (ctx.store.root / p).is_file()}
     commit = git.run(["rev-parse", "HEAD"], cwd)
     base_commit = git.merge_base(base, cwd)
@@ -605,8 +606,9 @@ def wait(task_id: str, run_id: str | None, timeout: float, ctx: Context) -> dict
 def _stalled_next(task_id: str, run: ReviewRun, ctx: Context) -> str:
     """Cancel the stalled review and request another, with the repository's other agent when there is one."""
     stored = ctx.store.read_task(task_id)
-    attempt = ((stored.get("attempts") if stored else None) or [{}])[-1]
-    other = attempt.get("agent") if attempt.get("agent") not in (None, run["agent"]) else None
+    attempts = stored.get("attempts") if stored else None
+    agent_on_attempt = attempts[-1].get("agent") if attempts else None
+    other = agent_on_attempt if agent_on_attempt not in (None, run["agent"]) else None
     again = f"swfactory task review {task_id}" + (f" --agent {other}" if other else "") + " --json"
     return (f'swfactory task review-cancel {task_id} --review {run["id"]} --reason "reviewer ended without a '
             f'result" --json, then {again}')

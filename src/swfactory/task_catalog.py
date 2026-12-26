@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from swfactory import design_model, replies, runs, task_states
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import LeadTold
 from swfactory.state import State, TaskStore, now
 from swfactory.task_context import Context
 
@@ -27,7 +28,8 @@ def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
                 "note",
                 "factory",
             )
-            store.update_task(task_id, lambda s: {**s, "lead_told": {**receipt, "at": now()}}, "lead_told")
+            store.update_task(task_id, lambda s: {**s, "lead_told": cast(LeadTold, {**receipt, "at": now()})},
+                              "lead_told")
         else:
             note_ctx = ctx or Context(store.root.parent.parent, store)
             note(task_id, text, False, note_ctx)

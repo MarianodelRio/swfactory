@@ -11,6 +11,7 @@ Plus `approval_not_valid`, `invalid_transition`, `workspace_missing`, `not_claim
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -34,6 +35,7 @@ from swfactory import (
     workspaces,
 )
 from swfactory.output import EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
+from swfactory.records import Attempt
 from swfactory.state import State, now
 from swfactory.task_context import Context
 
@@ -135,7 +137,7 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
 
 
 def _still_limited(record: State, hint: str) -> FactoryError:
-    limit = record.get("limit") or {}
+    limit: Mapping[str, Any] = record.get("limit") or {}
     summary = limit_text.describe(limit, labels=names.NAMES).removeprefix("⏸ ")
     return FactoryError("agent_limited", f"{summary}: {hint}", EXIT_PRECONDITION,
                         next=f"swfactory task resume {record['task']}, once the limit resets")
@@ -264,16 +266,21 @@ def _relaunch(task: dict[str, Any], record: State, ctx: Context) -> tuple[dict[s
         if not task_states.limited(state) or state["attempts"][-1]["id"] != previous["id"]:
             task_states.reject(state, "resume", "it is no longer blocked by a usage limit")
         last = state["attempts"][-1]
-        last.update(ended_at=now(), result="replaced", limit=state.get("limit"))
+        last["ended_at"] = now()
+        last["result"] = "replaced"
+        last["limit"] = state.get("limit")
         inherited = {key: last.get(key) for key in task_launch.AGENT_CHOICES}
-        state["attempts"].append({**task_context.new_attempt(number), **inherited, "inherited": True,
-                                  "relaunched_after": task_states.REASON})
+        state["attempts"].append(cast(Attempt, {**task_context.new_attempt(number), **inherited, "inherited": True,
+                                                "relaunched_after": task_states.REASON}))
         return task_states.transition(state, "recover")
 
     ctx.store.update_task(task_id, apply, "recover")
     ctx.store.reassign_claim(task_id, number)
-    stopped = limit_text.clock((record.get("limit") or {}).get("seen_at")) or "an unknown time"
-    agent_run = runs.read(ctx.store.root, previous["run"])
+    limit = record.get("limit")
+    stopped = limit_text.clock(limit.get("seen_at") if limit else None) or "an unknown time"
+    run_id = previous["run"]
+    assert run_id is not None
+    agent_run = runs.read(ctx.store.root, run_id)
     terminal = agent_run.get("terminal") if agent_run else None
     prefer = terminal.get("opener") if terminal else None
     note = RELAUNCHED.format(attempt=previous["id"], time=stopped, task=task_id)

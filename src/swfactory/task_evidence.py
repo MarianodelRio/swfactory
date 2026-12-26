@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +12,7 @@ from swfactory.state import State
 from swfactory.task_context import Context
 
 
-def ci_kept_run(run: dict[str, Any]) -> bool:
+def ci_kept_run(run: Mapping[str, Any]) -> bool:
     """Whether `run` is a `ci = true` check that passed locally or was deferred to CI."""
     return bool(run.get("ci")) and run.get("status") in ("passed", "ci")
 
@@ -26,12 +26,12 @@ def stale_checks_reason(record: State, judge: Callable[..., freshness.Decision])
             if decision.verify != "keep":
                 return why_repeat(decision)
         return None
-    checks = record.get("checks") or {}
+    checks: Mapping[str, Any] = record.get("checks") or {}
     decision = judge(str(checks["commit"]))
     return why_repeat(decision) if decision.verify != "keep" else None
 
 
-def covers_behavior(entry: dict[str, Any], code_commit: str, cwd: Path,
+def covers_behavior(entry: Mapping[str, Any], code_commit: str, cwd: Path,
                     judge: Callable[..., freshness.Decision] | None = None, *, ci: bool = False) -> bool:
     """Whether an AC's evidence was taken on committed code at or after the last behavioral change of the
     task, and (with `judge`) nothing that must be verified again came in from the base since."""
@@ -47,8 +47,9 @@ def outdated_manual_evidence(task: dict[str, Any], record: State, code_commit: s
     judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
     outdated = []
     for ac, how in task["acceptance"].items():
-        entry = record["acceptance"].get(ac) or {}
-        if how == "manual" and not (entry.get("status") == "verified" and evidence_exists(entry.get("evidence"), ctx)
+        entry = record["acceptance"].get(ac)
+        if how == "manual" and not (entry and entry.get("status") == "verified"
+                                    and evidence_exists(entry.get("evidence"), ctx)
                                     and covers_behavior(entry, code_commit, cwd, judge)):
             outdated.append(ac)
     return outdated
@@ -59,7 +60,7 @@ def check_problems(task: dict[str, Any], record: State, code_commit: str, cwd: P
     """Why the task's checks do not prove the current code; empty when they do. `finish` and every
     review require it."""
     problems: list[str] = []
-    checks = record.get("checks") or {}
+    checks: Mapping[str, Any] = record.get("checks") or {}
     if checks.get("policy_digest", file_policy.digest(cfg)) != file_policy.digest(cfg):
         problems.append("memory/freshness policy changed: verify again")
     if not cfg["checks"]:
@@ -157,8 +158,10 @@ def task_freshness(task: dict[str, Any], record: State | None, cfg: dict[str, An
     cwd = task_context.workspace_path(record)
     try:
         commits = [str(r["commit"]) for r in review_status.review_runs_of(record)]
-        commits += [str(e["commit"]) for e in [record.get("checks") or {}, *(record.get("acceptance") or {}).values()]
-                    if e.get("commit")]
+        sources: list[Mapping[str, Any]] = [*(record.get("acceptance") or {}).values()]
+        if checks := record.get("checks"):
+            sources.insert(0, checks)
+        commits += [str(e["commit"]) for e in sources if e.get("commit")]
         oldest = next((c for c in commits if all(git.is_ancestor(c, o, cwd) for o in commits)), None)
         since = oldest or fallback or git.merge_base(ctx.base_or_raise(), cwd)
         runs = record.get("verification_runs") or []

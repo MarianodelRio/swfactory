@@ -50,7 +50,8 @@ def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
         return None
     if task_context.setup_for(task_id, record, ctx) is None:
         return "done"
-    latest = (ws.get("setup") or {}).get("exit_code")
+    ws_setup = ws.get("setup")
+    latest = ws_setup.get("exit_code") if ws_setup else None
     for run in reversed(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})):
         run_setup = run.get("setup")
         if run_setup is not None and run_setup.get("exit_code") is not None and workspaces.same_folder(
@@ -102,7 +103,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         task_states.reject(empty_state(task_id), "launch",
                            f"it is {task_views.view(task, ctx)['state']}; claim it first")
     attempts = (existing.get("attempts") if existing else None) or []
-    previous: dict[str, Any] = next((a for a in reversed(attempts) if a.get("agent")), {})
+    previous: dict[str, Any] = dict(next((a for a in reversed(attempts) if a.get("agent")), {}))
     chosen, warnings = reviewers.launch_choices(agent or previous.get("agent"), reviewer, ctx, previous=previous)
     agent, reviewer = str(chosen["agent"]), str(chosen["reviewer"])
     reviewer_source = chosen["reviewer_source"]
@@ -125,8 +126,13 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         before.update({key: attempt.get(key)
                        for key in (*AGENT_CHOICES, "reviewer_source", "inherited") if key in attempt})
         attempt.pop("inherited", None)
-        attempt.update(agent=agent, reviewer=reviewer, reviewer_source=reviewer_source, model=model, effort=effort,
-                       reviewer_model=reviewer_model, reviewer_effort=reviewer_effort)
+        attempt["agent"] = agent
+        attempt["reviewer"] = reviewer
+        attempt["reviewer_source"] = reviewer_source
+        attempt["model"] = model
+        attempt["effort"] = effort
+        attempt["reviewer_model"] = reviewer_model
+        attempt["reviewer_effort"] = reviewer_effort
         return state
 
     record = ctx.store.update_task(task_id, mark, "launch")

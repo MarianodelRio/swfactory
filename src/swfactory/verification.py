@@ -8,6 +8,7 @@ import re
 from typing import Any, NotRequired, TypedDict
 
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import PlanEntry
 
 NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
 
@@ -37,15 +38,22 @@ def describe(value: Any) -> str:
     return f"{ref[0]}:{ref[1]}" if ref else str(value)
 
 
-def plan(task: dict[str, Any], checks: dict[str, Check]) -> list[dict[str, Any]]:
+def _check_entry(name: str, check: Check) -> PlanEntry:
+    item: PlanEntry = {"id": f"check:{name}", "command": check["command"], "checks": [name], "acceptance": []}
+    if check["cwd"]:
+        item["cwd"] = check["cwd"]
+    if check.get("ci"):
+        item["ci"] = True
+    if check.get("quick"):
+        item["quick"] = check["quick"]
+    if check.get("slot") is False:
+        item["slot"] = False
+    return item
+
+
+def plan(task: dict[str, Any], checks: dict[str, Check]) -> list[PlanEntry]:
     # `cwd`, `ci`, `quick` and `slot` are in an entry only when set, so the digest of checks without them never changed.
-    entries: dict[str, dict[str, Any]] = {
-        f"check:{name}": {"id": f"check:{name}", "command": check["command"], "checks": [name], "acceptance": [],
-                          **({"cwd": check["cwd"]} if check["cwd"] else {}),
-                          **({"ci": True} if check.get("ci") else {}),
-                          **({"quick": check["quick"]} if check.get("quick") else {}),
-                          **({"slot": False} if check.get("slot") is False else {})}
-        for name, check in checks.items()}
+    entries: dict[str, PlanEntry] = {f"check:{name}": _check_entry(name, check) for name, check in checks.items()}
     named = task.get("verification", {})
     if not isinstance(named, dict):
         raise FactoryError("verification_invalid", "verification must map names to commands", EXIT_PRECONDITION)
@@ -72,6 +80,6 @@ def plan(task: dict[str, Any], checks: dict[str, Check]) -> list[dict[str, Any]]
     return list(entries.values())
 
 
-def digest(entries: list[dict[str, Any]]) -> str:
+def digest(entries: list[PlanEntry]) -> str:
     text = json.dumps(entries, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()

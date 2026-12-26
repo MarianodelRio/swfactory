@@ -392,6 +392,187 @@ class ReviewRun(TypedDict):
 TaskState = Literal["pending", "ready", "in_progress", "in_review", "blocked", "interrupted", "to_merge", "done"]
 TaskBlockedSuggestion = Literal["continue", "set_aside", "change_design"]
 TaskCleanup = Literal["done", "kept"]
+LimitWindow = Literal["session", "weekly"]
+AttemptResult = Literal["interrupted", "replaced", "rework"]
+AcceptanceStatus = Literal["pending", "verified", "deferred", "failed", "not_run", "stale"]
+ChecksStatus = Literal["passed", "failed", "not_run", "stale"]
+VerificationQuickStatus = Literal["passed", "failed", "not_run"]
+VerificationResultStatus = Literal["passed", "failed", "not_run", "ci"]
+TaskSessionRole = Literal["lead", "review", "validation", "subagent"]
+DeployStatus = Literal["succeeded", "pending", "failed", "rolled_back"]
+
+
+class Limit(TypedDict):
+    provider: str
+    window: LimitWindow
+    resets_at: str | None
+    seen_at: str
+    account: str | None
+
+
+class WorkspaceSetup(TypedDict):
+    exit_code: int | None
+    at: str
+
+
+class Workspace(TypedDict):
+    path: NotRequired[str]
+    branch: str
+    setup: NotRequired[WorkspaceSetup]
+    orca_id: NotRequired[str]
+
+
+class Attempt(TypedDict):
+    id: int
+    agent: str | None
+    reviewer: str | None
+    model: str | None
+    effort: str | None
+    reviewer_model: str | None
+    reviewer_effort: str | None
+    run: str | None
+    started_at: str
+    ended_at: str | None
+    result: AttemptResult | None
+    reviewer_source: NotRequired[str | None]
+    inherited: NotRequired[bool]
+    relaunched_after: NotRequired[str]
+    limit: NotRequired[Limit | None]
+    terminal: NotRequired[str | None]
+    operation_id: NotRequired[str | None]  # written before runs existed (3.x); kept on old records, never read
+
+
+class LastCheckpoint(TypedDict):
+    at: str
+    done: list[str]
+    next: str
+
+
+class AcceptanceEntry(TypedDict):
+    status: AcceptanceStatus
+    evidence: str | None
+    commit: NotRequired[str | None]
+    execution: NotRequired[str]
+    by: NotRequired[str]
+    dirty: NotRequired[bool]
+    previous_commit: NotRequired[str]
+    reason: NotRequired[str]
+    refreshed_at: NotRequired[str]
+
+
+class Checks(TypedDict):
+    status: ChecksStatus
+    at: str
+    commit: str
+    results: dict[str, str]
+    evidence: dict[str, str]
+    dirty: NotRequired[bool]
+    plan_digest: NotRequired[str]
+    policy_digest: NotRequired[str]
+    changed_during_run: NotRequired[bool]
+
+
+class PlanEntry(TypedDict):
+    id: str
+    command: str
+    checks: list[str]
+    acceptance: list[str]
+    cwd: NotRequired[str]
+    ci: NotRequired[bool]
+    quick: NotRequired[str]
+    slot: NotRequired[bool]
+
+
+class VerificationQuick(TypedDict):
+    status: VerificationQuickStatus
+    seconds: float | int
+    evidence: str
+
+
+class VerificationResult(TypedDict):
+    id: str
+    command: str
+    checks: list[str]
+    acceptance: list[str]
+    status: VerificationResultStatus
+    commit: str
+    evidence: str
+    cwd: NotRequired[str]
+    ci: NotRequired[bool]
+    slot: NotRequired[bool]
+    dirty: NotRequired[bool]
+    seconds: NotRequired[float | int]
+    exit_code: NotRequired[int | None]
+    timed_out: NotRequired[bool]
+    quick: NotRequired[VerificationQuick]
+
+
+class TaskReviewDiagnosis(TypedDict):
+    failed_rounds: int
+    limit: int
+    period: int
+    cause: ReviewDiagnosisCause
+    explanation: str
+    evidence: NotRequired[Any]
+
+
+class TaskNote(TypedDict):
+    at: str
+    text: str
+    pause: bool
+    read: bool
+
+
+class TaskSession(TypedDict):
+    provider: str
+    id: str
+    role: TaskSessionRole
+    parent: str | None
+    attached_at: str
+
+
+class PullRequest(TypedDict):
+    number: int
+    url: str | None
+    closed: NotRequired[bool]
+
+
+class DeployEntry(TypedDict):
+    status: DeployStatus
+    sha: str | None
+    checked_at: str
+    checked_sha: NotRequired[str]
+    source: str
+
+
+class CategoryApproval(TypedDict):
+    category: str
+    approved_at: str
+    note: str
+    commit: NotRequired[str | None]
+    files: NotRequired[list[str]]
+    digest: NotRequired[str]
+
+
+class ReworkEntry(TypedDict):
+    round: int
+    at: str
+    feedback: str
+    attempt: int
+    commit: str | None
+
+
+class ApprovalWait(TypedDict):
+    until: str
+
+
+class LeadTold(TypedDict):
+    run: str
+    mode: Literal["restarted", "new_run"]
+    at: str
+    new_run: NotRequired[str]
+    terminal: NotRequired[str | None]
+    command: NotRequired[str]
 
 
 class TaskRecord(TypedDict):
@@ -401,32 +582,32 @@ class TaskRecord(TypedDict):
     blocked_from: TaskState | None
     blocked_suggestion: NotRequired[TaskBlockedSuggestion]
     blocked_detail: NotRequired[str]
-    limit: NotRequired[dict[str, Any] | None]
+    limit: NotRequired[Limit | None]
     limit_ack: NotRequired[str | None]
-    workspace: dict[str, Any] | None
-    attempts: list[dict[str, Any]]
-    last_checkpoint: dict[str, Any] | None
-    acceptance: dict[str, Any]
-    checks: dict[str, Any] | None
-    verification_runs: NotRequired[list[dict[str, Any]]]
+    workspace: Workspace | None
+    attempts: list[Attempt]
+    last_checkpoint: LastCheckpoint | None
+    acceptance: dict[str, AcceptanceEntry]
+    checks: Checks | None
+    verification_runs: NotRequired[list[VerificationResult]]
     reviews: list[ReviewReport]
     review_runs: NotRequired[list[ReviewRun]]
     review_period: NotRequired[int]
-    review_diagnosis: NotRequired[dict[str, Any] | None]
-    notes: list[dict[str, Any]]
-    sessions: NotRequired[list[dict[str, Any]]]
+    review_diagnosis: NotRequired[TaskReviewDiagnosis | None]
+    notes: list[TaskNote]
+    sessions: NotRequired[list[TaskSession]]
     memory: str | None
     summary: NotRequired[str]
     commits: list[str]
     scope_warnings: NotRequired[list[str]]
-    pull_request: dict[str, Any] | None
+    pull_request: PullRequest | None
     published_at: NotRequired[str | None]
     merged_at: NotRequired[str | None]
-    deploy: dict[str, Any]
-    category_approvals: NotRequired[list[dict[str, Any]]]
-    rework: NotRequired[list[dict[str, Any]]]
+    deploy: dict[str, DeployEntry]
+    category_approvals: NotRequired[list[CategoryApproval]]
+    rework: NotRequired[list[ReworkEntry]]
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
-    approval_wait: NotRequired[dict[str, Any] | None]
-    lead_told: NotRequired[dict[str, Any] | None]
+    approval_wait: NotRequired[ApprovalWait | None]
+    lead_told: NotRequired[LeadTold | None]
 

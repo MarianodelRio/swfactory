@@ -11,9 +11,10 @@ its limit. Resuming the task is in `task_resume`.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
 from swfactory import activity, limit_text, task_cards, task_catalog, task_context, task_states, transcripts
@@ -21,6 +22,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import content_text
 from swfactory.names import NAMES
 from swfactory.output import EXIT_PRECONDITION, FactoryError
+from swfactory.records import Limit
 from swfactory.state import State, iso
 
 if TYPE_CHECKING:
@@ -206,7 +208,8 @@ def _apply(task_id: str, record: State | None, ctx: Context,
     sessions = scan(record, ctx, home)
     found = evaluate(record, ctx, sessions)
     blocked = task_states.limited(record)
-    seen = limit_text.parse_time((record.get("limit") or {}).get("seen_at"))
+    limit = record.get("limit")
+    seen = limit_text.parse_time(limit.get("seen_at") if limit else None)
     if found:
         latest = limit_text.parse_time(found["seen_at"])
         if blocked and seen and latest and latest <= seen:
@@ -227,11 +230,12 @@ def _apply(task_id: str, record: State | None, ctx: Context,
             account = active_account(ctx.accounts(), found["provider"])
             state = task_states.transition(state, "block", reason=task_states.REASON)
         elif task_states.limited(state):  # the account the limit was first seen on stays
-            account = (state.get("limit") or {}).get("account")
+            cur_limit = state.get("limit")
+            account = cur_limit.get("account") if cur_limit else None
         else:
             return state
-        state["limit"] = {**{k: found[k] for k in ("provider", "window", "resets_at", "seen_at")},
-                          "account": account}
+        state["limit"] = cast(Limit, {**{k: found[k] for k in ("provider", "window", "resets_at", "seen_at")},
+                                      "account": account})
         return state
 
     updated = ctx.store.update_task(task_id, apply, task_states.REASON if found else "usage_limit_over")
@@ -242,7 +246,7 @@ def _apply(task_id: str, record: State | None, ctx: Context,
 # --- What can be done now -------------------------------------------------------------------------
 
 
-def _passed(limit: dict[str, Any]) -> bool:
+def _passed(limit: Mapping[str, Any]) -> bool:
     resets = limit_text.parse_time(limit.get("resets_at"))
     return resets is not None and resets <= datetime.now(UTC)
 
@@ -265,7 +269,7 @@ def _below(accounts: dict[str, Any], provider: str) -> bool:
 def can_resume(record: State, accounts: dict[str, Any]) -> bool:
     """The same session can go on: its reset passed, or Orca reports its account below 100 %. A
     running session keeps the account it started with, so another active account does not count."""
-    limit = record.get("limit") or {}
+    limit: Mapping[str, Any] = record.get("limit") or {}
     provider = str(limit.get("provider"))
     same_account = active_account(accounts, provider) == limit.get("account")
     return task_states.limited(record) and (_passed(limit) or (same_account and _below(accounts, provider)))
@@ -274,7 +278,7 @@ def can_resume(record: State, accounts: dict[str, Any]) -> bool:
 def can_relaunch(record: State, accounts: dict[str, Any]) -> bool:
     if not task_states.limited(record):
         return False
-    limit = record.get("limit") or {}
+    limit: Mapping[str, Any] = record.get("limit") or {}
     provider = str(record["attempts"][-1].get("agent") or limit.get("provider"))
     switched = provider == limit.get("provider") and active_account(accounts, provider) != limit.get("account")
     return _passed(limit) or (switched and _below(accounts, provider))

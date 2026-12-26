@@ -6,6 +6,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -169,7 +170,7 @@ def brief_checks(task: dict[str, Any], record: State, cfg: dict[str, Any], ctx: 
     return {"passed": "pass", "failed": "fail"}.get(status, status)
 
 
-def _helper_models(attempts: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, dict[str, str | None]]:
+def _helper_models(attempts: Sequence[Mapping[str, Any]], cfg: dict[str, Any]) -> dict[str, dict[str, str | None]]:
     """The advisor and worker of the lead's provider, so the lead need not read the config. A model
     the catalog refuses is shown as written: showing a task never fails for this."""
     agent = (attempts[-1].get("agent") if attempts else None) or cfg["agents"]["lead"]

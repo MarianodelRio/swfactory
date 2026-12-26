@@ -30,7 +30,8 @@ def _merged(record: State, base: str, cwd: Path) -> str | None:
     """When the task's last commit reached the base branch (local or remote), or None if it has not
     (a squashed or rebased merge has not: the pull request's state tells those). Now if git cannot
     tell, or for a task without commits of its own, which has no merge to date."""
-    branch = (record.get("workspace") or {}).get("branch")
+    ws = record.get("workspace")
+    branch = ws.get("branch") if ws else None
     commits = record.get("commits") or []
     tip = branch if branch and git.ref_exists(branch, cwd) else (commits[-1] if commits else None)
     if not tip:
@@ -86,8 +87,8 @@ def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list
     (or its closing) if so. Only GitHub's answer moves the task: a missing or failing `gh` raises
     (`gh_unavailable`, `gh_failed`, `gh_timeout`) and changes nothing."""
     record = ctx.store.read_task(task_id)
-    pull_request = (record.get("pull_request") if record else None) or {}
-    if record is None or record["state"] != "to_merge" or not pull_request.get("number"):
+    pull_request = record.get("pull_request") if record else None
+    if record is None or record["state"] != "to_merge" or not pull_request or not pull_request.get("number"):
         raise FactoryError("precondition_failed", f"{task_id} is not waiting for a pull request to be merged",
                            EXIT_PRECONDITION)
     number = int(pull_request["number"])
@@ -115,10 +116,10 @@ def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed
         return current
 
     previous = ctx.store.read_task(task_id)
-    prev_pr = (previous.get("pull_request") if previous else None) or {}
+    prev_pr = previous.get("pull_request") if previous else None
     if merged:
         record = ctx.store.update_task(task_id, apply, "merged")
-    elif state == "done" or prev_pr.get("closed", False) != closed:
+    elif state == "done" or (prev_pr.get("closed", False) if prev_pr else False) != closed:
         record = ctx.store.update_task(task_id, apply, "awaiting_merge" if state == "done" else "pr_closed")
     else:
         return []
@@ -137,7 +138,8 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     """Tidy up after a merge: delete the remote branch, and remove the workspace and the local
     branch when `git.cleanup` is `always` (with `ask`, the person is asked)."""
     warnings: list[str] = []
-    branch = (record.get("workspace") or {}).get("branch")
+    ws = record.get("workspace")
+    branch = ws.get("branch") if ws else None
     if branch and git.ref_exists(f"origin/{branch}", ctx.main_checkout):
         try:
             git.delete_remote_branch(branch, ctx.main_checkout)

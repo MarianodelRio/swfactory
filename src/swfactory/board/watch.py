@@ -19,7 +19,8 @@ scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = 
 def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed."""
-    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+    pr = record.get("pull_request")
+    if not record.get("published_at") or (pr and pr.get("closed")):
         return None
     key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
     cached = ci_cache.get(key)
@@ -33,7 +34,8 @@ def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
 def code_scanning(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The new code scanning alerts of a published task's PR, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed (and never when `[git] code_scanning` is `off`)."""
-    if not record.get("published_at") or (record.get("pull_request") or {}).get("closed"):
+    pr = record.get("pull_request")
+    if not record.get("published_at") or (pr and pr.get("closed")):
         return None
     key, changed = (str(ctx.store.root), task_id), _state_mtime(ctx, task_id)
     cached = scan_cache.get(key)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,8 @@ from swfactory.task_context import Context
 def resolve_reviewer(
     explicit: str | None = None,
     *,
-    attempt: dict[str, Any] | None = None,
-    previous: dict[str, Any] | None = None,
+    attempt: Mapping[str, Any] | None = None,
+    previous: Mapping[str, Any] | None = None,
     cfg: dict[str, Any] | None = None,
     lead: str | None = None,
 ) -> tuple[str | None, str | None]:
@@ -63,23 +64,23 @@ def review_agent(record: State | None, cfg: dict[str, Any]) -> dict[str, Any]:
         return {"agent": None, "source": None, "config": None, "why": None}
 
     attempts = record.get("attempts") or []
-    attempt = attempts[-1] if attempts else {}
-    attempt_id = attempt.get("id")
+    attempt = attempts[-1] if attempts else None
+    attempt_id = attempt.get("id") if attempt else None
     runs_for_attempt: list[ReviewRun] = [r for r in record.get("review_runs") or [] if r.get("attempt") == attempt_id]
     latest_run = runs_for_attempt[-1] if runs_for_attempt else None
 
     if latest_run and latest_run.get("agent"):
         agent: str | None = str(latest_run["agent"])
         source: str | None = latest_run.get("agent_source")
-        at_review = bool(attempt.get("reviewer") and agent != attempt.get("reviewer"))
-    elif attempt.get("reviewer"):
+        at_review = bool(attempt and attempt.get("reviewer") and agent != attempt.get("reviewer"))
+    elif attempt and attempt.get("reviewer"):
         agent = str(attempt["reviewer"])
         source = attempt.get("reviewer_source")
         at_review = False
     else:
-        agent, source = resolve_reviewer(None, cfg=cfg, lead=attempt.get("agent"))
+        agent, source = resolve_reviewer(None, cfg=cfg, lead=attempt.get("agent") if attempt else None)
         at_review = False
-        if agent and len(attempts) > 1 and attempt.get("reviewer") is None:
+        if agent and len(attempts) > 1 and (attempt is None or attempt.get("reviewer") is None):
             why = ("no reviewer on this attempt after recover; falls back to [agents] reviewer"
                    if source == "config" else
                    "no reviewer on this attempt after recover; falls back to lead")

@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -102,7 +103,7 @@ def remove(path: Path, main: Path, force: bool = False) -> None:
         git.run(["worktree", "prune"], main)
 
 
-def path_of(workspace: dict[str, Any]) -> Path:
+def path_of(workspace: Mapping[str, Any]) -> Path:
     """The folder of a task record's `workspace`: its `path`, or, in a record from before 4.0, the part
     of its Orca id (`<repo id>::<path>`) after the `::`. KeyError when it has neither."""
     if workspace.get("path"):
