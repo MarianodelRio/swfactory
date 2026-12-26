@@ -136,3 +136,42 @@ def test_error_messages_are_masked_when_printed(capsys):
     cli_module._emit(error_envelope(error), True, 1)
     captured = capsys.readouterr()
     assert "hunter2pass" not in captured.err + captured.out and "[redacted]" in captured.out
+
+
+@pytest.mark.parametrize("payload", [
+    {"token": None},
+    {"password": 3},
+    {"password": -3.14e2},
+    {"secret": True},
+    {"credentials": False},
+    {"api_key": {"a": 1}},
+    {"api_key": [1, 2]},
+    {"token": None, "password": 3, "secret": True, "credentials": False,
+     "api_key": {"nested": "ok"}, "access_key": [1, 2]},
+])
+def test_masking_json_with_non_string_secret_values_stays_valid(payload):
+    for text in (json.dumps(payload), json.dumps(payload, indent=2), json.dumps({"inner": json.dumps(payload)})):
+        masked = mask_secrets(text)
+        parsed = json.loads(masked)
+        if "inner" in parsed:
+            json.loads(parsed["inner"])
+
+
+def test_masking_nested_secrets_inside_json_containers():
+    payload = {
+        "api_key": {"token": "s3cr3t", "count": 2},
+        "credentials": [{"password": "p1"}, {"password": None}],
+    }
+    parsed = json.loads(mask_secrets(json.dumps(payload)))
+    assert parsed["api_key"]["token"] == "[redacted]"
+    assert parsed["api_key"]["count"] == 2
+    assert parsed["credentials"][0]["password"] == "[redacted]"
+    assert parsed["credentials"][1]["password"] is None
+
+
+
+def test_a_number_under_a_secret_name_is_masked_and_null_or_booleans_are_kept():
+    parsed = json.loads(mask_secrets(json.dumps({"password": 1234, "token": None, "secret": True})))
+    assert parsed == {"password": "[redacted]", "token": None, "secret": True}
+    inner = json.loads(json.loads(mask_secrets(json.dumps({"inner": json.dumps({"password": 1234})})))["inner"])
+    assert inner == {"password": "[redacted]"}
