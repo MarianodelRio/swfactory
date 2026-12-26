@@ -398,7 +398,15 @@ def path_key(path: Any) -> str:
 
 
 def resolved_key(path: Path) -> str:
-    """`path_key` after resolving symlinks, falling back to `path_key(path)` on OSError/RuntimeError."""
+    """`path_key` after resolving symlinks. A missing path resolves as far as it can; a symlink loop or
+    another resolution error falls back to `path_key(path)` (strict first: Windows does not raise on a
+    loop when it is not strict)."""
+    try:
+        return path_key(path.resolve(strict=True))
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError):
+        return path_key(path)
     try:
         return path_key(path.resolve())
     except (OSError, RuntimeError):
