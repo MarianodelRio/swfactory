@@ -460,7 +460,6 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
         patch.setattr(runs, "root_from_env", lambda: None)
         patch.setattr(sys, "stdin", io.StringIO("stdin-payload"))
         patch.setattr(cli, "compact", lambda _cmd, d: d)
-        patch.setattr(cli, "verify_line", lambda _d: None)
         patch.setattr(cli, "MARKDOWN", {})
 
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [

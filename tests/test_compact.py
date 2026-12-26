@@ -7,7 +7,8 @@ from conftest import CHANGE, TASK, cli
 
 from swfactory import git, limits, orca, task_context, task_merges, task_show
 from swfactory.cli import dispatch as swfactory_cli
-from swfactory.output import COMPACT, Compact, FactoryError, compact, error_envelope, render
+from swfactory.cli import registry
+from swfactory.output import Compact, FactoryError, compact, error_envelope, render
 
 LONG = "first line\n" + "x" * 3000
 
@@ -97,18 +98,20 @@ def test_long_lists_and_strings_are_shortened_and_evidence_stays_a_path():
 
 def test_payload_lists_and_strings_are_kept_whole():
     data = {"findings": [{"id": 1, "problem": LONG}, {"id": 2}]}
-    assert compact(COMPACT["task review"], data) == data
+    assert compact(registry.COMMANDS["task review"].compact, data) == data
     assert compact(swfactory_cli.COMMANDS["models"].compact, GENERIC) == GENERIC
 
 
 def test_review_drops_what_the_lead_never_reads_unless_full():
     started = {"review_id": "r", "prompt": LONG, "run": {"id": "r"}, "notes": [], "next_step": "wait"}
-    assert compact(COMPACT["task review"], started) == {"review_id": "r", "notes": [], "next_step": "wait"}
+    assert compact(registry.COMMANDS["task review"].compact, started) == {
+        "review_id": "r", "notes": [], "next_step": "wait"}
     done = {"task": "T", "state": "in_review", "review": {
         "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "submitted_report": {"verdict": "fail"},
         "diagnosis": {"cause": "x"}, "design_digest": "sha256:a", "run_id": "r"}}
-    assert compact(COMPACT["task review-complete"], done) == {"task": "T", "state": "in_review", "review": {
-        "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "run_id": "r"}}
+    assert compact(registry.COMMANDS["task review-complete"].compact, done) == {
+        "task": "T", "state": "in_review", "review": {
+            "verdict": "fail", "findings": [{"id": "r.F1", "problem": LONG}], "run_id": "r"}}
 
 
 def test_a_plan_has_no_diffs_and_keeps_its_id():

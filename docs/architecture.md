@@ -9,8 +9,8 @@ published to PyPI via GitHub Actions trusted publishing.
 ## Modules
 
 - `cli/` — command-line package (`spec.py` for command/group specs and helpers, `registry.py` for the
-  explicit command tuple, `dispatch.py` for parser construction, dispatch and output, `legacy.py` for
-  unmigrated slots); no logic lives here.
+  explicit command tuple, `dispatch.py` for parser construction, dispatch and output, and one module per command group
+  with its specs and thin handlers); no logic lives here.
 - `landing.py` — merging one pull request safely: one at a time per repository, the base merged
   into the branch if it moved, the CI of the pushed commit awaited, and only that commit merged.
 - `design.py` — changes: validation, approval/rejection, critiques and the task block of `design.md`.
