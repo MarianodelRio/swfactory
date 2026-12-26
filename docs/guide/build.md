@@ -318,9 +318,10 @@ The PR also gets a commit status, `swfactory/evidence`, that says what was prove
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
 protection rules. Quick changes get one too when their checks passed on what was committed.
-The PR body starts with the open findings, if any (not confirmed as fixed), and lists the criteria
-with their evidence, the checks, the reviews with their findings, the memory updates and what is still
-pending. Publishing again pushes later commits to the same PR.
+The PR body opens with a plain-language summary (from `swfactory task finish --summary` or the
+change's goal), followed by open findings if any (not confirmed as fixed), the criteria with
+their status, the local checks, the reviews, the memory updates and any files changed outside the
+task's `scope`. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.
 
 When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
@@ -339,9 +340,11 @@ For a fix, a rename or a small tweak that needs no design: `/factory-quick <what
 or in Spanish "cambio rápido …"). The agent works in your session, on a new branch `quick/<slug>`
 (or on the base branch if you ask), records the change (`swfactory quick start`, with `--idea I-N`
 when it comes from a board idea so the idea is retired and its text is kept if `quick drop` drops
-it, `quick proof` for bug fixes, `quick check` which also suggests a review when a sensitive
-category or many files are touched, and `quick finish`), commits, and asks whether to push with a PR
-or merge it right away.
+it; `quick proof` for bug fixes; `quick check` which also suggests a review when a sensitive
+category or many files are touched). If you ask for or accept a review, a read-only reviewer
+checks the uncommitted changes (`git diff <base>` plus untracked files) before committing. Then
+it commits, asks whether to push with a PR or merge it right away, and records `quick finish`
+once pushed (before any merge).
 Open, published and the last 5 merged quick changes appear on the board's **Development** tab.
 If the change turns out not to be small, it proposes `/factory-design`.
 

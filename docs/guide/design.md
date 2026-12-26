@@ -18,16 +18,17 @@ Describe what you want, in your own words:
    alternatives it considered, the acceptance criteria, the tasks and the risks. Nothing is
    written until you say OK, and you can correct or redirect it. **Your OK only allows writing:
    it is not an approval.**
-4. Reserves the next id (`CHG-1`) and writes `design.md`. A critic subagent then checks it:
-   could another agent implement this without this conversation? The agent records the review
-   (`swfactory design critique start CHG-1`, then `design critique result CHG-1 --verdict
-   pass|blockers --blocker "..."`), fixes what it finds and validates the design with the CLI.
+4. Reserves the next id (`CHG-1`), writes `design.md` and validates it with the CLI (`swfactory
+   design register CHG-1`). A critic subagent then checks it: could another agent implement this
+   without this conversation? The agent records the review (`swfactory design critique start
+   CHG-1`, then `design critique result CHG-1 --verdict pass|blockers --blocker "..."`), fixes
+   any blockers and validates the design again if needed.
 5. Presents a summary, gives the path to `design.md` and tells you how to approve it.
 
 ## What a design contains
 
-`Context` · `Goal and scope` · `Acceptance criteria` · `Approach` · `Implementation notes` ·
-`Tasks` · `Risks and open questions`
+`Context` · `Goal and scope` · `Acceptance criteria` · `Approach` · optional `Constraints` and
+`Backward compatibility and rollback` · `Implementation notes` · `Tasks` · `Risks and open questions`
 
 The **Tasks** section is a YAML block. Each task has:
 
@@ -46,7 +47,8 @@ The **Tasks** section is a YAML block. Each task has:
 
 An AC command is one program with its arguments, run in the task's workspace **without a shell**.
 `swfactory design register` refuses pipes, `&&`, `;`, redirections, globs and `$VAR` outside quotes
-(wrap them as `bash -c '...'`), and warns when the program is not found, such as a sentence written
+(wrapping them as `bash -c '...'` is allowed, though not portable to Windows: call a test or
+script directly if the repo runs there), and warns when the program is not found, such as a sentence written
 where a command goes. What only a person or a screenshot can prove is `manual`.
 
 `review` is `false` for trivial tasks and `true` otherwise.
