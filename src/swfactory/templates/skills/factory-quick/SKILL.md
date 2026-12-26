@@ -2,7 +2,7 @@
 name: factory-quick
 description: Make a quick, small change without the Software Factory's design, approval and task workspace — a fix, a rename, a doc or config tweak — in this session, with the project checks, a commit and a push with PR or merge. Use for "/factory-quick <what>", "quick fix …" / "cambio rápido …", or when the person wants something small done fast without a design.
 ---
-<!-- factory-template: skills/factory-quick@8 -->
+<!-- factory-template: skills/factory-quick@9 -->
 
 # /factory-quick
 
@@ -25,7 +25,7 @@ stop and propose the same.
 1. **Sync**: `swfactory sync --json` (mention any warning). Run `git status`: if the checkout has
    uncommitted changes that are not yours, ask before going on (they would end up in the commit).
 2. **Where**: by default a new branch from the base branch, `quick/<2-4-kebab-words>`
-   (`git switch -c quick/<slug>`). Only if the person asks ("directly on main", "en main") work on
+   (`git switch -c quick/<slug> <base>`). Only if the person asks ("directly on main", "en main") work on
    the base branch itself. Then start the record: `swfactory quick start "<what>" --json` (keep its `id`;
    add `--idea I-N` when it comes from a board idea).
 3. **Change**: read the code around it and the project rules (`AGENTS.md`, `docs/conventions.md`),
@@ -38,8 +38,9 @@ stop and propose the same.
    make it pass. If `suggest_review` is not empty, tell the person the reason and offer a review
    (still their choice).
 5. **Review** (only if the person asks, or accepts the offer): a read-only subagent with
-   `references/roles/reviewer.md` on `git diff <base>...HEAD` (there is no design or report here: it
-   answers with its findings; put step 4's result in its brief as the evidence); fix `blocker` and `major` findings and check again.
+   `references/roles/reviewer.md` on `git diff <base>` plus untracked files (there is no design or
+   report here: it answers with its findings; put step 4's result in its brief as the evidence); fix
+   `blocker` and `major` findings and check again.
 6. **Commit** with a clear message: only the files of this change (`git add <paths>`).
 7. **Integrate**: ask once, suggesting `git.integrate` from `.factory/config.toml`:
    - **PR**: `git push -u origin <branch>`, then `gh pr create --base <base> --fill`. The person
