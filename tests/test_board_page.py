@@ -298,3 +298,11 @@ def test_snapshot_with_missing_folder_raises_usage_error(tmp_path) -> None:
     with pytest.raises(FactoryError) as exc:
         board_page_mod.snapshot(ctx, tmp_path, tmp_path / "missing" / "board.html")  # type: ignore[arg-type]
     assert exc.value.code == "usage_error" and exc.value.exit_code == EXIT_USAGE
+
+
+def test_no_null_child_is_given_to_replace_children() -> None:
+    # `replaceChildren(null)` writes the text "null" (unlike `h()`, which skips null children).
+    for path in _board_dir().joinpath("js").iterdir():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "replaceChildren(" in line:
+                assert ": null" not in line.split("replaceChildren(", 1)[1], f"{path.name}:{number}"
