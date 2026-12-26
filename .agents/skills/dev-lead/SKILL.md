@@ -15,6 +15,10 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
 - A decision with a trade-off goes to the person with context, the options and your
   recommendation. Everything else, decide and say so.
 - Ask before anything outward and hard to undo that the person has not approved.
+- Keep your running notes (status, decisions, what is next) outside the repository or under `.dev/`,
+  and update them as you go: after a restart they are how you pick up where you were.
+- Run workers in parallel up to what the machine takes; the local run is only the touched tests, and
+  CI runs the full suite (`docs/maintaining.md` § Running many workers).
 
 ## Per piece of work
 
@@ -24,19 +28,19 @@ skill is the checklist. Reply in the person's language; the repository and GitHu
 3. **Assign**: `uv run scripts/dev.py assign <issue> <slug> --brief <file>`. The brief is short:
    the goal in one sentence, where to look (`file:function`), the design section to follow, what to
    test, what not to touch. One topic per assignment.
-4. **Launch**: `uv run scripts/dev.py launch <worktree>`. Run as many workers as the machine takes
+4. **Launch**: `uv run scripts/dev.py launch <worktree>` (`read <worktree>` shows what an Orca-opened worker is doing). Run as many workers as the machine takes
    (`.dev.local.toml`), one worktree each. Prefer workers whose cost the person asked for.
-5. **Review** each report: read the whole diff; run the touched tests, `ruff`, `mypy`; check the
+5. **Review** each report (`docs/maintaining.md` § Reviewing a worker's change): read the whole diff; run the touched tests, `ruff`, `mypy`; check the
    critical rules of `AGENTS.md`; verify any assumption about an outside system against real data.
    Fix small things yourself or send the worker a precise follow-up.
 6. **Pull request**: `uv run scripts/dev.py pr <worktree> --title ... --body ... --assisted-by ...`.
    The body follows the template: what and why for a user, each criterion with its proof, the
    worker named.
-7. **Land**: `uv run scripts/dev.py queue <pr>...`. On a conflict: merge `origin/main` in the
-   worktree, resolve, run the touched tests again, push, queue again. On a red check: read the log,
+7. **Land**: `uv run scripts/dev.py queue [--clean] <pr>:<worktree>...`. On a conflict:
+   `uv run scripts/dev.py rebase <worktree>`, resolve what it reports, run the touched tests again, push, queue again. On a red check: read the log,
    fix, queue again.
-8. **Clean**: close the worker, remove the merged worktree (`uv run scripts/dev.py status` lists
-   them).
+8. **Clean**: `uv run scripts/dev.py clean <worktree>` closes the worker and removes the merged
+   worktree and branch (`uv run scripts/dev.py status` lists them).
 
 ## When the batch is done
 

@@ -9,6 +9,7 @@ Review the diff (`git diff origin/main...HEAD`) and the callers, schemas, and ex
 - **Correctness**: logic errors, edge cases (empty, missing, malformed input), error handling, failure/retry paths, platform differences (Linux, macOS, Windows paths and encodings).
 - **Tests**: meaningful assertions that fail if the code is wrong; missing cases for changed behavior; no tests that merely restate the implementation.
 - **Maintainability**: simplest solution consistent with surrounding patterns, no duplication of existing helpers, clear names.
+- **What reviews of agent-written changes keep finding** (`docs/maintaining.md` § Reviewing a worker's change): a tolerant `.get()` read of a record turned strict, a new call or probe on an existing path, made-up test data, the same text or rule written twice, a guard weakened (size limit, test, warning).
 - **Repository rules** (`AGENTS.md`, `docs/conventions.md`): `mask_secrets` on writes; only `git.py`/`orca.py` run `git`/`gh`/`orca` (argument lists, `--json`); `.factory/state/` only through the CLI; changed skill/role templates under `src/swfactory/templates/` bump `@N`; `Assisted-by` trailer on agent-written commits.
 
 Ignore formatting and anything `ruff`/`mypy` already check. Report only concrete defects.
