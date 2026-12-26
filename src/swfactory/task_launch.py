@@ -143,18 +143,15 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
                                f"{task_context.short_id(task_id)} · lead", model, effort, where,
                                attempt=number, setup=task_context.setup_for(task_id, record, ctx), mcp=mcp)
-    except orca.OrcaError as exc:
-        if exc.orca_code is None:
+    except FactoryError as exc:
+        if exc.unconfirmed:
             unconfirmed = spawn.find(ctx.store.root, subject, "lead", number)
             if unconfirmed:  # its launcher may still start: keep the run, so liveness can tell
                 task_context.set_attempt(ctx, task_id, {"run": unconfirmed["id"]}, "launch_unconfirmed")
-            message = (f"Orca did not confirm the launch ({exc.message}); an agent may have started. "
+            label = getattr(where, "label", where.name)
+            message = (f"{label} did not confirm the launch ({exc.message}); an agent may have started. "
                        f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}")
             raise FactoryError("launch_unconfirmed", message, EXIT_UNAVAILABLE) from exc
-        task_context.set_attempt(ctx, task_id, before, "launch_failed",
-                     drop=() if "reviewer_source" in before else ("reviewer_source",))
-        raise
-    except FactoryError:
         task_context.set_attempt(ctx, task_id, before, "launch_failed",
                      drop=() if "reviewer_source" in before else ("reviewer_source",))
         raise

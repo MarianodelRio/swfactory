@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any, cast
 
 from swfactory import (
+    hosts,
     limit_text,
     limits,
     names,
-    orca,
     replies,
     reviewers,
     reviews,
@@ -113,12 +113,19 @@ def _resume_interrupted(task: dict[str, Any], record: State, ctx: Context) -> tu
         now_run = _continue(ctx, lead["id"], RESUME_INTERRUPTED.format(task=task_id))
     except BaseException as exc:  # also Ctrl-C: never a task in progress without its lead
         opened = spawn.find(ctx.store.root, lead["subject"], "lead", attempt_id)
-        if isinstance(exc, orca.OrcaError) and exc.orca_code is None and opened and opened["id"] != earlier["id"]:
-            # Orca did not answer: that agent may still start, so it is the lead and nobody opens a second one
+        if isinstance(exc, FactoryError) and exc.unconfirmed and opened and opened["id"] != earlier["id"]:
+            # The opener did not confirm: that agent may still start, so it is the lead and nobody opens a second one
             task_context.set_attempt(ctx, task_id, {"run": opened["id"]}, "launch_unconfirmed")
-            raise FactoryError("launch_unconfirmed", f"Orca did not confirm the launch ({exc.message}); an agent may "
-                               "have started. Check the workspace's terminal; if no agent is there, use swfactory "
-                               f"task recover {task_id}", EXIT_UNAVAILABLE) from exc
+            terminal = opened.get("terminal") or lead.get("terminal")
+            opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
+            found = hosts.opener(opener_name)
+            label = found.label if found is not None else opener_name
+            raise FactoryError(
+                "launch_unconfirmed",
+                f"{label} did not confirm the launch ({exc.message}); an agent may have started. "
+                f"Check the workspace's terminal; if no agent is there, use swfactory task recover {task_id}",
+                EXIT_UNAVAILABLE,
+            ) from exc
         ctx.store.update_task(task_id, undo, "resume_failed")
         raise
     if now_run != lead["id"]:

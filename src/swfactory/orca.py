@@ -58,6 +58,7 @@ class OrcaError(FactoryError):
         super().__init__("orca_failed", message, EXIT_UNAVAILABLE)
         self.orca_code = orca_code
         self.error = error or {}
+        self.unconfirmed = orca_code is None
 
 
 def unavailable(code: str, message: str) -> FactoryError:
