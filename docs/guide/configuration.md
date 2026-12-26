@@ -5,7 +5,8 @@ external tools.
 
 | Key | Values (default first) | Effect |
 |---|---|---|
-| `[checks]` `test`, `lint`, `typecheck`, `build` | a command, or `{ command, quick, cwd, timeout_minutes, ci, slot }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
+| `schema_version` | `1` | Config format version; don't edit |
+| `[checks]` `<name>` (for example `test`, `lint`, `typecheck`, `build`) | a command, or `{ command, quick, cwd, timeout_minutes, ci, slot }` ([checks](#checks)) | Run by `verify` in the task's workspace; at least one is required to finish a task |
 | `verify.timeout_minutes` | `30` | How long one check or acceptance command may run before it is killed and `failed` |
 | `verify.exclusive` | `false`, `true` | One task's `verify` runs at a time ([verify](#verify)) |
 | `verify.max_parallel` | unset, or an integer of at least 1 | How many tasks' `verify` run at once; wins over `exclusive` ([verify](#verify)) |
@@ -15,7 +16,7 @@ external tools.
 | `review.mode` | `auto`, `always`, `never` | `auto` follows each task's `review` field; `always` / `never` force the review on or off for every task. The 3.x `review.quality` and `review.conformance` are still read (either `always` is `always`, both `never` is `never`); `/factory-init` moves them |
 | `review.instructions` | none | Repository file paths (for example `["docs/review-checklist.md"]`) that every review reads and applies; a violation is a `rule` finding |
 | `review.max_failed_rounds` | `2` | Applicable failures of the review since the last authorized continuation; `max_rounds` is the older name and is read when this one is absent |
-| `memory.paths` | root `docs/` Markdown/reStructuredText | Allowed prose memory destinations; add package docs explicitly |
+| `memory.paths` | `docs/*.md`, `docs/**/*.md`, `docs/*.rst`, `docs/**/*.rst` | Allowed prose memory destinations; add package docs explicitly |
 | `memory.behavior_paths` | `[]` | Documentation files whose changes must also invalidate behavioral checks |
 | `git.base` | a branch name | The base branch tasks start from and merge into. Unset: the branch `origin/HEAD` points to, else `main` or `master`, else `base_branch_unknown`. `/factory-init` writes it; Orca's own base ref is not read |
 | `workspace.root` | a path, relative to the main checkout or absolute | Where task workspaces (Git worktrees) are created. Unset: `<repo>-worktrees/` next to the repository |
@@ -29,6 +30,7 @@ external tools.
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do (closing ended agents' terminals first and retrying on sync or board refresh if kept), or never remove the workspace and local branch |
 | `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
 | `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |
+| `agents.mcp` | `"all"`, `"none"`, or a list of server names | Limit MCP servers for Claude Code ([MCP servers](#mcp-servers-agents-mcp)) |
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
 | `board.idle_minutes` | `30` | The board stops by itself after this long without visits |

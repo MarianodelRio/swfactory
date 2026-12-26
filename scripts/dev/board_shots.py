@@ -3,7 +3,7 @@
 What it is:
     Serves the real swfactory board HTML with Playwright request interception and staged
     /api/* data (no board server, agent, or .factory state is touched), opens it in
-    Chromium, and saves screenshots of Planning, an open feature, Development, an open
+    Chromium, and saves screenshots of Planning, an open feature, its design, Development, an open
     task panel, the dark theme, and a mobile width while checking for page/console errors.
 
 When to use it:
@@ -204,6 +204,13 @@ def capture_shots(out_dir: Path) -> int:
         page.click(".feat-row")
         page.wait_for_timeout(300)
         page.screenshot(path=str(out_dir / "2-feature.png"))
+
+        page.evaluate("openChange('CHG-1')")
+        page.wait_for_selector("#drawer .md")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out_dir / "2-design.png"))
+        page.click("#drawer button[aria-label='Close']")
+        page.wait_for_timeout(200)
 
         page.click("#tab-development")
         page.wait_for_timeout(400)

@@ -6,14 +6,18 @@ where its information comes from.
 **`/factory-board`**, or "open the board" (or "abre el tablero"; `swfactory board open`), opens a
 live board of the repository in your browser, or in an Orca browser tab. The same address works in any
 browser on your machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
-`swfactory board status` prints it). It has two tabs: **Planning**, about what to build, and
+`swfactory board status` prints it). Its interface follows `[language] artifacts` (English or Spanish;
+any other language keeps it in English). It has two tabs: **Planning**, about what to build, and
 **Development**, about the tasks being built. Press `1`/`2` to switch, `/` or `Cmd`/`Ctrl`+`K` to search.
 
 ## Planning
 
+![Planning tab with ideas and features](../assets/board-planning.png)
+
 **Planning** lists every change as a *feature*:
 - **Ideas** come first: things you want but have not designed yet, with an optional short title
-  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board) and editable later
+  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board; `--from <task>` and
+  `--file <path[:line]>` record where an out-of-scope idea came from and show it on the row) and editable later
   (`swfactory idea edit I-N [--title ...] [--text ...]`, or **Edit** on the board). When an idea has
   a title, the board shows it instead of the full description and uses it for the reserved change
   until the design has its own title. **Design** opens an agent with `/factory-design` and the idea's
@@ -64,6 +68,12 @@ browser on your machine: it is `http://127.0.0.1:8765/` by default (another port
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
   Development's *To do* and starts nothing (`swfactory task todo <task>`, and `--remove` to take it off the list).
 
+### Reading and revising a design
+
+![Design viewer in light theme](../assets/board-design.png)
+
+The design viewer opens with the summary described above, with **Approve**, **Reject**, and **Request changes** when the design is awaiting approval.
+
 ## Usage
 
 The header shows a **Usage** button (with an amber dot from 80 % or a red dot at 100 % when a window
@@ -82,6 +92,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 **Resume all** and **Relaunch all**.
 
 ## Development
+
+![Development kanban board in light theme](../assets/board-development.png)
 
 **Development** is a kanban of the tasks you sent:
 - **Alerts are on the card**, in its column, not in a list on top. A card is **amber** (soft fill, clear border) when it needs you:
@@ -112,7 +124,9 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   notes. When an agent asks a question (*Asks you: …*), waits for a permission (*Waiting for you in its
   terminal*), stops at a turn without finishing (*Stopped without finishing: see its terminal*, or *The
   designer is waiting for you*) or is blocked/paused with a live agent, its card lights up in **amber** with
-  that one line and **Open terminal**. When the agent is gone, it offers **Resume** / **Recover** or **Start
+  that one line and **Open terminal**. A blocked card also shows the agent's suggestion (*Continue*, *Set it
+  aside*, or *Change the design*), and a design-change block offers **View design** (or **Review design**) to
+  jump straight to Planning. When the agent is gone, it offers **Resume** / **Recover** or **Start
   a new agent** (and for a usage limit or account error, **Resume** / **Relaunch** or **Continue with another
   agent**). On a phone, where **Open terminal** is hidden, the card says "Answer it in its terminal on your
   computer". To reply or leave a note from a terminal, `swfactory agent reply` and `swfactory task note` work
@@ -139,14 +153,21 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 
 ## On a phone
 
+![Board on a phone screen](../assets/board-phone.png)
+
 On a screen up to 600 px wide (a phone, for example through Orca mobile) the board keeps its names,
 tabs, colours and actions, and only moves and trims: the columns stack into one list, a task or
 design opens as a sheet from the bottom with its main action pinned, and the buttons and fields are
 large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
-running, what is next, and their actions, plus approving designs and ideas in Planning). Search,
-groups, alerts, the Done column, drag and drop, Start all, moving tasks to and from To do, opening a terminal,
-copying a command, technical details and keyboard shortcuts are on the desktop only (and an agent that
-needs you shows "Answer it in its terminal on your computer").
+running, what is next, and their actions, plus approving designs, managing ideas, and **Send to To do** /
+**Move back to Planning**). Search, groups, alerts, the Done column, drag and drop, Start all,
+opening a terminal, copying a command, technical details and keyboard shortcuts are on the desktop only
+(and an agent that needs you shows "Answer it in its terminal on your computer").
+
+In **Orca mobile**, a board tab opened on the computer shows the desktop layout at first, because
+Orca draws the page on the computer. Open the page menu of the tab and turn off **Desktop site**:
+Orca then draws it at the phone's width and the board switches to this layout. The app remembers the
+choice for that tab. The text can look a little soft there, since the phone shows a stream of the page.
 
 ## Running, closing and snapshots
 
@@ -156,6 +177,8 @@ tab's title always shows how many tasks need you; turning on **Alerts** in the h
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden, so the board also stays open. It is light or dark like your
 system until you choose with the **Light** / **Dark** button at the top right.
+
+![Development kanban board in dark theme](../assets/board-development-dark.png)
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
 later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
