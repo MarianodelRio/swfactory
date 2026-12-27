@@ -139,17 +139,24 @@ def test_busy_port_block_is_skipped(tmp_path):
     main.mkdir()
     ws1 = _make_worktree_dir(tmp_path, "ws-one")
 
-    # Find an ephemeral free port, then use it as configured port_base so block 1 is busy.
+    # A real bound socket makes block 1 busy; the probe skips to block 2 without assuming OS ports for block 2 are free.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
         blocker.bind(("127.0.0.1", 0))
         busy_port = blocker.getsockname()[1]
-        # Ensure busy_port is low enough for two blocks of 10.
-        if busy_port > 65500:
-            pytest.skip("ephemeral port too high for two blocks")
-        e1 = workspace_numbers.ensure(state, main, ws1, task_id="CHG-0001-01", port_base=busy_port)
+        assert not workspace_numbers._block_free(busy_port)
+
+        base = 20000
+        e1 = workspace_numbers.ensure(
+            state,
+            main,
+            ws1,
+            task_id="CHG-0001-01",
+            port_base=base,
+            block_free=lambda port: workspace_numbers._block_free(busy_port) if port == base else port == base + 10,
+        )
         assert e1 is not None
         assert e1["number"] == 2
-        assert e1["port_base"] == busy_port + 10
+        assert e1["port_base"] == base + 10
 
 
 def _ctx(main: Path) -> task_context.Context:
@@ -278,8 +285,9 @@ def test_every_process_kind_receives_workspace_env(project, tmp_path, monkeypatc
         "('SWFACTORY_WORKSPACE_NUMBER', 'SWFACTORY_WORKSPACE_ID', 'SWFACTORY_PORT_BASE', 'APP_PORT')}))\n",
         encoding="utf-8",
     )
+    envcheck_cmd = json.dumps(f'"{sys.executable}" {check_script.name}')
     cfg_path.write_text(
-        cfg_path.read_text(encoding="utf-8") + f'\n[checks]\nenvcheck = "{sys.executable} {check_script.name}"\n',
+        cfg_path.read_text(encoding="utf-8") + f"\n[checks]\nenvcheck = {envcheck_cmd}\n",
         encoding="utf-8",
     )
     git("add", "-A", cwd=project.root)
@@ -327,8 +335,9 @@ def test_every_process_kind_receives_workspace_env(project, tmp_path, monkeypatc
         "('SWFACTORY_WORKSPACE_NUMBER', 'SWFACTORY_WORKSPACE_ID', 'SWFACTORY_PORT_BASE', 'APP_PORT')}))\n",
         encoding="utf-8",
     )
+    ready_cmd = json.dumps(f'"{sys.executable}" {ready_script.name}')
     cfg_path.write_text(
-        cfg_path.read_text(encoding="utf-8") + f'\n[verify]\nready = "{sys.executable} {ready_script.name}"\n',
+        cfg_path.read_text(encoding="utf-8") + f"\n[verify]\nready = {ready_cmd}\n",
         encoding="utf-8",
     )
     git("add", "-A", cwd=project.root)

@@ -351,31 +351,53 @@ def test_human_output_shows_branch_and_commit(project, fake_orca, capsys):
     assert f"commit: {git('rev-parse', 'main', cwd=project.root)}" in out
 
 
-def test_measures_cpu_and_memory_with_fake_reader(project, fake_orca, capsys, monkeypatch):
-    samples = iter([
-        (100, 1000, 8192 * 1024, 4096 * 1024),
-        (250, 1200, 8192 * 1024, 3072 * 1024),
-        (300, 1400, 8192 * 1024, 3584 * 1024),
-    ])
-    last = (300, 1400, 8192 * 1024, 3584 * 1024)
+def test_measures_cpu_and_memory_with_fake_reader(project, fake_orca, capsys, monkeypatch, tmp_path):
+    polled = tmp_path / "polled"
+    calls = 0
+
+    def fake_reader():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return (100, 1000, 8192 * 1024, 4096 * 1024)
+        if calls == 2:
+            polled.write_text("1", encoding="utf-8")
+            return (250, 1200, 8192 * 1024, 3072 * 1024)
+        return (300, 1400, 8192 * 1024, 3584 * 1024)
+
+    wait_py = tmp_path / "wait_poll.py"
+    wait_py.write_text(
+        f"import pathlib, time\n"
+        f"p = pathlib.Path({str(polled)!r})\n"
+        f"deadline = time.monotonic() + 10\n"
+        f"while not p.exists() and time.monotonic() < deadline:\n"
+        f"    time.sleep(0.005)\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(trial, "SAMPLE_INTERVAL", 0.01)
-    monkeypatch.setattr(trial, "_read_proc", lambda: next(samples, last))
+    monkeypatch.setattr(trial, "_read_proc", fake_reader)
     monkeypatch.setattr(trial.os, "cpu_count", lambda: 4)
-    configure(project, {"test": 'python -c "import time; time.sleep(0.05)"'})
+    configure(project, {"test": f'"{sys.executable}" "{wait_py}"'})
 
     code, out = run_trial(capsys)
 
     assert code == EXIT_OK, out
     check = out["data"]["checks"]["test"]
+    assert check["status"] == "passed"
+    assert calls >= 3
     assert check["busy_cores"] == 2.0
     assert check["peak_memory_mb"] == 1024.0
 
 
 def test_resource_measurements_are_none_off_linux(project, fake_orca, capsys, monkeypatch):
-    monkeypatch.setattr(trial.sys, "platform", "win32")
-    assert trial._read_proc() is None
+    with monkeypatch.context() as m:
+        m.setattr(trial.sys, "platform", "win32")
+        assert trial._read_proc() is None
+    with monkeypatch.context() as m:
+        m.setattr(trial.sys, "platform", "darwin")
+        assert trial._read_proc() is None
 
-    monkeypatch.setattr(trial.sys, "platform", "darwin")
+    monkeypatch.setattr(trial, "_on_linux", lambda: False)
     configure(project, {"test": PASS})
 
     code, out = run_trial(capsys)

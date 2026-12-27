@@ -145,6 +145,14 @@ def test_exclusive_lock_lets_one_holder_at_a_time(tmp_path):
     assert overlaps == [1] * 5
 
 
+def test_locks_follow_host_os_when_sys_platform_is_patched(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin" if os.name == "nt" else "win32")
+    lock = tmp_path / "patched.mutex"
+    with system.exclusive_lock(lock):
+        with system.try_lock(tmp_path / "other.mutex") as acquired:
+            assert acquired is True
+
+
 def test_replace_retries_while_windows_says_the_file_is_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "WINDOWS", True)
     monkeypatch.setattr(system, "RETRY_SECONDS", 0)

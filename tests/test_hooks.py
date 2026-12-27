@@ -9,13 +9,23 @@ from test_launcher import start_waiting_agent
 from swfactory.store import runs
 
 
-def play(state, run_id, folder, steps):
+def play(state, run_id, folder, steps, wrapper=None):
     """Fire `steps` (event, payload) one by one and yield the run after each one's hook command ended."""
     folder.mkdir(exist_ok=True)
     for number, (event, payload) in enumerate(steps, 1):
-        (folder / f"fire-{number}.json").write_text(json.dumps([event, payload]))
+        tmp = folder / f".fire-{number}.tmp"
+        tmp.write_text(json.dumps([event, payload]), encoding="utf-8")
+        tmp.replace(folder / f"fire-{number}.json")
         marker = folder / f"done-{number}"
-        wait_for(marker.exists, what=f"hook {event}")
+
+        def ready(done=marker, proc=wrapper, name=event):
+            if done.exists():
+                return True
+            if proc is not None and proc.poll() is not None:
+                raise AssertionError(f"wrapper exited with {proc.returncode} while waiting for hook {name}")
+            return False
+
+        wait_for(ready, what=f"hook {event}")
         yield runs.read(state, run_id)
 
 
@@ -37,7 +47,7 @@ def test_the_run_goes_from_starting_to_working_to_waiting_to_idle(tmp_path, prov
         else:
             steps = [("SessionStart", {}), ("UserPromptSubmit", {}), ("PermissionRequest", {}), ("PostToolUse", {}),
                      ("Stop", {"last_assistant_message": "done, all green"})]
-        seen = [r["agent_state"] for r in play(state, run["id"], folder, steps)]
+        seen = [r["agent_state"] for r in play(state, run["id"], folder, steps, wrapper=wrapper)]
         assert seen == ["starting", "working", "waiting", "working", "idle"]
         done = runs.read(state, run["id"])
         # Claude's id is the one the launcher chose (the hook's does not replace it); Codex and agy tell their own
@@ -62,7 +72,7 @@ def test_claude_notifications_subagents_and_a_usage_limit_reach_the_record(tmp_p
                  ("SubagentStart", {"agent_id": "a1", "agent_type": "Explore"}),
                  ("SubagentStop", {"agent_id": "a1", "agent_type": "Explore", "last_assistant_message": "3 files"}),
                  ("StopFailure", {"error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"})]
-        records = list(play(state, run["id"], folder, steps))
+        records = list(play(state, run["id"], folder, steps, wrapper=wrapper))
         assert records[1]["agent_state"] == "waiting" and records[1]["notification"] == "needs your OK"
         assert records[3]["subagents"][0]["type"] == "Explore" and records[3]["subagents"][0]["last"] == "3 files"
         assert records[4]["agent_state"] == "limited" and records[4]["error"] == "rate_limit"
