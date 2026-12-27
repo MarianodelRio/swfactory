@@ -31,6 +31,14 @@ _SKIP_CODES = frozenset({
     "ci_not_failed",
 })
 _WAIT_CODES = frozenset({"publish_running", "agent_limited", "start_running", "ci_pending"})
+# Trying again cannot help: the person is asked at once.
+_HOLD_CODES = frozenset({"ci_cancelled", "ci_log_unavailable", "lead_not_started"})
+_MERGE_WAITS = {
+    "turn_busy": "another merge is running",
+    "base_moved": "base branch moved; retrying",
+    "scanning_pending": "code scanning is pending",
+    "incoming_review": "incoming review is running",
+}
 
 
 def _epoch_now() -> float:
@@ -69,24 +77,13 @@ def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
 
 
 def _merge_wait_reason(data: Mapping[str, Any]) -> str | None:
-    ci = data.get("ci")
-    if isinstance(ci, Mapping) and ci.get("status") == "pending":
-        pending = ", ".join(str(x) for x in (ci.get("pending") or ()) if x)
+    """Why a merge that did not happen only has to be tried again later, from `publish`'s reason code."""
+    code = data.get("reason")
+    if code == "ci_pending":
+        ci = data.get("ci")
+        pending = ", ".join(str(x) for x in (ci.get("pending") or ()) if x) if isinstance(ci, Mapping) else ""
         return f"CI is still running ({pending})" if pending else "CI is still running"
-    scan = data.get("code_scanning")
-    if isinstance(scan, Mapping) and scan.get("status") == "pending":
-        return "code scanning is pending"
-    incoming = data.get("review_of_incoming")
-    if isinstance(incoming, Mapping) and incoming.get("started"):
-        return "incoming review is running"
-    step = str(data.get("next_step") or "")
-    if "is being merged, and only one is merged at a time" in step:
-        return "another merge is running"
-    if "CI is still running" in step:
-        return "CI is still running"
-    if "moved meanwhile" in step:
-        return "base branch moved; retrying"
-    return None
+    return _MERGE_WAITS.get(str(code))
 
 
 class PilotEngine:
@@ -277,6 +274,10 @@ class PilotEngine:
         store_pilot.update(self.state_dir, apply)
         return outcome
 
+    def _why_code_now(self, task_id: str) -> str | None:
+        rows = self.snapshot_cache.data(fresh=True).get("tasks") or []
+        return next((row["why"]["code"] for row in rows if row.get("id") == task_id and row.get("why")), None)
+
     def _execute_start(
         self, task_id: str, ctx: Context, pilot_state: dict[str, Any],
     ) -> tuple[dict[str, Any], list[str]]:
@@ -320,6 +321,16 @@ class PilotEngine:
                     data, warnings = app_pilot.execute_action(action, task_id, ctx, pilot_state)
             except FactoryError as exc:
                 self.snapshot_cache.invalidate()
+                if exc.code in _HOLD_CODES:
+                    # A failed launch leaves the task somewhere else: the hold is on where it is now.
+                    held_code = self._why_code_now(task_id) if exc.code == "lead_not_started" else why_code
+                    self._hold_task(task_id, action, exc.message, held_code, at)
+                    store_pilot.append_log(self.state_dir, _said({
+                        "at": at, "mode": mode, "action": action, "task": task_id,
+                        "outcome": "held", "code": why_code, "error": exc.message,
+                    }, say("{task} set aside: it needs you ({error})", task=task_id,
+                           error=store_pilot.clean_line(exc.message) or "?")))
+                    return
                 if exc.code in _SKIP_CODES:
                     store_pilot.append_log(self.state_dir, _said({
                         "at": at, "mode": mode, "action": action, "task": task_id,

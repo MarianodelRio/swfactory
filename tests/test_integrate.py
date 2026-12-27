@@ -1,6 +1,7 @@
 """How a finished task reaches the base branch: a PR the person merges, or a merge right away;
 the branch is on the remote from the claim, and the workspace can be removed once merged."""
 
+import json
 
 import pytest
 import yaml
@@ -10,7 +11,8 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
-from swfactory.app import landing, task_cleanup
+from swfactory.app import landing, task_cleanup, task_merges
+from swfactory.cli.spec import task_context
 
 
 @pytest.fixture(autouse=True)
@@ -276,3 +278,15 @@ def test_retry_cleanups_never_raises_from_sync(finished, capsys):  # noqa: F811
     assert code == 0, out
     assert any("was kept" in w for w in out["warnings"])
 
+
+
+def test_a_merge_seen_twice_is_recorded_and_tidied_once(finished, capsys, monkeypatch):  # noqa: F811
+    """`watch_merges` and Autopilot's own merge both notice it, each having read `to_merge`."""
+    tidied = []
+    monkeypatch.setattr(task_merges, "_after_merge", lambda *a: tidied.append(a) or [])
+    ctx = task_context()
+    for _ in range(2):
+        task_merges.apply_merge(TASK, "to_merge", True, "2026-12-27T12:00:00Z", False, ctx)
+    events = (ctx.store.root / f"{TASK}.events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(tidied) == 1
+    assert [json.loads(e)["event"] for e in events].count("merged") == 1

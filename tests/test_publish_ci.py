@@ -138,6 +138,21 @@ def test_publish_ci_none_after_the_grace_merges(opened, fake_gh, capsys, clock):
     assert sum(clock.slept) >= landing.CI_GRACE_SECONDS
 
 
+def test_publish_without_ci_merges_on_a_later_try_once_the_grace_passed(opened, fake_gh, capsys, clock):
+    """No waiting at all (Autopilot): the grace counts from the first publish, not from this one."""
+    fake_gh.set_pr(1, checks=[])
+    first = publish(capsys)
+    assert (first["data"]["merged"], first["data"]["reason"]) == (False, "ci_pending")
+    since = opened["store"].read_task(TASK)["ci_since"]
+    assert publish(capsys)["data"]["reason"] == "ci_pending"  # still within the grace
+    assert opened["store"].read_task(TASK)["ci_since"] == since
+    opened["store"].update_task(
+        TASK, lambda s: {**s, "ci_since": {**s["ci_since"], "at": "2026-01-01T00:00:00Z"}}, "test")
+    out = publish(capsys)
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert "reason" not in out["data"]
+
+
 def test_publish_ci_unreadable_is_not_merged(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks_error="HTTP 502: Bad Gateway")
     out = publish(capsys)
