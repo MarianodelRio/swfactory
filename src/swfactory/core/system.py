@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib
 import json
 import os
 import re
@@ -36,35 +37,41 @@ def powershell(argv: list[str]) -> str:
     return "& " + " ".join("'" + part.translate(quotes) + "'" for part in argv)
 
 
+def _win_lock(handle: Any, *, unlock: bool = False) -> None:
+    msvcrt: Any = importlib.import_module("msvcrt")
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+
+
+def _posix_lock(handle: Any, *, blocking: bool = True, unlock: bool = False) -> None:
+    fcntl: Any = importlib.import_module("fcntl")
+    flag = fcntl.LOCK_UN if unlock else (fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(handle, flag)
+
+
 @contextlib.contextmanager
 def exclusive_lock(path: Path) -> Iterator[None]:
     """Hold an exclusive lock on `path` (created if needed), blocking until it is free. The file
     is only a lock: nothing reads it, so Windows' mandatory byte locks get in nobody's way."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        if sys.platform == "win32":
-            import msvcrt
-
-            handle.seek(0)
+        if os.name == "nt":
             while True:
                 try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    _win_lock(handle)
                     break
                 except OSError:
                     time.sleep(RETRY_SECONDS)
             try:
                 yield
             finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                _win_lock(handle, unlock=True)
         else:
-            import fcntl
-
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            _posix_lock(handle)
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                _posix_lock(handle, unlock=True)
 
 
 @contextlib.contextmanager
@@ -74,32 +81,26 @@ def try_lock(path: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
         held = True
-        if sys.platform == "win32":
-            import msvcrt
-
-            handle.seek(0)
+        if os.name == "nt":
             try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                _win_lock(handle)
             except OSError:
                 held = False
             try:
                 yield held
             finally:
                 if held:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    _win_lock(handle, unlock=True)
         else:
-            import fcntl
-
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _posix_lock(handle, blocking=False)
             except BlockingIOError:
                 held = False
             try:
                 yield held
             finally:
                 if held:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
+                    _posix_lock(handle, unlock=True)
 
 
 def replace(source: Path, target: Path) -> None:

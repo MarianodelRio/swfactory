@@ -158,9 +158,13 @@ def _run_checks(main_checkout: Path, cfg: dict[str, Any], root: Path,
     return ready, results
 
 
+def _on_linux() -> bool:
+    return sys.platform == "linux"
+
+
 def _read_proc() -> tuple[int, int, int, int] | None:
     """Sample `(busy_jiffies, total_jiffies, mem_total_kb, mem_available_kb)` on Linux, or None."""
-    if sys.platform != "linux":
+    if not _on_linux():
         return None
     try:
         stat = Path("/proc/stat").read_text(encoding="utf-8", errors="replace")

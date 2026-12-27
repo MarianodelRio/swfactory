@@ -13,7 +13,7 @@ import os
 import re
 import socket
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -159,6 +159,7 @@ def ensure(
     task_id: str | None = None,
     port_base: int | None = None,
     warnings: list[str] | None = None,
+    block_free: Callable[[int], bool] = _block_free,
 ) -> WorkspaceEntry | None:
     """Return the workspace entry for `path`, allocating one if needed. Returns None for `main`."""
     if _same_folder(path, main):
@@ -195,7 +196,7 @@ def ensure(
                 cand_port = _candidate_port_base(candidate, repo_offset, port_base)
                 if first_free_number is None:
                     first_free_number, first_free_port = candidate, cand_port
-                if _block_free(cand_port):
+                if block_free(cand_port):
                     chosen_number, chosen_port = candidate, cand_port
                     break
                 checked += 1
