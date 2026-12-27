@@ -158,6 +158,7 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("pilot-mode: bad quota_threshold", server.PILOT_MODE, {"mode": "copilot", "quota_threshold": True}),
     ("pilot-pause: missing paused", server.PILOT_PAUSE, {}),
     ("pilot-pause: bad paused", server.PILOT_PAUSE, {"paused": "yes"}),
+    ("pilot-retry: missing task", server.PILOT_RETRY, {}),
 ]
 
 
@@ -235,6 +236,7 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("improve-start", server.IMPROVE_START, {"all": True, "agent": "claude"}),
     ("pilot-mode", server.PILOT_MODE, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
     ("pilot-pause", server.PILOT_PAUSE, {"paused": True}),
+    ("pilot-retry", server.PILOT_RETRY, {"task": "CHG-0001-01"}),
 ]
 
 
@@ -286,7 +288,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
             (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
             (improve_run, "improve_run", {"start": ({}, [])}),
-            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, [])}),
+            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
             (planning, "planning", {
                 "refuse_if_revising": None, "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),

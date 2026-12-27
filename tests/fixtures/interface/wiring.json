@@ -1440,5 +1440,21 @@
         "changed_by": "cli"
       }
     }
+  ],
+  "pilot retry": [
+    {
+      "fn": "pilot.retry",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "CHG-0001-01"
+      ],
+      "kwargs": {
+        "changed_by": "cli"
+      }
+    }
   ]
 }

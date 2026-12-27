@@ -7677,6 +7677,78 @@
           "mutually_exclusive_groups": [],
           "subparsers": null,
           "children": []
+        },
+        {
+          "name": "retry",
+          "help": "try again a task that Pilot set aside",
+          "description": null,
+          "defaults": {
+            "command": "pilot retry"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            },
+            {
+              "class": "_StoreAction",
+              "option_strings": [],
+              "dest": "task",
+              "nargs": null,
+              "const": null,
+              "default": null,
+              "type": null,
+              "choices": null,
+              "required": true,
+              "help": "task id, e.g. CHG-0001-01",
+              "metavar": null
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
         }
       ]
     }

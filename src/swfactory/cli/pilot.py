@@ -96,6 +96,16 @@ def pilot_continue(args: argparse.Namespace) -> Result:
     return _continue(args)
 
 
+def pilot_retry(args: argparse.Namespace) -> Result:
+    return app_pilot.retry(task_context(), args.task, changed_by="cli")
+
+
+def _retry_message(data: dict[str, Any]) -> str:
+    if data.get("retried"):
+        return f"Pilot will try {data['task']} again."
+    return f"{data.get('task')} was not set aside."
+
+
 PILOT = Group(
     name="pilot",
     help="Pilot mode: start, resume and publish tasks by themselves",
@@ -135,6 +145,14 @@ PILOT = Group(
             handler=pilot_continue,
             markdown=_message,
             examples=((),),
+        ),
+        Command(
+            name="pilot retry",
+            help="try again a task that Pilot set aside",
+            args=(arg("task", help="task id, e.g. CHG-0001-01"),),
+            handler=pilot_retry,
+            markdown=_retry_message,
+            examples=(("CHG-0001-01",),),
         ),
     ),
 )

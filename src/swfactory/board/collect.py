@@ -164,6 +164,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             unpublished=row["unpublished"],
         )
         row["why_needs_you"] = is_needs_you(row["why"])
+        if row["why"]["code"] == "pilot_held":  # counted, in the title and notified like any task that waits
+            row["attention"] = {"kind": "pilot_held", "text": row["why"]["text"], "msg": row["why"]["msg"]}
         rows.append(row)
     rows.sort(key=_order)
 

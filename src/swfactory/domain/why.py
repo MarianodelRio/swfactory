@@ -15,7 +15,7 @@ from swfactory.core.output import mask_secrets
 from swfactory.domain import task_states
 
 Who = Literal["person", "agent", "factory", "ci", "nobody"]
-RefType = Literal["task", "change", "pr", "run", "provider", "file", "category"]
+RefType = Literal["task", "change", "pr", "run", "provider", "file", "category", "why_code"]
 
 PARAM_MAX_CHARS = 160
 QUIET_MINUTES = 10
@@ -314,18 +314,21 @@ def _rule_start_failed(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | 
 
 
 def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
-    if f.pilot_held_action is None:
+    if f.pilot_held_action is None or f.state == "done":
         return None
-    if f.pilot_held_code is not None:
-        if _explain_task(f, at, visited, start_after=_rule_pilot_held)["code"] != f.pilot_held_code:
-            return None
+    under = _explain_task(f, at, visited, start_after=_rule_pilot_held)["code"]
+    if f.pilot_held_code is not None and under != f.pilot_held_code:
+        return None
     error = _clean_param(f.pilot_held_error or "unknown error")
     text = (say("The pilot could not resume it: {error}", error=error) if f.pilot_held_action == "resume"
             else say("The pilot could not publish it: {error}", error=error) if f.pilot_held_action == "publish"
             else say("The pilot could not merge it: {error}", error=error) if f.pilot_held_action == "merge"
             else say("The pilot could not fix its CI: {error}", error=error) if f.pilot_held_action == "ci_fix"
             else say("The pilot could not start it: {error}", error=error))
-    return _make("pilot_held", "person", text, say("Do it yourself, or fix the cause."), since=f.pilot_held_at)
+    # `refs` keeps what the task was before the hold: the board shows that state's buttons next to Retry.
+    return _make("pilot_held", "person", text, say("Fix what it says and press Retry, or do it yourself."),
+                 since=f.pilot_held_at, command=f"swfactory pilot retry {f.id}",
+                 refs=[{"type": "why_code", "id": under}])
 
 
 def _rule_starting(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
@@ -387,7 +390,7 @@ def _rule_pending_ready(f: TaskFacts, at: str, visited: frozenset[str]) -> Why |
             return _make(
                 "waiting_dependency", dep_why["who"], text_msg,
                 ({"text": dep_why["next"], "msg": dep_why["next_msg"]} if dep_why["code"] == "waiting_dependency"
-                 else say("{dep}: {next}", dep=dep_id, next=dep_why["text"])),
+                 else say("{dep}: {next}", dep=dep_id, next={"text": dep_why["text"], "msg": dep_why["msg"]})),
                 since=dep_why["since"],
                 refs=refs,
             )

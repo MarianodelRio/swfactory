@@ -34,7 +34,10 @@ function msgText(obj) {
   if (!obj) return "";
   const m = obj.msg;
   if (!m || !m.key) return obj.text || "";
-  return typeof m.count === "number" ? trn(m.key, m.count, m.params) : tr(m.key, m.params);
+  // A param can be a message itself (`{text, msg}`): it is translated too, never left in English.
+  const params = m.params && Object.fromEntries(Object.entries(m.params).map(
+    ([k, v]) => [k, v && typeof v === "object" && v.msg ? msgText(v) : v]));
+  return typeof m.count === "number" ? trn(m.key, m.count, params) : tr(m.key, params);
 }
 const ROLE_LABELS = {
   lead: tr("lead"),

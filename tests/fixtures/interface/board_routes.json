@@ -25,7 +25,8 @@
     "/api/tasks/recover",
     "/api/tasks/cleanup",
     "/api/pilot/mode",
-    "/api/pilot/pause"
+    "/api/pilot/pause",
+    "/api/pilot/retry"
   ],
   "get": [
     "/health",

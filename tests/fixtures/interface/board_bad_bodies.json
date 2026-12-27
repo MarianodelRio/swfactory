@@ -509,6 +509,12 @@
     "code": "usage_error",
     "message": "'paused' must be true or false"
   },
+  "pilot-retry: missing task": {
+    "route": "/api/pilot/retry",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
   "http: non-json content-type": {
     "route": "/api/tasks/launch",
     "status": 400,
