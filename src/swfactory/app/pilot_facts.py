@@ -114,6 +114,9 @@ def _lead_alive(
     return lead is not None and runs.liveness(lead) == "alive"
 
 
+UNSET: Any = object()  # `landing` not given (None means: no landing runs)
+
+
 def collect_facts(
     ctx: Context,
     pilot_state: Mapping[str, Any],
@@ -126,7 +129,7 @@ def collect_facts(
     records: Mapping[str, State | None] | None = None,
     run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
     places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = None,
+    landing: Mapping[str, Any] | None = UNSET,
     accounts: dict[str, Any] | None = None,
     snapshot_error: str | None = None,
     lock_held: bool = True,
@@ -146,7 +149,7 @@ def collect_facts(
     catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
     records = records if records is not None else {tid: ctx.store.read_task(tid) for tid in catalog}
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
-    landing_info = landing if landing is not None else locks.landing_holder(ctx.store.root)
+    landing_info = locks.landing_holder(ctx.store.root) if landing is UNSET else landing
     accounts = accounts if accounts is not None else ctx.accounts()
     effective_max_val, _ = effective_max(pilot_state, cfg)
     quota_threshold = int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD)

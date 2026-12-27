@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import threading
@@ -12,7 +13,7 @@ from typing import Any
 from swfactory.core.output import mask_secrets
 
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
-UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active"}  # the page never prints them
+UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of"}
 
 
 def _without(value: Any, keys: set[str]) -> Any:
@@ -21,6 +22,24 @@ def _without(value: Any, keys: set[str]) -> Any:
     if isinstance(value, dict):
         return {k: _without(v, keys) for k, v in value.items() if k not in keys}
     return [_without(v, keys) for v in value] if isinstance(value, list) else value
+
+
+def _hash_parts(value: Any, parts: list[str]) -> None:
+    """Collect canonical string tokens for `value` excluding `UNSHOWN` keys without allocating copies."""
+    if isinstance(value, dict):
+        parts.append("{")
+        for k, v in value.items():
+            if k not in UNSHOWN:
+                parts.append(f"{k}:")
+                _hash_parts(v, parts)
+        parts.append("}")
+    elif isinstance(value, list):
+        parts.append("[")
+        for item in value:
+            _hash_parts(item, parts)
+        parts.append("]")
+    else:
+        parts.append(repr(value))
 
 
 class Snapshot:
@@ -34,24 +53,50 @@ class Snapshot:
         self._interval, self._clock = interval, clock
         self._done = threading.Condition()
         self._data: dict[str, Any] | None = None
-        self._body, self._etag, self._at = b"", "", 0.0
+        self._shown: dict[str, Any] | None = None
+        self._body, self._body_gz, self._etag, self._at = b"", b"", "", 0.0
         self._wanted, self._built = 0, 0  # actions so far, and how many the body has seen
         self._running = False
         self._thread: threading.Thread | None = None
 
+    def _ensure_ready(self) -> None:
+        """Called holding `self._done`. Waits on first load or invalidation; refreshes in background if stale."""
+        while self._data is None or self._built < self._wanted:
+            if self._running:
+                self._done.wait()
+            elif self._data is None:
+                self._first()
+            else:
+                self._start()
+        if not self._running and self._clock() - self._at > self._interval:
+            self._start()
+
     def get(self) -> tuple[bytes, str]:
         """(JSON body, its ETag). Raises only while there is no board at all."""
         with self._done:
-            while self._data is None or self._built < self._wanted:
-                if self._running:
-                    self._done.wait()
-                elif self._data is None:
-                    self._first()
-                else:
-                    self._start()
-            if not self._running and self._clock() - self._at > self._interval:
-                self._start()
+            self._ensure_ready()
             return self._body, self._etag
+
+    def get_encoded(self, accept_gzip: bool = False) -> tuple[bytes, str, bool]:
+        """(JSON or gzip body, its ETag, is_gzip). Raises only while there is no board at all."""
+        with self._done:
+            self._ensure_ready()
+            if accept_gzip:
+                return self._body_gz, self._etag, True
+            return self._body, self._etag, False
+
+    def data(self, fresh: bool = False) -> dict[str, Any]:
+        """The last board dict computed. With `fresh`, a board older than the interval is recomputed
+        and waited for by this caller only: polls meanwhile get the last body at once."""
+        with self._done:
+            self._ensure_ready()
+            if fresh and self._clock() - self._at > self._interval:
+                if not self._running:
+                    self._start()
+                while self._running:
+                    self._done.wait()
+            assert self._shown is not None
+            return self._shown
 
     def invalidate(self) -> None:
         with self._done:
@@ -97,8 +142,12 @@ class Snapshot:
 
     def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
         """Called holding the condition."""
-        stable = json.dumps(_without(shown, UNSHOWN))
-        self._data, self._body = data, json.dumps(shown).encode("utf-8")
-        self._etag = f'"{hashlib.sha256(stable.encode("utf-8")).hexdigest()[:32]}"'
+        body = json.dumps(shown).encode("utf-8")
+        parts: list[str] = []
+        _hash_parts(shown, parts)
+        self._data, self._shown = data, shown
+        self._body = body
+        self._body_gz = gzip.compress(body, compresslevel=1)
+        self._etag = f'"{hashlib.sha256(chr(0).join(parts).encode("utf-8")).hexdigest()[:32]}"'
         self._at, self._built, self._running = self._clock(), seen, False
         self._done.notify_all()

@@ -434,3 +434,28 @@ def test_app_why_to_merge_without_ci_is_partial(project, store, capsys) -> None:
     assert data["why"]["partial"] is True
     assert data["why"]["next"] == "Review and merge it, or request changes."
 
+
+def test_explain_task_explicit_landing_none_does_not_read_lock(project, store, monkeypatch) -> None:  # noqa: F811
+    from conftest import TASK
+
+    from swfactory.app import task_catalog, task_context
+    from swfactory.app import why as app_why
+    from swfactory.store import locks
+
+    ctx = task_context.Context(project.root, store)
+    all_tasks = task_catalog.catalog(ctx, sync=False)
+    task = all_tasks[TASK]
+    calls = 0
+    real_landing = locks.landing_holder
+
+    def counted_landing(root):
+        nonlocal calls
+        calls += 1
+        return real_landing(root)
+
+    monkeypatch.setattr(locks, "landing_holder", counted_landing)
+    app_why.explain_task(task, None, ctx, all_tasks=all_tasks, landing=None)
+    assert calls == 0
+    app_why.explain_task(task, None, ctx, all_tasks=all_tasks)
+    assert calls == 1
+

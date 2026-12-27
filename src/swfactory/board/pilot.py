@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -413,9 +412,7 @@ class PilotEngine:
                 self._record_tick(at, error=None)
                 return
 
-            self.snapshot_cache.invalidate()
-            body, _ = self.snapshot_cache.get()
-            snapshot = json.loads(body)
+            snapshot = self.snapshot_cache.data(fresh=True)  # never decide on an old board
             ctx = Context(self.main_checkout, TaskStore(self.state_dir, {"via": "pilot"}))
             facts = app_pilot.facts_from_snapshot(
                 snapshot, ctx, pilot_state, lock_held=lock_held, active_action=self.active_action(), at=at,

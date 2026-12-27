@@ -33,6 +33,8 @@ from swfactory.store import locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
+_UNSET: Any = object()
+
 
 def compact_why(why: Why) -> dict[str, Any]:
     """`Why` for compact `--json`: drops `msg`, `next_msg`, and `None` fields."""
@@ -322,7 +324,7 @@ def explain_task(
     run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
     planning_doc: Mapping[str, Any] | None = None,
     verify_places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = None,
+    landing: Mapping[str, Any] | None = _UNSET,
     accounts: dict[str, Any] | None = None,
     ask_ci: bool = False,
     ask_base: bool = True,
@@ -347,7 +349,9 @@ def explain_task(
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
     planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
     verify_places = verify_places if verify_places is not None else locks.verify_places(ctx.store.root)
-    landing = landing if landing is not None else locks.landing_holder(ctx.store.root)
+    resolved_landing: Mapping[str, Any] | None = (
+        locks.landing_holder(ctx.store.root) if landing is _UNSET else landing
+    )
     if pilot_held is None:
         pstate = store_pilot.read(ctx.store.root)
         pilot_held = pstate.get("held") if pstate.get("mode") != "copilot" else {}
@@ -355,7 +359,7 @@ def explain_task(
         task, record, ctx,
         cfg=cfg, all_tasks=all_tasks, records=records,
         run_index=run_index, planning_doc=planning_doc,
-        verify_places=verify_places, landing=landing, accounts=accounts,
+        verify_places=verify_places, landing=resolved_landing, accounts=accounts,
         ask_ci=ask_ci, ask_base=ask_base, liveness=liveness, broken=broken,
         statuses=statuses, ci=ci, scanning=scanning,
         merge_wait_error=merge_wait_error, merge_wait_checked_at=merge_wait_checked_at,

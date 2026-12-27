@@ -6,7 +6,7 @@ function setHash() {
 }
 // What the page shows of a value: without the moments and counters that change on every read and are
 // never printed (relative times are live labels, so they need no re-render).
-const VOLATILE = new Set(["generated_at", "minutes_since_checkpoint", "last_activity", "active"]);
+const VOLATILE = new Set(["generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of"]);
 const semantic = (value) => JSON.stringify(value, (key, v) => VOLATILE.has(key) ? undefined : v);
 // Run `replace` and give the focus (and cursor) back to the element with the same keys under `root`.
 function keepingFocus(root, replace) {

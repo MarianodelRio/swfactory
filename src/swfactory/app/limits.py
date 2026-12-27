@@ -29,6 +29,7 @@ from swfactory.store.state import State, iso
 
 if TYPE_CHECKING:
     from swfactory.app.task_context import Context
+    from swfactory.store.runs import Run
 
 HEAD_BYTES = 512 * 1024  # where a reviewer's session names its review (its first prompt holds the whole design)
 WINDOWS = ("session", "weekly")
@@ -123,7 +124,8 @@ def _review_of(path: Path, runs: list[str]) -> str | None:
     return _heads[key]
 
 
-def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
+def scan(record: State, ctx: Context, home: Path,
+         run_index: dict[tuple[str, str], list[Run]] | None = None) -> list[dict[str, Any]]:
     """The agent sessions of the task's workspace in the current attempt: when each last did
     something, the limit message it stopped at (if that was the last thing) and, for a reviewer,
     the review it was launched for."""
@@ -134,7 +136,7 @@ def scan(record: State, ctx: Context, home: Path) -> list[dict[str, Any]]:
     runs = [r["id"] for r in record.get("review_runs", [])]
     review_of = (lambda path: _review_of(path, runs)) if runs else None
     attempt = record["attempts"][-1]["id"] if record.get("attempts") else None
-    task_runs = activity.task_runs(record["task"], record, ctx.store.root)
+    task_runs = activity.task_runs(record["task"], record, ctx.store.root, index=run_index)
     found: list[dict[str, Any]] = []
     for provider in agent_providers.PROVIDERS:
         found.extend(provider.limit_sessions(
@@ -187,27 +189,29 @@ def active_account(accounts: dict[str, Any], provider: str) -> str | None:
 # --- Blocking -------------------------------------------------------------------------------------
 
 
-def refresh(task_id: str, ctx: Context, home: Path | None = None) -> State | None:
+def refresh(task_id: str, ctx: Context, home: Path | None = None,
+            run_index: dict[tuple[str, str], list[Run]] | None = None) -> State | None:
     """Block the task whose agents stopped at a limit, or unblock it when they are working again
     (the person typed in a terminal). Whoever looks first applies it; it never fails the caller."""
-    return _refresh(task_id, ctx, home)[0]
+    return _refresh(task_id, ctx, home, run_index=run_index)[0]
 
 
-def _refresh(task_id: str, ctx: Context, home: Path | None = None) -> tuple[State | None, dict[str, Any] | None]:
+def _refresh(task_id: str, ctx: Context, home: Path | None = None,
+             run_index: dict[tuple[str, str], list[Run]] | None = None) -> tuple[State | None, dict[str, Any] | None]:
     """`refresh`, and the limit it found (None when no agent is stopped)."""
     record = ctx.store.read_task(task_id)
     try:
-        return _apply(task_id, record, ctx, home or Path.home())
+        return _apply(task_id, record, ctx, home or Path.home(), run_index=run_index)
     except Exception:  # noqa: BLE001 - looking at a task must work whatever the transcripts hold
         return record, None
 
 
-def _apply(task_id: str, record: State | None, ctx: Context,
-           home: Path) -> tuple[State | None, dict[str, Any] | None]:
+def _apply(task_id: str, record: State | None, ctx: Context, home: Path,
+           run_index: dict[tuple[str, str], list[Run]] | None = None) -> tuple[State | None, dict[str, Any] | None]:
     if record is None or not record.get("workspace") or not (
             record["state"] in task_states.WORKING or task_states.limited(record)):
         return record, None
-    sessions = scan(record, ctx, home)
+    sessions = scan(record, ctx, home, run_index=run_index)
     found = evaluate(record, ctx, sessions)
     blocked = task_states.limited(record)
     limit = record.get("limit")
