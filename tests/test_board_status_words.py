@@ -25,94 +25,57 @@ const base = {
   updated_at: "2026-12-24T10:00:00Z",
 };
 
-// Lead working -> blue "Fixing review findings"
-const working = { ...base, runs: [{ role: "lead", active: true, state: "working" }] };
-assertEq(leadWorking(working), true, "leadWorking(working)");
-assertEq(phaseOf(working).text, "Fixing review findings", "working phase text");
+const mkWhy = (code, text, who = "agent") => ({
+  code, text, msg: { key: text }, who, next: "Next", next_msg: { key: "Next" }, command: null, since: null,
+});
+
+// fixing_findings -> blue
+const working = { ...base, why: mkWhy("fixing_findings", "Fixing review findings.", "agent"), why_needs_you: false };
+assertEq(phaseOf(working).text, "Fixing review findings.", "working phase text");
 assertEq(phaseOf(working).tone, "blue", "working phase tone");
-assertEq(activityOf(working).text, "Fixing review findings", "working activity text");
-assertEq(activityOf(working).tone, "blue", "working activity tone");
 
-// Lead starting -> blue "Fixing review findings"
-const starting = { ...base, runs: [{ role: "lead", active: true, state: "starting" }] };
-assertEq(leadWorking(starting), true, "leadWorking(starting)");
-assertEq(phaseOf(starting).tone, "blue", "starting phase tone");
-
-// Legacy record without runs falls back to liveness
-const legacyAlive = { ...base, runs: [], liveness: "alive" };
-assertEq(leadWorking(legacyAlive), true, "leadWorking(legacyAlive)");
-assertEq(phaseOf(legacyAlive).text, "Fixing review findings", "legacyAlive phase text");
-
-// Subagent working does not count as lead working
-const subagentOnly = { ...base, runs: [{ kind: "subagent", role: "lead", active: true, state: "working" }] };
-assertEq(leadWorking(subagentOnly), false, "leadWorking(subagentOnly)");
-assertEq(phaseOf(subagentOnly).text, "Review findings — no agent working", "subagentOnly phase text");
-assertEq(phaseOf(subagentOnly).tone, "amber", "subagentOnly phase tone");
-
-// Lead idle -> amber "Review findings — no agent working"
-const idle = { ...base, runs: [{ role: "lead", active: false, state: "idle" }] };
-assertEq(leadWorking(idle), false, "leadWorking(idle)");
-assertEq(phaseOf(idle).text, "Review findings — no agent working", "idle phase text");
+// findings_unattended -> amber
+const idle = {
+  ...base,
+  why: mkWhy("findings_unattended", "The review found problems and no agent is working on them.", "person"),
+  why_needs_you: true,
+};
+assertEq(phaseOf(idle).text, "The review found problems and no agent is working on them.", "idle phase text");
 assertEq(phaseOf(idle).tone, "amber", "idle phase tone");
-assertEq(activityOf(idle).text, "Review findings — no agent working", "idle activity text");
-assertEq(activityOf(idle).tone, "amber", "idle activity tone");
 const spans = (el) => (typeof el === "string" ? [] : [el, ...el.children.flatMap(spans)]);
 const lineOf = (task, text) => spans(card(task)).find((s) => s.tag === "SPAN" && s.textContent === text);
-const idleLine = lineOf(idle, "Review findings — no agent working");
+const idleLine = lineOf(idle, "The review found problems and no agent is working on them.");
 if (!idleLine || !String(idleLine.attrs.style || "").includes("--amber")) throw new Error("idle line not amber");
-const workingLine = lineOf(working, "Fixing review findings");
+const workingLine = lineOf(working, "Fixing review findings.");
 if (!workingLine || String(workingLine.attrs.style || "").includes("--amber")) throw new Error("working line amber");
 
-// Lead asking / waiting -> amber "Review findings — waiting for you"
-for (const st of ["asking", "waiting"]) {
-  const waiting = { ...base, runs: [{ role: "lead", active: true, state: st }] };
-  assertEq(leadWorking(waiting), false, `leadWorking(${st})`);
-  assertEq(phaseOf(waiting).text, "Review findings — waiting for you", `${st} phase text`);
-  assertEq(phaseOf(waiting).tone, "amber", `${st} phase tone`);
-  assertEq(activityOf(waiting).text, "Review findings — waiting for you", `${st} activity text`);
-  assertEq(activityOf(waiting).tone, "amber", `${st} activity tone`);
-}
-
-// verify_lock counts as leadWorking (blue phase), and activityOf shows local checks
-const verifying = {
+// reviewer_ended -> amber
+const ended = {
   ...base,
-  runs: [{ role: "lead", active: true, state: "idle" }],
-  verify_lock: { state: "running", step: "pytest", elapsed_seconds: 30 },
+  why: mkWhy("reviewer_ended", "The reviewer ended without a result.", "person"),
+  why_needs_you: true,
 };
-assertEq(leadWorking(verifying), true, "leadWorking(verifying)");
-assertEq(phaseOf(verifying).text, "Fixing review findings", "verifying phase text");
-assertEq(phaseOf(verifying).tone, "blue", "verifying phase tone");
-if (!activityOf(verifying).text.includes("Local checks: running pytest")) {
-  throw new Error("expected local checks in activityOf, got: " + activityOf(verifying).text);
-}
-
-// reviewer_ended -> amber in both phaseOf and activityOf
-const ended = { ...base, review_status: { review: "reviewer_ended" }, runs: [] };
-assertEq(phaseOf(ended).text, "The reviewer ended without a result", "reviewer_ended phase text");
+assertEq(phaseOf(ended).text, "The reviewer ended without a result.", "reviewer_ended phase text");
 assertEq(phaseOf(ended).tone, "amber", "reviewer_ended phase tone");
-assertEq(activityOf(ended).text, "The reviewer ended without a result", "reviewer_ended activity text");
-assertEq(activityOf(ended).tone, "amber", "reviewer_ended activity tone");
 
-// to_merge with running review of incoming code -> blue "Reviewing what came in"
+// to_merge with running review of incoming code -> blue
 const incomingRunning = {
   ...base,
   state: "to_merge",
-  review_status: { review: "running" },
-  runs: [],
+  why: mkWhy("incoming_review_running", "Reviewing the code that came in.", "agent"),
+  why_needs_you: false,
 };
-assertEq(phaseOf(incomingRunning).text, "Reviewing what came in", "incomingRunning phase text");
+assertEq(phaseOf(incomingRunning).text, "Reviewing the code that came in.", "incomingRunning phase text");
 assertEq(phaseOf(incomingRunning).tone, "blue", "incomingRunning phase tone");
-assertEq(activityOf(incomingRunning).text, "Reviewing what came in", "incomingRunning activity text");
 
-// to_merge with review findings -> amber "Review findings" and attention alert
+// to_merge with review findings -> amber
 const incomingFailed = {
   ...base,
   state: "to_merge",
-  review_status: { review: "failed" },
-  attention: { kind: "review_findings", text: "The review of what came in found problems" },
-  runs: [],
+  why: mkWhy("incoming_findings", "The review of what came in found problems.", "person"),
+  why_needs_you: true,
 };
-assertEq(phaseOf(incomingFailed).text, "Review findings", "incomingFailed phase text");
+assertEq(phaseOf(incomingFailed).text, "The review of what came in found problems.", "incomingFailed phase text");
 assertEq(phaseOf(incomingFailed).tone, "amber", "incomingFailed phase tone");
 })();""")
 
@@ -143,6 +106,16 @@ const queuedTask = {
   last_checkpoint: null,
   checks_failed: [],
   verify_lock: { state: "queued", position: 1 },
+  why: {
+    code: "checks_queued",
+    text: "Checks wait their turn: 1 in line.",
+    msg: { key: "Checks wait their turn: {position} in line.", params: { position: 1 } },
+    who: "factory",
+    next: "Start when the one ahead ends.",
+    next_msg: { key: "Start when the one ahead ends." },
+    command: null,
+    since: null,
+  },
   runs: [{ run: "r-1", role: "lead", provider: "claude", active: true, state: "idle" }],
   acceptance: { verified: 0, total: 1 },
 };
@@ -168,12 +141,26 @@ if (!runningSt.textContent.includes("running local checks")) {
 
 // nextBox shows local checks even when next_step is empty (before first checkpoint)
 const queuedNext = nextBox(queuedTask);
-if (!queuedNext || !queuedNext.textContent.includes("Local checks: waiting, next")) {
+if (!queuedNext || !queuedNext.textContent.includes("Checks wait their turn: 1 in line.")) {
   throw new Error("expected nextBox to show queued local checks, got: " + (queuedNext && queuedNext.textContent));
 }
-const failedTask = { ...queuedTask, verify_lock: null, checks_failed: ["pytest"] };
+const failedTask = {
+  ...queuedTask,
+  verify_lock: null,
+  checks_failed: ["pytest"],
+  why: {
+    code: "checks_failed",
+    text: "Local checks failed: pytest.",
+    msg: { key: "Local checks failed: {checks}.", params: { checks: "pytest" } },
+    who: "person",
+    next: "Fix, then verify again.",
+    next_msg: { key: "Fix, then verify again." },
+    command: null,
+    since: null,
+  },
+};
 const failedNext = nextBox(failedTask);
-if (!failedNext || !failedNext.textContent.includes("Local checks failed: pytest")) {
+if (!failedNext || !failedNext.textContent.includes("Local checks failed: pytest.")) {
   throw new Error("expected nextBox to show failed local checks, got: " + (failedNext && failedNext.textContent));
 }
 """)
@@ -183,8 +170,8 @@ def test_waiting_for_ci_and_merge_green_publish_en_and_es(tmp_path) -> None:
     if not shutil.which("node"):
         pytest.skip("needs node")
     for lang, wait_text, green_text, publish_label in (
-        ("en", "Waiting for CI", "CI passed: publish to merge", "Publish"),
-        ("es", "Esperando al CI", "CI en verde: publica para fusionar", "Publicar"),
+        ("en", "PR #7: CI is still running.", "Ready to merge: PR #7.", "Publish"),
+        ("es", "PR #7: el CI sigue corriendo.", "Lista para fusionar: PR #7.", "Publicar"),
     ):
         script = board_page.page(token="t", lang=lang).split("<script>")[2].split("</script>")[0]
         checks = f"""(() => {{
@@ -214,7 +201,17 @@ const pendingTask = {{
   pull_request: {{ number: 7, url: "https://github.com/o/r/pull/7" }},
   ci: {{ status: "pending", failed: [], pending: ["test"] }},
   merge_wait: {{ checked_at: "2026-12-27T10:00:00Z", error: null }},
-  attention: null,
+  why: {{
+    code: "ci_running",
+    text: "PR #7: CI is still running.",
+    msg: {{ key: "PR #{{n}}: CI is still running.", params: {{ n: 7 }} }},
+    who: "ci",
+    next: "Merge when it passes.",
+    next_msg: {{ key: "Merge when it passes." }},
+    command: null,
+    since: null,
+  }},
+  why_needs_you: false,
   runs: [],
   acceptance: {{ verified: 1, total: 1 }},
 }};
@@ -239,11 +236,21 @@ if (pendingNext.textContent.includes("Waiting for the merge")
   throw new Error("drawer should not show mergeWaitLine while CI pending");
 }}
 
-// AC8: merge-mode task with green CI offers Publish with the expected text
+// AC8: merge-mode task with green CI offers Publish
 const greenMergeTask = {{
   ...pendingTask,
   ci: {{ status: "passed", failed: [], pending: [] }},
-  attention: {{ kind: "ci_passed_merge", text: {green_text!r} }},
+  why: {{
+    code: "ready_to_merge",
+    text: "Ready to merge: PR #7.",
+    msg: {{ key: "Ready to merge: PR #{{n}}.", params: {{ n: 7 }} }},
+    who: "person",
+    next: "Review and merge it, or request changes.",
+    next_msg: {{ key: "Review and merge it, or request changes." }},
+    command: null,
+    since: null,
+  }},
+  why_needs_you: true,
 }};
 const greenCard = card(greenMergeTask);
 if (!greenCard.textContent.includes({green_text!r})) {{

@@ -236,11 +236,11 @@ function toggleNotify() {
 // Everything that can need the person: tasks, designs (a design to approve, a designer that asks) and ideas being designed.
 function alertItems(d) {
   return [...(d.tasks || []).map((t) => ({ key: "task:" + t.id, id: t.id, title: t.title, attention: t.attention, planning: t.column === "planning",
-      words: () => attentionText(t), open: () => openTask(t.id) })),
+      words: () => t.why ? msgText(t.why) : msgText(t.attention), open: () => openTask(t.id) })),
     ...(d.changes || []).map((c) => ({ key: "change:" + c.id, id: c.id, title: c.title, attention: c.attention, planning: true,
-      words: () => designerWords(c), open: () => openChange(c.id) })),
+      words: () => c.why ? msgText(c.why) : msgText(c.attention), open: () => openChange(c.id) })),
     ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
-      words: () => designerWords(i), open: () => {} })),
+      words: () => i.why ? msgText(i.why) : msgText(i.attention), open: () => {} })),
     ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: tr("Usage analysis"),
       attention: d.analysis.attention, planning: true, words: () => msgText(d.analysis.attention), open: () => {} }] : [])];
 }

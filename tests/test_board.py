@@ -944,7 +944,7 @@ def test_a_refused_start_is_not_a_failed_one(live, project, fake_orca):  # noqa:
 
 def test_the_page_says_starting_and_why_a_start_failed():
     page = board_page.page()
-    assert "Starting…" in page and "task.starting" in page and "task.start_failed" in page
+    assert 'code === "start_failed"' in page and "whyTooltip" in page
     assert "api/tasks/dismiss-start" in page
 
 
@@ -1588,7 +1588,7 @@ def test_page_agent_controls_and_notifications(tmp_path):
         subprocess.run(["node", "--check", str(js)], check=True)
 
     # Needs you, Agents section, Notifications and tab title
-    assert 'kind === "needs_you"' in page and "attentionText(task)" in page
+    assert "why_needs_you" in page and "whyText(task)" in page
     assert "api/runs/stop" in page and "api/runs/open" in page and "api/tasks/resume" in page
     assert "X-Swfactory-Token" in page
     assert "Terminals" not in page
@@ -1755,13 +1755,20 @@ if (!liText.includes("First") || !liText.includes("bad")) throw new Error("List 
 const links = ol.children[0].children.filter((c) => c instanceof Element && c.tag === "A");
 if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw new Error("Link filtering failed");
 
-if (phaseOf({ state: "to_merge" }).tone !== "teal") throw new Error("Expected teal for ready_to_merge");
-const unpub = phaseOf({ state: "to_merge", unpublished: true });
-if (unpub.text !== "Not published" || unpub.tone !== "amber") throw new Error("Expected Not published / amber");
-if (phaseOf({ state: "to_merge", ci: { status: "pending" } }).tone !== "blue") {
+const mkWhy = (code, text, msg) => ({
+  code, text, msg: msg || { key: text }, who: "person", next: "", next_msg: { key: "" },
+});
+if (phaseOf({ why: mkWhy("ready_to_merge", "Ready to merge: PR #1.") }).tone !== "teal") {
+  throw new Error("Expected teal for ready_to_merge");
+}
+const unpub = phaseOf({ why: mkWhy("not_published", "Finished, not published.") });
+if (unpub.text !== "Finished, not published." || unpub.tone !== "amber") {
+  throw new Error("Expected not_published / amber");
+}
+if (phaseOf({ why: mkWhy("ci_running", "PR #1: CI is still running.") }).tone !== "blue") {
   throw new Error("Expected blue for CI pending");
 }
-if (phaseOf({ state: "to_merge", attention: { kind: "ci_failed" } }).tone !== "red") {
+if (phaseOf({ why: mkWhy("ci_failed", "PR #1: CI failed.") }).tone !== "red") {
   throw new Error("Expected red for CI failed");
 }
 """)
@@ -2616,27 +2623,36 @@ def test_page_shows_one_local_checks_line_and_never_finished_meanwhile(tmp_path)
 const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
   agent: "claude", last_checkpoint: { done: ["wrote tests"], at: "2026-10-01T10:00:00Z" }, checks_failed: [],
   runs: [{ run: "r", role: "lead", state: "idle", active: true, provider: "claude" }], acceptance: {} };
+const mkWhy = (code, text) => ({ code, text, msg: { key: text } });
 const expect = (task, text) => {
-  const got = activityOf({ ...base, ...task }).text;
+  const got = cardLine({ ...base, ...task }).text;
   if (got !== text) throw new Error(got + " != " + text);
 };
-expect({}, "wrote tests");
-expect({ checks_failed: ["test", "lint"] }, "Local checks failed: test, lint");
+expect({ why: mkWhy("working", "The agent is working.") }, "wrote tests");
+expect({ checks_failed: ["test", "lint"], why: mkWhy("checks_failed", "Local checks failed: test, lint.") },
+  "Local checks failed: test, lint.");
 const queued = { state: "queued", position: 2, behind: "CHG-7.2", eta_seconds: 720 };
-expect({ verify_lock: queued, checks_failed: ["test"] },
-  "Local checks: waiting, 2nd after 7.2, starts in ~12 min");
-expect({ verify_lock: { state: "queued", position: 1 } }, "Local checks: waiting, next");
+expect({ verify_lock: queued, checks_failed: ["test"],
+  why: mkWhy("checks_queued", "Checks wait their turn: 2 in line.") },
+  "Checks wait their turn: 2 in line., starts in ~12 min");
+expect({ verify_lock: { state: "queued", position: 1 },
+  why: mkWhy("checks_queued", "Checks wait their turn: 1 in line.") }, "Checks wait their turn: 1 in line.");
 const running = { state: "running", step: "test", elapsed_seconds: 480, expected_seconds: 1200 };
-expect({ verify_lock: running }, "Local checks: running test, 8 of ~20 min");
-expect({ verify_lock: { ...running, elapsed_seconds: 1500 } }, "Local checks: running test, 25 min, usually ~20");
-expect({ verify_lock: { state: "running", step: "test", elapsed_seconds: 0 } }, "Local checks: running test");
-expect({ verify_lock: { state: "running" }, state: "in_review" }, "Local checks: running");
-expect({ verify_lock: running, state: "to_merge" }, "Local checks: running test, 8 of ~20 min");
+expect({ verify_lock: running, why: mkWhy("checks_running", "Running checks: test.") },
+  "Running checks: test., 8 of ~20 min");
+expect({ verify_lock: { ...running, elapsed_seconds: 1500 },
+  why: mkWhy("checks_running", "Running checks: test.") }, "Running checks: test., 25 min, usually ~20");
+expect({ verify_lock: { state: "running", step: "test", elapsed_seconds: 0 },
+  why: mkWhy("checks_running", "Running checks: test.") }, "Running checks: test.");
+expect({ verify_lock: { state: "running" }, state: "in_review", why: mkWhy("checks_running", "Running checks.") },
+  "Running checks.");
+expect({ verify_lock: running, state: "to_merge", why: mkWhy("checks_running", "Running checks: test.") },
+  "Running checks: test., 8 of ~20 min");
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
 const shown = (task) => card({ ...base, ...task }).textContent;
-if (shown({}).includes("Finished")) throw new Error("no Finished tag: " + shown({}));
-const busy = shown({ verify_lock: running });
-if (busy.includes("Finished") || busy.split("Local checks").length !== 2) throw new Error(busy);
+if (shown({ why: mkWhy("working", "The agent is working.") }).includes("Finished")) throw new Error("no Finished");
+const busy = shown({ verify_lock: running, why: mkWhy("checks_running", "Running checks: test.") });
+if (busy.includes("Finished") || busy.split("Running checks").length !== 2) throw new Error(busy);
 """)
 
 
@@ -2674,9 +2690,16 @@ def test_account_error_shows_agent_account_attention_and_continue_with_another_a
     run_page(tmp_path, """
 data = { providers: { installed: ["claude", "codex"], configured: {} }, changes: [], tasks: [] };
 const t = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
-  agent: "claude", needs_you: true, checks_failed: [], acceptance: {},
-  attention: { kind: "agent_account",
-    text: "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent" },
+  agent: "claude", why_needs_you: true, checks_failed: [], acceptance: {},
+  why: { code: "account_error",
+    text: "Claude cannot use your account.",
+    msg: { key: "{name} cannot use your account.", params: { name: "Claude" } },
+    who: "person",
+    next: "Fix the account, or continue with another agent.",
+    next_msg: { key: "Fix the account, or continue with another agent." },
+    command: null,
+    since: null,
+  },
   runs: [{ run: "r-1", role: "lead", state: "error", error_kind: "account", active: true, provider: "claude",
     detail: "Org not allowed" }] };
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
@@ -2685,7 +2708,7 @@ Element.prototype.close = () => {};
 Element.prototype.querySelector = () => null;
 Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
 const el = card(t);
-if (!el.className.includes("amber")) throw new Error("expected amber card: " + el.className);
+if (!el.className.includes("red")) throw new Error("expected red card: " + el.className);
 const findButtons = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
 const btns = findButtons(el);
@@ -2761,24 +2784,31 @@ const findButtons = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
 
 // The other attention kinds keep their own single action.
-const kindButtons = (attention, extra) => findButtons(card({
+const mkWhy = (code, text = code) => ({
+  code, text, msg: { key: text }, who: "person", next: "", next_msg: { key: "" }, command: null, since: null,
+});
+const kindButtons = (why, extra) => findButtons(card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
   agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [],
-  acceptance: {}, attention, ...extra,
+  acceptance: {}, why, ...extra,
 })).map((b) => b.textContent);
 const expected = [["design_changed", "Review design"], ["paused", "Open terminal"], ["review_stuck", "Open terminal"]];
-for (const [kind, want] of expected) {
-  const got = JSON.stringify(kindButtons({ kind, text: kind }));
-  if (got !== JSON.stringify([want])) throw new Error(kind + ": expected " + want + ", got " + got);
+for (const [code, want] of expected) {
+  const got = JSON.stringify(kindButtons(mkWhy(code)));
+  if (got !== JSON.stringify([want])) throw new Error(code + ": expected " + want + ", got " + got);
 }
-const approval = attentionAction({ id: "CHG-0007-01", attention: { kind: "category_approval" },
-  sensitive: [{ category: "deps", state: "needed" }] });
+const approval = attentionAction({
+  id: "CHG-0007-01",
+  why: mkWhy("category_approval", "Approve"),
+  sensitive: [{ category: "deps", state: "needed" }],
+});
 if (!approval || !/approve/i.test(approval.textContent)) throw new Error("category_approval lost its button");
 
 const aliveCard = card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
   agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [], acceptance: {},
-  attention: { kind: "blocked", text: "Stopped: missing dependency", suggestion: "continue" }
+  blocked_suggestion: "continue", why_needs_you: true,
+  why: mkWhy("blocked", "Stopped: missing dependency"),
 });
 if (!aliveCard.className.includes("amber")) throw new Error("expected amber card: " + aliveCard.className);
 if (!aliveCard.textContent.includes("Stopped: missing dependency · Suggests: Continue")) {
@@ -2792,7 +2822,7 @@ if (JSON.stringify(aliveBtns) !== JSON.stringify(["Open terminal"])) {
 const setAside = card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
   agent: "claude", liveness: "dead", lead_run: null, can_continue: true, checks_failed: [], runs: [], acceptance: {},
-  attention: { kind: "blocked", text: "Stopped: flaky test", suggestion: "set_aside" }
+  blocked_suggestion: "set_aside", why_needs_you: true, why: mkWhy("blocked", "Stopped: flaky test"),
 });
 if (!setAside.textContent.includes("Stopped: flaky test · Suggests: Set it aside")) {
   throw new Error("unexpected set_aside text: " + setAside.textContent);
@@ -2810,8 +2840,8 @@ if (!posted || posted.route !== "api/tasks/recover") {
 
 const changeDesign = card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  checks_failed: [], runs: [], acceptance: {},
-  attention: { kind: "blocked", text: "Stopped: scope mismatch", suggestion: "change_design" }
+  checks_failed: [], runs: [], acceptance: {}, blocked_suggestion: "change_design", why_needs_you: true,
+  why: mkWhy("blocked", "Stopped: scope mismatch"),
 });
 if (!changeDesign.textContent.includes("Suggests: Change the design")) {
   throw new Error("unexpected change_design text: " + changeDesign.textContent);
@@ -2819,8 +2849,8 @@ if (!changeDesign.textContent.includes("Suggests: Change the design")) {
 
 const reqCard = card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  checks_failed: [], runs: [], acceptance: {},
-  attention: { kind: "design_change_requested", text: "Waiting for the design change" }
+  checks_failed: [], runs: [], acceptance: {}, why_needs_you: true,
+  why: mkWhy("design_change_requested", "Waiting for the design change"),
 });
 if (!reqCard.className.includes("amber")) throw new Error("expected amber card for design_change_requested");
 if (!reqCard.textContent.includes("Waiting for the design change")) throw new Error(reqCard.textContent);
@@ -2836,8 +2866,8 @@ if (openedChange !== "CHG-0007") throw new Error("expected openChange(CHG-0007),
 
 const limitCard = card({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  agent: "claude", checks_failed: [], runs: [], acceptance: {},
-  attention: { kind: "usage_limit", text: "Usage limit" }
+  agent: "claude", checks_failed: [], runs: [], acceptance: {}, why_needs_you: true,
+  why: mkWhy("usage_limit", "Usage limit"),
 });
 const limitBtns = findButtons(limitCard).map((b) => b.textContent);
 if (!limitBtns.includes("Resume")) throw new Error("usage_limit card should keep Resume: " + limitBtns);
@@ -2845,7 +2875,8 @@ if (!limitBtns.includes("Resume")) throw new Error("usage_limit card should keep
 const drawerEl = taskDrawer({
   id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
   can_continue: true, checks_failed: [], runs: [], acceptance: { verified: 0, total: 1 },
-  attention: { kind: "blocked", text: "Stopped: missing dependency", suggestion: "continue" }
+  blocked_suggestion: "continue", why_needs_you: true,
+  why: mkWhy("blocked", "Stopped: missing dependency"),
 });
 const drawerBtns = findButtons(drawerEl).map((b) => b.textContent);
 for (const expected of ["Unblock", "Recover", "Resume"]) {
@@ -2984,63 +3015,6 @@ def test_collect_needs_you_and_agent_stopped(working, home):
     runs.update(state, r_chg["id"], lambda r: r.update(agent_state="asking", question="Confirm edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
     assert chg["attention"]["kind"] == "needs_you" and "Confirm edit?" in chg["attention"]["text"]
-
-
-def test_page_needs_you_cards_and_snapshot(tmp_path):
-    script = """
-Element.prototype.cloneNode = function () { return new Element(this.tag); };
-data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
-const btns = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(btns));
-const primaries = (n) => btns(n).filter((b) => (b.className || "").includes("primary"));
-const taskBase = { id: "CHG-7.1", change: "CHG-7", title: "T", state: "in_progress", column: "in_progress",
-  agent: "claude", checks_failed: [], acceptance: {}, liveness: "alive" };
-const askCard = card({ ...taskBase, needs_you: true, attention: { kind: "needs_you", text: "Q" },
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "asking",
-           active: true, detail: "Which DB?" }] });
-if (!askCard.className.includes("amber") || !askCard.textContent.includes("Asks you: Which DB?")) {
-  throw new Error("askCard");
-}
-if (primaries(askCard).length !== 1 || primaries(askCard)[0].textContent !== "Open terminal") {
-  throw new Error("askBtn: " + primaries(askCard).map((b) => b.textContent));
-}
-
-const stopCard = card({ ...taskBase,
-  attention: { kind: "agent_stopped", text: "Stopped without finishing: see its terminal" },
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "idle", active: true }] });
-if (!stopCard.className.includes("amber")
-    || !stopCard.textContent.includes("Stopped without finishing: see its terminal")) {
-  throw new Error("stopCard");
-}
-if (primaries(stopCard).length !== 1 || primaries(stopCard)[0].textContent !== "Open terminal") {
-  throw new Error("stopBtn");
-}
-
-const createdCard = card({ ...taskBase,
-  attention: { kind: "agent_stopped", text: "Stopped without finishing: see its terminal" },
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude",
-           state: "idle", active: true, status: "created" }] });
-if (btns(createdCard).some((b) => b.textContent === "Open terminal")) {
-  throw new Error("created run must not offer Open terminal");
-}
-"""
-    run_page(tmp_path, script, token="tok")
-    snap = """
-Element.prototype.cloneNode = function () { return new Element(this.tag); };
-data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
-const btns = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(btns));
-const c = card({ id: "CHG-7.1", change: "CHG-7", title: "T", state: "in_progress", column: "in_progress",
-  agent: "claude", checks_failed: [], acceptance: {}, liveness: "alive",
-  attention: { kind: "agent_stopped", text: "Stopped without finishing: see its terminal" },
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "idle", active: true }] });
-if (!c.className.includes("amber")
-    || !c.textContent.includes("Stopped without finishing: see its terminal")) {
-  throw new Error("snap");
-}
-if (btns(c).length) throw new Error("snapshot must have no buttons: " + btns(c).map((b) => b.textContent));
-"""
-    run_page(tmp_path, snap, token="")
 
 
 def test_page_created_designer_paused_tone_and_resume_primary(tmp_path):

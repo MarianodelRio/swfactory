@@ -88,65 +88,78 @@ const SUGGESTION_LABELS = {
   set_aside: tr("Set it aside"),
   change_design: tr("Change the design"),
 };
-function attentionText(task) {
-  if (!task.attention) return "";
-  if (task.attention.kind === "blocked" && task.attention.suggestion) {
-    const label = SUGGESTION_LABELS[task.attention.suggestion] || task.attention.suggestion;
-    return tr("{text} · Suggests: {suggestion}", { text: msgText(task.attention), suggestion: label });
+function whyText(task) {
+  const w = task.why;
+  if (!w) return "";
+  if (w.code === "blocked" && task.blocked_suggestion) {
+    const label = SUGGESTION_LABELS[task.blocked_suggestion] || task.blocked_suggestion;
+    return tr("{text} · Suggests: {suggestion}", { text: msgText(w), suggestion: label });
   }
-  if (task.attention.kind === "needs_you") {
-    const asks = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "asking");
-    if (asks && asks.detail) return tr("Asks you: {detail}", { detail: asks.detail });
-    const waiting = (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "waiting");
-    if (waiting) return waiting.detail ? tr("Waiting for you in its terminal: {detail}", { detail: waiting.detail }) : tr("Waiting for you in its terminal");
-    if (unstarted(task)) return tr("The {role} waits for you to start it in a terminal", { role: unstarted(task).role ? trRole(unstarted(task).role) : tr("agent") });
-  }
-  return msgText(task.attention);
+  return msgText(w);
 }
+const isCiPassedMerge = (task) => Boolean(
+  task.why && task.why.code === "ready_to_merge" && task.integrate === "merge"
+  && task.ci && task.ci.status === "passed" && task.pull_request && task.pull_request.number
+);
 function attentionAction(task) {
-  const kind = task.attention.kind;
+  const code = (task.why && task.why.code) || "";
   if (!canAct()) return null;
-  if (kind === "usage_limit") return limitButtons(task);
-  if (kind === "agent_account") {
+  if (code === "usage_limit") return limitButtons(task);
+  if (code === "account_error") {
     const installed = (data.providers && data.providers.installed) || [];
     const other = installed.find((p) => p !== task.agent);
     return button(tr("Continue with another agent"), { cls: "sm", key: "recover:" + task.id,
       onclick: () => recoverDialog(task, other) });
   }
-  if (kind === "unpublished") return [button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }),
+  if (code === "not_published") return [button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }),
     button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [
-    kind === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
-      ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-    prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
-      target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
-    button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  if (kind === "needs_you" || kind === "agent_stopped") {
+  if (["ready_to_merge", "ci_failed", "ci_running", "scanning_blocked", "scanning_pending",
+       "incoming_findings", "incoming_review_needed", "merge_unchecked", "pushed_no_pr", "finished"].includes(code)) {
+    const ciMerge = isCiPassedMerge(task);
+    return [
+      code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+        ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
+      ciMerge ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+      prTag(task) ? h("a", { class: code === "ready_to_merge" && !ciMerge ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
+        target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+      button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
+  }
+  if (["agent_asks", "agent_permission", "agent_unstarted", "agent_error", "agent_idle",
+       "agent_unknown", "setup_failed", "reviewer_ended", "findings_unattended"].includes(code)) {
     if (task.can_continue) return button(tr("Resume"), { cls: "sm", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
     const waits = unstarted(task);
     if (waits) return button(tr("Show command"), { cls: "sm", key: "open:" + waits.run, onclick: () => openRun(task, waits.run) });
     const asking = (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error", "idle"].includes(r.state));
-    return asking ? [button(tr("Open terminal"), { cls: "sm primary desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }),
-      h("span", { class: "mob-only" }, tr("Answer it in its terminal on your computer"))] : null;
+    if (asking) return [button(tr("Open terminal"), { cls: "sm primary desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ run: asking.run }, "term:" + task.id) }),
+      h("span", { class: "mob-only" }, tr("Answer it in its terminal on your computer"))];
+    if (["setup_failed", "agent_error", "agent_unknown", "findings_unattended"].includes(code)) {
+      return button(tr("Recover"), { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) });
+    }
+    return null;
   }
-  if (["blocked", "paused", "review_stuck"].includes(kind)) {  // one way out: talk to the agent, or start a new one
+  if (["blocked", "paused", "review_stuck"].includes(code)) {  // one way out: talk to the agent, or start a new one
     if (task.lead_run && task.liveness === "alive")
       return button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
     return button(tr("Start a new agent"), { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) });
   }
-  if (kind === "category_approval" || kind === "approval_expired") {
+  if (code === "category_approval" || code === "approval_expired") {
     const category = pendingApproval(task);
     return category ? button(category.state === "outdated" ? tr("Approve again") : tr("Review & approve"), { cls: "sm", key: `category:${task.id}:${category.category}`,
       onclick: () => approveCategoryDialog(task, category) }) : null;
   }
-  if (kind === "design_changed") return button(tr("Review design"), { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
-  if (kind === "design_change_requested") return button(tr("View design"), { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
-  const recover = ["lead_closed", "interrupted", "workspace_missing"].includes(kind)
+  if (code === "design_changed") return button(tr("Review design"), { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
+  if (code === "design_change_requested") return button(tr("View design"), { cls: "sm", onclick: () => { switchView("planning"); ui.open.add(task.change); openChange(task.change); } });
+  const recover = ["agent_closed", "workspace_missing"].includes(code)
     ? button(tr("Recover"), { cls: "sm", key: "recover:" + task.id, onclick: () => recoverDialog(task) }) : null;
-  if (["lead_closed", "interrupted"].includes(kind) && task.can_continue)
+  if (code === "agent_closed" && task.can_continue)
     return [button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), recover];
   if (recover) return recover;
-  if (kind === "pr_closed") return prTag(task);
+  if (code === "pr_closed") return prTag(task);
+  if (code === "pilot_held") {
+    if (task.state === "to_merge" && task.unpublished) return button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) });
+    if (task.can_continue) return button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
+    if (task.lead_run && task.liveness === "alive") return button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
+  }
   return null;
 }
 function copy(text) {
@@ -155,7 +168,7 @@ function copy(text) {
 }
 // Every alert is on the card of its task, in its column. This bar is only for the one thing that belongs to no card: all the usage limits at once.
 function limitBar(tasks) {
-  const stopped = canAct() ? tasks.filter((t) => t.attention && t.attention.kind === "usage_limit") : [];
+  const stopped = canAct() ? tasks.filter((t) => t.why && t.why.code === "usage_limit") : [];
   const resumable = stopped.filter((t) => t.can_resume), movable = stopped.filter((t) => t.can_relaunch);
   if (stopped.length < 2) return null;
   return h("section", { class: "limit-bar", "aria-label": tr("Usage limits") },
@@ -223,54 +236,76 @@ function sensitiveTags(task) {
   return [open.slice(0, 2).map((c) => h("span", { class: "tag", title: c.files.join(", ") }, tr("Approve: {category}", { category: c.category }))),
     open.length > 2 ? h("span", { class: "tag" }, tr("+{count} more", { count: open.length - 2 })) : null];
 }
+function cardLine(task) {
+  const w = task.why;
+  const cp = task.last_checkpoint;
+  if (w && (w.code === "working" || w.code === "working_quiet")) {
+    if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
+  }
+  if (w && w.code === "changes_requested" && reworkPending(task)) {
+    const ciCheck = ciFixingCheck(task);
+    const last = task.rework[task.rework.length - 1];
+    return { text: ciCheck ? tr("Fixing CI ({check})", { check: ciCheck }) : (last.feedback || msgText(w)), at: last.at };
+  }
+  if (w && (w.code === "checks_queued" || w.code === "checks_running") && task.verify_lock) {
+    return { text: msgText(w) + verifyTimePart(task.verify_lock), at: null };
+  }
+  return { text: whyText(task), at: null };
+}
 function card(task) {
   const change = changeOf(task.change) || {};
-  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "blocked", "paused", "category_approval", "approval_expired", "unpublished", "review_findings", "reviewer_ended"].includes(task.attention.kind));
-  const tone = stopped ? " amber" : task.attention && !["ready_to_merge", "ci_passed_merge"].includes(task.attention.kind) ? " red"
-    : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") && !["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review) ? " teal" : "";
+  const w = task.why;
+  const code = (w && w.code) || "";
+  const whyTone = whyUi(w).tone;
+  const tone = ["amber", "red", "teal"].includes(whyTone) ? " " + whyTone : "";
+  const tip = whyTooltip(w);
   const openKey = pressed(() => openTask(task.id));
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, tr("Merged")), h("span", {}, when(task.merged_at))),
     (task.merge_warnings || []).length ? h("div", { class: "critique-warn" },
-      h("ul", {}, task.merge_warnings.map((w) => h("li", {}, w)))) : null,
+      h("ul", {}, task.merge_warnings.map((warn) => h("li", {}, warn)))) : null,
     (task.can_cleanup || (task.merge_warnings || []).length) && canAct() ? h("div", { class: "actions" },
       task.can_cleanup ? button(tr("Clean up"), { cls: "sm", key: "cleanup:" + task.id, onclick: () => cleanupDialog(task) }) : null,
       (task.merge_warnings || []).length ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss-warn:" + task.id,
         onclick: () => dismissMergeWarnings(task) }) : null) : null);
-  const activity = activityOf(task);
+  const line = cardLine(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
-  const kind = task.attention ? task.attention.kind : "";
-  const asking = ["in_progress", "in_review"].includes(task.column) && (task.needs_you || kind === "agent_stopped")
+  const asking = ["in_progress", "in_review"].includes(task.column) && task.why_needs_you
     ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error", "idle"].includes(r.state)) : null;
-  const alert = task.attention && !["ready_to_merge", "ci_pending"].includes(kind) && task.column !== "todo" ? attentionText(task) : null;
   const lead = (task.runs || []).find((r) => r.kind !== "subagent" && r.role === "lead");
-  const leadTag = task.needs_you || kind === "agent_stopped" ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? tr("The agent asked you something") : tr("An agent is waiting for you") },
+  const leadTag = task.why_needs_you && ["in_progress", "in_review"].includes(task.column) ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? tr("The agent asked you something") : tr("An agent is waiting for you") },
       asking && asking.state === "asking" ? tr("Asks you") : tr("Needs you"))
     : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: tr("Its agent waits in the background for the review") }, tr("Waiting for the review"))
     : null;
+  const ciMerge = isCiPassedMerge(task);
   const actions = task.column === "todo" ? [] : [
-    task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
-    ["needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
+    code === "usage_limit" && canAct() ? limitButtons(task) : null,
+    ["agent_asks", "agent_permission", "agent_unstarted", "agent_error", "agent_idle", "agent_unknown", "setup_failed",
+     "account_error", "design_changed", "design_change_requested", "agent_closed", "blocked", "paused", "review_stuck",
+     "workspace_missing", "category_approval", "approval_expired", "reviewer_ended", "findings_unattended", "pilot_held"].includes(code) && canAct() ? attentionAction(task) : null,
+    code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
+      ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
     checkNowButton(task),
-    (task.unpublished || kind === "ci_passed_merge") && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+    (task.unpublished || code === "not_published" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
+  const lineColor = whyTone === "amber" ? "color:var(--amber)" : whyTone === "red" ? "color:var(--red)" : null;
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     task.column === "todo" ? h("div", { class: "card-foot" },
-        task.start_failed ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: task.start_failed.reason }, attentionText(task))
-          : h("span", { class: "st grey", style: "font-size:12px" }, task.state === "ready" ? tr("Ready to start") : waitWords(task)),
+        code === "start_failed" ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: tip }, line.text)
+          : h("span", { class: "st grey", style: "font-size:12px", title: tip }, line.text),
         h("span", { class: "spacer" }),
-        canAct() ? [task.start_failed ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+        canAct() ? [code === "start_failed" ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
           button(tr("Start"), { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
           button("", { cls: "sm ghost icon desk", aria: tr("Move back to Planning"), title: tr("Move back to Planning"), icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: tr("lead") }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: tr("reviewer") }) : null),
-          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped || activity.tone === "amber" ? "color:var(--amber)" : (alert && kind !== "ci_passed_merge") || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
-          activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
+          h("span", { class: lineColor ? "ell alert-line" : "clamp-2", title: tip || null, style: lineColor }, line.text),
+          line.at ? h("span", { class: "faint", style: "flex:none" }, "· ", when(line.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: tr("Agent running"), style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
         mergeWaitLine(task), scanLine(task), reviewAgentLine(task),

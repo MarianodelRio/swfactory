@@ -1,61 +1,80 @@
 // --- What a task is doing, in words -----------------------------------------------------------------
+const WHY_UI = {
+  start_failed: { tone: "red" },
+  pilot_held: { tone: "red" },
+  workspace_missing: { tone: "red" },
+  setup_failed: { tone: "red" },
+  account_error: { tone: "red" },
+  agent_error: { tone: "red" },
+  pr_closed: { tone: "red" },
+  agent_closed: { tone: "red" },
+  checks_failed: { tone: "red" },
+  ci_failed: { tone: "red" },
+  scanning_blocked: { tone: "red" },
+  review_stuck: { tone: "red" },
+  merge_unchecked: { tone: "red" },
+  usage_limit: { tone: "amber" },
+  design_changed: { tone: "amber" },
+  design_change_requested: { tone: "amber" },
+  paused: { tone: "amber" },
+  blocked: { tone: "amber" },
+  agent_asks: { tone: "amber" },
+  agent_permission: { tone: "amber" },
+  agent_unstarted: { tone: "amber" },
+  category_approval: { tone: "amber" },
+  approval_expired: { tone: "amber" },
+  reviewer_ended: { tone: "amber" },
+  findings_unattended: { tone: "amber" },
+  agent_idle: { tone: "amber" },
+  agent_unknown: { tone: "amber" },
+  incoming_findings: { tone: "amber" },
+  incoming_review_needed: { tone: "amber" },
+  not_published: { tone: "amber" },
+  pushed_no_pr: { tone: "amber" },
+  finished: { tone: "amber" },
+  ready_to_merge: { tone: "teal" },
+  done: { tone: "green" },
+  merged_cleanup: { tone: "green" },
+  starting: { tone: "blue" },
+  checks_queued: { tone: "blue" },
+  checks_running: { tone: "blue" },
+  pause_requested: { tone: "blue" },
+  review_running: { tone: "blue" },
+  fixing_findings: { tone: "blue" },
+  changes_requested: { tone: "blue" },
+  agent_starting: { tone: "blue" },
+  working_quiet: { tone: "blue" },
+  working: { tone: "blue" },
+  incoming_review_running: { tone: "blue" },
+  merging: { tone: "blue" },
+  ci_running: { tone: "blue" },
+  scanning_pending: { tone: "blue" },
+  design_not_approved: { tone: "grey" },
+  waiting_dependency: { tone: "grey" },
+  not_queued: { tone: "grey" },
+  ready_to_start: { tone: "grey" },
+  unknown: { tone: "grey" },
+};
+function whyUi(why) {
+  const code = (why && why.code) || "unknown";
+  return WHY_UI[code] || WHY_UI.unknown;
+}
+function whyNextText(why) {
+  if (!why) return "";
+  return why.next_msg ? msgText({ text: why.next, msg: why.next_msg }) : (why.next || "");
+}
+function whyTooltip(why) {
+  if (!why) return "";
+  const parts = [msgText(why)];
+  const next = whyNextText(why);
+  if (next) parts.push(tr("Next: {next}", { next }));
+  if (why.since) parts.push(tr("since {when}", { when: ago(why.since) }));
+  return parts.join("\n");
+}
 function phaseOf(task) {
-  const att = task.attention;
-  if (att && att.kind === "usage_limit") return { text: msgText(att), tone: "amber" };
-  if (task.state === "blocked") return { text: att && att.kind === "paused" ? tr("Paused")
-    : att && att.kind === "design_change_requested" ? tr("Waiting for design")
-    : att && att.kind === "blocked" ? tr("Stopped") : tr("Blocked"),
-    tone: att && ["blocked", "design_change_requested", "usage_limit", "design_changed", "paused"].includes(att.kind) ? "amber" : "red" };
-  if (task.state === "interrupted" || (att && att.kind === "lead_closed")) return { text: tr("Agent stopped"), tone: "red" };
-  if (task.state === "in_progress") {
-    const ciCheck = reworkPending(task) && ciFixingCheck(task);
-    return ciCheck ? { text: tr("Fixing CI ({check})", { check: ciCheck }), tone: "blue" }
-      : reworkPending(task) ? { text: tr("Changes requested · round {n}", { n: task.rework.length }), tone: "blue" }
-      : { text: tr("In progress"), tone: "blue" };
-  }
-  if (task.state === "in_review") return { text: reviewWords(task) || tr("In review"), tone: reviewTone(task) };
-  if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
-    ? { text: tr("Pull request closed"), tone: "red" }
-    : att && att.kind === "ci_failed" ? { text: task.ci_fix ? tr("CI failed again after one automatic fix") : tr("CI failed"), tone: "red" }
-    : att && att.kind === "code_scanning_blocked" ? { text: tr("Auto-merge stopped"), tone: "red" }
-    : att && att.kind === "review_findings" ? { text: tr("Review findings"), tone: "amber" }
-    : att && att.kind === "reviewer_ended" ? { text: tr("The reviewer ended without a result"), tone: "amber" }
-    : ["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review)
-      ? { text: tr("Reviewing what came in"), tone: "blue" }
-    : task.ci && task.ci.status === "pending" ? { text: tr("Waiting for CI"), tone: "blue" }
-    : task.unpublished ? { text: tr("Not published"), tone: "amber" }
-    : { text: tr("Ready to merge"), tone: "teal" };
+  if (task.why) return { text: msgText(task.why), tone: whyUi(task.why).tone };
   if (task.state === "done") return { text: tr("Merged"), tone: "green" };
-  if (task.todo) return task.state === "ready" ? { text: tr("To do"), tone: "grey" } : { text: tr("To do · {reason}", { reason: waitWords(task) }), tone: "grey" };
-  if (task.state === "ready") return { text: tr("Ready"), tone: "grey" };
-  return { text: waitWords(task), tone: "grey" };
-}
-function waitWords(task) {
-  const dep = (task.reason || "").match(/waiting for (CHG-\d+(?:[.-]\d+)?)/);
-  if (dep) return tr("Waits for {id}", { id: shortId(dep[1]) });
-  if ((task.reason || "").includes("awaiting approval")) return tr("Design not approved");
-  return task.reason || tr("Pending");
-}
-function leadWorking(task) {
-  if (task.verify_lock) return true;
-  const leads = (task.runs || []).filter((r) => r.kind !== "subagent" && r.role === "lead");
-  if (leads.length) return leads.some((r) => r.active && ["working", "starting"].includes(r.state));
-  return !(task.runs || []).length && task.liveness === "alive";
-}
-function reviewTone(task) {
-  const status = (task.review_status || {}).review;
-  return status === "reviewer_ended" || (status === "failed" && !leadWorking(task)) ? "amber" : "blue";
-}
-function reviewWords(task) {
-  const status = (task.review_status || {}).review;
-  if (status === "reviewer_ended") return tr("The reviewer ended without a result");
-  if (status === "running" || status === "pending")
-    return tr("Review · round {n}", { n: (task.review_details || []).filter((r) => r.type === "review").length + 1 });
-  if (status !== "failed") return null;
-  if (leadWorking(task)) return tr("Fixing review findings");
-  const waiting = (task.runs || []).some(
-    (r) => r.kind !== "subagent" && r.role === "lead" && r.active && ["asking", "waiting"].includes(r.state));
-  return waiting ? tr("Review findings — waiting for you") : tr("Review findings — no agent working");
+  return { text: tr("No reason recorded."), tone: "grey" };
 }
 // The current attempt exists because the person requested changes and the agent has not checkpointed since.
 function reworkPending(task) {
@@ -69,58 +88,31 @@ function ciFixingCheck(task) {
   return (last.checks || []).join(", ") || "CI";
 }
 const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
-// The latest thing the agent did, for the card.
-function activityOf(task) {
-  const cp = task.last_checkpoint;
-  if (task.starting && !cp) return { text: tr("Starting…"), at: task.starting.since };
-  if (task.attention && task.attention.text && ["blocked", "interrupted"].includes(task.state)) return { text: msgText(task.attention), at: null, tone: "red" };
-  const local = localChecks(task);
-  if (local) return local;
-  if (task.state === "to_merge") {
-    const rev = (task.review_status || {}).review;
-    if (["running", "reserved", "launch_unknown", "pending"].includes(rev)) {
-      return { text: tr("Reviewing what came in"), at: task.updated_at, tone: "blue" };
-    }
-    const checks = task.checks === "passed"
-      ? (task.checks_quick_ci ? tr("Related tests passed locally; full suite in CI") : tr("Checks passed"))
-      : null;
-    return { text: [checks, rev === "passed" ? tr("review passed") : null].filter(Boolean).join(" · ") || tr("Finished"), at: task.updated_at };
-  }
-  if (task.state === "in_review") return { text: reviewWords(task) || tr("Waiting for review"), at: task.updated_at, tone: reviewTone(task) };
-  if (reworkPending(task)) {
-    const ciCheck = ciFixingCheck(task);
-    const last = task.rework[task.rework.length - 1];
-    return { text: ciCheck ? tr("Fixing CI ({check})", { check: ciCheck }) : last.feedback, at: last.at };
-  }
-  if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
-  return { text: task.agent ? tr("{agent} is starting", { agent: agentName(task.agent) }) : tr("Starting"), at: task.started_at };
-}
-// The local checks (verify) in words, while they wait or run and after they fail; null otherwise.
-function localChecks(task) {
-  const lock = task.verify_lock;
-  if (!lock) {
-    const failed = task.state === "done" ? [] : task.checks_failed || [];
-    return failed.length ? { text: tr("Local checks failed: {checks}", { checks: failed.join(", ") }), at: null, tone: "red" } : null;
-  }
+function verifyTimePart(lock) {
+  if (!lock) return "";
   const minutes = (seconds) => Math.round(seconds / 60);
   if (lock.state === "queued") {
-    const n = lock.position;
-    const place = n === 1 ? tr("next")
-      : LANG === "en" ? n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th")
-      : `${n}.º`;
     const eta = lock.eta_seconds;
-    const waitPart = lock.behind
-      ? tr("Local checks: waiting, {place} after {id}", { place, id: shortId(lock.behind) })
-      : tr("Local checks: waiting, {place}", { place });
-    const etaPart = eta === undefined ? "" : eta ? tr(", starts in ~{minutes} min", { minutes: minutes(eta) }) : tr(", starts soon");
-    return { text: waitPart + etaPart, at: null };
+    return eta === undefined ? "" : eta ? tr(", starts in ~{minutes} min", { minutes: minutes(eta) }) : tr(", starts soon");
   }
   const done = minutes(lock.elapsed_seconds || 0);
   const usual = lock.expected_seconds === undefined ? null : Math.max(1, minutes(lock.expected_seconds));
-  const time = usual === null ? (done ? tr(", {done} min so far", { done }) : "")
-    : done > usual ? tr(", {done} min, usually ~{usual}", { done, usual })
+  if (usual === null) return done ? tr(", {done} min so far", { done }) : "";
+  return done > usual ? tr(", {done} min, usually ~{usual}", { done, usual })
     : tr(", {done} of ~{usual} min", { done: done || tr("under 1"), usual });
-  return { text: lock.step ? tr("Local checks: running {step}{time}", { step: lock.step, time }) : tr("Local checks: running"), at: null };
+}
+// The latest checkpoint or quick-CI status for `working` / `working_quiet` / `to_merge`.
+function activityOf(task) {
+  const cp = task.last_checkpoint;
+  if (task.state === "to_merge") {
+    const checks = task.checks === "passed"
+      ? (task.checks_quick_ci ? tr("Related tests passed locally; full suite in CI") : tr("Checks passed"))
+      : null;
+    const rev = (task.review_status || {}).review;
+    return { text: [checks, rev === "passed" ? tr("review passed") : null].filter(Boolean).join(" · ") || tr("Finished"), at: task.updated_at };
+  }
+  if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
+  return { text: msgText(task.why) || tr("Starting"), at: task.started_at };
 }
 function acDots(task) {
   const { verified, total } = task.acceptance || {};

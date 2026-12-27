@@ -226,6 +226,33 @@ def design_attention(c):  # board._change_attention
     return None
 
 
+def staged_why(t: dict[str, Any]) -> dict[str, Any]:
+    """A plausible `why` for a staged task (the real board computes it in `swfactory.app.why`)."""
+    att, state = t.get("attention") or {}, t["state"]
+    kind, text = att.get("kind"), att.get("text")
+    if kind == "needs_you":
+        code, who, text = "agent_asks", "person", text.replace("An agent asks you: ", "The agent asks: ")
+    elif kind == "blocked":
+        code, who = "blocked", "person"
+    elif kind == "design_change_requested":
+        code, who, text = "design_change_requested", "person", "Waiting for the design change."
+    elif kind == "ready_to_merge":
+        code, who, text = "ready_to_merge", "person", "Ready to merge: PR #12."
+    elif state == "done":
+        code, who, text = "done", "nobody", "Merged."
+    elif state == "in_review":
+        code, who, text = "review_running", "agent", "Review · round 1."
+    elif state == "in_progress":
+        code, who, text = "working", "agent", (t.get("last_checkpoint") or {}).get("text") or "Working."
+    elif state == "ready":
+        code, who, text = ("ready_to_start" if t.get("todo") else "not_queued"), "person", (
+            "Ready to start." if t.get("todo") else "Ready; not in To do.")
+    else:
+        code, who, text = "waiting_dependency", "person", t.get("reason") or "Waiting."
+    return {"code": code, "text": text, "msg": None, "who": who, "next": "", "next_msg": None,
+            "command": None, "since": t.get("updated_at"), "refs": {}, "partial": False}
+
+
 def board_json(state: dict[str, Any] = S):
     d = state["designer"]
     ideas = []
@@ -254,7 +281,11 @@ def board_json(state: dict[str, Any] = S):
         "groups": [],
         "changes": changes,
         "rejected": [],
-        "tasks": state["tasks"],
+        "tasks": [t if t.get("why") else {**t, "why": staged_why(t),
+                                          "why_needs_you": staged_why(t)["who"] == "person"
+                                          and staged_why(t)["code"] not in ("ready_to_start", "not_queued",
+                                                                           "waiting_dependency")}
+                  for t in state["tasks"]],
         "approval_categories": [],
         "providers": {"installed": ["claude", "codex"], "agent": "claude", "reviewer": "codex"},
     }
