@@ -16,6 +16,14 @@ ci_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 scan_cache: dict[tuple[str, str], tuple[float, float, dict[str, Any] | None]] = {}
 
 
+def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
+    """Forget CI and code-scanning entries for tasks that left the catalog or are done."""
+    done = set(done_ids)
+    for cache in (ci_cache, scan_cache):
+        for key in [k for k in cache if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
+            cache.pop(key, None)
+
+
 def ci(ctx: Context, task_id: str, record: State) -> dict[str, Any] | None:
     """The CI of a published task waiting to be merged, asked to `gh` at most once per `CI_SECONDS`
     unless the task changed."""

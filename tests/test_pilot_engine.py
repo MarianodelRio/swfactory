@@ -115,6 +115,36 @@ def test_store_log_masks_secrets_and_bounds_1000_to_500(tmp_path: Path) -> None:
     assert len(store_pilot.read_log(state_dir, limit=None)) == 500
 
 
+def test_append_log_and_read_log_tail_and_missing_newline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    log = store_pilot.log_path(state_dir)
+    # Pre-populate 100 lines and end with a truncated crash line missing its final newline.
+    padding = "x" * 120
+    with log.open("w", encoding="utf-8", newline="\n") as f:
+        for i in range(100):
+            f.write(json.dumps({"at": now(), "mode": "pilot", "task": f"CHG-1.{i}", "text": padding}) + "\n")
+        f.write('{"at": "broken-partial-line"')  # no trailing newline
+
+    real_read_text = Path.read_text
+
+    def forbid_full_read(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == log:
+            raise AssertionError("should read tail instead of reading the whole pilot-log.jsonl")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", forbid_full_read)
+
+    store_pilot.append_log(state_dir, {
+        "at": now(), "mode": "pilot", "action": "start", "task": "CHG-1.100",
+        "outcome": "done", "code": "ready_to_start", "text": "clean entry", "msg": {"key": "k"}, "error": None,
+    })
+    entries = store_pilot.read_log(state_dir, limit=5)
+    assert len(entries) == 5
+    assert entries[-1]["task"] == "CHG-1.100"
+    assert entries[-2]["task"] == "CHG-1.99"
+
+
 # --- Engine AC 2, 10: start in To do order, via=pilot, same facts twice, person+engine, crash -----
 
 

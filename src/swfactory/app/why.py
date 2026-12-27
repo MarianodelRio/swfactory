@@ -132,12 +132,42 @@ def build_task_facts(
     sensitive: list[dict[str, Any]] | None = None,
     unpublished: bool | None = None,
     _visited: frozenset[str] = frozenset(),
+    facts_cache: dict[str, TaskFacts] | None = None,
+    task_extras: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> TaskFacts:
     task_id = str(task["id"])
+    if facts_cache is not None and task_id in facts_cache:
+        return facts_cache[task_id]
+    if task_extras is not None and (extra := task_extras.get(task_id)) is not None:
+        if liveness is None:
+            liveness = extra.get("liveness")
+        if broken is None:
+            broken = extra.get("broken")
+        if statuses is None:
+            statuses = extra.get("statuses")
+        if ci is None:
+            ci = extra.get("ci")
+        if scanning is None:
+            scanning = extra.get("scanning")
+        if merge_wait_error is None:
+            merge_wait_error = extra.get("merge_wait_error")
+        if merge_wait_checked_at is None:
+            merge_wait_checked_at = extra.get("merge_wait_checked_at")
+        if start_failed is None:
+            start_failed = extra.get("start_failed")
+        if starting_since is None:
+            starting_since = extra.get("starting_since")
+        if pilot_held is None:
+            pilot_held = extra.get("pilot_held")
+        if sensitive is None:
+            sensitive = extra.get("sensitive")
+        if unpublished is None:
+            unpublished = extra.get("unpublished")
     state = _task_state(task, record, records)
     depends_on = tuple(str(d) for d in (task.get("depends_on") or ()))
     dep_states: dict[str, str] = {}
     dep_facts: dict[str, TaskFacts] = {}
+    cycle_hit = False
     if state == "pending" and depends_on:
         next_visited = _visited | {task_id}
         for dep_id in depends_on:
@@ -145,16 +175,22 @@ def build_task_facts(
             dep_task = all_tasks.get(dep_id)
             dep_states[dep_id] = _task_state(dep_task, dep_rec, records) if dep_task else (
                 str(dep_rec["state"]) if dep_rec else "pending")
-            if dep_task and dep_id not in next_visited and dep_states[dep_id] != "done":
-                dep_facts[dep_id] = build_task_facts(
-                    dep_task, dep_rec, ctx,
-                    cfg=cfg, all_tasks=all_tasks, records=records,
-                    run_index=run_index, planning_doc=planning_doc,
-                    verify_places=verify_places, landing=landing, accounts=accounts,
-                    ask_ci=False, ask_base=ask_base, _visited=next_visited,
-                )
+            if dep_task and dep_states[dep_id] != "done":
+                if dep_id in next_visited:
+                    cycle_hit = True
+                elif facts_cache is not None and dep_id in facts_cache:
+                    dep_facts[dep_id] = facts_cache[dep_id]
+                else:
+                    dep_facts[dep_id] = build_task_facts(
+                        dep_task, dep_rec, ctx,
+                        cfg=cfg, all_tasks=all_tasks, records=records,
+                        run_index=run_index, planning_doc=planning_doc,
+                        verify_places=verify_places, landing=landing, accounts=accounts,
+                        ask_ci=False, ask_base=ask_base, _visited=next_visited,
+                        facts_cache=facts_cache, task_extras=task_extras,
+                    )
 
-    entered_at = ctx.store.entered_at(task_id) if record is not None else None
+    entered_at = ctx.store.entered_at(task_id) if record is not None and state != "done" else None
     todo = set(planning_doc.get("todo") or [])
     lead_run, reviewer_run = _task_runs(task_id, record, ctx.store.root, run_index)
     if liveness is None and record is not None and state in task_states.WORKING:
@@ -246,7 +282,7 @@ def build_task_facts(
     held_entry = (pilot_held or {}).get(task_id) if isinstance(pilot_held, Mapping) else None
     if not isinstance(held_entry, Mapping):
         held_entry = None
-    return TaskFacts(
+    facts = TaskFacts(
         id=task_id,
         change=str(task["change"]),
         state=state,
@@ -310,6 +346,9 @@ def build_task_facts(
         merge_wait_error=merge_wait_error,
         merge_wait_checked_at=merge_wait_checked_at,
     )
+    if facts_cache is not None and not cycle_hit:
+        facts_cache[task_id] = facts
+    return facts
 
 
 def explain_task(
@@ -340,6 +379,8 @@ def explain_task(
     pilot_held: Mapping[str, Any] | None = None,
     sensitive: list[dict[str, Any]] | None = None,
     unpublished: bool | None = None,
+    facts_cache: dict[str, TaskFacts] | None = None,
+    task_extras: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Why:
     """Explain one task's current state."""
     cfg = cfg or task_context.task_config(ctx)
@@ -355,17 +396,23 @@ def explain_task(
     if pilot_held is None:
         pstate = store_pilot.read(ctx.store.root)
         pilot_held = pstate.get("held") if pstate.get("mode") != "copilot" else {}
-    facts = build_task_facts(
-        task, record, ctx,
-        cfg=cfg, all_tasks=all_tasks, records=records,
-        run_index=run_index, planning_doc=planning_doc,
-        verify_places=verify_places, landing=resolved_landing, accounts=accounts,
-        ask_ci=ask_ci, ask_base=ask_base, liveness=liveness, broken=broken,
-        statuses=statuses, ci=ci, scanning=scanning,
-        merge_wait_error=merge_wait_error, merge_wait_checked_at=merge_wait_checked_at,
-        start_failed=start_failed, starting_since=starting_since,
-        pilot_held=pilot_held, sensitive=sensitive, unpublished=unpublished,
-    )
+    task_id = str(task["id"])
+    if facts_cache is not None and task_id in facts_cache:
+        facts = facts_cache[task_id]
+    else:
+        facts = build_task_facts(
+            task, record, ctx,
+            cfg=cfg, all_tasks=all_tasks, records=records,
+            run_index=run_index, planning_doc=planning_doc,
+            verify_places=verify_places, landing=resolved_landing, accounts=accounts,
+            ask_ci=ask_ci, ask_base=ask_base, liveness=liveness, broken=broken,
+            statuses=statuses, ci=ci, scanning=scanning,
+            merge_wait_error=merge_wait_error, merge_wait_checked_at=merge_wait_checked_at,
+            start_failed=start_failed, starting_since=starting_since,
+            pilot_held=pilot_held, sensitive=sensitive, unpublished=unpublished,
+            facts_cache=facts_cache if facts_cache is not None else {},
+            task_extras=task_extras,
+        )
     return domain_explain_task(facts, at or clock_now())
 
 
@@ -382,11 +429,14 @@ def explain_changes(
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
     planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
     designers = planning_doc.get("designers") or {}
+    rows_by_change: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        rows_by_change.setdefault(str(row["change"]), []).append(row)
     out: list[dict[str, Any]] = []
     for change_id, folder in design_model.change_folders(ctx.changes_dir):
         if (folder / "rejection.json").exists():
             continue
-        own = [r for r in rows if r["change"] == change_id]
+        own = rows_by_change.get(change_id, [])
         if own and all(r["state"] == "done" for r in own):
             continue
         path = folder / "design.md"

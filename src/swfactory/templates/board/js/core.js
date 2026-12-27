@@ -111,6 +111,23 @@ const ACTION_TIMEOUT_MS = 180000;  // starting a task creates its workspace
 const CHANGES_TIMEOUT_MS = 15000;  // requesting changes waits for the designer to be resumed; later than this it is shown as sent
 const CHANGES_LIMIT = 4000;  // characters of one change request (the launcher's)
 const DONE_DAYS = 7;
+const UI_CACHE_LIMIT = 50;
+function trimMap(map, limit, keepKey) {
+  const keys = Object.keys(map);
+  if (keys.length <= limit) return;
+  let excess = keys.length - limit;
+  for (const k of keys) {
+    if (excess <= 0) break;
+    if (k === keepKey) continue;
+    delete map[k];
+    excess -= 1;
+  }
+}
+function cacheSet(map, key, value, keepKey) {
+  if (Object.prototype.hasOwnProperty.call(map, key)) delete map[key];
+  map[key] = value;
+  trimMap(map, UI_CACHE_LIMIT, keepKey);
+}
 
 // Who builds a task: one entry per agent. A new agent is one more entry; an unknown one gets its initial.
 const AGENTS = {

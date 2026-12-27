@@ -528,7 +528,7 @@ def _gh(args: list[str], cwd: Path, timeout: float | None = None) -> str:
     return done.stdout.strip()
 
 
-def gh_version(cwd: Path, timeout: float | None = None) -> str:
+def gh_version(cwd: Path, timeout: float | None = 10.0) -> str:
     return _gh(["--version"], cwd, timeout)
 
 

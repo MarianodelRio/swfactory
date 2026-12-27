@@ -31,6 +31,7 @@ MUTEX_FILE = ".pilot.mutex"
 LOG_MUTEX_FILE = ".pilot-log.mutex"
 LOCK_FILE = "pilot.lock"
 HOLDER_FILE = "pilot.holder"
+_TAIL_CHUNK = 65536
 
 
 def defaults() -> dict[str, Any]:
@@ -164,6 +165,25 @@ def clean_line(value: Any, limit: int = LINE_MAX_CHARS) -> str | None:
     return line[: limit - 1].rstrip() + "…"
 
 
+def _read_tail_bytes_lines(path: Path, max_lines: int) -> tuple[list[bytes], bool]:
+    """Read up to `max_lines` newline-terminated lines from the tail of `path`."""
+    collected: list[bytes] = []
+    with path.open("rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        tail = b""
+        while end > 0 and len(collected) < max_lines:
+            chunk_size = min(_TAIL_CHUNK, end)
+            start = end - chunk_size
+            handle.seek(start)
+            buf = handle.read(chunk_size) + tail
+            end = start
+            parts = buf.split(b"\n")
+            tail, lines = (parts[0], parts[1:]) if start > 0 else (b"", parts)
+            non_empty = [line for line in lines if line]
+            collected = non_empty + collected
+    return collected[-max_lines:], end == 0
+
+
 def append_log(state_dir: Path, entry: dict[str, Any]) -> None:
     """Append one decision log line, masking secrets and bounding to 1000→500 lines."""
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -176,10 +196,14 @@ def append_log(state_dir: Path, entry: dict[str, Any]) -> None:
         sanitized["error"] = clean_line(sanitized["error"])
     encoded = mask_secrets(json.dumps(sanitized, ensure_ascii=False))
     with system.exclusive_lock(state_dir / LOG_MUTEX_FILE):
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(encoded + "\n")
+        with path.open("a+b") as handle:
+            end = handle.seek(0, os.SEEK_END)
+            torn = end > 0 and handle.seek(end - 1) >= 0 and handle.read(1) != b"\n"  # a line cut by a crash
+            handle.write((b"\n" if torn else b"") + encoded.encode("utf-8") + b"\n")
             handle.flush()
             os.fsync(handle.fileno())
+        if path.stat().st_size < LOG_MAX_LINES * 100:  # too short to hold LOG_MAX_LINES lines: skip counting
+            return
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         if len(lines) >= LOG_MAX_LINES:
             kept = "\n".join(lines[-LOG_KEEP_LINES:]) + "\n"
@@ -187,20 +211,18 @@ def append_log(state_dir: Path, entry: dict[str, Any]) -> None:
 
 
 def read_log(state_dir: Path, limit: int | None = 20) -> list[dict[str, Any]]:
-    """Read decision log entries (last `limit`, or all if `limit is None`)."""
+    """Read decision log entries (last `limit` from the tail, or all if `limit is None`)."""
+    if limit is not None and limit <= 0:
+        return []
     path = log_path(state_dir)
     try:
-        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except FileNotFoundError:
-        return []
+        raw_lines = path.read_bytes().splitlines() if limit is None else _read_tail_bytes_lines(path, 2 * limit)[0]
     except OSError:
         return []
     entries: list[dict[str, Any]] = []
     for raw in raw_lines:
-        if not raw.strip():
-            continue
         try:
-            item = json.loads(raw)
+            item = json.loads(raw.decode("utf-8", errors="replace"))
         except ValueError:
             continue
         if isinstance(item, dict):

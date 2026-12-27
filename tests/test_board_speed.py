@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 import yaml
@@ -98,6 +99,7 @@ def counted(monkeypatch):
     monkeypatch.setattr(swgit, "run", git_run)
     monkeypatch.setattr(yaml, "load", yaml_load)
     board_collect._rows.clear()
+    task_catalog._catalog_cache.clear()
     design_model.load_yaml.cache_clear()
     return counts
 
@@ -484,3 +486,242 @@ def test_fresh_data_waits_for_an_old_board_while_polls_get_the_last_one():
     engine.join(5)
     assert got and got[0]["value"] == 1
     snapshot.close()
+
+
+def test_the_etag_ignores_last_tick_at(tmp_path):
+    def payload(tick_at, value):
+        return {
+            "generated_at": "t",
+            "value": value,
+            "pilot": {"mode": "copilot", "engine": {"running": True, "last_tick_at": tick_at}},
+        }
+
+    boards, clock = iter([payload("2026-10-01T10:00:00Z", 1), payload("2026-10-01T10:00:30Z", 1),
+                          payload("2026-10-01T10:00:30Z", 2)]), [0.0]
+    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    _, first = snapshot.get()
+    clock[0] = 3.0
+    snapshot.get()
+    _, same = settled(snapshot)
+    clock[0] = 6.0
+    snapshot.get()
+    _, other = settled(snapshot)
+    assert same == first and other != first
+
+    run_page(tmp_path, """
+const p1 = { pilot: { mode: "copilot", engine: { running: true, last_tick_at: "2026-10-01T10:00:00Z" } } };
+const p2 = { pilot: { mode: "copilot", engine: { running: true, last_tick_at: "2026-10-01T10:00:30Z" } } };
+if (semantic(p1) !== semantic(p2)) throw new Error("semantic should ignore last_tick_at");
+""")
+
+
+def test_entered_at_is_cached_and_skipped_for_done_tasks(twenty, home, monkeypatch):  # noqa: F811
+    from swfactory.app import why as app_why
+
+    repo, store, _ = twenty
+    done_task = f"{CHANGE}-15"  # done
+    blocked_task = f"{CHANGE}-01"  # in_progress -> block it
+    store.update_task(blocked_task, lambda s: {**s, "state": "blocked", "blocked_reason": "paused"}, "block")
+
+    ev_opens: list[str] = []
+    real_entered_at = TaskStore.entered_at
+    real_path_open = Path.open
+
+    def counted_open(self, *args, **kwargs):
+        if self.name.endswith(".events.jsonl"):
+            ev_opens.append(self.name)
+        return real_path_open(self, *args, **kwargs)
+
+    entered_calls: list[str] = []
+
+    def counted_entered_at(self, task_id):
+        entered_calls.append(task_id)
+        return real_entered_at(self, task_id)
+
+    monkeypatch.setattr(Path, "open", counted_open)
+    monkeypatch.setattr(TaskStore, "entered_at", counted_entered_at)
+
+    board_collect._rows.clear()
+    collect(repo, home)
+    assert done_task not in entered_calls
+    assert blocked_task in entered_calls
+    first_val = store.entered_at(blocked_task)
+    assert first_val is not None
+
+    ev_opens.clear()
+    entered_calls.clear()
+    collect(repo, home)
+    assert done_task not in entered_calls
+    assert ev_opens == []  # cached by (mtime, size)
+    assert app_why.explain_task(
+        task_catalog.catalog(task_context.Context(repo.root, store), sync=False)[done_task],
+        store.read_task(done_task), task_context.Context(repo.root, store),
+    )["code"] in ("done", "merged_cleanup")
+    assert done_task not in entered_calls
+
+
+def test_build_task_facts_memoizes_dependencies_per_snapshot(repo, fake_orca, home, monkeypatch, capsys):  # noqa: F811
+    from swfactory.app import why as app_why
+
+    monkeypatch.chdir(repo.root)
+    folder = repo.root / FOLDER
+    folder.mkdir(parents=True)
+    head, tail = DESIGN.split("## Acceptance criteria\n")[0], DESIGN.split("## Risks")[1]
+    # Diamond dependency: 1 -> (2, 3) -> 4 -> 5
+    criteria = "".join(f"- AC-0{i}: Given {i}, when it runs, then it works — verified by: test\n"
+                       for i in range(1, 6))
+    deps = {1: [], 2: [f"{CHANGE}-01"], 3: [f"{CHANGE}-01"], 4: [f"{CHANGE}-02", f"{CHANGE}-03"], 5: [f"{CHANGE}-04"]}
+    blocks = "".join(f"- id: {CHANGE}-0{i}\n  title: Task {i}\n  depends_on: {json.dumps(deps[i])}\n"
+                     f"  complexity: normal\n  review: [quality]\n  acceptance:\n    AC-0{i}: manual\n"
+                     for i in range(1, 6))
+    (folder / "design.md").write_text(
+        f"{head}## Acceptance criteria\n{criteria}\n## Approach\nRule.\n\n## Implementation notes\n`src/`.\n\n"
+        f"## Tasks\n```yaml\n{blocks}```\n\n## Risks{tail}"
+    )
+    assert main(["design", "approve", CHANGE, "--message", f"approve {CHANGE}"]) == 0
+    capsys.readouterr()
+
+    built: list[str] = []
+    real_build = app_why.build_task_facts
+
+    def counted_build(task, *args, **kwargs):
+        built.append(str(task["id"]))
+        return real_build(task, *args, **kwargs)
+
+    monkeypatch.setattr(app_why, "build_task_facts", counted_build)
+    board_collect._rows.clear()
+    collect(repo, home)
+    # Without memoization, diamond 1 <- (2,3) <- 4 <- 5 builds 1 many times; with memoization, once per task.
+    assert len(built) == 5 and len(set(built)) == 5
+
+
+def test_watch_merges_reads_only_changed_waiting_records(twenty, home, monkeypatch):  # noqa: F811
+    from swfactory.board import merges as board_merges
+
+    repo, store, _ = twenty
+    ctx = task_context.Context(repo.root, store)
+    cat = task_catalog.catalog(ctx, sync=False)
+    monkeypatch.setattr(board_merges, "check_merge", lambda c, tid: ({"merged": False}, []))
+    board_merges._merge_checks.clear()
+    board_merges.watch_merges(ctx, catalog=cat)
+
+    reads: list[str] = []
+    real_read_task = TaskStore.read_task
+
+    def counted_read_task(self, task_id):
+        reads.append(task_id)
+        return real_read_task(self, task_id)
+
+    monkeypatch.setattr(TaskStore, "read_task", counted_read_task)
+    board_merges.watch_merges(ctx, catalog=cat)
+    assert reads == []  # unchanged records are not re-read
+
+
+def test_collect_skips_subagent_scan_for_done_tasks(twenty, home, monkeypatch):  # noqa: F811
+    from swfactory.adapters import agents as agent_providers
+
+    repo, store, workspaces = twenty
+    done_ws = {str(workspaces[f"{CHANGE}-{n:02}"].resolve()) for n, s in enumerate(STATES, 1) if s == "done"}
+    scanned: list[str] = []
+    for provider in agent_providers.PROVIDERS:
+        orig = provider.subagents
+
+        def spy(home_dir, ws, roots=None, _orig=orig):
+            scanned.append(str(ws.resolve()))
+            return _orig(home_dir, ws, roots=roots)
+
+        monkeypatch.setattr(provider, "subagents", spy)
+
+    board_collect._rows.clear()
+    collect(repo, home)
+    assert not any(p in done_ws for p in scanned)
+
+
+def test_snapshot_bounded_wait_when_refresh_hangs():
+    clock, compute = [0.0], Computing()
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0], wait_timeout=0.05)
+    body, etag = snapshot.get()
+    assert json.loads(body)["value"] == 0
+
+    compute.value = 1
+    compute.release.clear()
+    clock[0] = 10.0
+    assert snapshot.get() == (body, etag)  # kicks off hung background refresh
+
+    snapshot.invalidate()
+    result: list[tuple[bytes, str]] = []
+    reader = threading.Thread(target=lambda: result.append(snapshot.get()), daemon=True)
+    reader.start()
+    reader.join(0.5)
+    assert not reader.is_alive()
+    assert result == [(body, etag)]
+
+    compute.release.set()
+    snapshot.close()
+
+
+def test_prune_clears_done_and_removed_tasks_from_caches_and_starts(twenty, home):  # noqa: F811
+    from swfactory.board import merges as board_merges
+    from swfactory.board import starts as board_starts
+    from swfactory.board import watch as board_watch
+
+    repo, store, _ = twenty
+    root = str(store.root)
+    done_id = f"{CHANGE}-15"
+    removed_id = f"{CHANGE}-999"
+    for tid in (done_id, removed_id):
+        board_watch.ci_cache[(root, tid)] = (1.0, 1.0, {"status": "passed"})
+        board_watch.scan_cache[(root, tid)] = (1.0, 1.0, None)
+        board_merges._merge_checks[(root, tid)] = (1.0, "t", None)
+        board_collect._sensitive_cache[(root, tid)] = ((), (), 1.0, [])
+        board_starts._starts[(root, tid)] = {"failed": {"reason": "x", "at": "t"}}
+    board_collect._rows[(root, removed_id)] = ((), 1.0, {})
+
+    collect(repo, home)
+    for tid in (done_id, removed_id):
+        assert (root, tid) not in board_watch.ci_cache
+        assert (root, tid) not in board_watch.scan_cache
+        assert (root, tid) not in board_merges._merge_checks
+        assert (root, tid) not in board_collect._sensitive_cache
+        assert (root, tid) not in board_starts._starts
+    assert (root, removed_id) not in board_collect._rows
+
+
+def test_board_log_rotates_at_size(tmp_path, monkeypatch):
+    from swfactory.board import audit as board_audit
+
+    log = tmp_path / "board.log"
+    monkeypatch.setattr(board_audit, "LOG_MAX_BYTES", 200)
+    for i in range(10):
+        board_audit.log_action(log, "/api/tasks/todo", {"task": f"CHG-1.{i}"}, 200, None)
+    backup = tmp_path / "board.log.1"
+    assert backup.exists()
+    assert log.stat().st_size < 200
+
+
+def test_page_bounds_per_task_maps(tmp_path):
+    run_page(tmp_path, """
+const tasks = [];
+const changes = [];
+for (let i = 0; i < 80; i++) {
+  tasks.push({ id: `T-${i}`, change: `C-${i}`, title: `T ${i}`, state: "ready", column: "planning" });
+  changes.push({ id: `C-${i}`, title: `C ${i}`, phase: "approved", tasks: [`T-${i}`] });
+}
+use({ repo: "demo", tasks, changes, counts: { planning: 0, development: 0 } });
+for (let i = 0; i < 80; i++) {
+  cacheSet(ui.tokens, `T-${i}`, { total: i });
+  cacheSet(ui.timelines, `T-${i}`, { rounds: [] });
+  cacheSet(ui.design, `C-${i}`, { markdown: "x" });
+  cacheSet(ui.commands, `R-${i}`, "cmd");
+}
+if (Object.keys(ui.tokens).length > UI_CACHE_LIMIT) throw new Error("tokens unbounded");
+if (Object.keys(ui.timelines).length > UI_CACHE_LIMIT) throw new Error("timelines unbounded");
+if (Object.keys(ui.design).length > UI_CACHE_LIMIT) throw new Error("design unbounded");
+if (Object.keys(ui.commands).length > UI_CACHE_LIMIT) throw new Error("commands unbounded");
+if (!ui.tokens["T-79"] || ui.tokens["T-0"]) throw new Error("expected LRU eviction of oldest");
+
+// Removed task/change entries are pruned on next use()
+use({ repo: "demo", tasks: [tasks[79]], changes: [changes[79]], counts: { planning: 0, development: 0 } });
+if (Object.keys(ui.tokens).length !== 1 || !ui.tokens["T-79"]) throw new Error("expected removed tasks pruned");
+if (Object.keys(ui.design).length !== 1 || !ui.design["C-79"]) throw new Error("expected removed changes pruned");
+""")

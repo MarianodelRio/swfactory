@@ -13,7 +13,10 @@ from typing import Any
 from swfactory.core.output import mask_secrets
 
 CACHE_SECONDS = 2.0  # a snapshot older than this is recomputed behind the next request
-UNSHOWN = {"generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of"}
+WAIT_SECONDS = 5.0  # how long a poll after an action waits for a running refresh before serving the last board
+UNSHOWN = {
+    "generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of", "last_tick_at",
+}
 
 
 def _without(value: Any, keys: set[str]) -> Any:
@@ -48,9 +51,9 @@ class Snapshot:
     action (`invalidate`), wait for one."""
 
     def __init__(self, compute: Callable[[bool], dict[str, Any]], interval: float = CACHE_SECONDS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, wait_timeout: float = WAIT_SECONDS) -> None:
         self._compute = compute  # its argument: whether the periodic jobs may run too
-        self._interval, self._clock = interval, clock
+        self._interval, self._clock, self._wait_timeout = interval, clock, wait_timeout
         self._done = threading.Condition()
         self._data: dict[str, Any] | None = None
         self._shown: dict[str, Any] | None = None
@@ -61,10 +64,18 @@ class Snapshot:
         self._thread: threading.Thread | None = None
 
     def _ensure_ready(self) -> None:
-        """Called holding `self._done`. Waits on first load or invalidation; refreshes in background if stale."""
+        """Called holding `self._done`. Waits on first load or invalidation (bounded once a board
+        exists); refreshes in background if stale."""
+        deadline = time.monotonic() + self._wait_timeout
         while self._data is None or self._built < self._wanted:
             if self._running:
-                self._done.wait()
+                if self._data is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    self._done.wait(timeout=remaining)
+                else:
+                    self._done.wait()
             elif self._data is None:
                 self._first()
             else:
@@ -95,8 +106,12 @@ class Snapshot:
             if fresh and ((with_jobs and not self._jobs) or self._clock() - self._at > self._interval):
                 if not self._running:
                     self._start()
+                deadline = time.monotonic() + self._wait_timeout
                 while self._running:
-                    self._done.wait()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._done.wait(timeout=remaining)
             assert self._shown is not None
             return self._shown
 

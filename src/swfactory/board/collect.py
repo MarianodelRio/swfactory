@@ -38,10 +38,10 @@ from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
-from swfactory.domain.why import is_needs_you
+from swfactory.domain.why import TaskFacts, is_needs_you
 from swfactory.store import config, locks, runs
 from swfactory.store import pilot as store_pilot
-from swfactory.store.state import State, empty_state, iso, now
+from swfactory.store.state import State, empty_state, iso, now, prune_entered_at
 from swfactory.store.state import parse as parse_stamp
 
 QUICK_OPEN_DAYS = 7
@@ -86,7 +86,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
         stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
         records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
-    _prune(ctx, catalog)
+    done_ids = {tid for tid, rec in records.items() if rec is not None and rec["state"] == "done"}
+    _prune(ctx, catalog, done_ids)
     watch.fetch_ci(ctx, records)
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
               git.ref_tips([f"refs/remotes/origin/{base}", f"refs/heads/{base}"], ctx.main_checkout)
@@ -98,6 +99,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     pilot_state = store_pilot.read(ctx.store.root)
     pilot_held = pilot_state.get("held") if pilot_state.get("mode") != "copilot" else {}
     now_at = now()
+    task_extras: dict[str, dict[str, Any]] = {}
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
@@ -113,7 +115,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         if place := places.get(task["id"]):  # set every time: it changes without the task changing
             row["verify_lock"] = place
         row["design_changed"] = active and not task["approved"]
-        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
+        row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index,
+                                     scan_subagents=(record["state"] != "done"))
                        if record and record.get("workspace") else [])
         if ((row["review_status"] or {}).get("review") in ("running", "pending")
                 and row["state"] in ("in_review", "to_merge")):
@@ -147,27 +150,40 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in approvals]
         row["integrate"] = task_views.integrate_mode(task, cfg)
+        task_extras[task["id"]] = {
+            "liveness": row["liveness"],
+            "broken": row["broken_link"],
+            "statuses": row["review_status"] or {},
+            "ci": row["ci"],
+            "scanning": row["code_scanning"],
+            "merge_wait_error": (row["merge_wait"] or {}).get("error"),
+            "merge_wait_checked_at": (row["merge_wait"] or {}).get("checked_at"),
+            "start_failed": row["start_failed"],
+            "starting_since": (row["starting"] or {}).get("since"),
+            "pilot_held": pilot_held,
+            "sensitive": row["sensitive"],
+            "unpublished": row["unpublished"],
+        }
+        rows.append(row)
+    facts_cache: dict[str, TaskFacts] = {}
+    for row in rows:
+        tid = row["id"]
+        extra = task_extras[tid]
         row["why"] = app_why.explain_task(
-            task, record, ctx,
+            catalog[tid], records[tid], ctx,
             cfg=cfg, at=now_at, all_tasks=catalog, records=records,
             run_index=run_index, planning_doc=plan, verify_places=places,
             landing=landing, accounts=accounts, ask_ci=False, ask_base=False,
-            liveness=row["liveness"], broken=row["broken_link"],
-            statuses=row["review_status"] or {}, ci=row["ci"],
-            scanning=row["code_scanning"],
-            merge_wait_error=(row["merge_wait"] or {}).get("error"),
-            merge_wait_checked_at=(row["merge_wait"] or {}).get("checked_at"),
-            start_failed=row["start_failed"],
-            starting_since=(row["starting"] or {}).get("since"),
-            pilot_held=pilot_held,
-            sensitive=row["sensitive"],
-            unpublished=row["unpublished"],
+            facts_cache=facts_cache, task_extras=task_extras, **extra,
         )
         row["why_needs_you"] = is_needs_you(row["why"])
         if row["why"]["code"] == "pilot_held":  # counted, in the title and notified like any task that waits
             row["attention"] = {"kind": "pilot_held", "text": row["why"]["text"], "msg": row["why"]["msg"]}
-        rows.append(row)
     rows.sort(key=_order)
+
+    rows_by_change: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        rows_by_change.setdefault(str(row["change"]), []).append(row)
 
     groups = {k: v for k, v in (plan.get("groups") or {}).items() if isinstance(v, str)}
     designers = plan.get("designers")
@@ -182,7 +198,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["attention"] = attention.change_attention(change, agent)
         change["why"] = app_why.explain_change(
-            change, rows, ctx, at=now_at, run_index=run_index, planning_doc=plan
+            change, rows_by_change.get(change["id"], ()), ctx, at=now_at, run_index=run_index, planning_doc=plan
         )
         change["why_needs_you"] = is_needs_you(change["why"])
     ideas = []
@@ -383,17 +399,18 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
     return found
 
 
-def _prune(ctx: Context, task_ids: Any) -> None:
-    """Forget the tasks this repository no longer has."""
+def _prune(ctx: Context, task_ids: Any, done_ids: Any = ()) -> None:
+    """Forget tasks that left the catalog, and prune active/waiting caches of done tasks."""
     root = str(ctx.store.root)
-    stale: set[tuple[str, str]] = {k for k in [*_rows, *watch.ci_cache, *watch.scan_cache, *_sensitive_cache]
-                                 if k[0] == root and k[1] not in task_ids}
-    for key in stale:
+    done = set(done_ids)
+    for key in [k for k in _rows if k[0] == root and k[1] not in task_ids]:
         _rows.pop(key, None)
-        watch.ci_cache.pop(key, None)
-        watch.scan_cache.pop(key, None)
+    for key in [k for k in _sensitive_cache if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
         _sensitive_cache.pop(key, None)
-    board_merges.prune(root, task_ids)
+    watch.prune(root, task_ids, done)
+    board_merges.prune(root, task_ids, done)
+    board_starts.prune(ctx.store.root, task_ids, done)
+    prune_entered_at(ctx.store.root, task_ids, done)
 
 
 def _number(task_id: str) -> tuple[int, ...]:

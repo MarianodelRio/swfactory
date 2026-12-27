@@ -394,3 +394,39 @@ def test_list_runs_skips_stray_non_run_id_files(tmp_path):
     run = create(tmp_path)
     (tmp_path / "runs" / f"._{run['id']}.json").write_bytes(b"\x00\x05\x16\x07")
     assert [r["id"] for r in runs.list_runs(tmp_path)] == [run["id"]]
+
+
+def test_by_subject_caches_unchanged_run_files(tmp_path, monkeypatch):
+    r1 = create(tmp_path, subject={"kind": "task", "id": "CHG-1.1"})
+    r2 = create(tmp_path, subject={"kind": "task", "id": "CHG-1.2"})
+    runs.update(tmp_path, r1["id"], lambda r: {**r, "status": "finished", "ended_at": "2026-10-01T10:00:00Z"})
+
+    reads: list[str] = []
+    real_read = runs.read
+
+    def counted_read(root, run_id):
+        reads.append(run_id)
+        return real_read(root, run_id)
+
+    monkeypatch.setattr(runs, "read", counted_read)
+    first = runs.by_subject(tmp_path)
+    assert set(first) == {("task", "CHG-1.1"), ("task", "CHG-1.2")}
+    assert len(reads) == 2
+
+    reads.clear()
+    second = runs.by_subject(tmp_path)
+    assert second == first
+    assert reads == []
+
+    # Modifying one run re-reads only that run; deleting a run removes it from the index.
+    runs.update(tmp_path, r2["id"], lambda r: {**r, "status": "finished", "ended_at": "2026-10-01T10:05:00Z"})
+    reads.clear()
+    third = runs.by_subject(tmp_path)
+    assert third[("task", "CHG-1.2")][0]["status"] == "finished"
+    assert reads == [r2["id"]]
+
+    (tmp_path / "runs" / f"{r1['id']}.json").unlink()
+    reads.clear()
+    fourth = runs.by_subject(tmp_path)
+    assert ("task", "CHG-1.1") not in fourth
+    assert reads == []

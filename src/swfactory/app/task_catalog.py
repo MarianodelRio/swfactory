@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from pathlib import Path
 from typing import Any, cast
 
 from swfactory.app import replies
@@ -64,26 +66,65 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
     return warnings
 
 
+_catalog_lock = threading.Lock()
+_catalog_cache: dict[str, dict[str, tuple[tuple[Any, ...], bool, list[dict[str, Any]]]]] = {}
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
     """Every task of every approved, not rejected change: id -> task definition plus `change`
     and whether the change's approval is still valid. Syncs each change with its design first,
     unless `sync` is False (read-only views)."""
     tasks: dict[str, dict[str, Any]] = {}
-    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+    dir_key = str(ctx.changes_dir)
+    folders = design_model.change_folders(ctx.changes_dir)
+    with _catalog_lock:
+        dir_cache = dict(_catalog_cache.get(dir_key, {}))
+    present: set[str] = set()
+    updates: dict[str, tuple[tuple[Any, ...], bool, list[dict[str, Any]]]] = {}
+    for change_id, folder in folders:
         tasks_file = folder / "tasks.yaml"
         if not tasks_file.exists() or (folder / "rejection.json").exists():
             continue
-        approval = design_model.approval_of(folder)
-        current = design_model.digest((folder / "design.md").read_text(encoding="utf-8"))
-        approved = approval is not None and approval.get("design_digest") == current
-        data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
-        if sync and approval is not None:
-            sync_with_design([str(task["id"]) for task in data.get("tasks", [])], approved, ctx.store,
+        present.add(change_id)
+        design_file = folder / "design.md"
+        approval_file = folder / "approval.json"
+        stamp = (_file_stamp(design_file), _file_stamp(tasks_file), _file_stamp(approval_file))
+        hit = dir_cache.get(change_id)
+        if hit is not None and hit[0] == stamp:
+            approved, folder_tasks = hit[1], hit[2]
+            approval_present = stamp[2] is not None
+        else:
+            approval = design_model.approval_of(folder)
+            current = design_model.digest(design_file.read_text(encoding="utf-8"))
+            approved = approval is not None and approval.get("design_digest") == current
+            approval_present = approval is not None
+            data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
+            folder_tasks = [
+                {**task, "change": change_id, "approved": approved,
+                 "design": f".factory/changes/{folder.name}/design.md",
+                 "design_path": str(design_file)}
+                for task in data.get("tasks", [])
+            ]
+            updates[change_id] = (stamp, approved, folder_tasks)
+        if sync and approval_present:
+            sync_with_design([str(task["id"]) for task in folder_tasks], approved, ctx.store,
                              change_id=change_id, ctx=ctx)
-        for task in data.get("tasks", []):
-            tasks[str(task["id"])] = {**task, "change": change_id, "approved": approved,
-                                      "design": f".factory/changes/{folder.name}/design.md",
-                                      "design_path": str(folder / "design.md")}
+        for task in folder_tasks:
+            tasks[str(task["id"])] = dict(task)  # callers may change their copy, never the cache
+    with _catalog_lock:
+        cached = _catalog_cache.setdefault(dir_key, {})
+        for cid, val in updates.items():
+            cached[cid] = val
+        for stale in [cid for cid in cached if cid not in present]:
+            cached.pop(stale, None)
     return tasks
 
 
