@@ -10,7 +10,7 @@ from typing import Any
 
 from swfactory.app import planning, task_context
 from swfactory.app.pilot_actions import ACTIONS, PILOT_LEAD_NOTE, execute_action
-from swfactory.app.pilot_facts import RUNNING_STATES, collect_facts, effective_max, facts_from_snapshot
+from swfactory.app.pilot_facts import UNSET, RUNNING_STATES, collect_facts, effective_max, facts_from_snapshot
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import say
@@ -47,7 +47,7 @@ def _pilot_next(
     records: Mapping[str, State | None] | None = None,
     run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
     places: Mapping[str, Mapping[str, Any]] | None = None,
-    landing: Mapping[str, Any] | None = None,
+    landing: Mapping[str, Any] | None = UNSET,
     accounts: dict[str, Any] | None = None,
     active_action: tuple[str, str] | None = None,
 ) -> tuple[domain_pilot.PilotFacts, domain_pilot.Decision]:
@@ -77,12 +77,17 @@ def board_payload(
     plan: Mapping[str, Any],
     *,
     active_action: tuple[str, str] | None = None,
+    catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    records: Mapping[str, State | None] | None = None,
+    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
+    landing: Mapping[str, Any] | None = UNSET,
 ) -> dict[str, Any]:
-    """The `pilot` object included in `/api/board`."""
+    """The `pilot` object included in `/api/board`; the board passes what it already read."""
     pilot_state, warning = store_pilot.load(ctx.store.root)
     max_running, max_source = effective_max(pilot_state, cfg)
     facts, decision = _pilot_next(
         ctx, pilot_state, rows=rows, usage_entries=usage_entries, cfg=cfg, plan=plan, active_action=active_action,
+        catalog=catalog, records=records, run_index=run_index, landing=landing,
     )
     engine = store_pilot.engine_status(ctx.store.root)
     if warning and not engine.get("error"):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -43,12 +44,13 @@ def check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
     return found
 
 
-def watch_merges(ctx: Context) -> list[str]:
+def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None = None) -> list[str]:
     """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
     answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
     root, now_ = str(ctx.store.root), time.monotonic()
     due: list[str] = []
-    for task_id in task_catalog.catalog(ctx, sync=False):
+    tasks = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
+    for task_id in tasks:
         cached = _merge_checks.get((root, task_id))
         stale = cached is None or now_ - cached[0] >= MERGE_WAIT_SECONDS
         if stale and _waits_for_merge(ctx.store.read_task(task_id)):

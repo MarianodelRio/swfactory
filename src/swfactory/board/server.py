@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.app import design, sync, task_merges, task_remote_checks
+from swfactory.app import design, sync, task_catalog, task_merges, task_remote_checks
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
@@ -90,6 +90,24 @@ def _http_status(error: FactoryError) -> int:
         error.exit_code, 500)
 
 
+def _accepts_gzip(header: str | None) -> bool:
+    """Whether the request's `Accept-Encoding` header permits gzip."""
+    if not header:
+        return False
+    for part in header.split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() == "gzip":
+            for param in params.split(";"):
+                k, _, v = param.strip().partition("=")
+                if k.strip().lower() == "q":
+                    try:
+                        return float(v.strip()) > 0
+                    except ValueError:
+                        return False
+            return True
+    return False
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -127,8 +145,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             task_merges.record_merges(ctx)
             task_remote_checks.record_deploys(ctx)  # also only observed facts: the repo's read-only checks
             merges_at[0] = time.monotonic()
+        catalog = task_catalog.catalog(ctx, sync=False)
         if jobs:
-            board_merges.watch_merges(ctx)  # a merge on GitHub is noticed within seconds, only for tasks ready to merge
+            board_merges.watch_merges(ctx, catalog=catalog)  # a merge on GitHub is noticed soon for to_merge tasks
         if usage["accounts"] is None or time.monotonic() - usage["at"] > board_usage.USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())
         ctx.use_accounts(usage["accounts"])
@@ -138,12 +157,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         local_usage = {name: got for name, cache in usage_caches.items() if not (orca_found[name].get("session")
                        or orca_found[name].get("weekly")) and (got := cache.get()) is not None}
         return board_collect.collect(ctx, home, local_usage=local_usage, fetch_antigravity=False,
-                                     orca_at=usage["as_of"])
+                                     orca_at=usage["as_of"], catalog=catalog)
 
     snapshot_cache = board_cache.Snapshot(compute)
     pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         timeout = 30  # an idle connection must not hold a thread forever
 
         def _allowed(self) -> bool:
@@ -168,10 +188,13 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 return self._send(200, "text/html; charset=utf-8", html)
             if path == "/api/board":
                 try:
-                    body, etag = snapshot_cache.get()
-                    headers = {"Cache-Control": "no-cache", "ETag": etag}
+                    want_gz = _accepts_gzip(self.headers.get("Accept-Encoding"))
+                    body, etag, is_gz = snapshot_cache.get_encoded(want_gz)
+                    headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
                     if self.headers.get("If-None-Match") == etag:
                         return self._send(304, "application/json", b"", headers)
+                    if is_gz:
+                        headers["Content-Encoding"] = "gzip"
                     return self._send(200, "application/json", body, headers)
                 except Exception as exc:  # the page shows it and keeps polling
                     error = {"error": mask_secrets(f"{type(exc).__name__}: {exc}")}
@@ -232,7 +255,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if self.path in ACTIONS:
                 return self._action()
             try:
-                self._send(200, "application/json", b'{"stopping": true}')
+                self.close_connection = True
+                self._send(200, "application/json", b'{"stopping": true}',
+                           {"Cache-Control": "no-store", "Connection": "close"})
             finally:
                 # An authenticated stop remains valid if the client disconnects mid-response.
                 stopping.set()
@@ -299,11 +324,17 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("X-Frame-Options", "DENY")
                 self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
-                for name, value in (headers or {"Cache-Control": "no-store"}).items():
+                send_headers = headers or {"Cache-Control": "no-store"}
+                for name, value in send_headers.items():
                     self.send_header(name, value)
+                if status >= 400:
+                    if "Connection" not in send_headers:
+                        self.send_header("Connection", "close")
+                    self.close_connection = True
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if body:
+                    self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True  # the client went away: nobody to answer, nothing to report
 

@@ -46,11 +46,13 @@ from swfactory.store.state import parse as parse_stamp
 
 QUICK_OPEN_DAYS = 7
 ROW_SECONDS = 60.0  # the longest a task's row is reused while nothing it is made of changes
+SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when the git index is unchanged
 
 
 def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
             fetch_antigravity: bool = True, orca_at: str | None = None,
-            local_usage: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+            local_usage: dict[str, dict[str, Any]] | None = None,
+            catalog: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
@@ -77,11 +79,12 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                 local_usage[provider.name] = got
     transcripts = claude_adapter.roots(home, accounts)
     rows = []
-    catalog = task_catalog.catalog(ctx, sync=False)
+    catalog = catalog if catalog is not None else task_catalog.catalog(ctx, sync=False)
+    run_index = runs.by_subject(ctx.store.root)
     stamps, records = {}, {}
     for task_id in catalog:  # the stamp first: a write meanwhile only recomputes the row next time
         stamps[task_id] = _stamp(ctx.store.root / f"{task_id}.json")
-        records[task_id] = limits.refresh(task_id, ctx, home)
+        records[task_id] = limits.refresh(task_id, ctx, home, run_index=run_index)
     _prune(ctx, catalog)
     watch.fetch_ci(ctx, records)
     shared = (_stamp(ctx.main_checkout / ".factory" / "config.toml"), base,
@@ -89,7 +92,6 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
               if base and any(records.values()) else "")
     heads = (git.worktree_heads(ctx.main_checkout)
              if any(r is not None and r["state"] in task_views.ACTIVE for r in records.values()) else {})
-    run_index = runs.by_subject(ctx.store.root)
     places = locks.verify_places(ctx.store.root)
     landing = locks.landing_holder(ctx.store.root)
     pilot_state = store_pilot.read(ctx.store.root)
@@ -215,12 +217,13 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
         "analysis": improve_run.board_state(run_index),
-        "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan),
+        "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan, catalog=catalog, records=records,
+                                         run_index=run_index, landing=landing),
     }
 
 
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
-_sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], list[dict[str, Any]]]] = {}
+_sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], tuple[str, ...], float, list[dict[str, Any]]]] = {}
 UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on", "account_error"}
 UNREAD_RUN = {"started"}
 
@@ -325,10 +328,31 @@ def _approval_waiting(record: State | None) -> bool:
         return False
 
 
+def _index_path(cwd: Path) -> Path | None:
+    """The git index file for `cwd` (checkout or worktree), without spawning git."""
+    resolved = cwd.resolve()
+    for folder in (resolved, *resolved.parents):
+        dot_git = folder / ".git"
+        if dot_git.is_dir():
+            return dot_git / "index"
+        if dot_git.is_file():
+            try:
+                text = dot_git.read_text(encoding="utf-8")
+            except OSError:
+                return None
+            for line in text.splitlines():
+                if line.startswith("gitdir:"):
+                    target = line[len("gitdir:"):].strip()
+                    if target:
+                        return (folder / target) / "index"
+            return None
+    return None
+
+
 def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Context,
                stamps: tuple[Any, ...], heads: dict[Path, str] | None = None) -> list[dict[str, Any]]:
     """The sensitive categories an active task touches (see `task_approvals.sensitive_state`), reused while its
-    record, config, base, workspace commit and uncommitted paths stay the same."""
+    record, config, base, workspace commit and git index stay the same (rechecked every `SENSITIVE_SECONDS`)."""
     if not (cfg["approvals"]["categories"] and record and record.get("workspace")):
         return []
     cwd = task_context.workspace_path(record)
@@ -336,16 +360,23 @@ def _sensitive(task_id: str, record: State | None, cfg: dict[str, Any], ctx: Con
     if not cwd.is_dir() or base is None:
         return []
     try:
-        # read here, not from the poll's map: this cache has no expiry, so its key must be today's commit
-        key = (*stamps, git.head(cwd), tuple(git.pending_paths(cwd)))
+        head = _workspace_head(cwd, heads)
+        idx_path = _index_path(cwd)
+        idx_stamp = _stamp(idx_path) if idx_path is not None else None
+        key = (*stamps, head, idx_stamp)
         cache_key = (str(ctx.store.root), task_id)
         cached = _sensitive_cache.get(cache_key)
-        if cached and cached[0] == key:
-            return cached[1]
+        now_mono = time.monotonic()
+        if cached is not None and cached[0] == key and now_mono - cached[2] < SENSITIVE_SECONDS:
+            return cached[3]
+        pending = tuple(git.pending_paths(cwd))
+        if cached is not None and cached[0][:-1] == (*stamps, head) and cached[1] == pending:
+            _sensitive_cache[cache_key] = (key, pending, now_mono, cached[3])
+            return cached[3]
         found = task_approvals.sensitive_state(record, base, cwd, cfg)
     except FactoryError:  # the board shows the task anyway
         return []
-    _sensitive_cache[cache_key] = (key, found)
+    _sensitive_cache[cache_key] = (key, pending, time.monotonic(), found)
     return found
 
 

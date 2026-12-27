@@ -900,3 +900,19 @@ def test_limit_text_describe_uses_supplied_labels():
     assert text == "⏸ Claude limit (reset time unknown)"
     unknown = limit_text.describe({"provider": "nope", "resets_at": None}, labels={})
     assert unknown == "⏸ Usage limit (reset time unknown)"
+
+
+def test_limits_refresh_reuses_run_index(working, home, monkeypatch):  # noqa: F811
+    ctx = context(working)
+    run_index = runs.by_subject(ctx.store.root)
+    list_calls = 0
+    real_list = runs.list_runs
+
+    def counted_list(root):
+        nonlocal list_calls
+        list_calls += 1
+        return real_list(root)
+
+    monkeypatch.setattr(runs, "list_runs", counted_list)
+    limits.refresh(TASK, ctx, home, run_index=run_index)
+    assert list_calls == 0

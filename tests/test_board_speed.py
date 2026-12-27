@@ -1,15 +1,18 @@
 """What the board costs: git calls and YAML parses of a warm collect, when its reuse is dropped,
 the stale-while-revalidate snapshot and the ETag."""
 
+import gzip
+import http.client
 import json
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import pytest
 import yaml
 from conftest import CHANGE, DESIGN, FOLDER
-from test_board import board_task, collect, get, home, live, post  # noqa: F401
+from test_board import board_task, collect, get, home, live, post, run_page  # noqa: F401
 
 from swfactory.adapters import git as swgit
 from swfactory.app import sync, task_catalog, task_context
@@ -18,7 +21,7 @@ from swfactory.board import collect as board_collect
 from swfactory.cli.dispatch import main
 from swfactory.core import file_policy
 from swfactory.domain import design_model, verification
-from swfactory.store import config
+from swfactory.store import config, locks, runs
 from swfactory.store.state import TaskStore, empty_state
 
 STATES = ["in_progress"] * 6 + ["in_review"] * 4 + ["to_merge"] * 4 + ["done"] * 4 + [None] * 2
@@ -324,16 +327,160 @@ def test_collect_falls_back_to_git_head_when_workspace_is_missing_from_worktree_
                                if s in ("in_progress", "in_review")}
 
 
-def test_sensitive_reads_each_workspace_head_for_its_cache_key(twenty, home, monkeypatch):  # noqa: F811
-    # The approval-category cache never expires, so its key is the commit read now, not the poll's map
-    repo, _, _ = twenty
+def test_sensitive_warm_collect_spawns_no_git_and_refreshes_on_index_or_ttl(twenty, home, monkeypatch):  # noqa: F811
+    repo, _, workspaces = twenty
     settings = repo.root / ".factory" / "config.toml"
     settings.write_text('[approvals.categories.auth]\npaths = ["src/auth/**"]\n')
     board_collect._rows.clear()
     board_collect._sensitive_cache.clear()
     collect(repo, home)
+
     head_calls = []
+    pending_calls = []
     real_head = swgit.head
+    real_pending = swgit.pending_paths
     monkeypatch.setattr(swgit, "head", lambda cwd: head_calls.append(cwd) or real_head(cwd))
+    monkeypatch.setattr(swgit, "pending_paths", lambda cwd: pending_calls.append(cwd) or real_pending(cwd))
+
+    # Warm steady poll spawns zero git calls for sensitive paths
     collect(repo, home)
-    assert len(head_calls) == ACTIVE
+    assert head_calls == []
+    assert pending_calls == []
+
+    # Staging a sensitive file updates the worktree index mtime -> shows on the very next poll
+    first_task = f"{CHANGE}-01"
+    auth_dir = workspaces[first_task] / "src" / "auth"
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    (auth_dir / "login.py").write_text("TOKEN = 1\n", encoding="utf-8")
+    swgit.run(["add", "src/auth/login.py"], cwd=workspaces[first_task])
+    data = collect(repo, home)
+    row = next(t for t in data["tasks"] if t["id"] == first_task)
+    assert row["sensitive"][0]["category"] == "auth"
+    assert row["sensitive"][0]["files"] == ["src/auth/login.py"]
+
+    # Unstaged edit without index change shows once TTL (~15s) expires
+    second_task = f"{CHANGE}-02"
+    auth_dir2 = workspaces[second_task] / "src" / "auth"
+    auth_dir2.mkdir(parents=True, exist_ok=True)
+    (auth_dir2 / "session.py").write_text("S = 1\n", encoding="utf-8")
+    monkeypatch.setattr(board_collect, "SENSITIVE_SECONDS", 0.0)
+    data2 = collect(repo, home)
+    row2 = next(t for t in data2["tasks"] if t["id"] == second_task)
+    assert row2["sensitive"][0]["category"] == "auth"
+    assert row2["sensitive"][0]["files"] == ["src/auth/session.py"]
+
+
+def test_collect_reads_runs_landing_and_catalog_once(twenty, home, monkeypatch):  # noqa: F811
+    repo, _, _ = twenty
+    board_collect._rows.clear()
+    board_collect._sensitive_cache.clear()
+    counts = {"list_runs": 0, "landing": 0, "catalog": 0}
+    real_list_runs = runs.list_runs
+    real_landing = locks.landing_holder
+    real_catalog = task_catalog.catalog
+
+    def counted_list_runs(*args, **kwargs):
+        counts["list_runs"] += 1
+        return real_list_runs(*args, **kwargs)
+
+    def counted_landing(root):
+        counts["landing"] += 1
+        return real_landing(root)
+
+    def counted_catalog(ctx, sync=True):
+        counts["catalog"] += 1
+        return real_catalog(ctx, sync=sync)
+
+    monkeypatch.setattr(runs, "list_runs", counted_list_runs)
+    monkeypatch.setattr(locks, "landing_holder", counted_landing)
+    monkeypatch.setattr(task_catalog, "catalog", counted_catalog)
+    collect(repo, home)
+    assert counts["list_runs"] == 1
+    assert counts["landing"] == 1
+    assert counts["catalog"] == 1
+
+
+def test_the_etag_ignores_checked_at_and_as_of(tmp_path):
+    def payload(checked_at, as_of, value):
+        return {
+            "generated_at": "t",
+            "value": value,
+            "usage": [{"provider": "claude", "as_of": as_of, "session": {"used_percent": 10}}],
+            "tasks": [{"merge_wait": {"checked_at": checked_at, "error": None}}],
+        }
+
+    boards, clock = iter([payload("t1", "a1", 1), payload("t2", "a2", 1), payload("t2", "a2", 2)]), [0.0]
+    snapshot = cache.Snapshot(lambda jobs: next(boards), interval=2.0, clock=lambda: clock[0])
+    _, first = snapshot.get()
+    clock[0] = 3.0
+    snapshot.get()
+    _, same = settled(snapshot)
+    clock[0] = 6.0
+    snapshot.get()
+    _, other = settled(snapshot)
+    assert same == first and other != first
+
+    run_page(tmp_path, """
+const p1 = { usage: [{ provider: "claude", as_of: "t1" }], tasks: [{ merge_wait: { checked_at: "c1" } }] };
+const p2 = { usage: [{ provider: "claude", as_of: "t2" }], tasks: [{ merge_wait: { checked_at: "c2" } }] };
+if (semantic(p1) !== semantic(p2)) throw new Error("semantic should ignore checked_at and as_of");
+""")
+
+
+def test_server_serves_gzip_http11_304_and_closes_on_error(live):  # noqa: F811
+    url = live[0]
+    parsed = urllib.parse.urlparse(url)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    try:
+        conn.request("GET", "/api/board", headers={"Accept-Encoding": "gzip"})
+        resp = conn.getresponse()
+        raw_gz = resp.read()
+        assert resp.version == 11
+        assert resp.status == 200
+        assert resp.getheader("Content-Encoding") == "gzip"
+        assert resp.getheader("Vary") == "Accept-Encoding"
+        assert int(resp.getheader("Content-Length") or "0") == len(raw_gz)
+        etag = resp.getheader("ETag")
+        assert etag
+
+        # Same keep-alive connection: 304 with If-None-Match
+        conn.request("GET", "/api/board", headers={"Accept-Encoding": "gzip", "If-None-Match": etag})
+        resp304 = conn.getresponse()
+        body304 = resp304.read()
+        assert resp304.status == 304 and body304 == b""
+
+        # Uncompressed request decodes to identical JSON
+        conn.request("GET", "/api/board", headers={"Accept-Encoding": "identity"})
+        resp_plain = conn.getresponse()
+        raw_plain = resp_plain.read()
+        assert resp_plain.status == 200
+        assert resp_plain.getheader("Content-Encoding") is None
+        assert json.loads(gzip.decompress(raw_gz)) == json.loads(raw_plain)
+
+        # Error response includes Connection: close
+        conn.request("GET", "/nonexistent")
+        err_resp = conn.getresponse()
+        err_resp.read()
+        assert err_resp.status == 404
+        assert err_resp.getheader("Connection") == "close"
+    finally:
+        conn.close()
+
+
+def test_fresh_data_waits_for_an_old_board_while_polls_get_the_last_one():
+    clock, compute = [0.0], Computing()
+    snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0])
+    body, etag = snapshot.get()
+    assert snapshot.data(fresh=True)["value"] == 0  # fresh enough: no computation
+    clock[0], compute.value = 100.0, 1
+    compute.release.clear()
+    got: list[dict] = []
+    engine = threading.Thread(target=lambda: got.append(snapshot.data(fresh=True)))
+    engine.start()
+    time.sleep(0.05)
+    assert not got  # the engine waits for the new board...
+    assert snapshot.get() == (body, etag)  # ...while a poll gets the last one at once
+    compute.release.set()
+    engine.join(5)
+    assert got and got[0]["value"] == 1
+    snapshot.close()

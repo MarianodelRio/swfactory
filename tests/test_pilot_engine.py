@@ -668,6 +668,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pass"}])
     board_watch.ci_cache.clear()
     monkeypatch.setattr(task_publish, "publish", pending_publish)
+    snapshot.invalidate()  # CI changed on GitHub: the next board shows it
     with store_pilot.engine_lock(ctx.store.root):
         engine.tick(lock_held=True)
     assert lock_states == [False]  # click lock NOT held while merging!
@@ -818,3 +819,33 @@ def test_board_pilot_status_and_status_give_same_next(
         **s, "held": {f"{CHANGE}-02": {"action": "start", "error": "boom", "at": now(), "code": "waiting_dependency"}},
     })
     check_same()
+
+
+def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
+    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _ctx(pilot_repo)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    body0, etag0 = snapshot.get()
+
+    invalidations = 0
+    real_invalidate = snapshot.invalidate
+
+    def counted_invalidate() -> None:
+        nonlocal invalidations
+        invalidations += 1
+        real_invalidate()
+
+    monkeypatch.setattr(snapshot, "invalidate", counted_invalidate)
+    no_json = type(
+        "NoJson", (), {"loads": lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("unexpected json.loads"))},
+    )()
+    monkeypatch.setattr(board_pilot, "json", no_json, raising=False)
+
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    assert invalidations == 0
+    assert snapshot.get() == (body0, etag0)
+    snapshot.close()
