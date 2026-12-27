@@ -135,7 +135,8 @@ class Element extends Node {
   set textContent(v) { this.children = v === null || v === undefined ? [] : [String(v)]; }
 }
 const byId = {};
-for (const id of ["drawer", "live", "updated", "banner", "main", "repo", "usage", "usage-btn", "usage-panel",
+for (const id of ["drawer", "live", "updated", "banner", "main", "repo", "pilot", "pilot-btn", "pilot-panel",
+                  "usage", "usage-btn", "usage-panel",
                   "base", "tab-planning", "count-planning", "tab-development", "count-development", "dialog"]) {
   byId[id] = new Element("div");
   byId[id].attrs.id = id;

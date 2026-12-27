@@ -11,6 +11,7 @@ import swfactory
 from swfactory.app import (
     design,
     improve_run,
+    pilot,
     planning,
     task_approvals,
     task_blocks,
@@ -57,6 +58,8 @@ def test_every_action_has_examples_and_passes_through_act(tmp_path: Path, monkey
     monkeypatch.setattr(task_launch, "open_run", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(task_publish, "publish", lambda *_a, **_k: ({}, []))
     monkeypatch.setattr(improve_run, "start", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(pilot, "set_mode", lambda *_a, **_k: ({}, []))
+    monkeypatch.setattr(pilot, "set_paused", lambda *_a, **_k: ({}, []))
 
     for route, action in registry.ACTIONS.items():
         assert isinstance(action, spec.Action)

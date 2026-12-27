@@ -72,6 +72,8 @@ DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
 UNBLOCK_TASK = "/api/tasks/unblock"
 RECOVER_TASK = "/api/tasks/recover"
 CLEANUP_TASK = "/api/tasks/cleanup"
+PILOT_MODE = "/api/pilot/mode"
+PILOT_PAUSE = "/api/pilot/pause"
 ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 

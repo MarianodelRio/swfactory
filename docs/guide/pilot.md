@@ -34,6 +34,8 @@ clears these failures.
 
 ## Turning it on and off
 
+Use the **Execution mode** button in the board's header or the CLI:
+
 ```
 swfactory pilot mode pilot [--max N]   # on; starts the board in the background
 swfactory pilot pause                  # nothing new starts; running agents keep working

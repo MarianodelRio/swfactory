@@ -77,6 +77,10 @@ function renderNow() {
   frame = 0;
   if (!data) return;
   $("repo").textContent = data.repo;
+  if ($("pilot")) {
+    $("pilot").hidden = !(data && data.pilot);
+    if ($("pilot").hidden && pilotOpen) setPilotOpen(false);
+  }
   $("usage").hidden = !visibleUsage().length;
   if ($("usage").hidden && usageOpen) setUsageOpen(false);
   $("base").hidden = !data.base; $("base").textContent = data.base || "";
@@ -120,9 +124,32 @@ function renderAnalyze() {
     btn.onclick = () => analyzeDialog();
   }
 }
+let pilotKey = "", pilotOpen = false;
+function setPilotOpen(open) {
+  pilotOpen = open;
+  if (open && usageOpen) setUsageOpen(false);
+  $("pilot-btn").setAttribute("aria-expanded", String(open));
+  $("pilot-panel").hidden = !open;
+  if (open) { pilotKey = ""; renderPilot(); }
+}
+function renderPilot() {
+  if (!data || !data.pilot || !$("pilot-btn")) return;
+  pilotButton($("pilot-btn"));
+  if (!pilotOpen) return;
+  const eng = data.pilot.engine || {};
+  const busy = [ui.pending["pilot:mode"], ui.pending["pilot:pause"], ui.pending["pilot:max"], ui.pending["pilot:quota"]].join(",");
+  const key = JSON.stringify([data.pilot, busy, eng.last_tick_at ? ago(eng.last_tick_at) : ""]);
+  const typing = document.activeElement && document.activeElement.tagName === "INPUT"
+    && $("pilot-panel").contains(document.activeElement);  // never rebuild a field the person is typing in
+  if (key !== pilotKey && !typing) {
+    pilotKey = key;
+    $("pilot-panel").replaceChildren(...pilotPanel());
+  }
+}
 let usageKey = "", usageOpen = false;
 function setUsageOpen(open) {
   usageOpen = open;
+  if (open && pilotOpen) setPilotOpen(false);
   $("usage-btn").setAttribute("aria-expanded", String(open));
   $("usage-panel").hidden = !open;
   if (open) { usageKey = ""; renderUsage(); }
@@ -144,6 +171,7 @@ function tick() {
       if (node.textContent !== text) node.textContent = text;
     }
     renderUsage();  // a window that resets empties without new data
+    renderPilot();
   }
   const live = $("live");
   if (EMBEDDED) {
@@ -282,7 +310,8 @@ async function fetchBoard() {
     clearTimeout(timer);
   }
 }
-const working = () => Boolean(data) && ((data.ideas || []).some((i) => i.state === "designing")
+const working = () => Boolean(data) && ((data.pilot && data.pilot.mode !== "copilot" && !data.pilot.paused)
+  || (data.ideas || []).some((i) => i.state === "designing")
   || Boolean(data.analysis && data.analysis.agent && data.analysis.agent.active)
   || data.tasks.some((t) =>
   waitsForMerge(t)  // a merge on GitHub shows within seconds
@@ -323,8 +352,12 @@ $("search").addEventListener("input", (e) => { ui.query = e.target.value; syncSe
 if ($("search-clear")) $("search-clear").addEventListener("click", (e) => {
   e.preventDefault(); ui.query = ""; $("search").value = ""; syncSearchIcons(); $("search").focus(); render();
 });
+if ($("pilot-btn")) $("pilot-btn").addEventListener("click", (e) => { e.stopPropagation(); setPilotOpen(!pilotOpen); });
 $("usage-btn").addEventListener("click", (e) => { e.stopPropagation(); setUsageOpen(!usageOpen); });
-document.addEventListener("click", (e) => { if (usageOpen && !$("usage").contains(e.target)) setUsageOpen(false); });
+document.addEventListener("click", (e) => {
+  if (usageOpen && !$("usage").contains(e.target)) setUsageOpen(false);
+  if (pilotOpen && $("pilot") && !$("pilot").contains(e.target)) setPilotOpen(false);
+});
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !phone) {
     event.preventDefault(); $("search").focus(); return;
@@ -332,6 +365,7 @@ document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
   if (event.key === "Escape") {
     if ($("dialog").open) return;
+    if (pilotOpen) { setPilotOpen(false); $("pilot-btn").focus(); return; }
     if (usageOpen) { setUsageOpen(false); $("usage-btn").focus(); return; }
     if (typing) document.activeElement.blur(); else closeDrawer();
     return;

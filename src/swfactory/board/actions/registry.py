@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from swfactory.app.task_context import Context
-from swfactory.board.actions import design, idea, improve, run, task
+from swfactory.board.actions import design, idea, improve, pilot, run, task
 from swfactory.board.actions.spec import Action, Params, Result
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
@@ -34,6 +34,8 @@ _ORDERED: tuple[Action, ...] = (
     task.UNBLOCK_TASK,
     task.RECOVER_TASK,
     task.CLEANUP_TASK,
+    pilot.PILOT_MODE,
+    pilot.PILOT_PAUSE,
 )
 
 

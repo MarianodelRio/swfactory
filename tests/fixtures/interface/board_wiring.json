@@ -686,5 +686,39 @@
       ],
       "kwargs": {}
     }
+  ],
+  "pilot-mode": [
+    {
+      "fn": "pilot.set_mode",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "pilot"
+      ],
+      "kwargs": {
+        "max_running": 2,
+        "quota_threshold": 90,
+        "changed_by": "board"
+      }
+    }
+  ],
+  "pilot-pause": [
+    {
+      "fn": "pilot.set_paused",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {
+        "changed_by": "board"
+      }
+    }
   ]
 }

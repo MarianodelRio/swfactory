@@ -286,7 +286,12 @@ def board_payload(
         "quota_threshold": int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD),
         "running": facts.running_count,
         "next": decision["next"],
-        "engine": {"alive": engine["alive"], "running": engine["running"], "error": engine["error"]},
+        "engine": {
+            "alive": engine["alive"],
+            "running": engine["running"],
+            "last_tick_at": engine["last_tick_at"],
+            "error": engine["error"],
+        },
         "recent": store_pilot.read_log(ctx.store.root, limit=20),
     }
 
@@ -414,6 +419,7 @@ def set_mode(
     mode: str,
     *,
     max_running: int | None = None,
+    quota_threshold: int | None = None,
     changed_by: str = "cli",
 ) -> tuple[dict[str, Any], list[str]]:
     """Switch Pilot mode (`copilot` | `pilot`; `autopilot` refused in PR 1)."""
@@ -424,6 +430,9 @@ def set_mode(
         raise FactoryError("not_supported", "Autopilot mode is not yet implemented", EXIT_PRECONDITION)
     if max_running is not None and not 1 <= max_running <= 10:
         raise FactoryError("usage_error", "max_running must be between 1 and 10", EXIT_USAGE,
+                           next="swfactory pilot mode --help")
+    if quota_threshold is not None and not 50 <= quota_threshold <= 100:
+        raise FactoryError("usage_error", "quota_threshold must be between 50 and 100", EXIT_USAGE,
                            next="swfactory pilot mode --help")
     if mode == "pilot" and task_context.opener(ctx).name == "manual":
         raise FactoryError(
@@ -451,6 +460,8 @@ def set_mode(
         state["held"] = {}
         if max_running is not None:
             state["max_running"] = max_running
+        if quota_threshold is not None:
+            state["quota_threshold"] = quota_threshold
         state["changed_at"] = clock.now()
         state["changed_by"] = changed_by
         return state
