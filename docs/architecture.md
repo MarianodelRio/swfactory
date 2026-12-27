@@ -48,6 +48,8 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/sensitive.py` — pure `[approvals.categories]` matching and approval digest checks.
 - `domain/task_states.py` — task state machine: transitions, blocked reasons, and their guards.
 - `domain/verification.py` — explicit execution identities and their acceptance/check obligations.
+- `domain/why.py` — deterministic task explanation (`why` code, text, next step, and actor).
+- `domain/why_planning.py` — deterministic change and idea explanations for Planning and `status`.
 
 ### `adapters/` (layer 2)
 
@@ -74,12 +76,13 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 - `store/pilot.py` — `pilot.json`, bounded `pilot-log.jsonl` (1000→500 lines, masked), and `locks/pilot.lock` / `locks/pilot.holder`.
 - `store/runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer); liveness is the record plus the wrapper's pid and start time, never a terminal.
 - `store/state.py` — the only module that writes task state files in `.factory/state/`.
+- `store/workspace_numbers.py` — per-task workspace numbers, 10-port blocks, and unique IDs in `.factory/state/workspaces.json`.
 
 ### `app/` (layer 4)
 
 Application workflows and use cases; may import `core/` through `store/`.
 
-- **Tasks & context**: `app/task_context.py`, `app/task_catalog.py`, `app/task_claim.py`, `app/task_launch.py`, `app/task_branch.py`, `app/task_blocks.py`, `app/task_recover.py`, `app/task_resume.py`, `app/task_finish.py`, `app/task_publish.py`, `app/task_merges.py`, `app/task_cleanup.py`, `app/task_show.py`, `app/task_status.py`, `app/task_views.py`, `app/task_cards.py`.
+- **Tasks & context**: `app/task_context.py`, `app/task_catalog.py`, `app/task_claim.py`, `app/task_launch.py`, `app/task_branch.py`, `app/task_blocks.py`, `app/task_recover.py`, `app/task_resume.py`, `app/task_finish.py`, `app/task_publish.py`, `app/task_merges.py`, `app/task_cleanup.py`, `app/task_show.py`, `app/task_status.py`, `app/task_views.py`, `app/task_cards.py`, `app/why.py`.
 - **Verification, freshness & approvals**: `app/task_execution.py`, `app/task_verify.py`, `app/task_evidence.py`, `app/task_approvals.py`, `app/task_remote_checks.py`, `app/freshness.py` (ADR 0002 incoming-file rule, runs no `git` itself), `app/memory.py` (`swfactory memory check`).
 - **Reviews & landing**: `app/reviews.py`, `app/review_status.py`, `app/reviewers.py`, `app/landing.py` (serial per-repo PR merge), `app/pr_body.py`, `app/sync.py`.
 - **Design, planning & quick mode**: `app/design.py`, `app/planning.py`, `app/quick.py`, `app/quick_records.py`.
@@ -98,8 +101,8 @@ Local HTTP board server and snapshot assembly; may import `core/` through `super
 
 - `board/server.py` — standard-library HTTP server (`127.0.0.1`, polls `/api/board`, `/api/design`, `/api/tokens`, `/api/timeline`, action routes).
 - `board/daemon.py` — detached board server lifecycle (`start`, `stop`, `status`, `running`, `open_board`, `TOKEN_HEADER`).
-- `board/collect.py`, `board/cache.py`, `board/attention.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag caching, attention items, token/timeline views, usage and CI polling, and the Pilot engine thread.
-- `board/actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`, `task.py`, `run.py`, `idea.py`, `improve.py`), and registry/dispatcher (`registry.py`).
+- `board/collect.py`, `board/cache.py`, `board/attention.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag and gzip caching, attention items, token/timeline views, usage and CI polling, and the Pilot engine thread.
+- `board/actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`, `task.py`, `run.py`, `idea.py`, `improve.py`, `pilot.py`), and registry/dispatcher (`registry.py`).
 - `board/page.py` and `board/template.py` — renders the HTML page and offline snapshot from `templates/board/` (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, `js/*.js` ordered by `PARTS` in `board/template.py`, and `i18n/*.json`).
 
 ### `cli/` (layer 7)

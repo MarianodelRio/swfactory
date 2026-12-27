@@ -24,7 +24,7 @@ branches and pull requests (see Workflow and `docs/decisions/0001-maintain-with-
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest` (about 3000 tests, a few minutes)
+- Test: `uv run pytest` (about 3800 tests, a few minutes)
 - Lint: `uv run ruff check .`
 - Typecheck: `uv run mypy src`
 - Build: `uv build`

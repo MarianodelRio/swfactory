@@ -77,9 +77,9 @@ The design viewer opens with the summary described above, with **Approve**, **Re
 ## Execution mode
 
 The header's **Execution mode** button shows whether swfactory is in **Copilot** (default), **Pilot**
-(`Pilot · 2/3`), **Paused**, or **Pilot stopped** (with a red dot when the engine stopped or hit
+(`Pilot · 2/3`), **Autopilot** (`Autopilot · 2/3`), **Paused**, or **Pilot stopped** (with a red dot when the engine stopped or hit
 an error). Opening it lets you switch between Copilot, Pilot and Autopilot (Autopilot merges on its own, so it asks for a second click), pause or continue, change how many
-tasks run at once and the quota threshold, and see the engine state, what comes next, and the last
+tasks run at once and the quota threshold (`Don't start above N % quota`, 50–100 %, default 90 %), and see the engine state, what comes next, and the last
 20 decisions. See [Pilot mode](pilot.md) for the rules.
 
 ## Usage
@@ -111,8 +111,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   for a problem (interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
   with **Resume** when its session can continue and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
   *Asks you* or *Needs you* (asking, waiting for a permission, or its turn ended without finishing), *Waiting for the review* (it waits in the background
-  for its reviewer) or working. Tasks whose CI is still running show `CI running` without raising an alert. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub` (and shows `Code scanning: pending` until CodeQL has analysed the head commit).
-  Only warnings that belong to no card go above the columns.
+  for its reviewer) or working. Tasks whose CI is still running show `Waiting for CI` without raising an alert; a card whose CI failed offers **Fix CI** once (`[git] ci_fix = "once"`) when no agent is running, an unpublished `pr` task shows **Not published** with **Publish**, and a `merge`-mode task with green CI offers **Publish**. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub` (and shows `Code scanning: pending` until CodeQL has analysed the head commit).
+  Only warnings that belong to no card go above the columns. Cards slide smoothly to their new position when they move (unless reduced motion is enabled in the browser).
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   The card moves to *In progress* as **Starting…** at once, in every tab, while the workspace is created; a second
@@ -179,8 +179,8 @@ choice for that tab. The text can look a little soft there, since the phone show
 
 ## Running, closing and snapshots
 
-The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 3 seconds while an agent works or a review
-runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
+The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 2 seconds while Pilot is active (and not paused), an agent works, a review
+runs, a task waits for its merge on GitHub, an idea is being designed or a usage analysis runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The `/api/board` endpoint sends gzip-compressed JSON with an `ETag` (`304 Not Modified` when nothing changed), and the page skips re-rendering when only clocks tick. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden, so the board also stays open. It is light or dark like your
@@ -199,8 +199,8 @@ process or user on the same machine can read the board and act on it: it is mean
 single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
-minute it fetches `origin` and records the tasks whose work was merged (`to_merge` → `done`), and it
-marks the tasks whose agents stopped at a usage limit. A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
+minute it fetches `origin`, records the tasks whose work was merged (`to_merge` → `done`) and retries pending `cleanup = "always"` removals, and it
+marks the tasks whose agents stopped at a usage limit. (When Pilot or Autopilot is turned on, its engine runs in the background every 30 seconds; see [Pilot mode](pilot.md).) A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 **Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
 changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
@@ -229,10 +229,9 @@ Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses a
 - the agents' own session folders, for Claude's subagent descriptions and Codex sessions (Antigravity's are not read yet).
 
 The board never reads Orca's files or asks Orca which agents run. The session folders are internal
-formats of Claude Code and Codex: if one can't be read, the header marks it *unavailable* and the
-rest of the board keeps working.
+formats of Claude Code and Codex: if one can't be read, the rest of the board keeps working.
 
 ---
 
 ← [Previous: Following the work](status.md) · [Back to the guide](../guide.md) ·
-[Next: What lives in your repository](repository.md) →
+[Next: Pilot mode](pilot.md) →

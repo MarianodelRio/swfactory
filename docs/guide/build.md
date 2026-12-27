@@ -185,7 +185,11 @@ from the base (one rule, [ADR 0002](../decisions/0002-one-freshness-rule.md)):
 
 `swfactory task update` and `swfactory task show` say it in `freshness` (`since`, `incoming`, `kind`,
 `verify`, `review`, `reasons`: each reason is a file and why, for example `pyproject.toml: dependency
-manifest`) and `task update` prints it as a warning. A conflict resolved by hand in code, or in a memory
+manifest`) and `task update` prints it as a warning. With opt-in
+[`[verify] after_update = "ci"`](configuration.md#verify) in a PR flow (`git.pr_on_done != "never"`),
+an unrelated update (`kind = "code"`) keeps passed `ci = true` checks valid (`"the PR's CI confirms"`),
+while non-`ci` checks and any `overlap` update still re-run locally (`task show --full` `ci_owed`,
+`task finish` and the PR body name what CI still owes). A conflict resolved by hand in code, or in a memory
 document, counts as your change and makes the evidence and the review stale as any change of yours does.
 
 The lead agent does this before verifying and before finishing. If the task is still behind at
@@ -317,6 +321,7 @@ GitHub's grace period for checks to appear. If you merge the PR meanwhile, the t
 
 `git.pr_on_done` decides whether `task finish` sets `next_step` to publish and the agent offers it (`offer`), `task finish` publishes in-process right away when `integrate = "pr"` (returning `published`, or a warning and `next_step` on error; with `integrate = "merge"` the agent runs `task publish --wait-ci`) (`always`), or it stays unpublished (`never`). A finished `integrate = "pr"` task without a PR yet is marked `unpublished: true` and shows **Not published** with a **Publish** button on the board.
 `swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link, or `pending` until CodeQL has analysed the head commit). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, publish does not merge a PR that adds alerts (or is still `pending`) and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
+When GitHub Actions CI fails on a task's PR, `swfactory task rework <task> --ci` starts one automatic fix attempt with the failing job log tails (`[git] ci_fix = "once"` by default; `"off"` disables it); a second failure waits for you.
 The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
@@ -340,8 +345,10 @@ a workspace with uncommitted files, nor one where an agent (lead, reviewer, suba
 
 Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
 dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
-`swfactory task cleanup <task>` again (with `cleanup = "always"` it is not retried on its own), or
-add `--ignore-hook-failure` to remove it anyway. If you remove a worktree by hand
+`swfactory task cleanup <task>` again, or add `--ignore-hook-failure` to remove it anyway. With
+`git.cleanup = "always"`, swfactory closes ended agents' terminals first, retries pending cleanups
+on `swfactory sync` and board refresh if a workspace was kept, and keeps merge warnings on the task
+record to show once on its board card. If you remove a worktree by hand
 (`git worktree remove`), the archive hook does not run.
 
 ## Quick changes: `/factory-quick`

@@ -23,8 +23,9 @@ step. `--full` (next to `--json`, on every command) returns everything.
 
 | Command | Compact output |
 |---|---|
-| `task show` | id, title, state, reason, branch, workspace path, next step, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, and for a claimed, unfinished task its models and `behind` (base commits the branch lacks), an open rework, the usage limit that blocks it |
-| `status` | summary counts; each task's id, state, next step and, when there is something, attention (`--full` adds `lingering_agents`: agents still running for a done task) |
+| `task show` | id, title, state, reason, branch, workspace path, next step, `why`, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, `unpublished`, `ci_fix`, and for a claimed, unfinished task its models, `sensitive`, `behind` (base commits the branch lacks), `freshness`, `verify_lock`, an open rework, the usage limit that blocks it |
+| `status` | summary counts; each task's id, state, next step, `why` (for unfinished tasks), `verify_lock`, `unpublished` and, when there is something, attention; `changes` (`why` per open change); `pilot` when active or stopped with an error (`--full` adds `lingering_agents`: agents still running for a done task) |
+| `pilot status` | Pilot mode, pause state, `max_running`, `quota_threshold`, engine liveness, `next`, `held`, and last 20 `recent` decisions (`--full` returns all `recent` entries) |
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |
 | `init --plan` | the plan without diffs (same plan id) |
@@ -63,7 +64,11 @@ remote moved too, it only warns: pull it yourself.
 - The most direct way is still to open the workspace and talk to the agent.
 - If a note changes requirements or architecture, the design has to be adjusted and approved again.
 - **Changes to a finished task** ("CHG-1.1: change X") go through `/factory-build`, which runs
-  `swfactory task rework` and launches the agent for the new attempt.
+  `swfactory task rework <task> --feedback "…"` and launches the agent for the new attempt; for a
+  failed GitHub Actions CI run, `swfactory task rework <task> --ci` starts one automatic fix attempt
+  when `[git] ci_fix = "once"`.
+- **Pilot mode** (`swfactory pilot mode`, `pilot pause`, `pilot continue`, `pilot status`): see
+  [Pilot mode](pilot.md).
 
 ## Answering an agent that asks
 
