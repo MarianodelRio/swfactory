@@ -198,6 +198,10 @@ function editIdeaDialog(idea) {
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, tr("Save")))));
 }
+function fixCiTask(task) {
+  act("fix-ci:" + task.id, "api/tasks/rework", { task: task.id, ci: true },
+    () => toast(tr("{id} is back in progress", { id: shortId(task.id) })));
+}
 function reworkDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();

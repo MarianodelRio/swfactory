@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -570,22 +571,74 @@ def set_evidence_status(commit: str, description: str, cwd: Path) -> None:
          "-f", f"context={EVIDENCE_STATUS}", "-f", f"description={description[:140]}"], cwd, NETWORK_TIMEOUT)
 
 
-def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
-    """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
-    "pending": [names]}. A failed check wins over a pending one. swfactory's own mark is not CI."""
-    args = ["pr", "checks", str(number), "--json", "name,bucket"]
+_GHA_JOB_RE = re.compile(r"/actions/runs/\d+/job/(\d+)(?:[/?#]|$)")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_TS_PREFIX_RE = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?", re.MULTILINE)
+CI_LOG_MAX_JOBS, CI_LOG_MAX_LINES, CI_LOG_MAX_CHARS = 2, 60, 4000
+
+
+def _gha_job_id(url: str) -> str | None:
+    match = _GHA_JOB_RE.search(url or "")
+    return match.group(1) if match and match.group(1).isdigit() else None
+
+def _trim_ci_log(raw: str) -> str:
+    cleaned = _TS_PREFIX_RE.sub("", _ANSI_RE.sub("", raw))
+    masked = mask_secrets(cleaned)
+    tail = "\n".join(masked.splitlines()[-CI_LOG_MAX_LINES:])
+    return tail[-CI_LOG_MAX_CHARS:] if len(tail) > CI_LOG_MAX_CHARS else tail
+
+def _pr_checks_raw(number: int, cwd: Path, timeout: float | None = None,
+                   fields: str = "name,bucket") -> list[dict[str, Any]]:
+    args = ["pr", "checks", str(number), "--json", fields]
     done = _gh_done(args, cwd, timeout)
     # gh also exits non-zero to report the outcome (8: pending), with the answer still on stdout.
     if done.returncode != 0 and not done.stdout.strip():
         if "no checks reported" in done.stderr:
-            return {"status": "none", "failed": [], "pending": []}
+            return []
         raise _gh_failure(args, done)
-    checks = [c for c in json.loads(done.stdout.strip() or "[]") if c["name"] != EVIDENCE_STATUS]
+    return [c for c in json.loads(done.stdout.strip() or "[]") if c["name"] != EVIDENCE_STATUS]
+
+
+def pr_checks(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """The pull request's CI as {"status": passed|failed|pending|none, "failed": [names],
+    "pending": [names]}. A failed check wins over a pending one. swfactory's own mark is not CI."""
+    checks = _pr_checks_raw(number, cwd, timeout, "name,bucket")
     failed = [str(c["name"]) for c in checks if c["bucket"] in ("fail", "cancel")]
     # A bucket this code does not know is not proof of success.
     pending = [str(c["name"]) for c in checks if c["bucket"] not in ("pass", "skipping", "fail", "cancel")]
     status = "failed" if failed else "pending" if pending else "passed" if checks else "none"
     return {"status": status, "failed": failed, "pending": pending}
+
+
+def pr_checks_detail(number: int, cwd: Path, timeout: float | None = None) -> dict[str, Any]:
+    """Detailed PR checks including links and `cancelled` separated from `failed`."""
+    checks = _pr_checks_raw(number, cwd, timeout, "name,bucket,link,workflow")
+    failed = [str(c["name"]) for c in checks if c.get("bucket") == "fail"]
+    cancelled = [str(c["name"]) for c in checks if c.get("bucket") == "cancel"]
+    pending = [str(c["name"]) for c in checks if c.get("bucket") not in ("pass", "skipping", "fail", "cancel")]
+    status = "failed" if (failed or cancelled) else "pending" if pending else "passed" if checks else "none"
+    return {"status": status, "failed": failed, "cancelled": cancelled, "pending": pending, "checks": checks}
+
+
+def failed_job_logs(number: int, cwd: Path, timeout: float | None = None, *,
+                    checks: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
+    """Trimmed, secret-masked `--log-failed` tails for up to 2 failing GitHub Actions jobs."""
+    items = checks if checks is not None else _pr_checks_raw(number, cwd, timeout, "name,bucket,link,workflow")
+    results: list[dict[str, str]] = []
+    for check in items:
+        if check.get("bucket") != "fail":
+            continue
+        url = str(check.get("link") or "")
+        job_id = _gha_job_id(url)
+        if not job_id:
+            continue
+        done = _gh_done(["run", "view", "--job", job_id, "--log-failed"], cwd, timeout)
+        if done.returncode != 0 or not done.stdout.strip():
+            continue
+        results.append({"name": str(check.get("name") or ""), "url": url, "tail": _trim_ci_log(done.stdout)})
+        if len(results) >= CI_LOG_MAX_JOBS:
+            break
+    return results
 
 
 CODE_SCANNING_MAX = 20  # alerts kept of a pull request (the count is still the real one)

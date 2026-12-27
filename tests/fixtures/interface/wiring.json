@@ -982,7 +982,9 @@
           "store_root": "<STATE>"
         }
       ],
-      "kwargs": {}
+      "kwargs": {
+        "ci": false
+      }
     }
   ],
   "memory check": [

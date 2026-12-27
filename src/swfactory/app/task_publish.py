@@ -77,8 +77,7 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
         data["next_step"] = f"{warning}; publish again with `{again}`, or check the CI yourself"
     elif ci["status"] == "failed":
         warning = f"PR #{number} is published, but its CI failed ({', '.join(ci['failed'])})"
-        data["next_step"] = (f"{warning}; fix the task: swfactory task rework {task_id} "
-                             f"--feedback \"<failing checks: {', '.join(ci['failed'])}>\"")
+        data["next_step"] = _ci_failed_next_step(task_id, warning, ctx, data)
     elif ci["status"] == "pending":
         warning = f"PR #{number} is published, but its CI is still running ({', '.join(ci['pending'])})"
         data["next_step"] = f"{warning}; publish again with `{again}`, or tell the person"
@@ -86,6 +85,21 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
         data["next_step"] = f"CI {ci['status']}: the person merges PR #{number}"
         return warnings
     return [*warnings, warning]
+
+
+def _ci_failed_next_step(task_id: str, warning: str, ctx: Context, data: dict[str, Any] | None = None) -> str:
+    """Next step when CI failed on publish: `--ci` once when enabled and unused, else ask the person."""
+    record = ctx.store.read_task(task_id)
+    cfg = task_context.task_config(ctx)
+    if ci_fix := (record.get("ci_fix") if record else None):
+        if data is not None:
+            data["ci_fix"] = ci_fix
+        return (f"{warning}; automatic CI fix already used: ask the person or run "
+                f"swfactory task rework {task_id} --feedback \"<what to fix>\"")
+    if cfg["git"]["ci_fix"] == "off":
+        return (f"{warning}; automatic CI fix is off: ask the person or run "
+                f"swfactory task rework {task_id} --feedback \"<what to fix>\"")
+    return f"{warning}; run one automatic CI fix: swfactory task rework {task_id} --ci --json"
 
 
 _SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not enabled for the repository"}
@@ -181,6 +195,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
             if landed.updated:
                 warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
                                 "recorded so far ran on the previous commit")
+            if not merged and ci and ci.get("status") == "failed" and blocker:
+                blocker = _ci_failed_next_step(task_id, blocker, ctx)
             if blocker:
                 warnings.append(blocker)
         if scan is None and scan_mode != "off" and not merged:
@@ -200,6 +216,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
         warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
     data: dict[str, Any] = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
                             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
+    if ci_fix := record.get("ci_fix"):
+        data["ci_fix"] = ci_fix
     if scan is not None and pull_request:
         shown = task_remote_checks.code_scanning_view(scan_mode, scan, pull_request)
         data["code_scanning"] = shown

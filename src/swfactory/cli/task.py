@@ -506,9 +506,15 @@ TASK = Group(
             help="request changes on a finished task (new attempt)",
             args=(
                 TASK_ARG,
-                arg("--feedback", required=True, help="what the person wants changed, in their words"),
+                OneOf(
+                    (
+                        arg("--feedback", help="what the person wants changed, in their words"),
+                        arg("--ci", action="store_true", help="rework once for a failed GitHub Actions CI run"),
+                    ),
+                    required=True,
+                ),
             ),
-            handler=lambda a: task_recover.rework(a.task, a.feedback, task_context()),
+            handler=lambda a: task_recover.rework(a.task, a.feedback or "", task_context(), ci=bool(a.ci)),
             examples=((TASK_ID, "--feedback", "f"),),
         ),
     ),

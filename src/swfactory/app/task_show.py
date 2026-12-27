@@ -109,6 +109,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
             "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
             "unpublished": task_views.unpublished(task, record, cfg),
             "why": why_data,
+            **({"ci_fix": record["ci_fix"]} if record and record.get("ci_fix") else {}),
             **({"ci": ci} if record and record.get("published_at") else {}),
             **({"code_scanning": scanning} if scanning else {})}
 
@@ -156,6 +157,8 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         data["freshness"] = task_evidence.task_freshness(task, record, cfg, ctx)
     if unfinished and (rework_round := task_cards.open_rework(stored)):
         data["rework"] = rework_round
+    if ci_fix := stored.get("ci_fix"):
+        data["ci_fix"] = ci_fix
     if task_states.limited(record):
         data["limit"] = stored.get("limit")
     data.update(_verify_lock(task_id, ctx))

@@ -120,6 +120,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
         row["approval_waiting"] = _approval_waiting(record)
+        row["ci_fix"] = record.get("ci_fix") if record else None
+        row["ci_fix_mode"] = cfg["git"]["ci_fix"]
         row["attention"] = attention.attention(row, needs=needs_say, account_error=account_error_say)
         row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
                                 if record and record["state"] in task_views.ACTIVE else None)

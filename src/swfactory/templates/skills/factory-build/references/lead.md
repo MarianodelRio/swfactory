@@ -132,7 +132,8 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    Antigravity, give the shell tool its longest timeout, or run it in the background and wait for
    its notification with no polling, sleeps or wakeups).
 3. If a PR was opened (by `finish` or `publish`), run `gh pr view <number> --json mergeable,mergeStateStatus`.
-   If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md`.
+   If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md` (it
+   covers the one automatic CI fix via `task rework <task> --ci --json`).
 
 Never merge any other way or with CI red or running, never force push, never delete branches or
 workspaces.

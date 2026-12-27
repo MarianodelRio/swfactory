@@ -120,6 +120,16 @@ def main(argv, cwd):
         head = flag(argv, "--head")
         listed = [{"number": p["number"], "url": p["url"]} for p in prs if p["head"] == head]
         return 0, json.dumps(listed) + "\n", ""
+    if argv[:2] == ["run", "view"]:
+        job = flag(argv, "--job")
+        logs_file = state / "job_logs.json"
+        logs = json.loads(logs_file.read_text()) if logs_file.exists() else {}
+        entry = logs.get(str(job))
+        if not entry:
+            return 1, "", f"job {job} log not found\n"
+        if entry.get("exit_code", 0) != 0:
+            return int(entry["exit_code"]), "", entry.get("stderr", "failed to fetch log") + "\n"
+        return 0, entry.get("stdout", ""), ""
     if argv[:1] == ["api"] and "/statuses/" in argv[1]:
         fields = dict(argv[i + 1].split("=", 1) for i, arg in enumerate(argv) if arg == "-f")
         with (state / "statuses.jsonl").open("a") as log:

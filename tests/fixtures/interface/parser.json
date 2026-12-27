@@ -5106,12 +5106,39 @@
               "default": null,
               "type": null,
               "choices": null,
-              "required": true,
+              "required": false,
               "help": "what the person wants changed, in their words",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--ci"
+              ],
+              "dest": "ci",
+              "nargs": 0,
+              "const": true,
+              "default": false,
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "rework once for a failed GitHub Actions CI run",
               "metavar": null
             }
           ],
-          "mutually_exclusive_groups": [],
+          "mutually_exclusive_groups": [
+            {
+              "required": true,
+              "actions": [
+                [
+                  "--feedback"
+                ],
+                [
+                  "--ci"
+                ]
+              ]
+            }
+          ],
           "subparsers": null,
           "children": []
         }
