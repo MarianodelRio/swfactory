@@ -63,13 +63,13 @@ class Snapshot:
         self._jobs = False  # whether the board kept was computed with the periodic jobs
         self._thread: threading.Thread | None = None
 
-    def _ensure_ready(self) -> None:
-        """Called holding `self._done`. Waits on first load or invalidation (bounded once a board
-        exists); refreshes in background if stale."""
+    def _ensure_ready(self, bounded: bool = True) -> None:
+        """Called holding `self._done`. Waits on first load or invalidation (once a board exists, at
+        most `wait_timeout` when `bounded`); refreshes in background if stale."""
         deadline = time.monotonic() + self._wait_timeout
         while self._data is None or self._built < self._wanted:
             if self._running:
-                if self._data is not None:
+                if bounded and self._data is not None:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         return
@@ -100,18 +100,15 @@ class Snapshot:
     def data(self, fresh: bool = False, *, with_jobs: bool = False) -> dict[str, Any]:
         """The last board dict computed. With `fresh`, a board older than the interval is recomputed
         and waited for by this caller only: polls meanwhile get the last body at once. `with_jobs` also
-        recomputes the first board, which was built without the periodic jobs."""
+        recomputes the first board, which was built without the periodic jobs. A `fresh` caller (the
+        Pilot engine, never a poll) waits as long as the refresh takes: it never decides on an old board."""
         with self._done:
-            self._ensure_ready()
+            self._ensure_ready(bounded=not fresh)
             if fresh and ((with_jobs and not self._jobs) or self._clock() - self._at > self._interval):
                 if not self._running:
                     self._start()
-                deadline = time.monotonic() + self._wait_timeout
                 while self._running:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    self._done.wait(timeout=remaining)
+                    self._done.wait()
             assert self._shown is not None
             return self._shown
 
