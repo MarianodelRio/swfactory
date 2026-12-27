@@ -231,6 +231,78 @@ approves a pending review, never bypasses a protection rule, never uses the envi
 and never runs anything against production. Without declared environments it says so instead of
 guessing.
 
+## Deterministic `why` explanations
+
+`swfactory status --json` and `swfactory task show --json` include a `why` object for each task
+(`status` also includes `changes[]` for open changes) answering why it is moving or not, what
+happens next, and who acts next (`who`: `person`, `agent`, `factory`, `ci`, or `nobody`).
+Compact `--json` omits `msg`, `next_msg`, null fields, and `why` for `done` tasks; plain
+`why` sets `partial: true` when CI was not checked (`status` asks GitHub at most once a minute).
+
+The `why.code` list is part of the public interface under semver: adding a code is a minor change,
+and renaming or removing one is a major change. Consumers must accept unknown `code` values.
+
+| Code | Who | Meaning |
+|---|---|---|
+| `start_failed` | `person` | Starting the task failed before the agent ran |
+| `starting` | `factory` | Workspace and lead agent are starting |
+| `merged_cleanup` | `person` | Merged; its workspace still exists |
+| `done` | `nobody` | Merged and nothing left to do |
+| `design_not_approved` | `person` | The change's design is not approved yet |
+| `waiting_dependency` | *(dep's who)* | Waiting for an upstream task to finish or merge |
+| `not_queued` | `person` | Ready, not in To do |
+| `ready_to_start` | `person` | Approved, in To do, ready to start |
+| `workspace_missing` | `person` | The task's workspace folder no longer exists |
+| `usage_limit` | `nobody` / `person` | Stopped at a provider usage limit (`nobody` before reset, `person` after) |
+| `design_changed` | `person` | The approved design changed; re-approval needed |
+| `design_change_requested` | `agent` / `person` | Waiting for a requested design change |
+| `paused` | `person` | Paused by the person |
+| `review_stuck` | `person` | Reviews did not converge within the configured limit |
+| `blocked` | `person` | Blocked for another reason |
+| `setup_failed` | `person` | The workspace setup hook failed |
+| `account_error` | `person` | The provider account cannot be used |
+| `agent_asks` | `person` | An agent is asking a question |
+| `agent_permission` | `person` | An agent is waiting for permission |
+| `agent_unstarted` | `person` | A manual agent run has not been started yet |
+| `agent_error` | `person` | An agent failed with an error |
+| `pr_closed` | `person` | Pull request was closed without merging |
+| `agent_closed` | `person` | Lead agent stopped before finishing |
+| `category_approval` | `person` | Waiting for approval of a sensitive category |
+| `approval_expired` | `person` | A sensitive-category approval expired |
+| `checks_queued` | `factory` | Local checks are waiting in the verify queue |
+| `checks_running` | `factory` | Local checks are running |
+| `pause_requested` | `agent` | A pause note was sent; the agent stops at its next checkpoint |
+| `review_running` | `agent` | A review round is running |
+| `reviewer_ended` | `agent` / `person` | The reviewer ended without a result |
+| `fixing_findings` | `agent` | Lead agent is fixing review findings |
+| `findings_unattended` | `person` | Review found problems and no agent is working |
+| `agent_idle` | `person` | Lead agent stopped its turn without finishing |
+| `checks_failed` | `agent` / `person` | Local checks failed |
+| `changes_requested` | `agent` | Lead agent is working on requested rework |
+| `agent_starting` | `factory` | Lead agent is starting |
+| `working_quiet` | `agent` | Lead agent is working with no checkpoint for over 10 minutes |
+| `working` | `agent` | Lead agent is working |
+| `agent_unknown` | `person` | Cannot tell whether the lead agent is running |
+| `incoming_review_running` | `agent` | Reviewing code that came in from the base branch |
+| `incoming_findings` | `person` | Review of incoming code found problems |
+| `incoming_review_needed` | `person` | New code came in that has not been reviewed |
+| `merging` | `factory` | Pull request is being merged now |
+| `ci_failed` | `person` | Pull request CI checks failed |
+| `ci_running` | `ci` | Pull request CI checks are still running |
+| `scanning_blocked` | `person` | New code scanning alerts block the merge |
+| `scanning_pending` | `ci` | Code scanning has not finished yet |
+| `not_published` | `person` | Finished locally, not published yet |
+| `pushed_no_pr` | `person` | Branch pushed without a pull request |
+| `merge_unchecked` | `person` | Cannot check GitHub for the merge |
+| `ready_to_merge` | `person` | Pull request is ready to review and merge |
+| `finished` | `person` | Finished and ready to publish or merge |
+| `unknown` | `nobody` | Fallback when no rule matched |
+
+Change codes in `status --json` (`changes[]`): `change_rejected`, `change_done`, `designer_asks`,
+`designer_permission`, `designer_unstarted`, `designer_error`, `designer_limit`, `design_revising`,
+`design_changed`, `critique_running`, `awaiting_approval`, `designer_idle`, `designing`,
+`designer_closed`, `tasks_need_you`, `tasks_moving`, `tasks_waiting`, and `unknown`.
+
 ---
 
 ← [Previous: Building a task](build.md) · [Back to the guide](../guide.md) ·

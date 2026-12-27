@@ -776,7 +776,7 @@
   "status": {
     "human": {
       "exit": 0,
-      "stdout": "summary:\n  tasks: none\ntasks:\n  -\n    id: CHG-0012-01\n    state: blocked\n    next_step: unblock\n    attention:\n      - CHG-0012-01 is blocked: why\n"
+      "stdout": "CHG-0012-01 [blocked]: blocked Next: unblock\n! CHG-0012-01 is blocked: why\n"
     },
     "human_full": {
       "exit": 0,
