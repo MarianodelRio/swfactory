@@ -60,13 +60,14 @@ def _launch(p: Params, ctx: Context) -> Result:
 
 def _rework(p: Params, ctx: Context) -> Result:
     task = p["task"]
+    ci = bool(p["ci"])
     feedback = p["feedback"] or ""
     record = ctx.store.read_task(task)
     previous = task_cards.last_attempt(record)
     lead_agent, explicit_reviewer = p["agent"] or previous.get("agent"), p["reviewer"]
     # a bad choice must fail before the task moves back to In progress
     reviewers.launch_choices(lead_agent, explicit_reviewer, ctx, previous=previous)
-    data, warnings = task_recover.rework(task, feedback, ctx)
+    data, warnings = task_recover.rework(task, feedback, ctx, ci=ci)
     try:
         launched, more = task_launch.launch(task, lead_agent, explicit_reviewer, ctx)
     except FactoryError as exc:
@@ -170,7 +171,7 @@ LAUNCH_TASK = Action(
 
 REWORK_TASK = Action(
     route="/api/tasks/rework",
-    fields=(task_id("task"), optional("feedback", limit=4000), agent("agent"), agent("reviewer")),
+    fields=(task_id("task"), optional("feedback", limit=4000), flag("ci"), agent("agent"), agent("reviewer")),
     handler=_rework,
     examples=({"task": TASK_ID, "feedback": "fix it"},),
 )

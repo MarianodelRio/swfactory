@@ -31,7 +31,9 @@ def _defaults() -> dict[str, Any]:
         "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
         # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`). `git.code_scanning`: what a
         # pull request's new code scanning alerts do: `off` (not read), `warn` (shown) or `block` (stop the merge).
-        "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn"},
+        # `git.ci_fix`: `once` (default: one automatic rework per failure cycle) or `off`.
+        "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn",
+                "ci_fix": "once"},
         # Where task workspaces are made (`root`, absent: `<repo>-worktrees` next to the repo), the untracked
         # files copied into each (`copy`, globs) and the commands run when one is made (`setup`) and removed
         # (`archive`); absent, the repo's `orca.yaml` scripts are used.
@@ -88,6 +90,7 @@ PR_MODES = ("offer", "always", "never")
 INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
 CODE_SCANNING_MODES = ("off", "warn", "block")
+CI_FIX_MODES = ("once", "off")
 CI_CHECK_MODES = ("defer", "local")
 AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
@@ -200,6 +203,7 @@ def _validate(config: dict[str, Any]) -> None:
     _choice("git.integrate", config["git"]["integrate"], INTEGRATE_MODES)
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
     _choice("git.code_scanning", config["git"]["code_scanning"], CODE_SCANNING_MODES)
+    _choice("git.ci_fix", config["git"]["ci_fix"], CI_FIX_MODES)
     if "base" in config["git"] and (not isinstance(config["git"]["base"], str) or not config["git"]["base"].strip()):
         raise _invalid(f"git.base must be a branch name, got {config['git']['base']!r}")
     _validate_workspace(config["workspace"])

@@ -111,6 +111,8 @@ def attention(
             return None
         status = (row.get("ci") or {}).get("status")
         if status == "failed":
+            if row.get("ci_fix"):
+                return {"kind": "ci_failed", **say("CI failed again after one automatic fix")}
             number = pull_request.get("number")
             return {"kind": "ci_failed", **say("PR #{number}: CI failed, do not merge it", number=number)}
         if status == "pending":

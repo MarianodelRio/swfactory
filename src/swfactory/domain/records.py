@@ -560,6 +560,18 @@ class ReworkEntry(TypedDict):
     feedback: str
     attempt: int
     commit: str | None
+    source: NotRequired[Literal["ci"]]
+    checks: NotRequired[list[str]]
+    log: NotRequired[str]
+
+
+class CiFixRecord(TypedDict):
+    head: str
+    at: str
+    checks: list[str]
+    round: int
+    log: NotRequired[str]
+    urls: NotRequired[list[str]]
 
 
 class ApprovalWait(TypedDict):
@@ -606,6 +618,7 @@ class TaskRecord(TypedDict):
     deploy: dict[str, DeployEntry]
     category_approvals: NotRequired[list[CategoryApproval]]
     rework: NotRequired[list[ReworkEntry]]
+    ci_fix: NotRequired[CiFixRecord]
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
     approval_wait: NotRequired[ApprovalWait | None]

@@ -446,6 +446,14 @@ class FakeGh(FakeTool):
         calls = [json.loads(line)["argv"] for line in file.read_text().splitlines()] if file.exists() else []
         return [c[1] for c in calls if c[:1] == ["api"] and "/code-scanning/" in c[1]]
 
+    def set_job_log(self, job_id: str, stdout: str = "", *, exit_code: int = 0, stderr: str = "") -> None:
+        """Set the `--log-failed` output (or failure) for a GitHub Actions job id."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        file = self.state / "job_logs.json"
+        logs = json.loads(file.read_text()) if file.exists() else {}
+        logs[str(job_id)] = {"stdout": stdout, "exit_code": exit_code, "stderr": stderr}
+        file.write_text(json.dumps(logs, indent=2))
+
     def fail(self, message: str = "gh: authentication required") -> None:
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "fail").write_text(message)

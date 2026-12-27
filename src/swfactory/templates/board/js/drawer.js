@@ -283,6 +283,8 @@ function nextBox(task) {
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
     if (scanning(task) || scanningPending(task)) text = [text, scanBox(task)];
     if (canAct()) actions = [
+      att && att.kind === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+        ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
       (task.unpublished || (att && att.kind === "ci_passed_merge")) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
       task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: att && att.kind === "ci_passed_merge" ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
       checkNowButton(task), button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];

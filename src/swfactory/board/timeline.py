@@ -74,9 +74,14 @@ def _timeline_step(event_name: str, at: str, state: dict[str, Any],
                 "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
     if event_name == "rework":
         last = _last_dict(state.get("rework"))
+        when = last.get("at") if isinstance(last.get("at"), str) else at
+        if last.get("source") == "ci":
+            ci_checks = ", ".join(str(c) for c in (last.get("checks") or []) if c) or "CI"
+            said = say("CI failed ({checks}); fixed automatically", checks=ci_checks)
+            return {"what": said["text"], "msg": said["msg"], "who": {"role": "lead", "provider": None}, "when": when,
+                    "stand_out": True, "tone": "amber"}, False, False
         feedback = last.get("feedback") if isinstance(last.get("feedback"), str) else ""
         said = say("Changes asked for: {feedback}", feedback=feedback) if feedback else say("Changes asked for")
-        when = last.get("at") if isinstance(last.get("at"), str) else at
         return {"what": said["text"], "msg": said["msg"], "who": {"role": "person", "provider": None}, "when": when,
                 "stand_out": True, "tone": "amber"}, False, False
     if event_name == "checkpoint":

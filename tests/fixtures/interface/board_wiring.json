@@ -236,7 +236,9 @@
           "store_root": "<STATE>"
         }
       ],
-      "kwargs": {}
+      "kwargs": {
+        "ci": false
+      }
     },
     {
       "fn": "task_launch.launch",

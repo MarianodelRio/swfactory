@@ -7,12 +7,16 @@ function phaseOf(task) {
     : att && att.kind === "blocked" ? tr("Stopped") : tr("Blocked"),
     tone: att && ["blocked", "design_change_requested", "usage_limit", "design_changed", "paused"].includes(att.kind) ? "amber" : "red" };
   if (task.state === "interrupted" || (att && att.kind === "lead_closed")) return { text: tr("Agent stopped"), tone: "red" };
-  if (task.state === "in_progress") return reworkPending(task)
-    ? { text: tr("Changes requested · round {n}", { n: task.rework.length }), tone: "blue" } : { text: tr("In progress"), tone: "blue" };
+  if (task.state === "in_progress") {
+    const ciCheck = reworkPending(task) && ciFixingCheck(task);
+    return ciCheck ? { text: tr("Fixing CI ({check})", { check: ciCheck }), tone: "blue" }
+      : reworkPending(task) ? { text: tr("Changes requested · round {n}", { n: task.rework.length }), tone: "blue" }
+      : { text: tr("In progress"), tone: "blue" };
+  }
   if (task.state === "in_review") return { text: reviewWords(task) || tr("In review"), tone: reviewTone(task) };
   if (task.state === "to_merge") return task.pull_request && task.pull_request.closed
     ? { text: tr("Pull request closed"), tone: "red" }
-    : att && att.kind === "ci_failed" ? { text: tr("CI failed"), tone: "red" }
+    : att && att.kind === "ci_failed" ? { text: task.ci_fix ? tr("CI failed again after one automatic fix") : tr("CI failed"), tone: "red" }
     : att && att.kind === "code_scanning_blocked" ? { text: tr("Auto-merge stopped"), tone: "red" }
     : att && att.kind === "review_findings" ? { text: tr("Review findings"), tone: "amber" }
     : att && att.kind === "reviewer_ended" ? { text: tr("The reviewer ended without a result"), tone: "amber" }
@@ -59,6 +63,11 @@ function reworkPending(task) {
   if (!last || task.state !== "in_progress") return false;
   return !task.last_checkpoint || Date.parse(task.last_checkpoint.at) < Date.parse(last.at);
 }
+function ciFixingCheck(task) {
+  const last = (task.rework || [])[task.rework ? task.rework.length - 1 : 0];
+  if (!last || last.source !== "ci") return null;
+  return (last.checks || []).join(", ") || "CI";
+}
 const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 // The latest thing the agent did, for the card.
 function activityOf(task) {
@@ -78,7 +87,11 @@ function activityOf(task) {
     return { text: [checks, rev === "passed" ? tr("review passed") : null].filter(Boolean).join(" · ") || tr("Finished"), at: task.updated_at };
   }
   if (task.state === "in_review") return { text: reviewWords(task) || tr("Waiting for review"), at: task.updated_at, tone: reviewTone(task) };
-  if (reworkPending(task)) return { text: task.rework[task.rework.length - 1].feedback, at: task.rework[task.rework.length - 1].at };
+  if (reworkPending(task)) {
+    const ciCheck = ciFixingCheck(task);
+    const last = task.rework[task.rework.length - 1];
+    return { text: ciCheck ? tr("Fixing CI ({check})", { check: ciCheck }) : last.feedback, at: last.at };
+  }
   if (cp) return { text: (cp.done || []).join("; ") || cp.next, at: cp.at };
   return { text: task.agent ? tr("{agent} is starting", { agent: agentName(task.agent) }) : tr("Starting"), at: task.started_at };
 }

@@ -115,7 +115,10 @@ function attentionAction(task) {
   }
   if (kind === "unpublished") return [button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }),
     button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
+  if (["ready_to_merge", "ci_failed", "ci_pending", "code_scanning_blocked"].includes(kind)) return [
+    kind === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+      ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
+    prTag(task) ? h("a", { class: kind === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
       target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
     button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (kind === "needs_you" || kind === "agent_stopped") {
