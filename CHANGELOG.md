@@ -9,6 +9,14 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-27
+
+4.3.0 was tagged but never published to PyPI: its release checks found the problem below. Upgrade from 4.2.0 straight to 4.3.1 (see 4.3.0 for everything new, and run `/factory-init` in each repository after upgrading).
+
+### Fixed
+
+- The Pilot engine again waits for a fresh board after each action instead of acting on an old one when the refresh is slow (#448).
+
 ## [4.3.0] - 2026-12-27
 
 Run `/factory-init` in each repository after upgrading: the skills and roles changed (Pilot mode, the automatic CI fix, ports per workspace, blocked-task suggestions, plain-language summaries).
@@ -789,7 +797,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.3.1...HEAD
+[4.3.1]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/MarianodelRio/swfactory/compare/v4.0.0...v4.1.0
