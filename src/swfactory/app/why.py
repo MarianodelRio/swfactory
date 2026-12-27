@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +26,9 @@ from swfactory.core.clock import now as clock_now
 from swfactory.domain import design_model, limit_text, review_policy, task_states
 from swfactory.domain.why import RunFact, TaskFacts, Why
 from swfactory.domain.why import explain_task as domain_explain_task
-from swfactory.domain.why_planning import ChangeFacts
+from swfactory.domain.why_planning import ChangeFacts, IdeaFacts
 from swfactory.domain.why_planning import explain_change as domain_explain_change
+from swfactory.domain.why_planning import explain_idea as domain_explain_idea
 from swfactory.store import locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
@@ -417,3 +418,70 @@ def explain_changes(
         )
         out.append({"id": change_id, "why": domain_explain_change(facts, now_at)})
     return out
+
+
+def _latest_designer(
+    run_index: Mapping[tuple[str, str], list[runs.Run]],
+    change_id: str,
+    idea_id: str | None = None,
+) -> RunFact | None:
+    entries = list(run_index.get(("change", change_id), []))
+    if idea_id:
+        entries = list(run_index.get(("idea", idea_id), [])) + entries
+    return _run_fact(next((r for r in reversed(entries) if r["role"] == "designer"), None))
+
+
+def explain_change(
+    change: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    ctx: Context,
+    *,
+    at: str | None = None,
+    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
+    planning_doc: Mapping[str, Any] | None = None,
+) -> Why:
+    """Explain one change from its board row and task `why`s."""
+    now_at = at or clock_now()
+    run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
+    planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
+    change_id = str(change["id"])
+    designers = planning_doc.get("designers") or {}
+    found = designers.get(change_id) if isinstance(designers, Mapping) else None
+    idea_id = found.get("idea") if isinstance(found, Mapping) and isinstance(found.get("idea"), str) else None
+    critique = change.get("critique") if isinstance(change.get("critique"), Mapping) else None
+    rejection = change.get("rejection") if isinstance(change.get("rejection"), Mapping) else None
+    own = [r for r in rows if r.get("change") == change_id and "why" in r]
+    facts = ChangeFacts(
+        id=change_id,
+        phase=str(change.get("phase") or "in_design"),
+        rejected_reason=str(rejection.get("reason")) if rejection and rejection.get("reason") else None,
+        reapproval=bool(change.get("reapproval")),
+        revising=bool(change.get("revising")),
+        critique_running=bool(critique and critique.get("status") == "running"),
+        blockers_count=len((critique or {}).get("blockers") or []),
+        designer=_latest_designer(run_index, change_id, idea_id),
+        tasks=tuple((str(r["id"]), r["why"]) for r in own),
+    )
+    return domain_explain_change(facts, now_at)
+
+
+def explain_idea(
+    idea: Mapping[str, Any],
+    ctx: Context,
+    *,
+    at: str | None = None,
+    run_index: dict[tuple[str, str], list[runs.Run]] | None = None,
+) -> Why:
+    """Explain one idea from its board row and designer run."""
+    now_at = at or clock_now()
+    run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
+    idea_id = str(idea.get("id") or "")
+    designer = _run_fact(
+        next((r for r in reversed(run_index.get(("idea", idea_id), [])) if r["role"] == "designer"), None)
+    )
+    facts = IdeaFacts(
+        id=idea_id,
+        state=str(idea.get("state") or "open"),
+        designer=designer,
+    )
+    return domain_explain_idea(facts, now_at)

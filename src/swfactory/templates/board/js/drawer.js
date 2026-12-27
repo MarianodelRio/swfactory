@@ -260,48 +260,50 @@ function agentsSection(task) {
   })));
 }
 function nextBox(task) {
-  const att = task.attention;
-  let text = null, actions = [];
-  if (task.starting) {
-    text = tr("Starting: its workspace is being created and its lead agent launched.");
-  } else if (task.column === "todo") {
-    text = task.state === "ready" ? tr("Ready to start. Starting creates its workspace and launches the lead agent.") : tr("{wait}: it can start once that is merged.", { wait: waitWords(task) });
-    if (task.start_failed) text = [text, h("div", { style: "color:var(--red)" }, attentionText(task))];
-    if (canAct()) actions = [task.start_failed ? button(tr("Dismiss"), { key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
-      button(tr("Start"), { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
-      button(tr("Move back to Planning"), { key: "todo:" + task.id, onclick: () => sendToDo(task, true) })];
-  } else if (task.column === "planning") {
-    text = task.state === "ready" ? tr("Approved and ready. Send it to To do when you want it in this round of work.") : waitWords(task) + ".";
-    if (canAct() && task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
-  } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
-    text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? msgText(att)
-      : task.ci && task.ci.status === "pending" ? (task.pull_request && task.pull_request.number ? tr("PR #{number}: Waiting for CI", { number: task.pull_request.number }) : tr("Waiting for CI"))
-      : att && att.kind === "ci_passed_merge" ? msgText(att)
-      : task.pull_request ? tr("Finished: review the pull request, then merge it on GitHub or request changes.")
-      : task.unpublished ? tr("Not published. Publish to open a pull request.")
-      : (task.next_step ? tr("Finished. {next}", { next: task.next_step }) : tr("Finished."));
-    if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
-    if (scanning(task) || scanningPending(task)) text = [text, scanBox(task)];
-    if (canAct()) actions = [
-      att && att.kind === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
-        ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-      (task.unpublished || (att && att.kind === "ci_passed_merge")) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-      task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: att && att.kind === "ci_passed_merge" ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
-      checkNowButton(task), button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
-  } else if (att) {
-    text = att.kind === "design_change_requested" && task.blocked_detail
-      ? [attentionText(task), h("div", { class: "dim", style: "margin-top:4px" }, task.blocked_detail)]
-      : attentionText(task);
-    actions = [attentionAction(task)];
-  } else if (task.state === "done") {
-    text = [tr("Merged"), " ", when(task.merged_at), "."];
-  } else if (task.verify_lock || (task.checks_failed || []).length || task.next_step) {
-    text = activityOf(task).text;
+  const w = task.why || { code: "unknown", who: "nobody", text: "", msg: null, next: "", next_msg: null, command: null, since: null };
+  const mainText = ["working", "working_quiet"].includes(w.code) && task.last_checkpoint
+    ? activityOf(task).text : whyText(task);  // while it works, its latest news says more
+  const next = whyNextText(w);
+  const extras = [];
+  if (w.code === "design_change_requested" && task.blocked_detail) {
+    extras.push(h("div", { class: "dim", style: "margin-top:4px" }, task.blocked_detail));
   }
-  if (!text) return null;
+  if (waitsForMerge(task)) extras.push(h("div", {}, mergeWaitLine(task)));
+  if (scanning(task) || scanningPending(task)) extras.push(scanBox(task));
+  let actions = [];
+  if (canAct()) {
+    if (task.column === "todo") {
+      actions = [
+        w.code === "start_failed" ? button(tr("Dismiss"), { key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+        button(tr("Start"), { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
+        button(tr("Move back to Planning"), { key: "todo:" + task.id, onclick: () => sendToDo(task, true) }),
+      ];
+    } else if (task.column === "planning") {
+      if (task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
+    } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
+      const ciMerge = isCiPassedMerge(task);
+      actions = [
+        w.code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+          ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
+        (task.unpublished || w.code === "not_published" || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+        task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: ciMerge ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+        checkNowButton(task),
+        button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) }),
+      ];
+    } else {
+      actions = [attentionAction(task)];
+    }
+  }
+  const body = h("div", {},
+    h("div", {}, mainText),
+    next ? h("div", { class: "dim", style: "margin-top:4px" }, h("b", {}, tr("Next:")), " ", next) : null,
+    w.who === "person" && w.command
+      ? h("div", { class: "agent-cmd", style: "margin-top:6px" }, h("code", { class: "mono" }, w.command), button(tr("Copy"), { cls: "sm", onclick: () => copy(w.command) }))
+      : null,
+    extras);
   const has = actions.flat().filter(Boolean).length > 0;
-  if (phone) return [h("div", { class: "callout" }, h("div", {}, text)), has ? h("div", { class: "pin" }, actions) : null];  // the action stays at the bottom
-  return h("div", { class: "callout" }, h("div", {}, text), has ? h("div", { class: "actions" }, actions) : null);
+  if (phone) return [h("div", { class: "callout" }, body), has ? h("div", { class: "pin" }, actions) : null];  // the action stays at the bottom
+  return h("div", { class: "callout" }, body, has ? h("div", { class: "actions" }, actions) : null);
 }
 const sensitiveState = (state) => ({
   needed: [tr("Approval needed"), "amber"],

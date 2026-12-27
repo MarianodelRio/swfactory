@@ -38,6 +38,7 @@ from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
+from swfactory.domain.why import is_needs_you
 from swfactory.store import config, locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, empty_state, iso, now
@@ -159,6 +160,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             sensitive=row["sensitive"],
             unpublished=row["unpublished"],
         )
+        row["why_needs_you"] = is_needs_you(row["why"])
         rows.append(row)
     rows.sort(key=_order)
 
@@ -174,9 +176,19 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         change["agent"] = board_changes.shown_agent(agent)
         change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
         change["attention"] = attention.change_attention(change, agent)
-    ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
-              **board_changes.idea_agent(idea, run_index)}
-             for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
+        change["why"] = app_why.explain_change(
+            change, rows, ctx, at=now_at, run_index=run_index, planning_doc=plan
+        )
+        change["why_needs_you"] = is_needs_you(change["why"])
+    ideas = []
+    for idea in plan.get("ideas") or []:
+        if not isinstance(idea, dict):
+            continue
+        item = {**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
+                **board_changes.idea_agent(idea, run_index)}
+        item["why"] = app_why.explain_idea(item, ctx, at=now_at, run_index=run_index)
+        item["why_needs_you"] = is_needs_you(item["why"])
+        ideas.append(item)
     usage_list = usage.usage_entries(accounts, local_usage, orca_stamp)
     return {
         "repo": ctx.main_checkout.name,

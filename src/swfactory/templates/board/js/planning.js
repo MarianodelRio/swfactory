@@ -70,16 +70,7 @@ function rejectedBlock() {
         r.reason ? h("div", { class: "rej-reason clamp-2", title: r.reason }, r.reason) : null),
       h("span", { class: "faint", style: "font-size:12px" }, when(r.rejected_at))))) : null);
 }
-// What a designer needs from the person, in words: its question when it asks one.
-const designerWords = (item) => {
-  if (item.attention.kind === "needs_you" && item.agent) {
-    if (item.agent.state === "asking" && item.agent.detail) return tr("Asks you: {detail}", { detail: item.agent.detail });
-    if (item.agent.state === "waiting") return item.agent.detail
-      ? tr("Waiting for you in its terminal: {detail}", { detail: item.agent.detail })
-      : tr("Waiting for you in its terminal");
-  }
-  return msgText(item.attention);
-};
+const designerWords = (item) => item.why ? msgText(item.why) : msgText(item.attention);
 const designerTerminal = (item, key, primary) => canAct() && item.attention && ["needs_you", "agent_stopped"].includes(item.attention.kind) && item.agent && item.agent.active && item.agent.status !== "created"
   ? [button(tr("Open terminal"), { cls: primary ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }),
      h("span", { class: "mob-only" }, tr("Answer it in its terminal on your computer"))] : null;
@@ -98,13 +89,15 @@ function ideasBlock(ideas) {
   const rows = ideas.map((idea) => {
     const designing = idea.state === "designing";
     const ended = designing && (!idea.agent || !idea.agent.active);  // its designer's terminal is closed: it does not run
-    return h("div", { class: "row" + (idea.attention ? " amber" : "") },
-      ring(idea.attention ? "waiting" : designing ? "design" : "rejected"),
+    const w = idea.why;
+    const needsYou = w ? Boolean(idea.why_needs_you && w.code !== "idea_new") : Boolean(idea.attention);
+    return h("div", { class: "row" + (needsYou ? " amber" : "") },
+      ring(needsYou ? "waiting" : designing ? "design" : "rejected"),
       h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
         ideaOriginTag(idea.origin),
-        idea.attention ? h("div", { class: "alert-line ell", title: designerWords(idea) }, designerWords(idea)) : null),
+        needsYou ? h("div", { class: "alert-line ell", title: w ? whyTooltip(w) : designerWords(idea) }, designerWords(idea)) : null),
       ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), tr("Designer ended"))
-      : idea.attention ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), tr("Needs you"))
+      : needsYou ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), tr("Needs you"))
       : designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
         tr("Designing"), " · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
       canAct() ? (designing
@@ -170,11 +163,10 @@ function groupBlock(name, changes, titled) {
 const numId = (id) => Number((String(id).match(/\d+/) || [0])[0]);
 function progress(tasks) {
   if (!tasks.length) return null;
-  const color = (t) => t.state === "done" ? "var(--green-dot)"
-    : t.state === "to_merge" ? ((t.ci && t.ci.status === "failed") || (t.attention && t.attention.kind === "code_scanning_blocked") || (t.pull_request && t.pull_request.closed) ? "var(--red-dot)"
-      : t.ci && t.ci.status === "pending" ? "var(--blue-dot)" : "var(--teal-dot)")
-    : ["blocked", "interrupted"].includes(t.state) ? "var(--red-dot)"
-    : ["in_progress", "in_review"].includes(t.state) ? "var(--blue-dot)" : null;
+  const color = (t) => {
+    const tone = whyUi(t.why).tone;
+    return tone === "grey" ? null : toneColor(tone);
+  };
   return h("span", { class: "progress", title: tasks.map((t) => `${shortId(t.id)} ${phaseOf(t).text}`).join("\n") },
     tasks.map((t) => h("i", { style: color(t) ? `background:${color(t)}` : null })));
 }
@@ -194,20 +186,25 @@ function featureRow(change) {
       onclick: () => sendable.length === 1 ? sendToDo(sendable[0]) : runBatch(sendable, (t) => "todo:" + t.id, "api/tasks/todo",
         (t) => ({ task: t.id, remove: false }), (n) => trn("Sent {count} task to To do", n)) });
   }
+  const w = change.why;
+  const needsYou = w ? Boolean(change.why_needs_you && !["tasks_waiting", "tasks_need_you"].includes(w.code)) : Boolean(change.attention);
+  const designerNeeds = w
+    ? ["designer_asks", "designer_permission", "designer_unstarted", "designer_error", "designer_limit", "designer_idle"].includes(w.code)
+    : Boolean(change.attention && ["needs_you", "agent_stopped"].includes(change.attention.kind));
   const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
       onclick: () => { toggleSet(ui.open, change.id); render(); },
       onkeydown: pressed((e) => e.currentTarget.click()) },
-    ring(change.attention ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
+    ring(needsYou ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
     h("span", { class: "titlebox" }, h("span", { class: "ell title" }, change.title,
       blockers ? [" ", h("span", { class: "tag warn", title: tr("The critical review left open blockers") }, trn("{count} blocker", blockers))] : null),
-      change.attention ? h("span", { class: "ell alert-line", title: designerWords(change) }, designerWords(change)) : null),
-    h("span", { class: `st ${change.attention ? "amber" : phase.tone} who` }, change.attention && ["needs_you", "agent_stopped"].includes(change.attention.kind) ? tr("Designer needs you")
+      needsYou ? h("span", { class: "ell alert-line", title: w ? whyTooltip(w) : designerWords(change) }, designerWords(change)) : null),
+    h("span", { class: `st ${needsYou ? "amber" : phase.tone} who` }, designerNeeds ? tr("Designer needs you")
       : change.reapproval && change.phase === "awaiting_approval" ? tr("Changed, awaiting approval") : phase.label,
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
     h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id, !actions), actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
-  return h("div", { class: "feat" + (change.attention ? " amber" : "") + (change.phase === "done" ? " done" : "") },
+  return h("div", { class: "feat" + (needsYou ? " amber" : "") + (change.phase === "done" ? " done" : "") },
     header, open ? featureBody(change, tasks) : null);
 }
 function featureBody(change, tasks) {
