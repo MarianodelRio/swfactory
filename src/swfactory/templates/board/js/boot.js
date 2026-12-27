@@ -28,7 +28,43 @@ function keepingFocus(root, replace) {
   found.focus({ preventScroll: true });
   try { found.setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ }
 }
-let frame = 0;
+let frame = 0, renderedView = "";
+const CARD_KEYS = '[data-key^="card:"], [data-key^="feat:"], [data-key^="trow:"], [data-key^="rejected:"]';
+const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function flipCards(root, enabled, replace) {
+  if (!enabled || prefersReducedMotion()) { replace(); return; }
+  const before = new Map();
+  for (const node of root.querySelectorAll(CARD_KEYS)) {
+    const key = node.dataset.key;
+    if (!key) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    before.set(key, { left: r.left, top: r.top });
+  }
+  replace();
+  for (const node of root.querySelectorAll(CARD_KEYS)) {
+    const key = node.dataset.key;
+    const prev = key && before.get(key);
+    if (!prev) continue;
+    const next = node.getBoundingClientRect();
+    if (next.width === 0 && next.height === 0) continue;
+    let dx = prev.left - next.left, dy = prev.top - next.top;
+    if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) continue;
+    if (ui.dropped && ui.dropped.key === key) {
+      dx = ui.dropped.left - next.left; dy = ui.dropped.top - next.top;
+      ui.dropped = null;
+      if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) continue;
+    }
+    if (typeof node.animate === "function") {
+      node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 300, easing: "ease-out" });
+    }
+  }
+  if (ui.dropped) {
+    const taskId = ui.dropped.key.slice(5);
+    const dlg = $("dialog");
+    if (!ui.pending["start:" + taskId] && !(dlg && dlg.open)) ui.dropped = null;
+  }
+}
 function render() {  // however many times it is asked for, once per frame
   if (!frame) frame = requestAnimationFrame(renderNow);
 }
@@ -52,7 +88,10 @@ function renderNow() {
   }
   updateTitle();
   renderAnalyze();
-  keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView()));
+  const sameView = ui.view === renderedView;
+  renderedView = ui.view;
+  flipCards($("main"), sameView, () =>
+    keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView())));
   if (ui.drawer) renderDrawer();
   tick();
 }
