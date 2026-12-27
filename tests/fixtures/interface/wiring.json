@@ -1350,6 +1350,7 @@
       ],
       "kwargs": {
         "max_running": null,
+        "confirm": false,
         "changed_by": "cli"
       }
     }
@@ -1367,6 +1368,34 @@
       ],
       "kwargs": {
         "max_running": 3,
+        "confirm": false,
+        "changed_by": "cli"
+      }
+    },
+    {
+      "fn": "board.daemon.start",
+      "args": [
+        "<MAIN>",
+        "<STATE>",
+        null
+      ],
+      "kwargs": {}
+    }
+  ],
+  "pilot mode (autopilot)": [
+    {
+      "fn": "pilot.set_mode",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "autopilot"
+      ],
+      "kwargs": {
+        "max_running": null,
+        "confirm": true,
         "changed_by": "cli"
       }
     },

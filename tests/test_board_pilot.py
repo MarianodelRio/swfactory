@@ -87,7 +87,7 @@ def test_pilot_mode_and_pause_routes(live, monkeypatch: pytest.MonkeyPatch) -> N
 
     status, body = post(url + server.PILOT_MODE.lstrip("/"), {"mode": "autopilot"}, token)
     assert status == 409
-    assert body["error"]["code"] == "not_supported"
+    assert body["error"]["code"] == "confirm_required"
 
     status, body = post(url + server.PILOT_MODE.lstrip("/"), {"mode": "pilot", "quota_threshold": 40}, token)
     assert status == 400
@@ -232,7 +232,7 @@ data = {
 const panel = h("div");
 panel.replaceChildren(...pilotPanel());
 const text = panel.textContent;
-for (const expected of ["Copilot", "Pilot", "Autopilot", "Coming soon",
+for (const expected of ["Copilot", "Pilot", "Autopilot",
                         "Pilot: starts tasks from To do; you merge",
                         "Pause", "changed here", "Running · checked",
                         "Next: CHG-1.2 — ready to start", "Started CHG-1.1."]) {
@@ -243,7 +243,7 @@ const walk = (n) => (typeof n === "string" ? [] : [n, ...(n.children || []).flat
 const all = walk(panel);
 const buttons = all.filter((e) => e.tag === "BUTTON");
 const autoBtn = buttons.find((b) => b.textContent.includes("Autopilot"));
-if (!autoBtn || autoBtn.attrs.disabled === undefined) throw new Error("Autopilot button should be disabled");
+if (!autoBtn) throw new Error("Autopilot button missing");
 
 const copilotBtn = buttons.find((b) => b.textContent.trim() === "Copilot");
 await copilotBtn._on.click();
@@ -263,6 +263,18 @@ if (apiCalls[0].url !== "api/pilot/mode" || apiCalls[0].body.mode !== "copilot")
 if (apiCalls[1].url !== "api/pilot/pause" || apiCalls[1].body.paused !== true) throw new Error("bad call 1");
 if (apiCalls[2].url !== "api/pilot/mode" || apiCalls[2].body.max_running !== 4) throw new Error("bad call 2");
 if (apiCalls[3].url !== "api/pilot/mode" || apiCalls[3].body.quota_threshold !== 75) throw new Error("bad call 3");
+
+// Autopilot: the first click only arms it, the second posts it with confirm
+await autoBtn._on.click();
+if (calls.filter((c) => c.url.startsWith("api/pilot/")).length !== 4) {
+  throw new Error("one click must not switch to Autopilot");
+}
+if (!ui.armed["pilot:autopilot"]) throw new Error("the first click arms Autopilot");
+await autoBtn._on.click();
+const autoCall = calls.filter((c) => c.url.startsWith("api/pilot/")).at(-1);
+if (autoCall.body.mode !== "autopilot" || autoCall.body.confirm !== true) {
+  throw new Error("bad autopilot call " + JSON.stringify(autoCall));
+}
 
 global._failLead = true;
 const pilotBtn = buttons.find((b) => b.textContent.trim() === "Pilot");

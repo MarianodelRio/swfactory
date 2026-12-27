@@ -8,16 +8,22 @@ every decision that is yours with you. No AI decides anything here: Pilot follow
 | Mode | Who does what |
 |---|---|
 | Copilot (default) | You start tasks and merge them. |
-| Pilot | Pilot starts To do tasks, resumes tasks after a usage limit and opens their pull requests. You merge. |
-| Autopilot | Not available yet. |
+| Pilot | Pilot starts To do tasks, resumes tasks after a usage limit, opens pull requests, and relaunches one automatic CI fix when enabled. You merge. |
+| Autopilot | Everything in Pilot, and it merges finished tasks too, one at a time, when CI and the reviews pass. |
 
 ## What Pilot does
 
 At most one thing at a time, checking every 30 seconds:
 
 1. **Resumes** a task stopped by a usage limit once the limit has reset (the same agent session).
-2. **Publishes** a finished task: pushes it and opens its pull request. It never merges.
-3. **Starts** the next To do task, in your order, when its dependencies are done, fewer tasks than
+2. **Merges** (Autopilot only) the finished task published first, when no other merge is running,
+   through the same merge as yours: the base branch is merged in and re-tested, CI must be green on
+   that exact commit, code that came in unreviewed is reviewed first, and `[git] code_scanning` applies.
+3. **Publishes** (Pilot only) a finished `pr` task: pushes it and opens its pull request. It never merges.
+4. **Fixes CI** when a task's CI failed and nobody is working on it: it relaunches the same agent with
+   the failing log, once per task (`[git] ci_fix = "once"`, the default; `"off"` turns it off), when
+   there is a free slot and quota. If CI fails again, the task waits for you.
+5. **Starts** the next To do task, in your order, when its dependencies are done, fewer tasks than
    "up to N at once" are running, and the agent's usage is below the quota threshold (90 % by
    default). Tasks that are blocked or wait for you still count as running, so new work does not pile
    up while old work waits for you.
@@ -25,8 +31,9 @@ At most one thing at a time, checking every 30 seconds:
 ## What Pilot never does
 
 Approve or reject designs, approve sensitive files, unblock or recover a task, answer an agent,
-start a designer, merge, or start anything that is not in To do. When a task needs one of these, its
-card says so, as always.
+start a designer, merge in Pilot mode, or start anything that is not in To do. Even in Autopilot,
+it never approves designs or categories, never forces a push, and never bypasses CI or review
+gates. When a task needs a human decision, its card says so, as always.
 
 If an action fails, Pilot tries again after 1, 5 and 15 minutes. Then it sets the task aside and its
 card says "The pilot could not start it: …" until you act. Changing the mode or pressing Continue
@@ -37,11 +44,12 @@ clears these failures.
 Use the **Execution mode** button in the board's header or the CLI:
 
 ```
-swfactory pilot mode pilot [--max N]   # on; starts the board in the background
-swfactory pilot pause                  # nothing new starts; running agents keep working
-swfactory pilot continue               # on again (starts the board if it is stopped)
-swfactory pilot mode copilot           # off
-swfactory pilot status                 # what it is doing, what comes next, its last decisions
+swfactory pilot mode pilot [--max N]             # on; starts the board in the background
+swfactory pilot mode autopilot --confirm [--max N]  # also merges when CI and reviews pass
+swfactory pilot pause                            # nothing new starts or merges; running agents keep working
+swfactory pilot continue                         # on again (starts the board if it is stopped)
+swfactory pilot mode copilot                     # off
+swfactory pilot status                           # what it is doing, what comes next, its last decisions
 ```
 
 Pilot lives in the board's process: **if the board is stopped, Pilot does nothing**, and

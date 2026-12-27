@@ -40,8 +40,19 @@ function pilotPanel() {
       onclick: () => act("pilot:mode", "api/pilot/mode", { mode: "copilot" }) }, tr("Copilot")),
     h("button", { type: "button", "aria-pressed": String(p.mode === "pilot"), disabled: !canAct() || busy,
       onclick: () => act("pilot:mode", "api/pilot/mode", { mode: "pilot" }) }, tr("Pilot")),
-    h("button", { type: "button", "aria-pressed": "false", disabled: true, title: tr("Coming soon"),
-      class: "pilot-auto" }, tr("Autopilot"), h("span", { class: "pilot-soon" }, tr("Coming soon"))));
+    h("button", { type: "button", "aria-pressed": String(p.mode === "autopilot"), disabled: !canAct() || busy,
+      class: ui.armed["pilot:autopilot"] ? "pilot-auto armed" : "pilot-auto",
+      onclick: () => {  // it merges on its own: a second click confirms
+        if (p.mode === "autopilot") return;
+        if (!ui.armed["pilot:autopilot"]) {
+          ui.armed["pilot:autopilot"] = true; pilotKey = ""; renderPilot();
+          setTimeout(() => { if (ui.armed["pilot:autopilot"]) { delete ui.armed["pilot:autopilot"]; pilotKey = ""; renderPilot(); } }, 4000);
+          return;
+        }
+        delete ui.armed["pilot:autopilot"];
+        act("pilot:mode", "api/pilot/mode", { mode: "autopilot", confirm: true });
+      } }, tr("Autopilot"),
+      ui.armed["pilot:autopilot"] ? h("span", { class: "pilot-soon" }, tr("Click again: it merges")) : null));
   const pauseRow = p.mode !== "copilot"
     ? h("div", { class: "pilot-row" },
         h("button", { type: "button", class: "btn sm", disabled: !canAct() || busy,

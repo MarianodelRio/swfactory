@@ -78,7 +78,7 @@ The design viewer opens with the summary described above, with **Approve**, **Re
 
 The header's **Execution mode** button shows whether swfactory is in **Copilot** (default), **Pilot**
 (`Pilot · 2/3`), **Paused**, or **Pilot stopped** (with a red dot when the engine stopped or hit
-an error). Opening it lets you switch between Copilot and Pilot, pause or continue, change how many
+an error). Opening it lets you switch between Copilot, Pilot and Autopilot (Autopilot merges on its own, so it asks for a second click), pause or continue, change how many
 tasks run at once and the quota threshold, and see the engine state, what comes next, and the last
 20 decisions. See [Pilot mode](pilot.md) for the rules.
 

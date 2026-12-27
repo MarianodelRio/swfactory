@@ -410,6 +410,7 @@ WIRING_CALLS: list[tuple[str, list[str]]] = [
     ("pilot status", ["pilot", "status", "--full"]),
     ("pilot mode (copilot)", ["pilot", "mode", "copilot"]),
     ("pilot mode (pilot)", ["pilot", "mode", "pilot", "--max", "3"]),
+    ("pilot mode (autopilot)", ["pilot", "mode", "autopilot", "--confirm"]),
     ("pilot pause", ["pilot", "pause"]),
     ("pilot continue", ["pilot", "continue"]),
 ]

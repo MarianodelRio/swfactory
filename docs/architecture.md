@@ -41,7 +41,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and approval state.
 - `domain/language.py` — texts swfactory writes in `[language] artifacts` (commits, PR body): English and Spanish.
 - `domain/limit_text.py` — usage-limit reset times parsed, shown, and described.
-- `domain/pilot.py` — pure deterministic Pilot rules (guards, resume, publish, start, backoff/hold, and `next` line).
+- `domain/pilot.py` — pure deterministic Pilot rules (ordered rule table: guards, resume, merge, publish, CI fix, start, backoff/hold, and `next` line).
 - `domain/proof.py` — requirement sources and structured review coverage.
 - `domain/records.py` — typed record shapes and helpers for task and run data.
 - `domain/review_policy.py` — accounting and diagnosis policy for review results.
@@ -84,7 +84,7 @@ Application workflows and use cases; may import `core/` through `store/`.
 - **Reviews & landing**: `app/reviews.py`, `app/review_status.py`, `app/reviewers.py`, `app/landing.py` (serial per-repo PR merge), `app/pr_body.py`, `app/sync.py`.
 - **Design, planning & quick mode**: `app/design.py`, `app/planning.py`, `app/quick.py`, `app/quick_records.py`.
 - **Agent runs, events & measurement**: `app/spawn.py` (creates run record, `runs/<id>.prompt`, opens terminal), `app/run_control.py` (client half of the launcher control channel), `app/replies.py` (`swfactory agent reply`), `app/agent_events.py` (`swfactory agent-event`), `app/activity.py`, `app/limits.py`, `app/sessions.py`, `app/tokens.py`, `app/models.py`, `app/improve.py`, `app/improve_run.py`.
-- **Setup, doctor, workspaces & report**: `app/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/facts.py`, `app/trust.py`, `app/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot.py`.
+- **Setup, doctor, workspaces & report**: `app/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/facts.py`, `app/trust.py`, `app/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot.py` (with `pilot_facts.py`, `pilot_actions.py`).
 
 ### `supervisor/` (layer 5)
 

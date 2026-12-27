@@ -600,12 +600,7 @@ def test_pilot_safety_boundaries() -> None:
     assert domain_pilot.ACTIONS == expected_actions
     assert app_pilot.ACTIONS == expected_actions
 
-    pilot_path = SRC / "app" / "pilot.py"
-    pkg_parts = pilot_path.relative_to(SRC).parent.parts
     mod_ids = set(_discover_modules(SRC))
-    nodes = _walk(pilot_path)
-    targets, _, _ = _resolve_imports(nodes, "app.pilot", pkg_parts, mod_ids)
-
     forbidden = {
         "app.design",
         "app.task_approvals",
@@ -616,19 +611,38 @@ def test_pilot_safety_boundaries() -> None:
         "app.replies",
         "app.run_control",
     }
-    assert not (targets & forbidden), f"app/pilot.py imported forbidden module(s): {sorted(targets & forbidden)}"
-    for node in nodes:
-        if isinstance(node, ast.ImportFrom) and node.module in ("swfactory.app", "swfactory.app.task_recover"):
-            if node.module == "swfactory.app":
-                imported = {a.name for a in node.names}
-                assert not (imported & {"design", "task_approvals", "task_blocks", "task_merges", "task_recover"})
-            else:
-                imported = {a.name for a in node.names}
-                assert imported <= {"rework_ci"}
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            if node.value.id == "task_recover":
-                assert node.attr == "rework_ci"
-            assert not (node.value.id == "task_merges" and node.attr == "mark_merged")
+    for rel_name in ("pilot", "pilot_facts", "pilot_actions"):
+        pilot_path = SRC / "app" / f"{rel_name}.py"
+        mod_id = f"app.{rel_name}"
+        pkg_parts = pilot_path.relative_to(SRC).parent.parts
+        nodes = _walk(pilot_path)
+        targets, _, _ = _resolve_imports(nodes, mod_id, pkg_parts, mod_ids)
+        assert not (targets & forbidden), (
+            f"app/{rel_name}.py imported forbidden module(s): {sorted(targets & forbidden)}"
+        )
+        for node in nodes:
+            if isinstance(node, ast.ImportFrom) and node.module in ("swfactory.app", "swfactory.app.task_recover"):
+                if node.module == "swfactory.app":
+                    imported = {a.name for a in node.names}
+                    assert not (imported & {"design", "task_approvals", "task_blocks", "task_merges"})
+                else:
+                    imported = {a.name for a in node.names}
+                    assert imported <= {"rework"}
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == "task_recover":
+                    assert node.attr == "rework"
+                assert not (node.value.id == "task_merges" and node.attr == "mark_merged")
+            if isinstance(node, ast.Call):
+                is_rework = (
+                    (isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                     and node.func.value.id == "task_recover" and node.func.attr == "rework")
+                    or (isinstance(node.func, ast.Name) and node.func.id == "rework")
+                )
+                if is_rework:
+                    ci_kw = next((kw for kw in node.keywords if kw.arg == "ci"), None)
+                    assert ci_kw is not None and isinstance(ci_kw.value, ast.Constant) and ci_kw.value.value is True, (
+                        f"app/{rel_name}.py must call task_recover.rework only with ci=True"
+                    )
 
 
 def test_write_allowlists_replaces_blocks_and_never_raises_size_limits(tmp_path: Path) -> None:

@@ -57,6 +57,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
 
     places = locks.verify_places(ctx.store.root)
     records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
+    accounts = ctx.accounts()
     now_at = clock_now()
     for task in all_tasks.values():
         liveness, record = task_views.liveness_and_interrupt(task, ctx)
@@ -100,7 +101,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             task, record, ctx,
             cfg=cfg, at=now_at, all_tasks=all_tasks, records=records,
             run_index=run_index, planning_doc=planning_doc, verify_places=places,
-            landing=landing, ask_ci=observe, liveness=liveness, broken=broken,
+            landing=landing, accounts=accounts, ask_ci=observe, liveness=liveness, broken=broken,
             statuses=row["review_status"], ci=ci, scanning=scanning,
         )
         rows.append(row)
@@ -118,7 +119,11 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
                          f"{len(lingering)} agents of finished tasks are still open ({done}): close their terminals "
                          "when you no longer need them")
     changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc)
-    pilot_summary = app_pilot.status_summary(ctx, rows, cfg, planning_doc)
+    pilot_summary = app_pilot.status_summary(
+        ctx, rows, cfg, planning_doc,
+        catalog=all_tasks, records=records, run_index=run_index,
+        places=places, landing=landing, accounts=accounts,
+    )
     return {
         "summary": summary,
         "tasks": rows,

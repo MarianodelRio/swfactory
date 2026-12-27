@@ -7456,7 +7456,7 @@
         },
         {
           "name": "mode",
-          "help": "switch between copilot and pilot (starts the board daemon without a browser)",
+          "help": "switch between copilot, pilot and autopilot (starts the board daemon without a browser)",
           "description": null,
           "defaults": {
             "command": "pilot mode"
@@ -7522,7 +7522,7 @@
                 "autopilot"
               ],
               "required": true,
-              "help": "copilot (manual) or pilot (automated starts, resumes, PRs)",
+              "help": "copilot (manual), pilot (starts, fixes CI, PRs), or autopilot (also merges)",
               "metavar": null
             },
             {
@@ -7539,6 +7539,21 @@
               "required": false,
               "help": "override [pilot] max_running (1..10)",
               "metavar": "N"
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--confirm"
+              ],
+              "dest": "confirm",
+              "nargs": 0,
+              "const": true,
+              "default": false,
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "confirm turning on autopilot (merges on its own)",
+              "metavar": null
             }
           ],
           "mutually_exclusive_groups": [],

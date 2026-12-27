@@ -31,8 +31,11 @@ def task(
     todo_index: int | None = 0,
     integrate: str = "pr",
     lead_provider: str | None = None,
+    lead_alive: bool = False,
     can_resume: bool = False,
     starting: bool = False,
+    published_at: str | None = None,
+    ci_fix_used: bool = False,
     limit_provider: str | None = None,
     limit_resets_at: str | None = None,
 ) -> TaskPilotFact:
@@ -47,8 +50,11 @@ def task(
         todo_index=todo_index,
         integrate=integrate,
         lead_provider=lead_provider,
+        lead_alive=lead_alive,
         can_resume=can_resume,
         starting=starting,
+        published_at=published_at,
+        ci_fix_used=ci_fix_used,
         limit_provider=limit_provider,
         limit_resets_at=limit_resets_at,
     )
@@ -59,6 +65,7 @@ def facts(
     running_count: int = 0,
     effective_max_running: int = 2,
     quota_threshold: int = 90,
+    ci_fix_mode: str = "once",
     default_lead: str | None = "claude",
     default_reviewer: str | None = "codex",
     usage: dict[str, ProviderUsageFact] | None = None,
@@ -72,6 +79,7 @@ def facts(
         running_count=running_count,
         effective_max_running=effective_max_running,
         quota_threshold=quota_threshold,
+        ci_fix_mode=ci_fix_mode,
         default_lead=default_lead,
         default_reviewer=default_reviewer,
         usage=usage or {},
@@ -113,13 +121,6 @@ def test_action_table_has_the_five_actions() -> None:
         state("copilot"),
         "none",
         "guard_copilot",
-    ),
-    (
-        "rule0_autopilot_not_enabled_in_pr1",
-        facts(task("CHG-1.1", state="ready", why_code="ready_to_start")),
-        state("autopilot"),
-        "none",
-        "guard_mode_unsupported",
     ),
     (
         "rule0_paused_never_acts",
@@ -228,6 +229,85 @@ def test_rule0_guards(
         state("pilot"),
         ("start", "CHG-1.1", "start"),
     ),
+    (
+        "rule2_autopilot_merges_ready_to_merge",
+        facts(
+            task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+                 published_at="2026-12-27T11:00:00Z", in_todo=False, todo_index=None),
+        ),
+        state("autopilot"),
+        ("merge", "CHG-1.2", "merge"),
+    ),
+    (
+        "rule2_autopilot_merges_not_published",
+        facts(task("CHG-1.2", state="to_merge", why_code="not_published", integrate="pr",
+                   in_todo=False, todo_index=None)),
+        state("autopilot"),
+        ("merge", "CHG-1.2", "merge"),
+    ),
+    (
+        "rule2_autopilot_merges_incoming_review_needed",
+        facts(task("CHG-1.2", state="to_merge", why_code="incoming_review_needed", integrate="pr",
+                   published_at="2026-12-27T11:00:00Z", in_todo=False, todo_index=None)),
+        state("autopilot"),
+        ("merge", "CHG-1.2", "merge"),
+    ),
+    (
+        "rule2_autopilot_merges_finished",
+        facts(task("CHG-1.2", state="to_merge", why_code="finished", integrate="merge",
+                   in_todo=False, todo_index=None)),
+        state("autopilot"),
+        ("merge", "CHG-1.2", "merge"),
+    ),
+    (
+        "rule2_autopilot_picks_oldest_published_first",
+        facts(
+            task("CHG-1.1", state="to_merge", why_code="not_published", integrate="pr",
+                 published_at=None, in_todo=False, todo_index=None),
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+                 published_at="2026-12-27T11:30:00Z", in_todo=False, todo_index=None),
+            task("CHG-1.3", state="to_merge", why_code="ready_to_merge", integrate="pr",
+                 published_at="2026-12-27T10:30:00Z", in_todo=False, todo_index=None),
+        ),
+        state("autopilot"),
+        ("merge", "CHG-1.3", "merge"),
+    ),
+    (
+        "rule1_resume_over_rule2_merge",
+        facts(
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+                 published_at="2026-12-27T10:30:00Z", in_todo=False, todo_index=None),
+            task("CHG-1.3", state="blocked", why_code="usage_limit", can_resume=True,
+                 in_todo=False, todo_index=None),
+        ),
+        state("autopilot"),
+        ("resume", "CHG-1.3", "resume"),
+    ),
+    (
+        "rule4_pilot_ci_fix_when_slot_and_quota_ok",
+        facts(
+            task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
+            task("CHG-1.2", state="to_merge", why_code="ci_failed", lead_provider="claude",
+                 lead_alive=False, ci_fix_used=False, in_todo=False, todo_index=None),
+            running_count=1,
+            effective_max_running=2,
+        ),
+        state("pilot"),
+        ("ci_fix", "CHG-1.2", "ci_fix"),
+    ),
+    (
+        "rule4_autopilot_ci_fix_after_merge",
+        facts(
+            task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
+            task("CHG-1.2", state="to_merge", why_code="ci_failed", lead_provider="claude",
+                 lead_alive=False, ci_fix_used=False, in_todo=False, todo_index=None),
+            running_count=0,
+            effective_max_running=2,
+        ),
+        state("autopilot"),
+        ("ci_fix", "CHG-1.2", "ci_fix"),
+    ),
 ])
 def test_positive_rules_priority_and_selection(
     name: str,
@@ -317,9 +397,110 @@ def test_positive_rules_priority_and_selection(
         state("pilot"),
     ),
     (
-        "never_act_on_ci_failed_in_pr1",
-        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", integrate="pr", in_todo=False)),
+        "never_merge_incoming_review_needed_in_pilot",
+        facts(task("CHG-1.1", state="to_merge", why_code="incoming_review_needed", integrate="pr", in_todo=False)),
         state("pilot"),
+    ),
+    (
+        "never_merge_finished_in_pilot",
+        facts(task("CHG-1.1", state="to_merge", why_code="finished", integrate="merge", in_todo=False)),
+        state("pilot"),
+    ),
+    (
+        "never_merge_ci_running",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_running", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_ci_failed_when_spent",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", ci_fix_used=True, in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_scanning_blocked",
+        facts(task("CHG-1.1", state="to_merge", why_code="scanning_blocked", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_scanning_pending",
+        facts(task("CHG-1.1", state="to_merge", why_code="scanning_pending", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_incoming_findings",
+        facts(task("CHG-1.1", state="to_merge", why_code="incoming_findings", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_incoming_review_running",
+        facts(task("CHG-1.1", state="to_merge", why_code="incoming_review_running", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_pr_closed",
+        facts(task("CHG-1.1", state="to_merge", why_code="pr_closed", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_merge_unchecked",
+        facts(task("CHG-1.1", state="to_merge", why_code="merge_unchecked", in_todo=False)),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_while_landing_holder_exists",
+        facts(
+            task("CHG-1.1", state="to_merge", why_code="ready_to_merge", in_todo=False),
+            landing_task="CHG-1.0",
+        ),
+        state("autopilot"),
+    ),
+    (
+        "never_merge_while_another_task_merging",
+        facts(
+            task("CHG-1.0", state="to_merge", why_code="merging", in_todo=False),
+            task("CHG-1.1", state="to_merge", why_code="ready_to_merge", in_todo=False),
+        ),
+        state("autopilot"),
+    ),
+    (
+        "never_ci_fix_when_lead_alive",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_alive=True, in_todo=False)),
+        state("pilot"),
+    ),
+    (
+        "never_ci_fix_when_spent",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", ci_fix_used=True, in_todo=False)),
+        state("pilot"),
+    ),
+    (
+        "never_ci_fix_when_disabled",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", in_todo=False), ci_fix_mode="off"),
+        state("autopilot"),
+    ),
+    (
+        "never_ci_fix_when_slots_full",
+        facts(
+            task("CHG-1.1", state="to_merge", why_code="ci_failed", in_todo=False),
+            running_count=2,
+            effective_max_running=2,
+        ),
+        state("pilot"),
+    ),
+    (
+        "never_ci_fix_when_quota_at_threshold",
+        facts(
+            task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_provider="codex", in_todo=False),
+            usage={"codex": ProviderUsageFact("codex", used_percent=95.0, resets_at="2026-12-27T14:05:00Z")},
+        ),
+        state("pilot"),
+    ),
+    (
+        "never_ci_fix_when_provider_blocked_by_limit",
+        facts(
+            task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_provider="codex", in_todo=False),
+            usage={"codex": ProviderUsageFact("codex", used_percent=40.0, blocked_by_limit=True)},
+        ),
+        state("autopilot"),
     ),
     (
         "never_act_on_category_approval_or_questions",
@@ -436,6 +617,14 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         state("pilot"),
         "ci_running",
         ("CHG-3.1", "CI is still running"),
+    ),
+    (
+        "active_ci_fix",
+        facts(task("CHG-3.1", state="in_progress", why_code="working", in_todo=False, todo_index=None),
+              active_action=("ci_fix", "CHG-3.1")),
+        state("pilot"),
+        "ci_fix",
+        ("Fixing CI of CHG-3.1",),
     ),
     (
         "nothing_in_todo",
