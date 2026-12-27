@@ -701,6 +701,7 @@
       "kwargs": {
         "max_running": 2,
         "quota_threshold": 90,
+        "confirm": false,
         "changed_by": "board"
       }
     }

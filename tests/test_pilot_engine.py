@@ -564,9 +564,13 @@ def test_cli_pilot_commands_and_status_integration(
     code, st = cli(capsys, "status")
     assert code == 0 and "pilot" not in st["data"]
 
-    # Autopilot refused as not yet
+    # Autopilot requires --confirm
     code, err = cli(capsys, "pilot", "mode", "autopilot")
-    assert code == EXIT_PRECONDITION and "not yet" in err["error"]["message"].lower()
+    assert code == EXIT_PRECONDITION and err["error"]["code"] == "confirm_required"
+    code, auto_res = cli(capsys, "pilot", "mode", "autopilot", "--confirm")
+    assert code == 0 and auto_res["data"]["mode"] == "autopilot"
+    assert len(started_boards) == 1
+    started_boards.clear()
 
     # Manual opener refused
     (pilot_repo.root / ".factory" / "config.toml").write_text('[terminal]\nopen = "manual"\n', encoding="utf-8")
@@ -606,3 +610,211 @@ def test_cli_pilot_commands_and_status_integration(
     # copilot turns it off
     code, off = cli(capsys, "pilot", "mode", "copilot")
     assert code == 0 and off["data"]["mode"] == "copilot"
+
+
+# --- Autopilot merge, CI-fix relaunch, lock retry, same next --------------------------------------
+
+
+def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
+    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (pilot_repo.root / ".factory" / "config.toml").write_text(
+        '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
+        '[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
+        encoding="utf-8",
+    )
+    ctx = _ctx(pilot_repo)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
+    ws = pilot_repo.add_worktree("w-merge")
+    pilot_repo.commit("f.txt", "ok\n", "work", cwd=ws)
+    head = pilot_repo.commit("f2.txt", "ok2\n", "more", cwd=ws)
+    from conftest import git
+    git("push", "-q", "-u", "origin", "w-merge", cwd=ws)
+    from swfactory.adapters import git as swgit
+    swgit.pr_create("main", "w-merge", "t", "b", pilot_repo.root)
+    ctx.store.update_task(TASK, lambda _: {
+        **empty_state(TASK),
+        "state": "to_merge",
+        "workspace": {"path": str(ws), "branch": "w-merge"},
+        "attempts": [{"id": 1, "agent": "claude", "started_at": now()}],
+        "commits": [head],
+        "published_at": "2026-12-27T11:00:00Z",
+        "pull_request": {"number": 1, "url": "https://example.test/pr/1"},
+    }, "finish")
+
+    # 1. CI pending -> merge not called (why = ci_running)
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pending"}])
+    engine, snapshot, acting, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    assert ctx.store.read_task(TASK)["state"] == "to_merge"
+
+    # 2. Simulate CI running during publish(..., merge=True) (e.g. landing reports CI still running): wait, no failure
+    real_publish = task_publish.publish
+    lock_states: list[bool] = []
+
+    def pending_publish(tid: str, pctx: task_context.Context, wait_ci: int = 0, merge: bool = False):
+        lock_states.append(acting.locked())
+        assert merge is True
+        return {
+            "task": tid, "branch": "w-merge", "integrate": "pr",
+            "pull_request": {"number": 1}, "merged": False, "state": "to_merge",
+            "ci": {"status": "pending", "failed": [], "pending": ["test"]},
+            "next_step": "PR #1 was not merged: CI is still running (test)",
+        }, []
+
+    from swfactory.board import watch as board_watch
+
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pass"}])
+    board_watch.ci_cache.clear()
+    monkeypatch.setattr(task_publish, "publish", pending_publish)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    assert lock_states == [False]  # click lock NOT held while merging!
+    pstate = store_pilot.read(ctx.store.root)
+    assert pstate["tries"] == {} and pstate["held"] == {}
+    assert any(e["outcome"] == "waiting" for e in store_pilot.read_log(ctx.store.root, limit=10))
+
+    # 3. Now real publish merges it!
+    monkeypatch.setattr(task_publish, "publish", real_publish)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    snapshot.close()
+    assert ctx.store.read_task(TASK)["state"] == "done"
+    assert fake_gh.prs()[0]["state"] == "MERGED"
+    assert any(e["outcome"] == "done" and e["action"] == "merge" and f"Merged {TASK}." in e["text"]
+               for e in store_pilot.read_log(ctx.store.root, limit=10))
+
+
+def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
+    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (pilot_repo.root / ".factory" / "config.toml").write_text(
+        '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
+        '[git]\nci_fix = "once"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
+        encoding="utf-8",
+    )
+    ctx = _ctx(pilot_repo)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    ws = pilot_repo.add_worktree("w-ci")
+    head = pilot_repo.commit("f.txt", "bad\n", "work", cwd=ws)
+    from conftest import git
+    git("push", "-q", "-u", "origin", "w-ci", cwd=ws)
+    from swfactory.adapters import git as swgit
+    swgit.pr_create("main", "w-ci", "t", "b", pilot_repo.root)
+    run = runs.create(ctx.store.root, {"kind": "task", "id": TASK}, "lead", "codex", "p", str(ws), "t")
+    runs.update(ctx.store.root, run["id"], lambda r: {**r, "status": "finished", "ended_at": now()})
+    ctx.store.update_task(TASK, lambda _: {
+        **empty_state(TASK),
+        "state": "to_merge",
+        "workspace": {"path": str(ws), "branch": "w-ci"},
+        "attempts": [{"id": 1, "agent": "codex", "reviewer": "claude", "run": run["id"], "started_at": now()}],
+        "commits": [head],
+        "published_at": "2026-12-27T11:00:00Z",
+        "pull_request": {"number": 1, "url": "https://example.test/pr/1"},
+    }, "finish")
+
+    job_url = "https://github.com/example/repo/actions/runs/100/job/11111"
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail", "link": job_url, "workflow": "CI"}])
+    fake_gh.set_job_log("11111", "AssertionError: boom\n")
+
+    launched: list[dict[str, Any]] = []
+
+    def fake_launch(task_id: str, agent: str | None, reviewer: str | None, lctx: task_context.Context,
+                    note: str | None = None, terminal: str | None = None) -> tuple[dict[str, Any], list[str]]:
+        launched.append({"task": task_id, "agent": agent, "reviewer": reviewer, "actor": lctx.store.actor})
+        return {"task": task_id, "run": "run-ci-1"}, []
+
+    monkeypatch.setattr(task_launch, "launch", fake_launch)
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    assert len(launched) == 1
+    assert launched[0]["agent"] == "codex"
+    assert launched[0]["actor"] == {"via": "pilot"}
+    rec = ctx.store.read_task(TASK)
+    assert rec["state"] == "in_progress"
+    assert rec["ci_fix"]["checks"] == ["test"]
+    assert any(e["outcome"] == "done" and e["action"] == "ci_fix" and f"Fixing CI of {TASK}." in e["text"]
+               for e in store_pilot.read_log(ctx.store.root, limit=10))
+
+    # Finish again with failed CI: spent try -> nothing happens!
+    ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "finish")
+    ctx.store.release_claim(TASK)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    snapshot.close()
+    assert len(launched) == 1
+    assert ctx.store.read_task(TASK)["state"] == "to_merge"
+
+
+def test_engine_thread_retries_lock_and_takes_over_when_released(
+    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _ctx(pilot_repo)
+    planning.set_todo(TASK, False, ctx)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    monkeypatch.setattr(task_launch, "launch", lambda *_a, **_k: ({"run": "run-1"}, []))
+
+    engine, snapshot, _, stopping = _make_engine(pilot_repo, monkeypatch)
+    engine._tick_seconds = 0.05
+    engine._poll_seconds = 0.02
+
+    # Another holder holds pilot.lock while engine thread starts
+    cm = store_pilot.engine_lock(ctx.store.root)
+    held = cm.__enter__()
+    assert held is True
+    thread = engine.start()
+    try:
+        time.sleep(0.15)
+        # Engine did not acquire lock, so task was not started and holder file was not written
+        assert ctx.store.read_task(TASK) is None
+        assert store_pilot.engine_status(ctx.store.root)["running"] is False
+
+        # Release the first lock: engine retries on next tick, acquires lock, and starts task!
+        cm.__exit__(None, None, None)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and ctx.store.read_task(TASK) is None:
+            time.sleep(0.03)
+        assert ctx.store.read_task(TASK) is not None
+        assert store_pilot.engine_status(ctx.store.root)["running"] is True
+    finally:
+        stopping.set()
+        engine.wake()
+        thread.join(timeout=5)
+        snapshot.close()
+
+
+def test_board_pilot_status_and_status_give_same_next(
+    pilot_repo: Any, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from swfactory.app import pilot as app_pilot
+    from swfactory.app import task_status
+
+    ctx = _ctx(pilot_repo)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+
+    def check_same() -> None:
+        board_nxt = board_collect.collect(ctx, Path.home(), fetch_antigravity=False)["pilot"]["next"]
+        pilot_nxt = app_pilot.status(ctx)[0]["next"]
+        status_nxt = task_status.status(ctx)[0]["pilot"]["next"]
+        assert (board_nxt["task"], board_nxt["code"], board_nxt["text"]) == (
+            pilot_nxt["task"], pilot_nxt["code"], pilot_nxt["text"],
+        ) == (
+            status_nxt["task"], status_nxt["code"], status_nxt["text"],
+        )
+
+    # 1. Empty To do
+    check_same()
+    # 2. Task ready in To do
+    planning.set_todo(TASK, False, ctx)
+    check_same()
+    # 3. Dependent task in To do (waiting_dependency)
+    planning.set_todo(f"{CHANGE}-02", False, ctx)
+    planning.set_todo(TASK, True, ctx)
+    check_same()
+    # 4. Held task
+    store_pilot.update(ctx.store.root, lambda s: {
+        **s, "held": {f"{CHANGE}-02": {"action": "start", "error": "boom", "at": now(), "code": "waiting_dependency"}},
+    })
+    check_same()

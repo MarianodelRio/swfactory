@@ -6,7 +6,7 @@ from typing import Any
 
 from swfactory.app import pilot as app_pilot
 from swfactory.app.task_context import Context
-from swfactory.board.actions.spec import Action, Field, Params, Result, text
+from swfactory.board.actions.spec import Action, Field, Params, Result, flag, text
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
 
@@ -38,6 +38,7 @@ def _set_mode(p: Params, ctx: Context) -> Result:
         p["mode"],
         max_running=p["max_running"],
         quota_threshold=p["quota_threshold"],
+        confirm=p["confirm"],
         changed_by="board",
     )
 
@@ -48,7 +49,7 @@ def _set_paused(p: Params, ctx: Context) -> Result:
 
 PILOT_MODE = Action(
     route="/api/pilot/mode",
-    fields=(text("mode"), _optional_int("max_running"), _optional_int("quota_threshold")),
+    fields=(text("mode"), _optional_int("max_running"), _optional_int("quota_threshold"), flag("confirm")),
     handler=_set_mode,
     examples=({"mode": "copilot"}, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
 )

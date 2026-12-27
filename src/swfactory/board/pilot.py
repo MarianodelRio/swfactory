@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,15 @@ from swfactory.store.state import TaskStore
 TICK_SECONDS = 30.0
 POLL_SECONDS = 2.0
 
-_SKIP_CODES = frozenset({"task_claimed", "already_launched", "task_not_ready", "invalid_transition"})
-_WAIT_CODES = frozenset({"publish_running", "agent_limited", "start_running"})
+_SKIP_CODES = frozenset({
+    "task_claimed",
+    "already_launched",
+    "task_not_ready",
+    "invalid_transition",
+    "ci_fix_used",
+    "ci_not_failed",
+})
+_WAIT_CODES = frozenset({"publish_running", "agent_limited", "start_running", "ci_pending"})
 
 
 def _epoch_now() -> float:
@@ -42,6 +50,10 @@ def _done_msg(action: str, task: str) -> dict[str, Any]:
         return say("Resumed {task}.", task=task)
     if action == "publish":
         return say("Published {task}.", task=task)
+    if action == "merge":
+        return say("Merged {task}.", task=task)
+    if action == "ci_fix":
+        return say("Fixing CI of {task}.", task=task)
     return say("Started {task}.", task=task)
 
 
@@ -50,7 +62,32 @@ def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
         return say("Could not resume {task}: {error}", task=task, error=error)
     if action == "publish":
         return say("Could not publish {task}: {error}", task=task, error=error)
+    if action == "merge":
+        return say("Could not merge {task}: {error}", task=task, error=error)
+    if action == "ci_fix":
+        return say("Could not fix CI of {task}: {error}", task=task, error=error)
     return say("Could not start {task}: {error}", task=task, error=error)
+
+
+def _merge_wait_reason(data: Mapping[str, Any]) -> str | None:
+    ci = data.get("ci")
+    if isinstance(ci, Mapping) and ci.get("status") == "pending":
+        pending = ", ".join(str(x) for x in (ci.get("pending") or ()) if x)
+        return f"CI is still running ({pending})" if pending else "CI is still running"
+    scan = data.get("code_scanning")
+    if isinstance(scan, Mapping) and scan.get("status") == "pending":
+        return "code scanning is pending"
+    incoming = data.get("review_of_incoming")
+    if isinstance(incoming, Mapping) and incoming.get("started"):
+        return "incoming review is running"
+    step = str(data.get("next_step") or "")
+    if "is being merged, and only one is merged at a time" in step:
+        return "another merge is running"
+    if "CI is still running" in step:
+        return "CI is still running"
+    if "moved meanwhile" in step:
+        return "base branch moved; retrying"
+    return None
 
 
 class PilotEngine:
@@ -125,25 +162,26 @@ class PilotEngine:
         return last_mtime
 
     def _run(self) -> None:
-        with store_pilot.engine_lock(self.state_dir) as held:
-            if not held:
-                poll_wait = POLL_SECONDS if self._poll_seconds is None else self._poll_seconds
-                while not self.stopping.is_set():
-                    self._wait_slice(poll_wait)
-                    self._wake.clear()
-                return
-            self._started_at = clock.now()
-            store_pilot.write_holder(self.state_dir, started_at=self._started_at, last_tick_at=self._started_at)
-            self._log_engine(say("The pilot started."))
-            last_mtime = self._pilot_mtime()
-            try:
-                while not self.stopping.is_set():
-                    self.tick(lock_held=True)
-                    last_mtime = self._wait_until_next(last_mtime)
-            finally:
-                with contextlib.suppress(Exception):
-                    self._log_engine(say("The pilot stopped."))
-                store_pilot.clear_holder(self.state_dir)
+        last_mtime = self._pilot_mtime()
+        while not self.stopping.is_set():
+            with store_pilot.engine_lock(self.state_dir) as held:
+                if held:
+                    self._run_locked(last_mtime)
+                    return
+            last_mtime = self._wait_until_next(last_mtime)
+
+    def _run_locked(self, last_mtime: int | None) -> None:
+        self._started_at = clock.now()
+        store_pilot.write_holder(self.state_dir, started_at=self._started_at, last_tick_at=self._started_at)
+        self._log_engine(say("The pilot started."))
+        try:
+            while not self.stopping.is_set():
+                self.tick(lock_held=True)
+                last_mtime = self._wait_until_next(last_mtime)
+        finally:
+            with contextlib.suppress(Exception):
+                self._log_engine(say("The pilot stopped."))
+            store_pilot.clear_holder(self.state_dir)
 
     def _record_tick(self, at: str, *, error: str | None) -> None:
         started = self._started_at or at
@@ -276,9 +314,9 @@ class PilotEngine:
             try:
                 if action == "start":
                     data, warnings = self._execute_start(task_id, ctx, pilot_state)
-                elif action == "resume":
+                elif action in ("resume", "ci_fix"):
                     with self.acting_lock:
-                        data, warnings = app_pilot.execute_action("resume", task_id, ctx, pilot_state)
+                        data, warnings = app_pilot.execute_action(action, task_id, ctx, pilot_state)
                 else:
                     data, warnings = app_pilot.execute_action(action, task_id, ctx, pilot_state)
             except FactoryError as exc:
@@ -317,6 +355,33 @@ class PilotEngine:
                     "outcome": "held", "code": why_code, "error": reason,
                 }, say("{task} set aside: it needs you ({error})", task=task_id,
                        error=store_pilot.clean_line(reason) or "?")))
+                return
+
+            if action == "merge" and not data.get("merged"):
+                if wait_reason := _merge_wait_reason(data):
+                    store_pilot.append_log(self.state_dir, _said({
+                        "at": at, "mode": mode, "action": action, "task": task_id,
+                        "outcome": "waiting", "code": why_code, "error": wait_reason,
+                    }, say("{task} waits: {reason}", task=task_id,
+                           reason=store_pilot.clean_line(wait_reason) or "?")))
+                    return
+                reason = str(data.get("next_step") or (warnings[-1] if warnings else "") or "not merged")
+                outcome = self._record_failure(task_id, action, reason, why_code, at)
+                err = store_pilot.clean_line(reason) or "?"
+                said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
+                        if outcome == "held" else _failed_msg(action, task_id, err))
+                store_pilot.append_log(self.state_dir, _said({
+                    "at": at, "mode": mode, "action": action, "task": task_id,
+                    "outcome": outcome, "code": why_code, "error": reason,
+                }, said))
+                return
+
+            if action == "merge" and data.get("already_merged"):
+                self._clear_tries(f"{task_id} {action}")
+                store_pilot.append_log(self.state_dir, _said({
+                    "at": at, "mode": mode, "action": action, "task": task_id,
+                    "outcome": "skipped", "code": why_code, "error": None,
+                }, say("{task} was already done.", task=task_id)))
                 return
 
             self._clear_tries(f"{task_id} {action}")

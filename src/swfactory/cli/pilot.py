@@ -55,8 +55,14 @@ def pilot_mode(args: argparse.Namespace) -> Result:
     from swfactory.board import daemon
 
     ctx = task_context()
-    data, warnings = app_pilot.set_mode(ctx, args.mode, max_running=args.max, changed_by="cli")
-    if args.mode == "pilot":
+    data, warnings = app_pilot.set_mode(
+        ctx, args.mode, max_running=args.max, confirm=bool(args.confirm), changed_by="cli",
+    )
+    if args.mode == "autopilot":
+        board = daemon.start(paths.main_checkout(), ctx.store.root, None)
+        data = {**data, "board": board,
+                "message": "Autopilot is on: it starts, resumes, fixes CI and merges tasks while the board runs."}
+    elif args.mode == "pilot":
         board = daemon.start(paths.main_checkout(), ctx.store.root, None)
         data = {**data, "board": board,
                 "message": "Pilot is on: it starts To do tasks by itself while the board runs."}
@@ -104,11 +110,12 @@ PILOT = Group(
         ),
         Command(
             name="pilot mode",
-            help="switch between copilot and pilot (starts the board daemon without a browser)",
+            help="switch between copilot, pilot and autopilot (starts the board daemon without a browser)",
             args=(
                 arg("mode", choices=("copilot", "pilot", "autopilot"),
-                    help="copilot (manual) or pilot (automated starts, resumes, PRs)"),
+                    help="copilot (manual), pilot (starts, fixes CI, PRs), or autopilot (also merges)"),
                 arg("--max", type=int, metavar="N", help="override [pilot] max_running (1..10)"),
+                arg("--confirm", action="store_true", help="confirm turning on autopilot (merges on its own)"),
             ),
             handler=pilot_mode,
             markdown=_message,

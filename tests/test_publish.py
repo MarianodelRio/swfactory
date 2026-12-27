@@ -239,3 +239,18 @@ def test_unpublished_flag_in_show_status_and_board_rows(done, fake_gh, capsys):
     assert main(["status", "--json"]) == 0
     row = next(t for t in json.loads(capsys.readouterr().out)["data"]["tasks"] if t["id"] == TASK)
     assert not row.get("unpublished")
+
+
+def test_publish_with_merge_true_merges_pr_mode_task(done, fake_gh, capsys):
+    from swfactory.app import task_publish
+    from swfactory.cli.spec import task_context
+
+    publish(capsys)
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pass"}])
+    ctx = task_context()
+    data, _ = task_publish.publish(TASK, ctx, wait_ci=0, merge=True)
+    assert data["integrate"] == "pr"
+    assert data["merged"] is True
+    assert data["state"] == "done"
+    assert len(fake_gh.prs()) == 1
+    assert fake_gh.prs()[0]["state"] == "MERGED"

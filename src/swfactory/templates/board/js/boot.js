@@ -138,7 +138,7 @@ function renderPilot() {
   if (!pilotOpen) return;
   const eng = data.pilot.engine || {};
   const busy = [ui.pending["pilot:mode"], ui.pending["pilot:pause"], ui.pending["pilot:max"], ui.pending["pilot:quota"]].join(",");
-  const key = JSON.stringify([data.pilot, busy, eng.last_tick_at ? ago(eng.last_tick_at) : ""]);
+  const key = JSON.stringify([data.pilot, busy, Boolean(ui.armed["pilot:autopilot"]), eng.last_tick_at ? ago(eng.last_tick_at) : ""]);
   const typing = document.activeElement && document.activeElement.tagName === "INPUT"
     && $("pilot-panel").contains(document.activeElement);  // never rebuild a field the person is typing in
   if (key !== pilotKey && !typing) {

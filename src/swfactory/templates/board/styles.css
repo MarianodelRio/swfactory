@@ -246,6 +246,7 @@
   .pilot-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .pilot-seg button { height: auto; min-height: 28px; padding: 4px 6px; display: flex; flex-direction: column;
                       align-items: center; justify-content: center; line-height: 1.2; }
+  .pilot-seg button.armed { background: var(--n12); color: var(--n1); }
   .pilot-soon { font-size: 10px; font-weight: 400; color: var(--n10); }
   .pilot-desc { font-size: 12px; color: var(--n11); }
   .pilot-row { display: flex; align-items: center; gap: 8px; }
