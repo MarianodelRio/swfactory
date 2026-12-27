@@ -23,6 +23,13 @@ function visibleUsage() {
   const installed = (data && data.providers && data.providers.installed) || [];
   return ((data && data.usage) || []).filter((u) => u.usage_status !== "not_available" || installed.includes(u.provider));
 }
+function usageStateKey() {
+  return visibleUsage().map((u) => {
+    const avail = u.usage_status !== "not_available" && (u.session || u.weekly);
+    const wins = avail ? [u.session, u.weekly].map((w) => w ? `${Math.round(percentOf(w))}@${w.resets_at || ""}` : "") : [u.usage_status || ""];
+    return `${u.provider}:${u.plan || ""}:${wins.join(",")}`;
+  }).join("|");
+}
 function usageButton(btn) {
   let best = null;
   for (const u of visibleUsage()) {

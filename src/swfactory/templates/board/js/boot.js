@@ -28,11 +28,32 @@ function keepingFocus(root, replace) {
   found.focus({ preventScroll: true });
   try { found.setSelectionRange(cursor, cursor); } catch (e) { /* not a text field */ }
 }
-let frame = 0, renderedView = "";
+let frame = 0, renderedView = "", renderedDevOrder = "";
 const CARD_KEYS = '[data-key^="card:"], [data-key^="feat:"], [data-key^="trow:"], [data-key^="rejected:"]';
 const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function devOrderKey() {
+  if (!data) return "";
+  const list = (data.tasks || []).filter((t) => t.column !== "planning"
+    && (!ui.group || ((changeOf(t.change) || {}).group || "") === ui.group)
+    && matches(t.id, t.title, (changeOf(t.change) || {}).title));
+  return ["todo", "in_progress", "in_review", "done"].map((c) => {
+    let items = list.filter((t) => t.column === c);
+    if (c === "in_review") {
+      items = [...items.filter((t) => t.state === "to_merge"), ...items.filter((t) => t.state !== "to_merge")];
+    } else if (c === "done" && !ui.showOldDone) {
+      items = items.filter((t) => withinDays(t.merged_at, DONE_DAYS));
+    }
+    return c + ":" + items.map((t) => t.id).join(",");
+  }).join("|");
+}
+function clearStaleDrop() {
+  if (!ui.dropped) return;
+  const taskId = ui.dropped.key.slice(5);
+  const dlg = $("dialog");
+  if (!ui.pending["start:" + taskId] && !(dlg && dlg.open)) ui.dropped = null;
+}
 function flipCards(root, enabled, replace) {
-  if (!enabled || prefersReducedMotion()) { replace(); return; }
+  if (!enabled || prefersReducedMotion()) { replace(); clearStaleDrop(); return; }
   const before = new Map();
   for (const node of root.querySelectorAll(CARD_KEYS)) {
     const key = node.dataset.key;
@@ -59,11 +80,7 @@ function flipCards(root, enabled, replace) {
       node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 300, easing: "ease-out" });
     }
   }
-  if (ui.dropped) {
-    const taskId = ui.dropped.key.slice(5);
-    const dlg = $("dialog");
-    if (!ui.pending["start:" + taskId] && !(dlg && dlg.open)) ui.dropped = null;
-  }
+  clearStaleDrop();
 }
 function render() {  // however many times it is asked for, once per frame
   if (!frame) frame = requestAnimationFrame(renderNow);
@@ -93,8 +110,11 @@ function renderNow() {
   updateTitle();
   renderAnalyze();
   const sameView = ui.view === renderedView;
+  const nextDevOrder = ui.view === "development" ? devOrderKey() : "";
+  const shouldFlip = sameView && (ui.view !== "development" || nextDevOrder !== renderedDevOrder);
   renderedView = ui.view;
-  flipCards($("main"), sameView, () =>
+  renderedDevOrder = nextDevOrder;
+  flipCards($("main"), shouldFlip, () =>
     keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView())));
   if (ui.drawer) renderDrawer();
   tick();
@@ -156,19 +176,23 @@ function setUsageOpen(open) {
 }
 function renderUsage() {
   if (!data) return;
-  const blocks = usagePanel();
-  const key = blocks.map((b) => b.textContent).join("|");
+  const key = usageStateKey();
   if (key !== usageKey) {
     usageKey = key;
     usageButton($("usage-btn"));
-    if (usageOpen) $("usage-panel").replaceChildren(...blocks);
+    if (usageOpen) $("usage-panel").replaceChildren(...usagePanel());
   }
 }
+let lastAtTick = 0;
 function tick() {
   if (data) {
-    for (const node of document.querySelectorAll("[data-at]")) {
-      const text = ago(node.dataset.at);
-      if (node.textContent !== text) node.textContent = text;
+    const now = Date.now();
+    if (now - lastAtTick >= 10000) {
+      lastAtTick = now;
+      for (const node of document.querySelectorAll("[data-at]")) {
+        const text = ago(node.dataset.at);
+        if (node.textContent !== text) node.textContent = text;
+      }
     }
     renderUsage();  // a window that resets empties without new data
     renderPilot();
