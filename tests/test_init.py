@@ -384,11 +384,11 @@ def test_install_skill_for_the_user(tmp_path, monkeypatch, capsys):
     data = ok_cli(capsys, "install-skill")
     for base in (".claude/skills", ".agents/skills"):
         assert (tmp_path / base / "factory-init/SKILL.md").read_text().startswith("---\nname: factory-init")
-        for name in ("areas", "decisions", "plan"):
+        for name in ("areas", "decisions", "isolation", "plan"):
             assert (tmp_path / base / f"factory-init/references/{name}.md").is_file()
         assert (tmp_path / base / "factory-swarm/SKILL.md").read_text().startswith("---\nname: factory-swarm")
         assert not (tmp_path / base / "factory-design").exists()
-    assert len(data["written"]) == 10  # factory-init (SKILL.md and three references) and factory-swarm, per client
+    assert len(data["written"]) == 12  # factory-init (SKILL.md and four references) and factory-swarm, per client
     assert len(data["installed"]) == 4
     assert ok_cli(capsys, "install-skill")["written"] == []  # idempotent
 
