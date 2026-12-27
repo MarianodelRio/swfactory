@@ -57,6 +57,8 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
    **Ready to merge** with its pull request and its evidence. Merge the PR and the card moves
    to Done.
 
+Switch **Execution mode** to **Pilot** to start, resume and open PRs for To do tasks on its own, or **Autopilot** to merge them too.
+
 The board runs only on your machine (`127.0.0.1`). You can also do every step in the terminal with
 the skills.
 

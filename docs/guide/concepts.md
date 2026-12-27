@@ -46,9 +46,9 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow run, but only
 when GitHub itself still requires a different human to approve it before anything reaches
 production — triggering that wait is never the same as deploying. It merges only what you
-chose to merge (a task with `integrate: merge`, in its design or in the configuration, or a quick
-change you answer *Merge* to), and it only deletes merged branches and, if you agree, merged
-workspaces. It never approves a design without your explicit message. It never deletes or
+chose to merge (a task with `integrate: merge`, in its design or in the configuration, a quick
+change you answer *Merge* to, or when you turn on Autopilot mode in [Pilot mode](pilot.md)), and it
+only deletes merged branches and, if you agree, merged workspaces. It never approves a design without your explicit message. It never deletes or
 overwrites your files without showing you first and keeping a backup.
 
 ## Key ideas
