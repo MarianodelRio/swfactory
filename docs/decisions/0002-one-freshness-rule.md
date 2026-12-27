@@ -43,14 +43,12 @@ classifier of their own.
 
 ## Landing and #159
 
-This ADR narrows #159, it does not close it. #159 (landing must not merge code nobody reviewed; its five
-criteria) stays for an outside contributor and is not done here; `landing.py` and publish's merge path are
-untouched. What this ADR provides is the rule it needs: `decide` is a pure function over `git.incoming_files`, so
-`landing.land` can take a `gate: Callable[[str], str | None]` callback, like its existing `checks` callback, and
-call it with the final tip just before the merge (after the base was merged and CI is green). `tasks.publish`
-would pass a callback built on `freshness.decide(<commit of the last passing review>, tip, ...)` that returns a
-reason, ending with the next step (`swfactory task review <id>`, a delta over the incoming files, then publish
-again), when `review != "keep"`. `landing.py` then knows nothing of reviews or records.
+Done (#159): `landing.land` takes an optional `gate(tip)` callback called with the final commit
+right before `git.pr_merge`, and `task_publish.publish` supplies one built on `review_status.gates`
+and `freshness.decide` when the task requires a review. When `review == "repeat_incoming"`,
+`publish` starts a delta review over only the incoming files from `to_merge` and leaves the PR open
+until that review passes on the final commit; publishing an already-merged task again returns ok
+with `already_merged: true`.
 
 ## Consequences
 

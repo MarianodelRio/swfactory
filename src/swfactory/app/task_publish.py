@@ -7,12 +7,15 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, cast
 
 from swfactory.adapters import git, hosts
 from swfactory.app import (
     landing,
     pr_body,
+    review_status,
+    reviews,
     sync,
     task_cards,
     task_catalog,
@@ -26,7 +29,7 @@ from swfactory.app import (
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
-from swfactory.domain import task_states
+from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
 from swfactory.store.state import State, now
 
@@ -90,6 +93,19 @@ _SCANNING_WHY = {"no_permission": "no permission", "not_enabled": "it is not ena
 
 def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], list[str]]:
     task, record = task_catalog.started_task(task_id, ctx)
+    if record["state"] == "done" and (pr := record.get("pull_request")) and not pr.get("closed"):
+        done_ws = record.get("workspace")
+        mode = task_views.integrate_mode(task, task_context.task_config(ctx))
+        return {
+            "task": task_id,
+            "branch": done_ws.get("branch") if done_ws else None,
+            "integrate": mode,
+            "pull_request": pr,
+            "merged": True,
+            "already_merged": True,
+            "state": "done",
+            "ci": None,
+        }, [f"PR #{pr['number']} was already merged"]
     if record["state"] != "to_merge":
         task_states.reject(record, "publish",
                            f"it is {record['state']}; only a finished task waiting to be merged is published")
@@ -125,7 +141,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
     blocker: str | None = None
     conflicts: list[str] = []
     scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
-    scan_mode = str(task_context.task_config(ctx)["git"]["code_scanning"])
+    cfg = task_context.task_config(ctx)
+    scan_mode = str(cfg["git"]["code_scanning"])
+    gate_out: dict[str, Any] = {}
 
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
@@ -156,7 +174,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                 branch=branch, worktree=task_context.workspace_path(record), number=pull_request["number"],
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
-                checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode)
+                checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
+                gate=_incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out))
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
             scan = landed.code_scanning
             if landed.updated:
@@ -193,9 +212,80 @@ def _publish(task_id: str, ctx: Context, wait_ci: int) -> tuple[dict[str, Any], 
                             "the merge was not stopped by it")
     if blocker:
         data["next_step"] = blocker
+    if "review_of_incoming" in gate_out:
+        data["review_of_incoming"] = gate_out["review_of_incoming"]
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str,
+                   cfg: dict[str, Any], ctx: Context, warnings: list[str],
+                   out: dict[str, Any]) -> Callable[[str], str | None] | None:
+    latest = ctx.store.read_task(task_id)
+    if latest is None or (not review_status.review_runs_of(latest)
+                          and not review_status.needs_review(task, cfg, ctx)):
+        return None
+
+    def gate(_tip: str) -> str | None:
+        current = ctx.store.read_task(task_id) or latest
+        statuses = review_status.gates(task, current, cfg, ctx)
+        if not statuses or statuses.get(review_policy.REVIEW) == "passed":
+            return None
+        status = statuses[review_policy.REVIEW]
+        runs = review_status.review_runs_of(current)
+        last_run = runs[-1] if runs else None
+        if status == "stale" and last_run is not None:
+            judge = task_context.freshness_judge(task, current, cfg, ctx)
+            decision = judge(last_run["commit"]) if judge else None
+            if decision is not None and decision.review == "repeat_incoming":
+                run_id: str | None = None
+                started = False
+                try:
+                    started_data, start_warnings = reviews.start(task_id, None, ctx)
+                    warnings.extend(start_warnings)
+                    run_id = str(started_data["review_id"])
+                    started = bool(started_data.get("launched")) or bool(started_data.get("reused"))
+                except FactoryError as exc:
+                    warnings.append(exc.message)
+                out["review_of_incoming"] = {
+                    "incoming": decision.incoming,
+                    "reasons": decision.reasons,
+                    "run": run_id,
+                    "started": started,
+                }
+                files = ", ".join(decision.incoming[:5]) + (
+                    f" and {len(decision.incoming) - 5} more" if len(decision.incoming) > 5 else "")
+                if started:
+                    return (f"code this task depends on came in from {base} since its review ({files}): "
+                            "a review of only that has started; publish again when it passes")
+                return (f"code this task depends on came in from {base} since its review ({files}): "
+                        f"start a review of only that with swfactory task review {task_id}, then publish again")
+        # Only a review of what came in stops the merge here; any other review state was settled by
+        # finish and merges as before.
+        delta = last_run.get("delta") if last_run is not None else None
+        if last_run is None or not delta or not delta.get("incoming"):
+            return None
+        if status in task_states.UNFINISHED_RUNS:
+            incoming = list(delta.get("incoming") or [])
+            judge = task_context.freshness_judge(task, current, cfg, ctx)
+            from_commit = delta.get("from_commit")
+            decision = judge(from_commit) if judge and from_commit else None
+            out["review_of_incoming"] = {
+                "incoming": incoming,
+                "reasons": decision.reasons if decision else [],
+                "run": last_run["id"],
+                "started": True,
+            }
+            return (f"a review of what came in from {base} is still running ({last_run['id']}): "
+                    f"wait for it with swfactory task wait {task_id} --review {last_run['id']}, then publish again")
+        if status == "failed":
+            return (f"PR #{pr_number} was not merged: the review of what came in from {base} found problems; "
+                    f"run swfactory task rework {task_id} --feedback \"<what to fix>\", "
+                    "or merge the PR yourself")
+        return None
+
+    return gate
 
 
 def _added_after(finished_at: str | None, branch: str, base: str, ctx: Context) -> int:

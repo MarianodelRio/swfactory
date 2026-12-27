@@ -14,6 +14,10 @@ function phaseOf(task) {
     ? { text: tr("Pull request closed"), tone: "red" }
     : att && att.kind === "ci_failed" ? { text: tr("CI failed"), tone: "red" }
     : att && att.kind === "code_scanning_blocked" ? { text: tr("Auto-merge stopped"), tone: "red" }
+    : att && att.kind === "review_findings" ? { text: tr("Review findings"), tone: "amber" }
+    : att && att.kind === "reviewer_ended" ? { text: tr("The reviewer ended without a result"), tone: "amber" }
+    : ["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review)
+      ? { text: tr("Reviewing what came in"), tone: "blue" }
     : task.ci && task.ci.status === "pending" ? { text: tr("CI running"), tone: "blue" }
     : task.unpublished ? { text: tr("Not published"), tone: "amber" }
     : { text: tr("Ready to merge"), tone: "teal" };
@@ -64,11 +68,14 @@ function activityOf(task) {
   const local = localChecks(task);
   if (local) return local;
   if (task.state === "to_merge") {
+    const rev = (task.review_status || {}).review;
+    if (["running", "reserved", "launch_unknown", "pending"].includes(rev)) {
+      return { text: tr("Reviewing what came in"), at: task.updated_at, tone: "blue" };
+    }
     const checks = task.checks === "passed"
       ? (task.checks_quick_ci ? tr("Related tests passed locally; full suite in CI") : tr("Checks passed"))
       : null;
-    const reviewed = (task.review_status || {}).review;
-    return { text: [checks, reviewed ? tr("review passed") : null].filter(Boolean).join(" · ") || tr("Finished"), at: task.updated_at };
+    return { text: [checks, rev === "passed" ? tr("review passed") : null].filter(Boolean).join(" · ") || tr("Finished"), at: task.updated_at };
   }
   if (task.state === "in_review") return { text: reviewWords(task) || tr("Waiting for review"), at: task.updated_at, tone: reviewTone(task) };
   if (reworkPending(task)) return { text: task.rework[task.rework.length - 1].feedback, at: task.rework[task.rework.length - 1].at };
