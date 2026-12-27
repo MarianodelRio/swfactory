@@ -14,4 +14,8 @@ safe (`agent_may_act_freely` false, `tier = "production"`, or `isolated_from_pro
 
 Shared services (Compose databases, queues) are started only from the main checkout: from a task
 worktree, `docker compose up` recreates the shared container with paths that break when the
-worktree is removed. If one is down, tell the person.
+worktree is removed. If one is down, tell the person. A per-task Compose stack is allowed from a
+task worktree when `[workspace.env]` sets `COMPOSE_PROJECT_NAME`.
+
+Use only your own port block (`SWFACTORY_PORT_BASE` through `SWFACTORY_PORT_BASE + 9`, or the
+ports mapped in `[workspace.env]`), and never kill a process holding another port.
