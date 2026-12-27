@@ -126,8 +126,11 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    `merge`, publish merges once CI is green or there is none.
    With `always` and `pr`, `finish` already published (read `published`, or `warnings`/`next_step`
    if it failed): do not publish twice. Otherwise, when `always` (`merge`), when the person accepts
-   (`offer`), or when the person asks, run `swfactory task publish <task> --wait-ci 30 --json` (a
-   long command).
+   (`offer`), or when the person asks, run `swfactory task publish <task> --wait-ci 30 --json`
+   (in Claude Code, run it in the background and end your turn with no polling, sleeps or scheduled
+   wakeups until its single notification arrives — its output is the result; in Codex and
+   Antigravity, give the shell tool its longest timeout, or run it in the background and wait for
+   its notification with no polling, sleeps or wakeups).
 3. If a PR was opened (by `finish` or `publish`), run `gh pr view <number> --json mergeable,mergeStateStatus`.
    If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md`.
 

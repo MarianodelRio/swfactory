@@ -247,6 +247,7 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
 
     def compute() -> dict[str, Any]:
         row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
+        row["integrate"] = task_views.integrate_mode(task, cfg)
         row.update(_details(task, record))
         row.update(board_changes.intro(task, ctx))
         return row

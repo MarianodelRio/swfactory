@@ -294,11 +294,14 @@ the agent shows the outline; without it, `git.integrate` applies, `pr` by defaul
 - **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it with a
   merge commit, so the history and the evidence stay on GitHub. Merging is one task at a time per
   repository, and what is merged is what was tested on top of the base as it is on the remote:
-  if `origin/<base>` has commits the branch lacks, swfactory merges them into the branch in its
-  worktree (never a rebase, never a forced push), pushes it, and waits for the CI of that new
-  commit. It then merges the PR only if its head is still that commit; if the base moved again
-  meanwhile, it goes round again. With a failed or still running check it does not merge, and the
-  task stays `to_merge`. If the merge conflicts, the worktree is left as it was and the output
+  when the branch already contains `origin/<base>`, swfactory waits for CI before taking the
+  repository's merge turn (so other tasks with green CI can merge meanwhile, and a failed or
+  still-running check returns without holding the turn). Once it takes the turn, if `origin/<base>`
+  has commits the branch lacks, swfactory merges them into the branch in its worktree (never a
+  rebase, never a forced push), pushes it, and waits for the CI of that new commit. It then
+  merges the PR only if its head is still that commit; if the base moved again meanwhile, it goes
+  round again. With a failed or still running check it does not merge, and the task stays
+  `to_merge`. If the merge conflicts, the worktree is left as it was and the output
   lists the files: `swfactory task update <task>`, resolve, verify, publish again. It also stops,
   saying why, if the worktree is missing, on another branch or has uncommitted changes.
   `swfactory task publish <task> --wait-ci <minutes>` is the most it waits in total, for its turn

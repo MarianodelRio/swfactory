@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from test_board import run_page
+import shutil
+import subprocess
+
+import pytest
+from test_board import PAGE_DOM, run_page
+
+from swfactory.board import attention as board_attention
+from swfactory.board import page as board_page
 
 
 def test_review_words_and_tones_reflect_lead_activity(tmp_path) -> None:
@@ -170,3 +177,117 @@ if (!failedNext || !failedNext.textContent.includes("Local checks failed: pytest
   throw new Error("expected nextBox to show failed local checks, got: " + (failedNext && failedNext.textContent));
 }
 """)
+
+
+def test_waiting_for_ci_and_merge_green_publish_en_and_es(tmp_path) -> None:
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    for lang, wait_text, green_text, publish_label in (
+        ("en", "Waiting for CI", "CI passed: publish to merge", "Publish"),
+        ("es", "Esperando al CI", "CI en verde: publica para fusionar", "Publicar"),
+    ):
+        script = board_page.page(token="t", lang=lang).split("<script>")[2].split("</script>")[0]
+        checks = f"""(() => {{
+const assertEq = (got, want, label) => {{
+  if (got !== want) throw new Error(`${{label}}: expected ${{JSON.stringify(want)}}, got ${{JSON.stringify(got)}}`);
+}};
+const findAll = (node, pred) => {{
+  if (!node || typeof node === "string") return [];
+  const hits = pred(node) ? [node] : [];
+  return hits.concat(...node.children.map((c) => findAll(c, pred)));
+}};
+
+data = {{
+  providers: {{ installed: ["claude"], configured: {{}} }},
+  changes: [{{ id: "CHG-0001", title: "Feat" }}],
+  tasks: [],
+}};
+
+// AC6: pending CI -> "Waiting for CI" in card and drawer, no "Needs you", no "Waiting for the merge on GitHub"
+const pendingTask = {{
+  id: "CHG-0001-01",
+  change: "CHG-0001",
+  title: "Test task",
+  state: "to_merge",
+  column: "in_review",
+  integrate: "merge",
+  pull_request: {{ number: 7, url: "https://github.com/o/r/pull/7" }},
+  ci: {{ status: "pending", failed: [], pending: ["test"] }},
+  merge_wait: {{ checked_at: "2026-12-27T10:00:00Z", error: null }},
+  attention: null,
+  runs: [],
+  acceptance: {{ verified: 1, total: 1 }},
+}};
+assertEq(phaseOf(pendingTask).text, {wait_text!r}, "pending phase text (" + {lang!r} + ")");
+const pendingCard = card(pendingTask);
+if (!pendingCard.textContent.includes({wait_text!r})) {{
+  throw new Error("card missing Waiting for CI (" + {lang!r} + "): " + pendingCard.textContent);
+}}
+if (pendingCard.textContent.includes("Needs you") || pendingCard.textContent.includes("Te necesita")) {{
+  throw new Error("card should not say Needs you while CI pending");
+}}
+if (pendingCard.textContent.includes("Waiting for the merge")
+    || pendingCard.textContent.includes("Esperando la fusión")) {{
+  throw new Error("card should not show mergeWaitLine while CI pending");
+}}
+const pendingNext = nextBox(pendingTask);
+if (!pendingNext || !pendingNext.textContent.toLowerCase().includes({wait_text!r}.toLowerCase())) {{
+  throw new Error("drawer missing Waiting for CI (" + {lang!r} + "): " + (pendingNext && pendingNext.textContent));
+}}
+if (pendingNext.textContent.includes("Waiting for the merge")
+    || pendingNext.textContent.includes("Esperando la fusión")) {{
+  throw new Error("drawer should not show mergeWaitLine while CI pending");
+}}
+
+// AC8: merge-mode task with green CI offers Publish with the expected text
+const greenMergeTask = {{
+  ...pendingTask,
+  ci: {{ status: "passed", failed: [], pending: [] }},
+  attention: {{ kind: "ci_passed_merge", text: {green_text!r} }},
+}};
+const greenCard = card(greenMergeTask);
+if (!greenCard.textContent.includes({green_text!r})) {{
+  throw new Error("card missing green merge text (" + {lang!r} + "): " + greenCard.textContent);
+}}
+const cardBtns = findAll(greenCard, (n) => n.tag === "BUTTON").map((b) => b.textContent);
+if (!cardBtns.includes({publish_label!r})) {{
+  throw new Error("card missing Publish button (" + {lang!r} + "): " + JSON.stringify(cardBtns));
+}}
+const greenNext = nextBox(greenMergeTask);
+if (!greenNext || !greenNext.textContent.includes({green_text!r})) {{
+  throw new Error("drawer missing green merge text (" + {lang!r} + ")");
+}}
+const drawerBtns = findAll(greenNext, (n) => n.tag === "BUTTON").map((b) => b.textContent);
+if (!drawerBtns.includes({publish_label!r})) {{
+  throw new Error("drawer missing Publish button (" + {lang!r} + "): " + JSON.stringify(drawerBtns));
+}}
+}})();"""
+        file = tmp_path / f"page_{lang}.js"
+        file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
+        done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert done.returncode == 0, done.stderr
+
+
+def test_attention_ci_pending_and_merge_green() -> None:
+    base_row = {
+        "id": "CHG-0001-01",
+        "state": "to_merge",
+        "liveness": None,
+        "broken_link": False,
+        "design_changed": False,
+        "integrate": "merge",
+        "pull_request": {"number": 7, "url": "https://github.com/o/r/pull/7"},
+        "ci": {"status": "pending", "failed": [], "pending": ["test"]},
+    }
+    assert board_attention.attention(base_row) is None
+
+    green_merge = {**base_row, "ci": {"status": "passed", "failed": [], "pending": []}}
+    att = board_attention.attention(green_merge)
+    assert att is not None
+    assert att["kind"] == "ci_passed_merge"
+    assert att["text"] == "CI passed: publish to merge"
+    assert att["msg"] == {"key": "CI passed: publish to merge"}
+
+    green_pr = {**green_merge, "integrate": "pr"}
+    att_pr = board_attention.attention(green_pr)
+    assert att_pr is not None and att_pr["kind"] == "ready_to_merge"
