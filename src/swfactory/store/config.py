@@ -70,6 +70,7 @@ def _defaults() -> dict[str, Any]:
         # `ci_checks` whether checks marked `ci = true` are left to the PR's CI (`defer`) or run locally too, and
         # `after_update` whether passed `ci = true` checks stay valid after an unrelated base update (`ci` vs `local`).
         "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
+        "pilot": {"max_running": 2},
     }
 
 
@@ -220,6 +221,9 @@ def _validate(config: dict[str, Any]) -> None:
     _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
     _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
     _choice("verify.after_update", config["verify"]["after_update"], AFTER_UPDATE_MODES)
+    max_running = config["pilot"]["max_running"]
+    if type(max_running) is not int or not 1 <= max_running <= 10:
+        raise _invalid(f"pilot.max_running must be an integer between 1 and 10, got {max_running!r}")
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])

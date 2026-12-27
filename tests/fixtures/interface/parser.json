@@ -7334,6 +7334,336 @@
           "children": []
         }
       ]
+    },
+    {
+      "name": "pilot",
+      "help": "Pilot mode: start, resume and publish tasks by themselves",
+      "description": null,
+      "defaults": {},
+      "actions": [
+        {
+          "class": "_HelpAction",
+          "option_strings": [
+            "-h",
+            "--help"
+          ],
+          "dest": "help",
+          "nargs": 0,
+          "const": null,
+          "default": "<SUPPRESS>",
+          "type": null,
+          "choices": null,
+          "required": false,
+          "help": "show this help message and exit",
+          "metavar": null
+        },
+        {
+          "class": "_StoreTrueAction",
+          "option_strings": [
+            "--json"
+          ],
+          "dest": "json",
+          "nargs": 0,
+          "const": true,
+          "default": "<SUPPRESS>",
+          "type": null,
+          "choices": null,
+          "required": false,
+          "help": "print one JSON object",
+          "metavar": null
+        },
+        {
+          "class": "_StoreTrueAction",
+          "option_strings": [
+            "--full"
+          ],
+          "dest": "full",
+          "nargs": 0,
+          "const": true,
+          "default": "<SUPPRESS>",
+          "type": null,
+          "choices": null,
+          "required": false,
+          "help": "print everything, not the compact output",
+          "metavar": null
+        }
+      ],
+      "mutually_exclusive_groups": [],
+      "subparsers": {
+        "dest": "action",
+        "required": true,
+        "metavar": "<action>"
+      },
+      "children": [
+        {
+          "name": "status",
+          "help": "show Pilot mode, engine liveness, next action, and recent decisions",
+          "description": null,
+          "defaults": {
+            "command": "pilot status"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
+        },
+        {
+          "name": "mode",
+          "help": "switch between copilot and pilot (starts the board daemon without a browser)",
+          "description": null,
+          "defaults": {
+            "command": "pilot mode"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            },
+            {
+              "class": "_StoreAction",
+              "option_strings": [],
+              "dest": "mode",
+              "nargs": null,
+              "const": null,
+              "default": null,
+              "type": null,
+              "choices": [
+                "copilot",
+                "pilot",
+                "autopilot"
+              ],
+              "required": true,
+              "help": "copilot (manual) or pilot (automated starts, resumes, PRs)",
+              "metavar": null
+            },
+            {
+              "class": "_StoreAction",
+              "option_strings": [
+                "--max"
+              ],
+              "dest": "max",
+              "nargs": null,
+              "const": null,
+              "default": null,
+              "type": "int",
+              "choices": null,
+              "required": false,
+              "help": "override [pilot] max_running (1..10)",
+              "metavar": "N"
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
+        },
+        {
+          "name": "pause",
+          "help": "pause Pilot without stopping running agents (works with the board down)",
+          "description": null,
+          "defaults": {
+            "command": "pilot pause"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
+        },
+        {
+          "name": "continue",
+          "help": "continue Pilot after a pause (starts the board if needed)",
+          "description": null,
+          "defaults": {
+            "command": "pilot continue"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
+        }
+      ]
     }
   ]
 }

@@ -20,6 +20,7 @@ DEFAULTS = {
     "freshness": {"extra_risky_paths": []},
     "docs": {"adr": {}},
     "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
+    "pilot": {"max_running": 2},
 }
 
 
@@ -93,6 +94,7 @@ artifacts = "es"
         "freshness": {"extra_risky_paths": []},
         "docs": {"adr": {}},
         "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
+        "pilot": {"max_running": 2},
     }
 
 
@@ -515,3 +517,9 @@ def test_check_slot_is_read_and_validated(tmp_path):
     for bad in ('"no"', "0", "1"):
         assert "checks.lint.slot" in invalid(write(tmp_path, f'[checks]\nlint = {{ command = "r", slot = {bad} }}\n'))
     assert "verify.ready" in invalid(write(tmp_path, '[verify]\nready = { command = "r", slot = false }\n'))
+
+
+def test_pilot_max_running_is_read_and_validated(tmp_path):
+    assert load_config(write(tmp_path, "[pilot]\nmax_running = 4\n"))["pilot"]["max_running"] == 4
+    for bad in ("0", "-1", "11", '"2"', "true", "2.5"):
+        assert "pilot.max_running" in invalid(write(tmp_path, f"[pilot]\nmax_running = {bad}\n"))

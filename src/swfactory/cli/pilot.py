@@ -1,0 +1,132 @@
+"""CLI commands for Pilot mode (`swfactory pilot ...`)."""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from swfactory.app import pilot as app_pilot
+from swfactory.cli.spec import Command, Group, Result, arg, task_context
+from swfactory.core.output import Compact
+from swfactory.store import paths
+
+
+def _status_markdown(data: dict[str, Any]) -> str:
+    mode = data.get("mode", "copilot")
+    paused = " (paused)" if data.get("paused") else ""
+    max_running = data.get("max_running", 2)
+    source = data.get("max_running_source", "config")
+    running = data.get("running", 0)
+    engine = data.get("engine") or {}
+    if mode == "copilot":
+        return "Pilot is off (Copilot: you start and merge). Turn it on: swfactory pilot mode pilot"
+    if engine.get("running"):
+        eng_text = f"running, checked {engine.get('last_tick_at') or '-'}"
+    else:
+        eng_text = "NOT running: the board is stopped (swfactory pilot continue starts it)"
+    if engine.get("error"):
+        eng_text += f"; error: {engine['error']}"
+    nxt = (data.get("next") or {}).get("text") or "-"
+    where = "config" if source == "config" else "set here"
+    lines = [
+        f"Pilot: {mode}{paused} · {running} running of {max_running} ({where}) · "
+        f"no new starts above {data.get('quota_threshold', 90)} % quota",
+        f"Engine: {eng_text}",
+        f"Next: {nxt}",
+    ]
+    held = data.get("held") or []
+    if held:
+        lines.append("Held:")
+        for item in held:
+            lines.append(f"  - {item.get('task')}: {item.get('action')} failed ({item.get('error')})")
+    recent = data.get("recent") or []
+    if recent:
+        lines.append(f"Recent ({len(recent)}):")
+        for entry in recent:
+            lines.append(f"  - {entry.get('at', '-')} [{entry.get('outcome', '-')}] {entry.get('text', '-')}")
+    return "\n".join(lines)
+
+
+def pilot_status(args: argparse.Namespace) -> Result:
+    return app_pilot.status(task_context(), full=args.full)
+
+
+def pilot_mode(args: argparse.Namespace) -> Result:
+    from swfactory.board import daemon
+
+    ctx = task_context()
+    data, warnings = app_pilot.set_mode(ctx, args.mode, max_running=args.max, changed_by="cli")
+    if args.mode == "pilot":
+        board = daemon.start(paths.main_checkout(), ctx.store.root, None)
+        data = {**data, "board": board,
+                "message": "Pilot is on: it starts To do tasks by itself while the board runs."}
+    else:
+        data = {**data, "message": "Copilot: you start and merge."}
+    return data, warnings
+
+
+def _continue(args: argparse.Namespace) -> Result:
+    from swfactory.board import daemon
+
+    ctx = task_context()
+    data, warnings = app_pilot.set_paused(ctx, False, changed_by="cli")
+    if data.get("mode", "copilot") != "copilot":
+        data = {**data, "board": daemon.start(paths.main_checkout(), ctx.store.root, None),
+                "message": "Pilot continues."}
+    return data, warnings
+
+
+def _message(data: dict[str, Any]) -> str:
+    return str(data.get("message") or ("Paused: nothing new starts; agents keep working." if data.get("paused")
+                                       else f"Pilot: {data.get('mode')}"))
+
+
+def pilot_pause(args: argparse.Namespace) -> Result:
+    return app_pilot.set_paused(task_context(), True, changed_by="cli")
+
+
+def pilot_continue(args: argparse.Namespace) -> Result:
+    return _continue(args)
+
+
+PILOT = Group(
+    name="pilot",
+    help="Pilot mode: start, resume and publish tasks by themselves",
+    commands=(
+        Command(
+            name="pilot status",
+            help="show Pilot mode, engine liveness, next action, and recent decisions",
+            handler=pilot_status,
+            compact=Compact(payload=("recent", "held")),
+            markdown=_status_markdown,
+            markdown_unless_full=True,
+            examples=((),),
+        ),
+        Command(
+            name="pilot mode",
+            help="switch between copilot and pilot (starts the board daemon without a browser)",
+            args=(
+                arg("mode", choices=("copilot", "pilot", "autopilot"),
+                    help="copilot (manual) or pilot (automated starts, resumes, PRs)"),
+                arg("--max", type=int, metavar="N", help="override [pilot] max_running (1..10)"),
+            ),
+            handler=pilot_mode,
+            markdown=_message,
+            examples=(("copilot",), ("pilot", "--max", "2")),
+        ),
+        Command(
+            name="pilot pause",
+            help="pause Pilot without stopping running agents (works with the board down)",
+            handler=pilot_pause,
+            markdown=_message,
+            examples=((),),
+        ),
+        Command(
+            name="pilot continue",
+            help="continue Pilot after a pause (starts the board if needed)",
+            handler=pilot_continue,
+            markdown=_message,
+            examples=((),),
+        ),
+    ),
+)

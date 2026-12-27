@@ -591,6 +591,46 @@ def test_no_new_provider_literals() -> None:
     assert not shrank, f"fewer provider names than allowed, lower ALLOWED_PROVIDER_LITERALS: {shrank} -> {actual}"
 
 
+def test_pilot_safety_boundaries() -> None:
+    """Pin `app/pilot.py`'s imports (no approval, unblock, recover, mark_merged) and the five action names."""
+    from swfactory.app import pilot as app_pilot
+    from swfactory.domain import pilot as domain_pilot
+
+    expected_actions = ("start", "resume", "publish", "ci_fix", "merge")
+    assert domain_pilot.ACTIONS == expected_actions
+    assert app_pilot.ACTIONS == expected_actions
+
+    pilot_path = SRC / "app" / "pilot.py"
+    pkg_parts = pilot_path.relative_to(SRC).parent.parts
+    mod_ids = set(_discover_modules(SRC))
+    nodes = _walk(pilot_path)
+    targets, _, _ = _resolve_imports(nodes, "app.pilot", pkg_parts, mod_ids)
+
+    forbidden = {
+        "app.design",
+        "app.task_approvals",
+        "app.task_blocks",
+        "app.task_merges",
+        "app.task_cleanup",
+        "app.task_finish",
+        "app.replies",
+        "app.run_control",
+    }
+    assert not (targets & forbidden), f"app/pilot.py imported forbidden module(s): {sorted(targets & forbidden)}"
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module in ("swfactory.app", "swfactory.app.task_recover"):
+            if node.module == "swfactory.app":
+                imported = {a.name for a in node.names}
+                assert not (imported & {"design", "task_approvals", "task_blocks", "task_merges", "task_recover"})
+            else:
+                imported = {a.name for a in node.names}
+                assert imported <= {"rework_ci"}
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "task_recover":
+                assert node.attr == "rework_ci"
+            assert not (node.value.id == "task_merges" and node.attr == "mark_merged")
+
+
 def test_write_allowlists_replaces_blocks_and_never_raises_size_limits(tmp_path: Path) -> None:
     import subprocess
     import sys

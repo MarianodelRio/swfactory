@@ -38,11 +38,23 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
         "tasks": rows,
         **({"changes": changes} if "changes" in data else {}),
         **({"attention": general} if general else {}),
+        **({"pilot": data["pilot"]} if "pilot" in data else {}),
     }
 
 
 def _status_markdown(data: dict[str, Any]) -> str:
     lines: list[str] = []
+    if pilot := data.get("pilot"):
+        mode = pilot.get("mode", "copilot")
+        paused = " (paused)" if pilot.get("paused") else ""
+        engine = pilot.get("engine") or {}
+        err = engine.get("error")
+        stopped = " (engine stopped)" if mode != "copilot" and not engine.get("running") and not err else ""
+        nxt = (pilot.get("next") or {}).get("text") or ""
+        line = f"Pilot: {mode}{paused}{stopped} · {pilot.get('running', 0)}/{pilot.get('max_running', 2)} · next: {nxt}"
+        if err:
+            line += f" · error: {err}"
+        lines.append(line)
     for c in data.get("changes") or []:
         why = c.get("why") or {}
         text = why.get("text") or ""

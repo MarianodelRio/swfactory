@@ -1321,5 +1321,95 @@
       ],
       "kwargs": {}
     }
+  ],
+  "pilot status": [
+    {
+      "fn": "pilot.status",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        }
+      ],
+      "kwargs": {
+        "full": true
+      }
+    }
+  ],
+  "pilot mode (copilot)": [
+    {
+      "fn": "pilot.set_mode",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "copilot"
+      ],
+      "kwargs": {
+        "max_running": null,
+        "changed_by": "cli"
+      }
+    }
+  ],
+  "pilot mode (pilot)": [
+    {
+      "fn": "pilot.set_mode",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "pilot"
+      ],
+      "kwargs": {
+        "max_running": 3,
+        "changed_by": "cli"
+      }
+    },
+    {
+      "fn": "board.daemon.start",
+      "args": [
+        "<MAIN>",
+        "<STATE>",
+        null
+      ],
+      "kwargs": {}
+    }
+  ],
+  "pilot pause": [
+    {
+      "fn": "pilot.set_paused",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        true
+      ],
+      "kwargs": {
+        "changed_by": "cli"
+      }
+    }
+  ],
+  "pilot continue": [
+    {
+      "fn": "pilot.set_paused",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        false
+      ],
+      "kwargs": {
+        "changed_by": "cli"
+      }
+    }
   ]
 }

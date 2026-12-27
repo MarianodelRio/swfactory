@@ -43,6 +43,8 @@ def _run(state: str = "working", role: str = "lead", **kw: Any) -> RunFact:
 TASK_CASES: list[tuple[str, dict[str, Any], str, str, str]] = [
     ("start_failed", {"start_failed_reason": "no space", "start_failed_at": AT},
      "start_failed", "person", "Did not start: no space"),
+    ("pilot_held", {"pilot_held_action": "start", "pilot_held_error": "no space", "pilot_held_at": AT},
+     "pilot_held", "person", "The pilot could not start it: no space"),
     ("starting", {"starting_since": AT},
      "starting", "factory", "Starting: workspace and lead agent."),
     ("merged_cleanup", {"state": "done", "cleanup_pending": True, "merged_at": AT},

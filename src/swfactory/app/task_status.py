@@ -21,6 +21,9 @@ from swfactory.app import (
     task_views,
 )
 from swfactory.app import (
+    pilot as app_pilot,
+)
+from swfactory.app import (
     why as app_why,
 )
 from swfactory.app.task_context import Context
@@ -115,8 +118,15 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
                          f"{len(lingering)} agents of finished tasks are still open ({done}): close their terminals "
                          "when you no longer need them")
     changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc)
-    return {"summary": summary, "tasks": rows, "changes": changes,
-            "attention": attention, "lingering_agents": lingering}, synced
+    pilot_summary = app_pilot.status_summary(ctx, rows, cfg, planning_doc)
+    return {
+        "summary": summary,
+        "tasks": rows,
+        "changes": changes,
+        "attention": attention,
+        "lingering_agents": lingering,
+        **({"pilot": pilot_summary} if pilot_summary is not None else {}),
+    }, synced
 
 
 def _lingering_agents(rows: list[dict[str, Any]], index: dict[tuple[str, str], list[runs.Run]]

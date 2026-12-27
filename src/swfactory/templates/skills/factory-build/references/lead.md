@@ -125,8 +125,10 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    integration (`integrate` in `task show`, else `git.integrate`) `pr` the person merges; with
    `merge`, publish merges once CI is green or there is none.
    With `always` and `pr`, `finish` already published (read `published`, or `warnings`/`next_step`
-   if it failed): do not publish twice. Otherwise, when `always` (`merge`), when the person accepts
-   (`offer`), or when the person asks, run `swfactory task publish <task> --wait-ci 30 --json`
+   if it failed): do not publish twice. In Pilot mode (when your prompt says so), do not ask to
+   publish after `task finish`: end your turn so the pilot can publish it. Otherwise, when `always`
+   (`merge`), when the person accepts (`offer`), or when the person asks, run
+   `swfactory task publish <task> --wait-ci 30 --json`
    (in Claude Code, run it in the background and end your turn with no polling, sleeps or scheduled
    wakeups until its single notification arrives — its output is the result; in Codex and
    Antigravity, give the shell tool its longest timeout, or run it in the background and wait for

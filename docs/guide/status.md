@@ -245,6 +245,7 @@ and renaming or removing one is a major change. Consumers must accept unknown `c
 | Code | Who | Meaning |
 |---|---|---|
 | `start_failed` | `person` | Starting the task failed before the agent ran |
+| `pilot_held` | `person` | The pilot tried an action 3 times and held the task |
 | `starting` | `factory` | Workspace and lead agent are starting |
 | `merged_cleanup` | `person` | Merged; its workspace still exists |
 | `done` | `nobody` | Merged and nothing left to do |

@@ -41,6 +41,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and approval state.
 - `domain/language.py` — texts swfactory writes in `[language] artifacts` (commits, PR body): English and Spanish.
 - `domain/limit_text.py` — usage-limit reset times parsed, shown, and described.
+- `domain/pilot.py` — pure deterministic Pilot rules (guards, resume, publish, start, backoff/hold, and `next` line).
 - `domain/proof.py` — requirement sources and structured review coverage.
 - `domain/records.py` — typed record shapes and helpers for task and run data.
 - `domain/review_policy.py` — accounting and diagnosis policy for review results.
@@ -70,6 +71,7 @@ Persistent config, paths, locks, and state files under `.factory/`; may import `
 - `store/critiques.py` — critical-review records in `.factory/state/critiques/CHG-N.json` (the only writer).
 - `store/locks.py` — exclusive TTL-based per-environment locks in `.factory/state/locks/`, `task verify` OS locks, and landing turn locks.
 - `store/paths.py` — where the Factory keeps its files, consistent from the main checkout and worktrees.
+- `store/pilot.py` — `pilot.json`, bounded `pilot-log.jsonl` (1000→500 lines, masked), and `locks/pilot.lock` / `locks/pilot.holder`.
 - `store/runs.py` — agent run records in `.factory/state/runs/<run_id>.json` (the only writer); liveness is the record plus the wrapper's pid and start time, never a terminal.
 - `store/state.py` — the only module that writes task state files in `.factory/state/`.
 
@@ -82,7 +84,7 @@ Application workflows and use cases; may import `core/` through `store/`.
 - **Reviews & landing**: `app/reviews.py`, `app/review_status.py`, `app/reviewers.py`, `app/landing.py` (serial per-repo PR merge), `app/pr_body.py`, `app/sync.py`.
 - **Design, planning & quick mode**: `app/design.py`, `app/planning.py`, `app/quick.py`, `app/quick_records.py`.
 - **Agent runs, events & measurement**: `app/spawn.py` (creates run record, `runs/<id>.prompt`, opens terminal), `app/run_control.py` (client half of the launcher control channel), `app/replies.py` (`swfactory agent reply`), `app/agent_events.py` (`swfactory agent-event`), `app/activity.py`, `app/limits.py`, `app/sessions.py`, `app/tokens.py`, `app/models.py`, `app/improve.py`, `app/improve_run.py`.
-- **Setup, doctor, workspaces & report**: `app/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/facts.py`, `app/trust.py`, `app/trial.py`, `app/workspaces.py`, `app/report.py`.
+- **Setup, doctor, workspaces & report**: `app/init.py` (with `init_detect.py`, `init_warnings.py`, `init_skills.py`, `init_plan.py`, `init_docs.py`, `init_config.py`, `init_apply.py`, `init_files.py`), `app/facts.py`, `app/trust.py`, `app/trial.py`, `app/workspaces.py`, `app/report.py`, `app/pilot.py`.
 
 ### `supervisor/` (layer 5)
 
@@ -96,7 +98,7 @@ Local HTTP board server and snapshot assembly; may import `core/` through `super
 
 - `board/server.py` — standard-library HTTP server (`127.0.0.1`, polls `/api/board`, `/api/design`, `/api/tokens`, `/api/timeline`, action routes).
 - `board/daemon.py` — detached board server lifecycle (`start`, `stop`, `status`, `running`, `open_board`, `TOKEN_HEADER`).
-- `board/collect.py`, `board/cache.py`, `board/attention.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py` — snapshot collection, ETag caching, attention items, token/timeline views, usage and CI polling.
+- `board/collect.py`, `board/cache.py`, `board/attention.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag caching, attention items, token/timeline views, usage and CI polling, and the Pilot engine thread.
 - `board/actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`, `task.py`, `run.py`, `idea.py`, `improve.py`), and registry/dispatcher (`registry.py`).
 - `board/page.py` and `board/template.py` — renders the HTML page and offline snapshot from `templates/board/` (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, `js/*.js` ordered by `PARTS` in `board/template.py`, and `i18n/*.json`).
 
@@ -107,7 +109,7 @@ Command-line interface; may import `core/` through `board/`. No business logic l
 - `cli/spec.py` — `Command` and `Group` specs, `arg(...)`, `OneOf(...)`, `Rule(...)`.
 - `cli/registry.py` — explicit `REGISTRY` tuple setting `--help` order.
 - `cli/dispatch.py` — parser construction, dispatch, and output formatting.
-- Command group modules with thin handlers: `cli/agent.py`, `cli/board.py`, `cli/design.py`, `cli/env.py`, `cli/idea.py`, `cli/quick.py`, `cli/repo.py`, `cli/setup.py`, `cli/task.py`.
+- Command group modules with thin handlers: `cli/agent.py`, `cli/board.py`, `cli/design.py`, `cli/env.py`, `cli/idea.py`, `cli/pilot.py`, `cli/quick.py`, `cli/repo.py`, `cli/setup.py`, `cli/task.py`.
 
 ### `entry.py` (layer 8)
 

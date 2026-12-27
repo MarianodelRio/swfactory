@@ -29,6 +29,7 @@ from swfactory.domain.why import explain_task as domain_explain_task
 from swfactory.domain.why_planning import ChangeFacts
 from swfactory.domain.why_planning import explain_change as domain_explain_change
 from swfactory.store import locks, runs
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 
@@ -124,6 +125,9 @@ def build_task_facts(
     merge_wait_checked_at: str | None = None,
     start_failed: Mapping[str, Any] | None = None,
     starting_since: str | None = None,
+    pilot_held: Mapping[str, Any] | None = None,
+    sensitive: list[dict[str, Any]] | None = None,
+    unpublished: bool | None = None,
     _visited: frozenset[str] = frozenset(),
 ) -> TaskFacts:
     task_id = str(task["id"])
@@ -178,8 +182,8 @@ def build_task_facts(
 
     sensitive_waiting = None
     sensitive_expired = None
-    if record is not None and state in task_views.ACTIVE and record.get("workspace"):
-        sens = task_approvals.sensitive_shown(task_id, record, ctx)
+    if record is not None and state in task_views.ACTIVE and (sensitive is not None or record.get("workspace")):
+        sens = sensitive if sensitive is not None else task_approvals.sensitive_shown(task_id, record, ctx)
         if record.get("approval_wait"):
             waiting_item = next((c for c in sens if c.get("state") != "approved"), None)
             if waiting_item:
@@ -236,6 +240,9 @@ def build_task_facts(
             if scanning.get("mode") == "block" and scanning.get("status") == "pending":
                 scanning_pending = True
 
+    held_entry = (pilot_held or {}).get(task_id) if isinstance(pilot_held, Mapping) else None
+    if not isinstance(held_entry, Mapping):
+        held_entry = None
     return TaskFacts(
         id=task_id,
         change=str(task["change"]),
@@ -262,6 +269,10 @@ def build_task_facts(
         reviewer_run=reviewer_run,
         start_failed_reason=start_failed.get("reason") if start_failed else None,
         start_failed_at=start_failed.get("at") if start_failed else None,
+        pilot_held_action=str(held_entry["action"]) if held_entry and held_entry.get("action") else None,
+        pilot_held_error=str(held_entry.get("error") or "") if held_entry else None,
+        pilot_held_at=str(held_entry["at"]) if held_entry and held_entry.get("at") else None,
+        pilot_held_code=str(held_entry["code"]) if held_entry and held_entry.get("code") else None,
         starting_since=starting_since,
         sensitive_waiting=sensitive_waiting,
         sensitive_expired=sensitive_expired,
@@ -283,7 +294,7 @@ def build_task_facts(
         checkpoint_at=cp.get("at") if cp else None,
         checkpoint_next=cp.get("next") if cp else None,
         attempt_started_at=attempt.get("started_at"),
-        unpublished=task_views.unpublished(dict(task), record, cfg),
+        unpublished=unpublished if unpublished is not None else task_views.unpublished(dict(task), record, cfg),
         published_at=record.get("published_at") if record else None,
         base_branch=task_views.base_name(ctx, ask=ask_base),
         pr_number=pr.get("number") if pr else None,
@@ -319,6 +330,13 @@ def explain_task(
     statuses: Mapping[str, str] | None = None,
     ci: Mapping[str, Any] | None = None,
     scanning: Mapping[str, Any] | None = None,
+    merge_wait_error: str | None = None,
+    merge_wait_checked_at: str | None = None,
+    start_failed: Mapping[str, Any] | None = None,
+    starting_since: str | None = None,
+    pilot_held: Mapping[str, Any] | None = None,
+    sensitive: list[dict[str, Any]] | None = None,
+    unpublished: bool | None = None,
 ) -> Why:
     """Explain one task's current state."""
     cfg = cfg or task_context.task_config(ctx)
@@ -329,6 +347,9 @@ def explain_task(
     planning_doc = planning_doc if planning_doc is not None else planning.read(ctx.store.root)
     verify_places = verify_places if verify_places is not None else locks.verify_places(ctx.store.root)
     landing = landing if landing is not None else locks.landing_holder(ctx.store.root)
+    if pilot_held is None:
+        pstate = store_pilot.read(ctx.store.root)
+        pilot_held = pstate.get("held") if pstate.get("mode") != "copilot" else {}
     facts = build_task_facts(
         task, record, ctx,
         cfg=cfg, all_tasks=all_tasks, records=records,
@@ -336,6 +357,9 @@ def explain_task(
         verify_places=verify_places, landing=landing, accounts=accounts,
         ask_ci=ask_ci, ask_base=ask_base, liveness=liveness, broken=broken,
         statuses=statuses, ci=ci, scanning=scanning,
+        merge_wait_error=merge_wait_error, merge_wait_checked_at=merge_wait_checked_at,
+        start_failed=start_failed, starting_since=starting_since,
+        pilot_held=pilot_held, sensitive=sensitive, unpublished=unpublished,
     )
     return domain_explain_task(facts, at or clock_now())
 
