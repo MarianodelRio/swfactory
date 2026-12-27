@@ -218,7 +218,7 @@ function sensitiveTags(task) {
 function card(task) {
   const change = changeOf(task.change) || {};
   const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "blocked", "paused", "category_approval", "approval_expired", "unpublished", "review_findings", "reviewer_ended"].includes(task.attention.kind));
-  const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
+  const tone = stopped ? " amber" : task.attention && !["ready_to_merge", "ci_passed_merge"].includes(task.attention.kind) ? " red"
     : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") && !["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review) ? " teal" : "";
   const openKey = pressed(() => openTask(task.id));
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
@@ -246,7 +246,7 @@ function card(task) {
     task.attention && task.attention.kind === "usage_limit" && canAct() ? limitButtons(task) : null,
     ["needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "lead_closed", "interrupted", "blocked", "paused", "review_stuck", "workspace_missing", "category_approval", "approval_expired"].includes(kind) && canAct() ? attentionAction(task) : null,
     checkNowButton(task),
-    task.unpublished && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+    (task.unpublished || kind === "ci_passed_merge") && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
   ].flat().filter(Boolean);
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
@@ -261,14 +261,14 @@ function card(task) {
           button("", { cls: "sm ghost icon desk", aria: tr("Move back to Planning"), title: tr("Move back to Planning"), icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: tr("lead") }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: tr("reviewer") }) : null),
-          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped || activity.tone === "amber" ? "color:var(--amber)" : alert || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
+          h("span", { class: alert ? "ell alert-line" : "clamp-2", title: alert || null, style: stopped || activity.tone === "amber" ? "color:var(--amber)" : (alert && kind !== "ci_passed_merge") || activity.tone === "red" ? "color:var(--red)" : null }, alert || activity.text),
           activity.at && !alert ? h("span", { class: "faint", style: "flex:none" }, "· ", when(activity.at)) : null,
           leadTag
             || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: tr("Agent running"), style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
         mergeWaitLine(task), scanLine(task), reviewAgentLine(task),
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, tr("CI failed")) : null,
-          task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, tr("CI running")) : null,
+          task.ci && task.ci.status === "pending" ? h("span", { class: "tag info" }, tr("Waiting for CI")) : null,
           task.ci && task.ci.status === "passed" ? h("span", { class: "tag" }, tr("CI passed")) : null,
           scanning(task) ? (scanning(task).blocked ? h("span", { class: "tag bad" }, tr("Auto-merge stopped"))
             : h("span", { class: "tag warn" }, trn("{count} scanning alert", scanning(task).count))) : null,

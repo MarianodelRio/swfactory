@@ -62,6 +62,20 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
     stops with it."""
     started = time.monotonic()
     deadline = started + minutes * 60
+    upstream = f"origin/{base}"
+    try:
+        git.fetch(main_checkout)
+    except FactoryError as exc:
+        return Result(False, f"PR #{number} was not merged: origin could not be fetched ({exc.message}); "
+                      "publish again")
+    tip = git.commit_of(f"refs/heads/{branch}", main_checkout)
+    if tip is None or not git.ref_exists(upstream, main_checkout):
+        return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here")
+    if git.is_ancestor(upstream, tip, main_checkout):
+        # Up to date with the base: wait for CI outside the turn so other merges are not blocked.
+        ci, error = _wait_for_ci(number, tip, deadline, main_checkout, started)
+        if blocker := _ci_blocker(number, ci, error, deferred):
+            return Result(False, blocker, ci=ci, commit=tip)
     who = task_id or branch
     again = f"swfactory task publish {task_id}" if task_id else "the publish command"
     while True:

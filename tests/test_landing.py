@@ -254,10 +254,14 @@ def test_the_base_moving_during_the_wait_goes_round_again(env, clock):
 
 def test_the_base_moving_after_the_deadline_is_not_merged(env, monkeypatch):
     real = landing._wait_for_ci
+    calls = 0
 
     def moves_after(*args):
+        nonlocal calls
+        calls += 1
         answer = real(*args)
-        env.move_base()
+        if calls == 2:  # after the under-turn wait, not the pre-wait
+            env.move_base()
         return answer
 
     monkeypatch.setattr(landing, "_wait_for_ci", moves_after)
@@ -268,10 +272,14 @@ def test_the_base_moving_after_the_deadline_is_not_merged(env, monkeypatch):
 
 def test_the_pr_is_merged_only_if_its_head_is_still_the_tested_commit(env, monkeypatch):
     real = landing._wait_for_ci
+    calls = 0
 
     def pushed_meanwhile(*args):
+        nonlocal calls
+        calls += 1
         answer = real(*args)
-        env.gh.set_pr(1, head_sha="0" * 40)
+        if calls == 2:  # after the under-turn wait, right before pr_merge
+            env.gh.set_pr(1, head_sha="0" * 40)
         return answer
 
     monkeypatch.setattr(landing, "_wait_for_ci", pushed_meanwhile)
@@ -310,6 +318,7 @@ def test_the_turn_is_released_when_it_ends(env):
 
 
 def test_the_wait_is_one_total_for_the_turn_and_the_ci(env, clock):
+    env.move_base()  # behind the base: takes the turn path rather than pre-waiting
     env.gh.set_pr(1, checks=RUNNING)
     stack = contextlib.ExitStack()
     stack.enter_context(locks.landing_turn(env.state, "CHG-9-02"))
@@ -533,3 +542,87 @@ def test_reviews_start_on_to_merge_with_nothing_new_is_refused(finished, capsys)
         reviews.start(TASK, None, ctx)
     assert exc_info.value.code == "invalid_transition"
     assert "nothing new to review" in exc_info.value.message
+
+
+def test_pending_ci_on_up_to_date_branch_does_not_hold_turn_and_other_task_merges(env, clock, tmp_path):
+    """AC1 & AC2: A waits for pending CI without holding landing_turn; B merges meanwhile; A then
+    updates from base, waits for CI on the new commit, and merges only that commit."""
+    # Set up task B on its own branch and PR
+    work_b = env.repo.add_worktree("feature-b")
+    env.repo.commit("b.txt", "b\n", "work b", cwd=work_b)
+    git("push", "-q", "-u", "origin", "feature-b", cwd=work_b)
+    swgit.pr_create("main", "feature-b", "B", "body", env.repo.root)
+
+    env.gh.set_pr(1, checks=[RUNNING, GREEN, GREEN])  # A: pending during pre-wait, then green after B merges
+    env.gh.set_pr(2, checks=GREEN)
+
+    b_result = {}
+
+    def during_a_wait():
+        # While A is waiting for CI, landing_turn is free so B can publish and merge
+        b_result["res"] = landing.land(
+            branch="feature-b", worktree=work_b, number=2, minutes=0, base="main",
+            main_checkout=env.repo.root, state_root=env.state, task_id="CHG-1-02",
+        )
+        # B's PR merged on GitHub -> base moves forward on origin/main
+        env.move_base("b.txt", "b\n")
+
+    clock.on_sleep.append(during_a_wait)
+    a_head_before = env.head()
+    a_result = env.land(minutes=5)
+
+    assert b_result["res"].merged is True
+    assert a_result.merged is True
+    assert a_result.updated is not None and a_result.updated != a_head_before
+    assert (env.work / "b.txt").exists()
+    assert env.merges()[-1] == ["pr", "merge", "1", "--merge", "--match-head-commit", a_result.updated]
+
+
+def test_red_ci_during_pre_wait_returns_blocker_without_taking_turn(env, monkeypatch):
+    """AC3: red CI during pre-wait returns the blocker without ever taking landing.lock."""
+    taken = []
+    real_turn = locks.landing_turn
+
+    @contextlib.contextmanager
+    def spy_turn(state_root, who):
+        taken.append(who)
+        with real_turn(state_root, who) as res:
+            yield res
+
+    monkeypatch.setattr(locks, "landing_turn", spy_turn)
+    env.gh.set_pr(1, checks=RED)
+    result = env.land(minutes=5)
+    assert not result.merged
+    assert "CI failed" in result.reason
+    assert taken == []
+
+
+def test_wait_ci_zero_pending_reports_ci_running_even_when_turn_held(env):
+    """AC4: with --wait-ci 0, a pending PR reports 'CI is still running' rather than 'another task
+    is being merged', while a green PR still reports the turn holder."""
+    with locks.landing_turn(env.state, "CHG-9-02"):
+        env.gh.set_pr(1, checks=RUNNING)
+        pending_res = env.land(minutes=0)
+        assert not pending_res.merged
+        assert "CI is still running" in pending_res.reason
+        assert "CHG-9-02" not in pending_res.reason
+
+        env.gh.set_pr(1, checks=GREEN)
+        green_res = env.land(minutes=0)
+        assert not green_res.merged
+        assert "CHG-9-02" in green_res.reason and "only one is merged" in green_res.reason
+
+
+def test_verify_of_another_task_runs_while_publish_waits_for_ci(env, clock):
+    """AC5: a verify lock of another task can be acquired while publish waits for CI."""
+    env.gh.set_pr(1, checks=[RUNNING, GREEN])
+    other_verify_acquired = []
+
+    def acquire_other_verify():
+        with locks.task_verify(env.state, "CHG-1-02"):
+            other_verify_acquired.append(True)
+
+    clock.on_sleep.append(acquire_other_verify)
+    result = env.land(minutes=5)
+    assert result.merged is True
+    assert other_verify_acquired == [True]

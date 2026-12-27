@@ -18,7 +18,7 @@ function phaseOf(task) {
     : att && att.kind === "reviewer_ended" ? { text: tr("The reviewer ended without a result"), tone: "amber" }
     : ["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review)
       ? { text: tr("Reviewing what came in"), tone: "blue" }
-    : task.ci && task.ci.status === "pending" ? { text: tr("CI running"), tone: "blue" }
+    : task.ci && task.ci.status === "pending" ? { text: tr("Waiting for CI"), tone: "blue" }
     : task.unpublished ? { text: tr("Not published"), tone: "amber" }
     : { text: tr("Ready to merge"), tone: "teal" };
   if (task.state === "done") return { text: tr("Merged"), tone: "green" };
@@ -117,7 +117,7 @@ function acDots(task) {
     h("span", { class: "acs" }, dots), h("span", { class: "num" }, `${verified}/${total}`));
 }
 // A task ready to merge waits for GitHub: the board asks about every 15 seconds, and says so when it cannot.
-const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_wait);
+const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_wait) && !(task.ci && task.ci.status === "pending");
 function mergeWaitLine(task) {
   if (!waitsForMerge(task)) return null;
   const failed = task.merge_wait.error;

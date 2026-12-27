@@ -275,15 +275,16 @@ function nextBox(task) {
     if (canAct() && task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
   } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
     text = task.verify_lock ? activityOf(task).text : att && ["ci_failed", "code_scanning_blocked"].includes(att.kind) ? msgText(att)
-      : task.ci && task.ci.status === "pending" ? (task.pull_request && task.pull_request.number ? tr("PR #{number}: CI is still running", { number: task.pull_request.number }) : tr("CI is still running"))
+      : task.ci && task.ci.status === "pending" ? (task.pull_request && task.pull_request.number ? tr("PR #{number}: Waiting for CI", { number: task.pull_request.number }) : tr("Waiting for CI"))
+      : att && att.kind === "ci_passed_merge" ? msgText(att)
       : task.pull_request ? tr("Finished: review the pull request, then merge it on GitHub or request changes.")
       : task.unpublished ? tr("Not published. Publish to open a pull request.")
       : (task.next_step ? tr("Finished. {next}", { next: task.next_step }) : tr("Finished."));
     if (waitsForMerge(task)) text = [text, h("div", {}, mergeWaitLine(task))];
     if (scanning(task) || scanningPending(task)) text = [text, scanBox(task)];
     if (canAct()) actions = [
-      task.unpublished ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-      task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+      (task.unpublished || (att && att.kind === "ci_passed_merge")) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+      task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: att && att.kind === "ci_passed_merge" ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
       checkNowButton(task), button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   } else if (att) {
     text = att.kind === "design_change_requested" && task.blocked_detail
