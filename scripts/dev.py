@@ -1096,8 +1096,9 @@ def cmd_changelog(args: argparse.Namespace) -> int:
 
     for frag_path, kind in fragments:
         for line in frag_path.read_text(encoding="utf-8").splitlines():
-            if line.strip() and line not in sections[kind]:
-                sections[kind].append(line)
+            entry = line if line.startswith(("- ", "  ")) else f"- {line}"  # every entry is a bullet
+            if line.strip() and entry not in sections[kind]:
+                sections[kind].append(entry)
 
     rendered_parts = [marker, ""]
     for sec in CHANGELOG_SECTIONS:

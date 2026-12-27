@@ -570,6 +570,7 @@ def test_changelog_joins_fragments_and_write_deletes_them(dev_env: DevEnv) -> No
     f1.write_text("- New feature (#10)\n", encoding="utf-8")
     f2.write_text("- Fixed crash (#11)\n", encoding="utf-8")
     f3.write_text("- Dropped old flag (#12)\n", encoding="utf-8")
+    (changes / "13.changed.md").write_text("Plain line without a bullet (#13)\n", encoding="utf-8")
 
     # Dry run (without --write)
     res = dev_env.run("changelog")
@@ -589,6 +590,7 @@ def test_changelog_joins_fragments_and_write_deletes_them(dev_env: DevEnv) -> No
     assert "- New feature (#10)" in updated
     assert "### Fixed\n\n- Fixed crash (#11)" in updated
     assert "### Removed\n\n- Dropped old flag (#12)" in updated
+    assert "### Changed\n\n- Plain line without a bullet (#13)" in updated
     assert "## [1.0.0] - 2026-01-01" in updated
     assert not f1.exists() and not f2.exists() and not f3.exists()
 
