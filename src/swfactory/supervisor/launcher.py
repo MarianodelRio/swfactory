@@ -53,7 +53,7 @@ from swfactory.core.output import (
     mask_secrets,
 )
 from swfactory.domain import records
-from swfactory.store import runs
+from swfactory.store import config, runs, workspace_numbers
 
 POLL_SECONDS = 0.2
 REVIEW_LOOK_SECONDS = 1.0  # how often a reviewer's launcher asks whether its review is over
@@ -115,7 +115,7 @@ class Supervisor:
                  supervise_review: Callable[[Path, runs.Run, bool], bool] | None = None) -> None:
         self.root, self.run_id, self.grace = root, run["id"], grace
         self.supervise_review = supervise_review
-        self.provider, self.cwd = run["provider"], run["cwd"]
+        self.provider, self.cwd, self.subject = run["provider"], run["cwd"], run["subject"]
         self.reviewer = run["role"] == "reviewer"
         self.review_look = 0.0
         self.token = secrets.token_hex(16)
@@ -220,7 +220,18 @@ class Supervisor:
 
     # ---- the child
     def environment(self) -> dict[str, str]:
-        return {**os.environ, runs.RUN_VARIABLE: self.run_id, runs.STATE_VARIABLE: str(self.root)}
+        base = {k: v for k, v in os.environ.items() if k not in workspace_numbers.ENV_VARS}
+        ws_env: dict[str, str] = {}
+        if self.root.name == "state" and self.root.parent.name == ".factory":
+            main = self.root.parent.parent
+            cfg_path = main / ".factory" / "config.toml"
+            task_id = self.subject["id"] if self.subject.get("kind") == "task" else None
+            try:  # the agent starts anyway: these variables never stop a launch
+                cfg = config.load_config(cfg_path) if cfg_path.is_file() else {}
+                ws_env = workspaces.workspace_env(main, Path(self.cwd), cfg, task_id=task_id)
+            except (FactoryError, OSError):
+                ws_env = {}
+        return {**base, **ws_env, runs.RUN_VARIABLE: self.run_id, runs.STATE_VARIABLE: str(self.root)}
 
     def spawn(self, argv: list[str]) -> None:
         try:

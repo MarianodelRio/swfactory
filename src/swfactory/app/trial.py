@@ -22,7 +22,7 @@ from swfactory.adapters import git, runner
 from swfactory.app import facts, workspaces
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
-from swfactory.store import config
+from swfactory.store import config, paths, workspace_numbers
 
 NAME_PREFIX = "swfactory-trial-"
 SECONDS_PER_MINUTE = 60.0
@@ -61,6 +61,14 @@ def run_trial(checkout: Path, main_checkout: Path,
     with system.exit_on_termination():
         try:
             workspace = workspaces.create(name, start_ref, main_checkout, cfg)
+            workspace_numbers.ensure(
+                paths.state_dir(main_checkout),
+                main_checkout,
+                Path(workspace["path"]),
+                task_id=None,
+                port_base=cfg["workspace"].get("port_base"),
+                warnings=warnings,
+            )
         except BaseException:
             _discard_partial(name, checkout, main_checkout, cfg)
             raise
@@ -70,7 +78,7 @@ def run_trial(checkout: Path, main_checkout: Path,
             setup = _run_setup(checkout, main_checkout, cfg, workspace,
                                timeout_minutes or cfg["verify"]["timeout_minutes"])
             copied = _copy(pending, checkout, root, warnings)
-            ready, checks = _run_checks(cfg, root, timeout_minutes)
+            ready, checks = _run_checks(main_checkout, cfg, root, timeout_minutes)
         finally:
             warnings += _remove(name, workspace, checkout, main_checkout, cfg)
 
@@ -100,7 +108,7 @@ def _run_setup(checkout: Path, main_checkout: Path, cfg: dict[str, Any], workspa
         return {"status": "none"}
     _announce("trial: running the setup hook")
     path = Path(workspace["path"])
-    done = workspaces.run_hook(command, path, workspaces.hook_env(main_checkout, path, workspace["branch"]),
+    done = workspaces.run_hook(command, path, workspaces.hook_env(main_checkout, path, workspace["branch"], cfg),
                                minutes * SECONDS_PER_MINUTE)
     if done.exit_code == 0:
         return {"status": "ran"}
@@ -128,15 +136,16 @@ def _copy(pending: list[str], source: Path, target: Path, warnings: list[str]) -
     return done
 
 
-def _run_checks(cfg: dict[str, Any], root: Path,
+def _run_checks(main_checkout: Path, cfg: dict[str, Any], root: Path,
                 timeout_minutes: int | None) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
     """`[verify] ready`, then every check, `ci = true` ones included. When `ready` fails the checks
     are not run, as in `task verify`."""
     results: dict[str, dict[str, Any]] = {}
+    ws_env = workspaces.workspace_env(main_checkout, root, cfg)
     with tempfile.TemporaryDirectory(prefix="swfactory-trial-", ignore_cleanup_errors=True) as folder:
         ready = None
         if command := cfg["verify"].get("ready"):
-            ready = _execute("ready", command, root, Path(folder) / "ready.txt", READY_MINUTES)
+            ready = _execute("ready", command, root, Path(folder) / "ready.txt", READY_MINUTES, ws_env)
         for number, (name, check) in enumerate(cfg["checks"].items(), start=1):
             if ready and ready["status"] != "passed":
                 entry = {"command": mask_secrets(check["command"]), "status": "not_run", "seconds": 0.0,
@@ -144,7 +153,7 @@ def _run_checks(cfg: dict[str, Any], root: Path,
                          "output": "the environment is not ready (`[verify] ready` failed)"}
             else:
                 minutes = timeout_minutes or check.get("timeout_minutes") or cfg["verify"]["timeout_minutes"]
-                entry = _execute(name, check, root, Path(folder) / f"check-{number}.txt", minutes)
+                entry = _execute(name, check, root, Path(folder) / f"check-{number}.txt", minutes, ws_env)
             results[name] = {**entry, "ci": bool(check.get("ci"))}
     return ready, results
 
@@ -190,7 +199,8 @@ def _summarize_resources(start: tuple[int, int, int, int] | None,
     return busy_cores, peak_memory_mb
 
 
-def _execute(name: str, check: config.Check, root: Path, log: Path, minutes: int) -> dict[str, Any]:
+def _execute(name: str, check: config.Check, root: Path, log: Path, minutes: int,
+             env: dict[str, str] | None = None) -> dict[str, Any]:
     _announce(f"trial: running {name} (output: {log})")
     started = time.monotonic()
     start_sample = _read_proc()
@@ -206,7 +216,7 @@ def _execute(name: str, check: config.Check, root: Path, log: Path, minutes: int
         sampler = threading.Thread(target=poll, daemon=True)
         sampler.start()
     try:
-        done = runner.run(check["command"], root, check["cwd"], log, minutes)
+        done = runner.run(check["command"], root, check["cwd"], log, minutes, env)
     finally:
         stop.set()
         if sampler is not None:
@@ -230,11 +240,12 @@ def _remove(name: str, workspace: dict[str, str], checkout: Path, main_checkout:
     path = Path(workspace["path"])
     try:
         if (command := workspaces.hook(checkout, cfg, "archive")) and workspaces.exists(path):
-            env = workspaces.hook_env(main_checkout, path, workspace["branch"])
+            env = workspaces.hook_env(main_checkout, path, workspace["branch"], cfg)
             if workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT).exit_code != 0:
                 warnings.append("the archive hook failed and was ignored: what it should have removed "
                                 "may be left behind")
         workspaces.remove(path, main_checkout, force=True)
+        workspace_numbers.release(paths.state_dir(main_checkout), name)
         if git.ref_exists(f"refs/heads/{workspace['branch']}", main_checkout):
             git.delete_branch(workspace["branch"], main_checkout)
     except FactoryError as exc:

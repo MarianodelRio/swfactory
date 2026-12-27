@@ -23,6 +23,8 @@ external tools.
 | `workspace.copy` | `[]`, a list of file globs | Untracked files (for example `.env`) copied from the main checkout into each new workspace; missing files are ignored and symbolic links are never followed |
 | `workspace.setup` | unset, a command | Run in the workspace before the first agent of it starts (by the launcher, in the agent's terminal). Unset: `scripts.setup` of the repo's `orca.yaml`. If it fails the agent is not started; fix it and run `swfactory task setup <task>`. It runs through the system shell (`/bin/sh -c`, or `cmd.exe /d /s /c` on Windows) |
 | `workspace.archive` | unset, a command | Run in the workspace before `task cleanup` removes it (120 s limit); a failure refuses the removal unless `--ignore-hook-failure`. Unset: `scripts.archive` of `orca.yaml` |
+| `workspace.port_base` | unset, a port | First port of workspace 1's block of 10 ports; workspace N starts at `port_base + 10 * (N - 1)`. Unset: a block in 20000–29999 chosen per repository ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
+| `[workspace.env]` | a table of `NAME = "value"` with `{number}`, `{id}`, `{port}`, `{port+1}`..`{port+9}` | Variables given to everything that runs in a task workspace, never in the main checkout ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
 | `git.pr_on_done` | `offer`, `always`, `never` | `offer` sets `next_step` on `task finish` to the publish command and the lead asks first; `always` with `integrate = "pr"` publishes in-process right inside `task finish` (returning `published`; a publish failure warns and keeps the task finished), and with `merge` the lead runs `task publish --wait-ci`; `never` leaves it unpublished |
 | `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link), and waits or stops while the head commit has not been analysed yet (`pending`); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
@@ -256,6 +258,45 @@ Two environment variables say how to run the external tools when they are not on
 a JSON list of a program and its arguments. On Windows swfactory prefers `orca.exe` to an
 `orca.cmd` shim, runs what an npm `.cmd` points to (as with a `codex` installed with npm), and refuses
 to pass text that `cmd.exe` would reinterpret to any other `.cmd` or `.bat`.
+
+### Per-workspace ports and environment (`[workspace.env]`)
+
+Every task or trial workspace gets a stable workspace number (`1`, `2`, ...) when it is created,
+kept until the workspace is removed (`task cleanup --keep` keeps it). **The variables follow the
+folder**: every hook, `[verify] ready`, check, acceptance command, `swfactory quick` proof, and agent
+running inside a task workspace receives them; the main checkout gets nothing, so repository code
+and CI must fall back to their own defaults.
+
+- `SWFACTORY_WORKSPACE_NUMBER`: `1`, `2`, `3`, ...
+- `SWFACTORY_WORKSPACE_ID`: safe unique name (`swf<6 hex>_<task>`, `[a-z0-9_]`, starts with a
+  letter, up to 32 characters) for databases, Compose projects, or cache prefixes.
+- `SWFACTORY_PORT_BASE`: first of 10 consecutive free loopback ports (`+0`..`+9`), allocated in
+  `20000–29999` by default (or starting at `[workspace] port_base = N` + `10 * (number - 1)`).
+
+Use `[workspace.env]` to map those values to your repository's own variable names (`{number}`,
+`{id}`, `{port}`, `{port+1}`..`{port+9}`; `${VAR}` is left alone for the shell, and names starting
+with `SWFACTORY_` or `ORCA_` are refused):
+
+```toml
+[workspace]
+setup = "docker compose up -d --wait"
+archive = "docker compose down -v"
+
+[workspace.env]
+PORT = "{port}"
+DB_PORT = "{port+1}"
+COMPOSE_PROJECT_NAME = "{id}"
+DATABASE_URL = "postgresql://app:app@localhost:{port+1}/{id}"
+```
+
+In Python/pytest, read `SWFACTORY_WORKSPACE_ID` (with a default for the main checkout and CI) to
+isolate test databases:
+
+```python
+import os
+
+DB_NAME = f"{os.environ.get('SWFACTORY_WORKSPACE_ID', 'app')}_test"
+```
 
 Check and acceptance commands run without a shell: on Linux and macOS they are split like a shell
 would, on Windows the program is found on `PATH` and gets the rest of the line as Windows programs

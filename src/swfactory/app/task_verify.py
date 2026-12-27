@@ -10,6 +10,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import statistics
@@ -92,6 +93,16 @@ def verify_quick(task_id: str, ctx: Context, only: list[str] | None = None) -> t
             return _run_verify_quick(task_id, ctx, only, shared=True, light=light)
 
 
+def policy_digest(cfg: dict[str, Any]) -> str:
+    """Digest of file-policy settings and `[workspace.env]`, so changing either invalidates reused results."""
+    base = file_policy.digest(cfg)
+    ws_env = (cfg.get("workspace") or {}).get("env") or {}
+    if not ws_env:
+        return base
+    payload = json.dumps({"policy": base, "workspace_env": ws_env}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
                       shared: bool, light: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
     started = time.monotonic()
@@ -110,8 +121,9 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
             to_run.append((number, entry, entry["command"]))
     light_run = [(n, e, c) for n, e, c in to_run if e.get("slot") is False]
     slot_run = [(n, e, c) for n, e, c in to_run if e.get("slot") is not False]
+    ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
     if light is None and to_run:
-        task_execution.require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+        task_execution.require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]], env=ws_env)
     executions: list[dict[str, Any]] = list(light["executions"]) if light is not None else []
     failures: list[dict[str, Any]] = list(light["failures"]) if light is not None else []
     folder = (light["folder"] if light is not None
@@ -120,7 +132,7 @@ def _run_verify_quick(task_id: str, ctx: Context, only: list[str] | None,
     handover = False
     try:
         with task_execution.changed_env(ctx.base(), cwd) as changed_env:
-            env = {**task_execution.jobs_env(cfg), **changed_env}
+            env: dict[str, str | None] = {**task_execution.jobs_env(cfg), **ws_env, **changed_env}
 
             def run_items(items: list[tuple[int, PlanEntry, str]]) -> None:
                 nonlocal keep
@@ -232,7 +244,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
 
     selected = None if only is None else _selected(only, entries)
     partial = not force
-    policy_digest = file_policy.digest(cfg)
+    policy_hash = policy_digest(cfg)
     changed, untracked = git.uncommitted(cwd)
     dirty = bool(changed)
     commit = git.run(["rev-parse", "HEAD"], cwd)
@@ -256,7 +268,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
                              and git.is_ancestor(run["commit"], commit, cwd)))
         return seen[key]
 
-    kept_before = _kept_runs(record, plan_digest, policy_digest, ctx) if partial else {}
+    kept_before = _kept_runs(record, plan_digest, policy_hash, ctx) if partial else {}
     edited = any(file_policy.behavioral(path, cfg) for path in changed)
 
     def deferred_quick_covered(entry_id: str) -> bool:
@@ -292,15 +304,16 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
     to_execute = [*light_execute, *slot_execute]
     usual_light = _usual_seconds([e for _, e in light_execute], record, ctx) if light_execute and light is None else []
     usual_slot = _usual_seconds([e for _, e in slot_execute], record, ctx) if slot_execute else []
+    ws_env = task_execution.workspace_env(cwd, ctx, cfg, task_id=task_id)
     if light is None and to_execute:
-        task_execution.require_ready(cfg, cwd, evidence_of_ready)
+        task_execution.require_ready(cfg, cwd, evidence_of_ready, env=ws_env)
     reasons: dict[str, str] = dict(light["reasons"]) if light is not None else {}  # why each execution run did not pass
     ran: dict[str, dict[str, Any]] = dict(light["ran"]) if light is not None else {}
     deferred: dict[str, dict[str, Any]] = dict(light["deferred"]) if light is not None else {}
     evidence_dir = (light["evidence_dir"] if light is not None
                     else (task_execution.evidence_dir(task_id, ctx) if to_execute or to_defer else None))
     with task_execution.changed_env(base, cwd) as changed_env:
-        env = {**task_execution.jobs_env(cfg), **changed_env}
+        env: dict[str, str | None] = {**task_execution.jobs_env(cfg), **ws_env, **changed_env}
 
         def run_batch(batch_run: list[tuple[int, PlanEntry]],
                       batch_quick: list[tuple[int, PlanEntry]],
@@ -409,7 +422,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         allowed = (*task_states.WORKING, "to_merge") if record["state"] == "to_merge" else task_states.WORKING
         if state["state"] not in allowed:
             task_states.reject(state, "verify", f"it became {state['state']} while verifying")
-        kept = _kept_runs(state, plan_digest, policy_digest, ctx) if partial else {}
+        kept = _kept_runs(state, plan_digest, policy_hash, ctx) if partial else {}
         discarded = partial and not kept and bool(state.get("verification_runs"))
         # A result left to CI does not count once the task needs it here.
         kept = {key: run for key, run in kept.items() if run["status"] != "ci" or key in deferrable}
@@ -434,7 +447,7 @@ def _run_verify(task_id: str, ctx: Context, only: list[str] | None,
         state["checks"] = {"status": _checks_status(entries, merged, up_to_date), "at": now(), "commit": commit,
                            "dirty": dirty or any(e.get("dirty") for e in executions),
                            "results": results, "evidence": check_evidence,
-                           "plan_digest": plan_digest, "policy_digest": policy_digest,
+                           "plan_digest": plan_digest, "policy_digest": policy_hash,
                            "changed_during_run": changed_during_run}
         state["verification_runs"] = cast(list[VerificationResult], executions)
         return state

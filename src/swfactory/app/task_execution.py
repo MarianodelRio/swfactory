@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git, runner
-from swfactory.app import task_context
+from swfactory.app import task_context, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
-from swfactory.store import config, locks
+from swfactory.store import config, locks, workspace_numbers
 
 READY_TIMEOUT_SECONDS = 120  # `[verify] ready` only asks whether the environment is up
 UNCOMMITTED_VERIFY = "the workspace has uncommitted changes: commit them and verify again before finishing"
@@ -69,6 +69,14 @@ def jobs_env(cfg: dict[str, Any]) -> dict[str, str]:
     return env
 
 
+def workspace_env(cwd: Path, ctx: Context, cfg: dict[str, Any], task_id: str | None = None) -> dict[str, str | None]:
+    """Workspace number/id/port env for `cwd`, or None-values to clear inherited vars in the main checkout."""
+    ws_env = workspaces.workspace_env(ctx.main_checkout, cwd, cfg, task_id=task_id)
+    if ws_env:
+        return dict(ws_env)
+    return {name: None for name in workspace_numbers.ENV_VARS}
+
+
 def announce(line: str) -> None:
     """Tell whoever is waiting where to follow the output; stdout is left to the result."""
     print(mask_secrets(line), file=sys.stderr, flush=True)
@@ -98,7 +106,8 @@ def evidence_dir(task_id: str, ctx: Context) -> Path:
             folder = base / f"{stamp}-{number}"
 
 
-def require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]]) -> None:
+def require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list[str]],
+                  env: Mapping[str, str | None] | None = None) -> None:
     """Run `[verify] ready` in `root`; unless it exits 0, fail with `environment_not_ready`, with
     what `details` makes of its output."""
     ready = cfg["verify"].get("ready")
@@ -109,7 +118,7 @@ def require_ready(cfg: dict[str, Any], root: Path, details: Callable[[str], list
     if reason is None and subdir and not (root / subdir).is_dir():
         reason = f"cwd `{subdir}` is not a folder in {root}"
     if reason is None:
-        returncode, outcome = runner.run_ready(command, root / subdir, READY_TIMEOUT_SECONDS)
+        returncode, outcome = runner.run_ready(command, root / subdir, READY_TIMEOUT_SECONDS, env=env)
         if returncode == 0:
             return
         if returncode is None:
@@ -134,7 +143,8 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
                            next="add them under [checks] in .factory/config.toml (/factory-init proposes them)")
     # Nothing is recorded here, so the end of the output goes in the error itself.
     results: dict[str, dict[str, Any]] = {}
-    env = jobs_env(cfg)
+    ws_env = workspace_env(cwd, ctx, cfg)
+    env: dict[str, str | None] = {**jobs_env(cfg), **ws_env}
     defer = cfg["verify"]["ci_checks"] == "defer"
     skipped = [name for name, check in checks.items() if defer and check.get("ci")]
     to_run = [(number, name, check) for number, (name, check) in enumerate(checks.items(), start=1)
@@ -143,7 +153,7 @@ def run_checks(cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     heavy = [(n, name, check) for n, name, check in to_run if check.get("slot") is not False]
     slots = config.verify_slots(cfg)
     if to_run:
-        require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]])
+        require_ready(cfg, cwd, lambda report: [mask_secrets(report)[-3000:]], env=ws_env)
     folder = Path(tempfile.mkdtemp(prefix="swfactory-check-"))
     keep = False
     try:

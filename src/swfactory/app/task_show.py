@@ -32,7 +32,7 @@ from swfactory.app import memory as project_memory
 from swfactory.app.task_context import Context
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states
-from swfactory.store import locks
+from swfactory.store import locks, workspace_numbers
 from swfactory.store.state import State, empty_state
 
 
@@ -76,8 +76,14 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         mode, why = "local", f"sensitive categories cannot be checked: {exc.message}"
     judge = task_context.freshness_judge(task, record, cfg, ctx) if record else None
     owed_checks, owed_acceptance = task_evidence.deferred_to_ci(record, judge) if record else ([], [])
+    ws_env_info: dict[str, Any] | None = None
+    if record and record.get("workspace"):
+        ws_entry = workspace_numbers.lookup(ctx.store.root, task_context.workspace_path(record))
+        if ws_entry is not None:
+            ws_env_info = {"number": ws_entry["number"], "id": ws_entry["id"], "port_base": ws_entry["port_base"]}
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": task_launch.setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
+            **({"workspace_env": ws_env_info} if ws_env_info is not None else {}),
             "models": _helper_models(attempts, cfg),
             "review_agent": reviewers.review_agent(record, cfg),
             "review_status": review_status.gates(task, record, cfg, ctx) if record else {},

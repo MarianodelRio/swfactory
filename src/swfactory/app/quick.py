@@ -10,11 +10,12 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git, runner
-from swfactory.app import planning, quick_records, task_approvals, task_execution, task_publish
+from swfactory.app import planning, quick_records, task_approvals, task_context, task_execution, task_publish
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain.records import (
@@ -90,11 +91,12 @@ def _file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
     return hashes
 
 
-def _run_proof_cmd(command: str, cwd: Path, timeout_minutes: int) -> runner.Run:
+def _run_proof_cmd(command: str, cwd: Path, timeout_minutes: int,
+                   env: Mapping[str, str | None] | None = None) -> runner.Run:
     folder = Path(tempfile.mkdtemp(prefix="swfactory-proof-"))
     try:
         log = folder / "proof.txt"
-        return runner.run(command, cwd, "", log, timeout_minutes)
+        return runner.run(command, cwd, "", log, timeout_minutes, env)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -138,7 +140,8 @@ def proof_fails(quick_id: str, command: str, cwd: Path, ctx: Context) -> tuple[d
     # Verify the entry exists before running the command.
     current = _find(quick_records.read(ctx.store.root), quick_id)
     hashes = _file_hashes(cwd, _changed_files(_start(current, cwd, ctx), cwd))  # before it runs: it may leave files
-    done = _run_proof_cmd(command, cwd, PROOF_TIMEOUT_MINUTES)
+    ws_env = task_execution.workspace_env(cwd, ctx, task_context.task_config(ctx))
+    done = _run_proof_cmd(command, cwd, PROOF_TIMEOUT_MINUTES, ws_env)
     if done.status == "not_run":
         raise FactoryError("proof_not_run", f"proof command could not run: {done.output}", EXIT_PRECONDITION)
     if done.timed_out:
@@ -165,7 +168,8 @@ def proof_passes(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any]
     if not isinstance(proof, dict) or not proof.get("command"):
         raise FactoryError("proof_missing", f"{current['id']} has no recorded failing proof yet", EXIT_PRECONDITION)
 
-    done = _run_proof_cmd(str(proof["command"]), cwd, PROOF_TIMEOUT_MINUTES)
+    ws_env = task_execution.workspace_env(cwd, ctx, task_context.task_config(ctx))
+    done = _run_proof_cmd(str(proof["command"]), cwd, PROOF_TIMEOUT_MINUTES, ws_env)
     if done.status == "not_run":
         raise FactoryError("proof_not_run", f"proof command could not run: {done.output}", EXIT_PRECONDITION)
     if done.timed_out:

@@ -36,6 +36,7 @@ from swfactory.adapters import git
 from swfactory.app import facts
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
+from swfactory.store import paths, workspace_numbers
 
 ARCHIVE_TIMEOUT = 120  # seconds, as Orca gives its archive hook
 OUTPUT_CHARS = 3000
@@ -163,11 +164,31 @@ def hook(main: Path, cfg: dict[str, Any], kind: str) -> str | None:
     return configured or facts.worktree_scripts(main).get(kind)
 
 
-def hook_env(main: Path, path: Path, branch: str) -> dict[str, str]:
+def workspace_env(main: Path, path: Path, cfg: Mapping[str, Any] | None = None,
+                  task_id: str | None = None) -> dict[str, str]:
+    """The workspace number, ID, port base, and resolved `[workspace.env]` for `path` (empty for `main`)."""
+    if same_folder(path, main) or not exists(path):
+        return {}
+    ws_cfg = (cfg or {}).get("workspace") or {}
+    entry = workspace_numbers.ensure(
+        paths.state_dir(main),
+        main,
+        path,
+        task_id=task_id,
+        port_base=ws_cfg.get("port_base"),
+    )
+    if entry is None:
+        return {}
+    return workspace_numbers.env(entry, ws_cfg.get("env"))
+
+
+def hook_env(main: Path, path: Path, branch: str, cfg: Mapping[str, Any] | None = None,
+             task_id: str | None = None) -> dict[str, str]:
     """What a hook gets in its environment, besides the person's own."""
     values = {"ROOT_PATH": str(main), "WORKTREE_PATH": str(path)}
     env = {f"{prefix}_{key}": value for key, value in values.items() for prefix in ("ORCA", "SWFACTORY")}
-    return {**env, "SWFACTORY_WORKSPACE_NAME": path.name, "SWFACTORY_BRANCH": branch}
+    ws_env = workspace_env(main, path, cfg, task_id=task_id)
+    return {**env, **ws_env, "SWFACTORY_WORKSPACE_NAME": path.name, "SWFACTORY_BRANCH": branch}
 
 
 def shell_command(command: str) -> list[str] | str:

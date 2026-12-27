@@ -147,5 +147,6 @@ def setup_for(task_id: str, record: State, ctx: Context) -> RunSetup | None:
            and workspaces.same_folder(Path(r["cwd"]), here)
            for r in runs.list_runs(ctx.store.root, subject)):
         return None
-    env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]))
+    env = workspaces.hook_env(ctx.main_checkout, workspace_path(record), str(workspace["branch"]),
+                              task_config(ctx), task_id)
     return {"command": command, "env": env, "exit_code": None, "at": None}

@@ -17,7 +17,7 @@ from swfactory.app import spawn, task_catalog, task_context, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import task_states
-from swfactory.store import runs
+from swfactory.store import runs, workspace_numbers
 from swfactory.store.state import State
 
 
@@ -71,7 +71,7 @@ def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: boo
     path = task_context.workspace_path(record)
     ws = record["workspace"]
     assert ws is not None
-    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]))
+    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
     done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
     if done.exit_code == 0:
         return None
@@ -157,6 +157,7 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
     else:
         waived = None
         workspaces.remove(path, ctx.main_checkout)  # forgets a folder that was deleted by hand
+    workspace_numbers.release(ctx.store.root, path.name)
     warnings: list[str] = []
     if waived:
         warnings.append(f"the archive hook of {task_id} failed and was ignored: what it should have removed "
