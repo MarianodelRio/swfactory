@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 from swfactory.app import pilot as app_pilot
+from swfactory.app import pilot_facts, task_context
 from swfactory.app.task_context import Context
 from swfactory.board import cache as board_cache
 from swfactory.board import starts as board_starts
@@ -21,7 +23,9 @@ from swfactory.store.state import TaskStore
 
 TICK_SECONDS = 30.0
 POLL_SECONDS = 2.0
+HEARTBEAT_SECONDS = 20.0  # a long action keeps `last_tick_at` younger than ENGINE_STALE_SECONDS
 
+# Refusals that mean there is nothing to do any more: logged as skipped, never retried or held.
 _SKIP_CODES = frozenset({
     "task_claimed",
     "already_launched",
@@ -42,9 +46,21 @@ _MERGE_WAITS = {
 
 
 def _epoch_now() -> float:
-    import time
-
     return time.time()
+
+
+def _skip_msg(code: str, task: str) -> dict[str, Any]:
+    if code == "task_claimed":
+        return say("{task} was already claimed.", task=task)
+    if code == "already_launched":
+        return say("{task} already has an agent.", task=task)
+    if code == "task_not_ready":
+        return say("{task} is not ready any more.", task=task)
+    if code == "ci_fix_used":
+        return say("The CI of {task} was already fixed once.", task=task)
+    if code == "ci_not_failed":
+        return say("The CI of {task} is not failing any more.", task=task)
+    return say("{task} changed meanwhile.", task=task)
 
 
 def _said(entry: dict[str, Any], said: dict[str, Any]) -> dict[str, Any]:
@@ -113,6 +129,8 @@ class PilotEngine:
         self._last_wait_key: tuple[str | None, str, str] | None = None
         self._last_error_logged: str | None = None
         self._started_at: str | None = None
+        self._shown_error: str | None = None
+        self._seen_mtime = self._pilot_mtime()
 
     def wake(self) -> None:
         """Wake the engine early after a board action or shutdown."""
@@ -143,7 +161,7 @@ class PilotEngine:
     def _wait_until_next(self, last_mtime: int | None) -> int | None:
         tick_wait = TICK_SECONDS if self._tick_seconds is None else self._tick_seconds
         poll_wait = POLL_SECONDS if self._poll_seconds is None else self._poll_seconds
-        deadline = _epoch_now() + tick_wait
+        deadline = time.monotonic() + tick_wait  # a clock change must not stall or rush the engine
         while not self.stopping.is_set():
             if self._wake.is_set():
                 self._wake.clear()
@@ -151,7 +169,7 @@ class PilotEngine:
             cur_mtime = self._pilot_mtime()
             if cur_mtime != last_mtime:
                 return cur_mtime
-            remaining = deadline - _epoch_now()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return cur_mtime
             self._wait_slice(min(poll_wait, remaining))
@@ -172,16 +190,36 @@ class PilotEngine:
         self._log_engine(say("The pilot started."))
         try:
             while not self.stopping.is_set():
-                self.tick(lock_held=True)
+                self.tick()
                 last_mtime = self._wait_until_next(last_mtime)
         finally:
             with contextlib.suppress(Exception):
                 self._log_engine(say("The pilot stopped."))
             store_pilot.clear_holder(self.state_dir)
 
-    def _record_tick(self, at: str, *, error: str | None) -> None:
-        started = self._started_at or at
-        store_pilot.write_holder(self.state_dir, started_at=started, last_tick_at=at, error=error)
+    def _record_tick(self, *, error: str | None) -> None:
+        at = clock.iso(_epoch_now())
+        self._shown_error = error
+        store_pilot.write_holder(self.state_dir, started_at=self._started_at or at, last_tick_at=at, error=error)
+
+    @contextlib.contextmanager
+    def _heartbeat(self) -> Iterator[None]:
+        """Keep the holder fresh while the board is read and an action runs, however long it takes."""
+        self._record_tick(error=self._shown_error)
+        done = threading.Event()
+
+        def beat() -> None:
+            while not done.wait(HEARTBEAT_SECONDS):
+                with contextlib.suppress(Exception):
+                    self._record_tick(error=self._shown_error)
+
+        thread = threading.Thread(target=beat, name="pilot-heartbeat", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
 
     def _log_engine(self, said: dict[str, Any], *, error: str | None = None) -> None:
         mode = store_pilot.read(self.state_dir)["mode"]
@@ -221,7 +259,7 @@ class PilotEngine:
         if wait_key == self._last_wait_key:
             return
         self._last_wait_key = wait_key
-        store_pilot.append_log(self.state_dir, {
+        self._log_wait({
             "at": clock.iso(_epoch_now()),
             "mode": pilot_state["mode"],
             "action": None,
@@ -233,6 +271,15 @@ class PilotEngine:
             "error": None,
         })
 
+    def _log_wait(self, entry: dict[str, Any]) -> None:
+        """A wait line, unless the last line already says the same."""
+        last = store_pilot.read_log(self.state_dir, limit=1)
+        if last and last[0].get("outcome") == "waiting" and (
+            (last[0].get("task"), last[0].get("text")) == (entry["task"], store_pilot.clean_line(entry["text"]))
+        ):
+            return
+        store_pilot.append_log(self.state_dir, entry)
+
     def _clear_tries(self, key: str) -> None:
         def apply(state: dict[str, Any]) -> dict[str, Any]:
             state["tries"].pop(key, None)
@@ -241,25 +288,35 @@ class PilotEngine:
         if key in store_pilot.read(self.state_dir).get("tries", {}):
             store_pilot.update(self.state_dir, apply)
 
-    def _hold_task(self, task_id: str, action: str, error: str, why_code: str | None, at: str) -> None:
+    def _hold_task(self, task_id: str, action: str, error: str, why_code: str | None, at: str,
+                   revision: int) -> bool:
         clean_err = store_pilot.clean_line(error) or "unknown error"
+        held = False
 
         def apply(state: dict[str, Any]) -> dict[str, Any]:
+            nonlocal held
+            if state["revision"] != revision:  # the person changed mode or continued meanwhile
+                return state
             state["tries"].pop(f"{task_id} {action}", None)
             state["held"][task_id] = {"action": action, "error": clean_err, "at": at, "code": why_code}
+            held = True
             return state
 
         store_pilot.update(self.state_dir, apply)
+        return held
 
     def _record_failure(
-        self, task_id: str, action: str, error: str, why_code: str | None, at: str,
+        self, task_id: str, action: str, error: str, why_code: str | None, revision: int,
     ) -> str:
         clean_err = store_pilot.clean_line(error) or "unknown error"
         key = f"{task_id} {action}"
+        at = clock.iso(_epoch_now())  # the wait counts from the failure, not from the tick
         outcome = "failed"
 
         def apply(state: dict[str, Any]) -> dict[str, Any]:
             nonlocal outcome
+            if state["revision"] != revision:
+                return state
             prev = state["tries"].get(key)
             count = (int(prev["count"]) + 1) if (isinstance(prev, dict) and prev.get("code") == why_code) else 1
             if count > len(domain_pilot.BACKOFF_SECONDS):
@@ -268,7 +325,6 @@ class PilotEngine:
                 outcome = "held"
             else:
                 state["tries"][key] = {"count": count, "at": at, "error": clean_err, "code": why_code}
-                outcome = "failed"
             return state
 
         store_pilot.update(self.state_dir, apply)
@@ -278,22 +334,37 @@ class PilotEngine:
         rows = self.snapshot_cache.data(fresh=True).get("tasks") or []
         return next((row["why"]["code"] for row in rows if row.get("id") == task_id and row.get("why")), None)
 
-    def _execute_start(
-        self, task_id: str, ctx: Context, pilot_state: dict[str, Any],
-    ) -> tuple[dict[str, Any], list[str]]:
+    def _still_allowed(self, started: Mapping[str, Any], action: str, task_id: str, ctx: Context) -> bool:
+        """Read `pilot.json` and count the places again: the decision may be minutes old."""
+        state, warning = store_pilot.load(self.state_dir)
+        if warning or state["paused"] or state["mode"] != started["mode"] or state["revision"] != started["revision"]:
+            return False
+        if action not in ("start", "ci_fix"):
+            return True
+        running = pilot_facts.running_task_ids(ctx) | board_starts.starting_ids(self.state_dir)
+        most, _ = pilot_facts.effective_max(state, task_context.task_config(ctx))
+        return len(running - {task_id}) < most
+
+    def _perform(
+        self, action: str, task_id: str, ctx: Context, pilot_state: dict[str, Any],
+    ) -> tuple[dict[str, Any], list[str]] | None:
+        """Run the action, or None when it is no longer allowed. A merge or publish holds no click lock."""
         starting: str | None = None
         try:
-            lead = pilot_state.get("lead") or None
-            starting = board_starts.begin_start(self.state_dir, task_id, lead, ctx)
-            self.snapshot_cache.invalidate()
-            with self.acting_lock:
-                return app_pilot.execute_action("start", task_id, ctx, pilot_state)
+            if action == "start":
+                lead = pilot_state.get("lead") or None
+                starting = board_starts.begin_start(self.state_dir, task_id, lead, ctx)
+                self.snapshot_cache.invalidate()
+            clicks = action in ("start", "resume", "ci_fix")
+            with self.acting_lock if clicks else contextlib.nullcontext():
+                if not self._still_allowed(pilot_state, action, task_id, ctx):
+                    return None
+                return app_pilot.execute_action(action, task_id, ctx, pilot_state)
         finally:
             if starting is not None:
                 # Keep `why` as `ready_to_start` / `pilot_held` for Pilot retries & holds;
                 # `start_failed` remains for a person's failed Start click on the board.
                 board_starts.end_start(self.state_dir, starting, None)
-            self.snapshot_cache.invalidate()
 
     def _run_action(
         self,
@@ -302,6 +373,7 @@ class PilotEngine:
         ctx: Context,
         at: str,
     ) -> None:
+        revision = pilot_state["revision"]
         action = decision["action"]
         task_id = decision["task"]
         why_code = decision["why_code"]
@@ -312,19 +384,18 @@ class PilotEngine:
             self._active_action = (action, task_id)
         try:
             try:
-                if action == "start":
-                    data, warnings = self._execute_start(task_id, ctx, pilot_state)
-                elif action in ("resume", "ci_fix"):
-                    with self.acting_lock:
-                        data, warnings = app_pilot.execute_action(action, task_id, ctx, pilot_state)
-                else:
-                    data, warnings = app_pilot.execute_action(action, task_id, ctx, pilot_state)
+                self.snapshot_cache.invalidate()  # the board shows the action while it runs
+                done = self._perform(action, task_id, ctx, pilot_state)
+                if done is None:
+                    self.snapshot_cache.invalidate()
+                    return
+                data, warnings = done
             except FactoryError as exc:
                 self.snapshot_cache.invalidate()
                 if exc.code in _HOLD_CODES:
                     # A failed launch leaves the task somewhere else: the hold is on where it is now.
                     held_code = self._why_code_now(task_id) if exc.code == "lead_not_started" else why_code
-                    self._hold_task(task_id, action, exc.message, held_code, at)
+                    self._hold_task(task_id, action, exc.message, held_code, at, revision)
                     store_pilot.append_log(self.state_dir, _said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
                         "outcome": "held", "code": why_code, "error": exc.message,
@@ -335,17 +406,17 @@ class PilotEngine:
                     store_pilot.append_log(self.state_dir, _said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
                         "outcome": "skipped", "code": why_code, "error": exc.message,
-                    }, say("{task} was already done.", task=task_id)))
+                    }, _skip_msg(exc.code, task_id)))
                     return
                 if exc.code in _WAIT_CODES:
                     self._last_wait_key = None
-                    store_pilot.append_log(self.state_dir, _said({
+                    self._log_wait(_said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
                         "outcome": "waiting", "code": exc.code, "error": exc.message,
                     }, say("{task} waits: {reason}", task=task_id,
                            reason=store_pilot.clean_line(exc.message) or "?")))
                     return
-                outcome = self._record_failure(task_id, action, exc.message, why_code, at)
+                outcome = self._record_failure(task_id, action, exc.message, why_code, revision)
                 err = store_pilot.clean_line(exc.message) or "?"
                 said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
                         if outcome == "held" else _failed_msg(action, task_id, err))
@@ -359,24 +430,25 @@ class PilotEngine:
             self._last_wait_key = None
             if action == "resume" and data.get("state") == "blocked" and not data.get("sent"):
                 reason = warnings[0] if warnings else "lead left no session to resume"
-                self._hold_task(task_id, action, reason, why_code, at)
+                held = self._hold_task(task_id, action, reason, why_code, at, revision)
+                err = store_pilot.clean_line(reason) or "?"
                 store_pilot.append_log(self.state_dir, _said({
                     "at": at, "mode": mode, "action": action, "task": task_id,
-                    "outcome": "held", "code": why_code, "error": reason,
-                }, say("{task} set aside: it needs you ({error})", task=task_id,
-                       error=store_pilot.clean_line(reason) or "?")))
+                    "outcome": "held" if held else "failed", "code": why_code, "error": reason,
+                }, say("{task} set aside: it needs you ({error})", task=task_id, error=err)
+                   if held else _failed_msg(action, task_id, err)))
                 return
 
             if action == "merge" and not data.get("merged"):
                 if wait_reason := _merge_wait_reason(data):
-                    store_pilot.append_log(self.state_dir, _said({
+                    self._log_wait(_said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
                         "outcome": "waiting", "code": why_code, "error": wait_reason,
                     }, say("{task} waits: {reason}", task=task_id,
                            reason=store_pilot.clean_line(wait_reason) or "?")))
                     return
                 reason = str(data.get("next_step") or (warnings[-1] if warnings else "") or "not merged")
-                outcome = self._record_failure(task_id, action, reason, why_code, at)
+                outcome = self._record_failure(task_id, action, reason, why_code, revision)
                 err = store_pilot.clean_line(reason) or "?"
                 said = (say("{task} set aside: it needs you ({error})", task=task_id, error=err)
                         if outcome == "held" else _failed_msg(action, task_id, err))
@@ -391,7 +463,7 @@ class PilotEngine:
                 store_pilot.append_log(self.state_dir, _said({
                     "at": at, "mode": mode, "action": action, "task": task_id,
                     "outcome": "skipped", "code": why_code, "error": None,
-                }, say("{task} was already done.", task=task_id)))
+                }, say("{task} was already merged.", task=task_id)))
                 return
 
             self._clear_tries(f"{task_id} {action}")
@@ -402,8 +474,9 @@ class PilotEngine:
         finally:
             with self._active_lock:
                 self._active_action = None
+            self.snapshot_cache.invalidate()  # not running any more
 
-    def tick(self, *, lock_held: bool = True) -> None:
+    def tick(self) -> None:
         """Run one deterministic tick; catches all errors so the thread never dies silently."""
         at = clock.iso(_epoch_now())
         try:
@@ -413,33 +486,20 @@ class PilotEngine:
                     self._last_error_logged = warning
                     shown = store_pilot.clean_line(warning) or "?"
                     self._log_engine(say("The pilot cannot read its settings: {error}", error=shown), error=warning)
-                self._record_tick(at, error=warning)
+                self._record_tick(error=warning)
                 return
 
             if pilot_state["mode"] == "copilot" or pilot_state["paused"]:
                 if pilot_state["mode"] == "copilot":
                     self._last_wait_key = None
                 self._last_error_logged = None
-                self._record_tick(at, error=None)
+                self._record_tick(error=None)
                 return
 
-            snapshot = self.snapshot_cache.data(fresh=True)  # never decide on an old board
-            ctx = Context(self.main_checkout, TaskStore(self.state_dir, {"via": "pilot"}))
-            facts = app_pilot.facts_from_snapshot(
-                snapshot, ctx, pilot_state, lock_held=lock_held, active_action=self.active_action(), at=at,
-            )
-            decision = domain_pilot.decide(facts, pilot_state, at)
-            self._apply_stale_cleanup(decision)
-
-            if decision["action"] == "none":
-                self._maybe_log_waiting(pilot_state, decision)
-                self._last_error_logged = None
-                self._record_tick(at, error=None)
-                return
-
-            self._run_action(decision, pilot_state, ctx, at)
+            with self._heartbeat():
+                self._decide_and_act(pilot_state, at)
             self._last_error_logged = None
-            self._record_tick(at, error=None)
+            self._record_tick(error=None)
         except Exception as exc:  # noqa: BLE001 - engine thread must never die silently
             err = store_pilot.clean_line(f"{type(exc).__name__}: {exc}") or "unknown error"
             if err != self._last_error_logged:
@@ -447,4 +507,22 @@ class PilotEngine:
                 with contextlib.suppress(Exception):
                     self._log_engine(say("The pilot hit an error: {error}", error=err), error=err)
             with contextlib.suppress(Exception):
-                self._record_tick(at, error=err)
+                self._record_tick(error=err)
+
+    def _decide_and_act(self, pilot_state: dict[str, Any], at: str) -> None:
+        mtime = self._pilot_mtime()
+        if mtime != self._seen_mtime:  # a new mode or a continue: the board kept is older than it
+            self._seen_mtime = mtime
+            self.snapshot_cache.invalidate()
+        snapshot = self.snapshot_cache.data(fresh=True, with_jobs=True)  # never decide on an old board
+        ctx = Context(self.main_checkout, TaskStore(self.state_dir, {"via": "pilot"}))
+        facts = app_pilot.facts_from_snapshot(
+            snapshot, ctx, pilot_state, active_action=self.active_action(), at=at,
+        )
+        decision = domain_pilot.decide(facts, pilot_state, at)
+        self._apply_stale_cleanup(decision)
+
+        if decision["action"] == "none":
+            self._maybe_log_waiting(pilot_state, decision)
+            return
+        self._run_action(decision, pilot_state, ctx, at)

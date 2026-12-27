@@ -57,6 +57,7 @@ class Snapshot:
         self._body, self._body_gz, self._etag, self._at = b"", b"", "", 0.0
         self._wanted, self._built = 0, 0  # actions so far, and how many the body has seen
         self._running = False
+        self._jobs = False  # whether the board kept was computed with the periodic jobs
         self._thread: threading.Thread | None = None
 
     def _ensure_ready(self) -> None:
@@ -85,12 +86,13 @@ class Snapshot:
                 return self._body_gz, self._etag, True
             return self._body, self._etag, False
 
-    def data(self, fresh: bool = False) -> dict[str, Any]:
+    def data(self, fresh: bool = False, *, with_jobs: bool = False) -> dict[str, Any]:
         """The last board dict computed. With `fresh`, a board older than the interval is recomputed
-        and waited for by this caller only: polls meanwhile get the last body at once."""
+        and waited for by this caller only: polls meanwhile get the last body at once. `with_jobs` also
+        recomputes the first board, which was built without the periodic jobs."""
         with self._done:
             self._ensure_ready()
-            if fresh and self._clock() - self._at > self._interval:
+            if fresh and ((with_jobs and not self._jobs) or self._clock() - self._at > self._interval):
                 if not self._running:
                     self._start()
                 while self._running:
@@ -117,7 +119,7 @@ class Snapshot:
             self._done.notify_all()
             raise
         self._done.acquire()
-        self._store(data, data, seen)
+        self._store(data, data, seen, jobs=False)
 
     def _start(self) -> None:
         self._running = True
@@ -133,19 +135,19 @@ class Snapshot:
                 data = self._data or {}
                 shown = {**data, "refresh_error": mask_secrets(f"{type(exc).__name__}: {exc}")}
             with self._done:
-                self._store(data, shown, seen)
+                self._store(data, shown, seen, jobs=True)
         finally:  # whatever happened, `get()` must not wait for a refresh that is gone
             with self._done:
                 if self._running:
                     self._running, self._built = False, seen  # the old board stays; no retry loop
                     self._done.notify_all()
 
-    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int) -> None:
+    def _store(self, data: dict[str, Any], shown: dict[str, Any], seen: int, *, jobs: bool) -> None:
         """Called holding the condition."""
         body = json.dumps(shown).encode("utf-8")
         parts: list[str] = []
         _hash_parts(shown, parts)
-        self._data, self._shown = data, shown
+        self._data, self._shown, self._jobs = data, shown, jobs
         self._body = body
         self._body_gz = gzip.compress(body, compresslevel=1)
         self._etag = f'"{hashlib.sha256(chr(0).join(parts).encode("utf-8")).hexdigest()[:32]}"'

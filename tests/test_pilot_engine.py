@@ -138,7 +138,7 @@ def test_engine_starts_todo_task_with_via_pilot_and_lead_note(pilot_repo: Any, m
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root) as held:
         assert held
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
 
     assert len(launched) == 1
@@ -179,8 +179,8 @@ def test_engine_same_facts_twice_claims_once_and_skips_second(
     # Force snapshot_cache to return the same stale snapshot twice by bypassing invalidate once
     monkeypatch.setattr(snapshot, "invalidate", lambda: None)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
-        engine.tick(lock_held=True)
+        engine.tick()
+        engine.tick()
     snapshot.close()
 
     assert claims == 1
@@ -213,7 +213,7 @@ def test_engine_and_person_start_at_once_claims_only_once(
 
     engine, snapshot, acting, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        t = threading.Thread(target=lambda: engine.tick(lock_held=True), daemon=True)
+        t = threading.Thread(target=lambda: engine.tick(), daemon=True)
         t.start()
         assert entered.wait(timeout=5)
         with pytest.raises(FactoryError) as exc:
@@ -249,8 +249,8 @@ def test_crash_between_claim_and_launch_is_never_claimed_again(
 
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
-        engine.tick(lock_held=True)
+        engine.tick()
+        engine.tick()
     snapshot.close()
 
     assert claims == 1
@@ -298,32 +298,32 @@ def test_failure_retried_1_5_15_then_held_and_why_pilot_held(
 
     with store_pilot.engine_lock(ctx.store.root):
         # Try 1 (initial) -> fails, backoff 1 min
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 1
         clock[0] += 59
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 1
         # Retry after 1 min -> fails, backoff 5 min
         clock[0] += 2
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 2
         clock[0] += 299
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 2
         # Retry after 5 min -> fails, backoff 15 min
         clock[0] += 2
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 3
         clock[0] += 899
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 3
         # Retry after 15 min -> fails -> held!
         clock[0] += 2
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 4
         # Subsequent ticks keep it held
         clock[0] += 3600
-        engine.tick(lock_held=True)
+        engine.tick()
         assert attempts == 4
     snapshot.close()
 
@@ -380,7 +380,7 @@ def test_engine_resumes_usage_limit_and_holds_when_no_session(
     monkeypatch.setattr(task_resume, "resume", fake_resume)
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
 
     assert resumed_calls == [(TASK, False)]
@@ -422,7 +422,7 @@ def test_engine_publishes_pr_task_and_ignores_merge_task(
     monkeypatch.setattr(task_publish, "publish", fake_publish)
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     assert published == [(TASK, 0)]
 
     # Now switch git.integrate to "merge" for the second task: Pilot must leave it untouched.
@@ -440,7 +440,7 @@ def test_engine_publishes_pr_task_and_ignores_merge_task(
         "attempts": [{"id": 1, "agent": "claude", "started_at": now()}],
     }, "finish")
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
 
     assert published == [(TASK, 0)]
@@ -449,30 +449,27 @@ def test_engine_publishes_pr_task_and_ignores_merge_task(
 # --- AC 9, 13: second engine idle, exception inside tick, pause with board down, board idle & stop --
 
 
-def test_second_engine_stays_idle_and_exception_keeps_engine_alive(
+def test_engine_lock_is_exclusive_and_exception_keeps_engine_alive(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _ctx(pilot_repo)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
 
     engine1, snap1, _, _ = _make_engine(pilot_repo, monkeypatch)
-    engine2, snap2, _, _ = _make_engine(pilot_repo, monkeypatch)
 
-    # First holder owns the lock; second holder cannot acquire and stays idle
+    # First holder owns the lock; a second one cannot acquire it
     with store_pilot.engine_lock(ctx.store.root) as held1:
         assert held1 is True
         with store_pilot.engine_lock(ctx.store.root) as held2:
             assert held2 is False
-            planning.set_todo(TASK, False, ctx)
-            engine2.tick(lock_held=False)
-            assert ctx.store.read_task(TASK) is None
+
+    planning.set_todo(TASK, False, ctx)
 
     # Exception inside a tick is caught, logged, recorded in engine.error, and engine keeps running
     monkeypatch.setattr(snap1, "invalidate", lambda: (_ for _ in ()).throw(RuntimeError("boom in tick")))
     with store_pilot.engine_lock(ctx.store.root):
-        engine1.tick(lock_held=True)
+        engine1.tick()
     snap1.close()
-    snap2.close()
 
     eng = store_pilot.engine_status(ctx.store.root)
     assert eng["error"] and "boom in tick" in eng["error"]
@@ -662,7 +659,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pending"}])
     engine, snapshot, acting, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     assert ctx.store.read_task(TASK)["state"] == "to_merge"
 
     # 2. Simulate CI running during publish(..., merge=True) (e.g. landing reports CI still running): wait, no failure
@@ -686,7 +683,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
     monkeypatch.setattr(task_publish, "publish", pending_publish)
     snapshot.invalidate()  # CI changed on GitHub: the next board shows it
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     assert lock_states == [False]  # click lock NOT held while merging!
     pstate = store_pilot.read(ctx.store.root)
     assert pstate["tries"] == {} and pstate["held"] == {}
@@ -695,7 +692,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
     # 3. Now real publish merges it!
     monkeypatch.setattr(task_publish, "publish", real_publish)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
     assert ctx.store.read_task(TASK)["state"] == "done"
     assert fake_gh.prs()[0]["state"] == "MERGED"
@@ -751,7 +748,7 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
     monkeypatch.setattr(task_launch, "launch", fake_launch)
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     assert len(launched) == 1
     assert launched[0]["agent"] == "codex"
     assert launched[0]["actor"] == {"via": "pilot"}
@@ -765,7 +762,7 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
     ctx.store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "finish")
     ctx.store.release_claim(TASK)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
     assert len(launched) == 1
     assert ctx.store.read_task(TASK)["state"] == "to_merge"
@@ -782,7 +779,7 @@ def test_engine_ci_fix_that_does_not_launch_keeps_the_try_and_holds(
     monkeypatch.setattr(task_launch, "launch", failing_launch)
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     snapshot.close()
 
     rec = ctx.store.read_task(TASK)
@@ -871,6 +868,7 @@ def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
 
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    snapshot.data(fresh=True, with_jobs=True)
     body0, etag0 = snapshot.get()
 
     invalidations = 0
@@ -888,7 +886,7 @@ def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
     monkeypatch.setattr(board_pilot, "json", no_json, raising=False)
 
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick(lock_held=True)
+        engine.tick()
     assert invalidations == 0
     assert snapshot.get() == (body0, etag0)
     snapshot.close()

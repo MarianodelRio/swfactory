@@ -14,6 +14,7 @@ from swfactory.app import task_context
 from swfactory.app.task_context import Context
 from swfactory.board import page as board_page
 from swfactory.board import server
+from swfactory.board import template as board_template
 from swfactory.core.output import EXIT_USAGE, FactoryError
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import TaskStore
@@ -284,3 +285,18 @@ if (!toasts.some((t) => t.includes("Pilot needs to know which agent starts the t
   throw new Error("expected lead_missing toast, got " + JSON.stringify(toasts));
 }
 """, token="tok")
+
+
+def test_pause_and_copilot_never_wait_for_the_click_lock() -> None:
+    from swfactory.board.actions import pilot as pilot_actions
+
+    assert not pilot_actions.PILOT_MODE.locked and not pilot_actions.PILOT_PAUSE.locked
+
+
+def test_history_says_by_the_pilot() -> None:
+    from swfactory.board import audit
+
+    step = {"what": "Merged", "who": {"role": "person", "provider": None}}
+    audit.attribute(step, {"via": "pilot"}, "claude")
+    assert step["via"] == "pilot" and step["who"]["role"] == "pilot"
+    assert 's.via === "pilot"' in board_template.template()

@@ -25,6 +25,8 @@ def attribute(step: dict[str, Any], by: Any, provider: str | None) -> None:
     step["via"] = via
     if via in ("cli", "board"):
         step["who"] = {"role": "person", "provider": None}
+    elif via == "pilot" and step["who"]["role"] == "person":
+        step["who"] = {"role": "pilot", "provider": None}
     elif via == "agent" and step["who"]["role"] == "person":
         step["who"] = {"role": "lead", "provider": provider}
 

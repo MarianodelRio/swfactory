@@ -45,6 +45,7 @@ def defaults() -> dict[str, Any]:
         "reviewer": None,
         "changed_at": None,
         "changed_by": None,
+        "revision": 0,  # counts mode changes, pauses and continues: an older action writes no tries or holds
         "tries": {},
         "held": {},
     }
@@ -81,6 +82,8 @@ def _normalize(loaded: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     quota = state.get("quota_threshold", DEFAULT_QUOTA_THRESHOLD)
     if type(quota) is not int or not 1 <= quota <= 100:
         state["quota_threshold"] = DEFAULT_QUOTA_THRESHOLD
+    if type(state.get("revision")) is not int:
+        state["revision"] = 0
     if not isinstance(state.get("tries"), dict):
         state["tries"] = {}
     if not isinstance(state.get("held"), dict):
@@ -114,23 +117,37 @@ def is_active(state_dir: Path) -> bool:
     return state["mode"] in ("pilot", "autopilot") and not state["paused"]
 
 
-def update(state_dir: Path, fn: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
-    """Atomically read-modify-write `pilot.json` under an exclusive lock."""
+def _current(path: Path) -> dict[str, Any]:
+    """The state `update` starts from; a file it cannot read safely is `pilot_state_invalid`."""
+    fix = "swfactory pilot mode copilot"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FactoryError("pilot_state_invalid", f"{path} is unreadable: {exc}", EXIT_ERROR, next=fix) from exc
+    if not isinstance(raw, dict):
+        raise FactoryError("pilot_state_invalid", f"{path} is not a JSON object", EXIT_ERROR, next=fix)
+    current, warning = _normalize(raw)
+    if warning:
+        raise FactoryError("pilot_state_invalid", warning, EXIT_ERROR, next=fix)
+    return current
+
+
+def update(state_dir: Path, fn: Callable[[dict[str, Any]], dict[str, Any]], *,
+           recover: bool = False) -> dict[str, Any]:
+    """Atomically read-modify-write `pilot.json` under an exclusive lock. With `recover`, a file that cannot
+    be used is copied to `pilot.json.bak` and replaced."""
     state_dir.mkdir(parents=True, exist_ok=True)
     path = state_path(state_dir)
     with system.exclusive_lock(state_dir / MUTEX_FILE):
+        current = defaults()
         if path.exists():
             try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise FactoryError("pilot_state_invalid", f"{path} is unreadable: {exc}", EXIT_ERROR) from exc
-            if not isinstance(raw, dict):
-                raise FactoryError("pilot_state_invalid", f"{path} is not a JSON object", EXIT_ERROR)
-            current, warning = _normalize(raw)
-            if warning:
-                raise FactoryError("pilot_state_invalid", warning, EXIT_ERROR)
-        else:
-            current = defaults()
+                current = _current(path)
+            except FactoryError:
+                if not recover:
+                    raise
+                old = path.read_text(encoding="utf-8", errors="replace")
+                system.write_atomic(path.with_name(path.name + ".bak"), mask_secrets(old))
         updated = fn(copy.deepcopy(current))
         updated["schema_version"] = SCHEMA_VERSION
         payload = mask_secrets(json.dumps(updated, indent=2, ensure_ascii=False)) + "\n"

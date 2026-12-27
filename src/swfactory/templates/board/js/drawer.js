@@ -374,7 +374,8 @@ function timeline(task) {
         return h("div", { class: cls },
           h("i", { class: "dot", style: `background:${dotColor(s)}` }),
           h("div", {}, h("div", { class: "what" }, msgText({ text: s.what, msg: s.msg }),
-            s.via === "board" ? h("span", { class: "faint" }, " · ", tr("from board")) : null)),
+            s.via === "board" ? h("span", { class: "faint" }, " · ", tr("from board")) : null,
+            s.via === "pilot" ? h("span", { class: "faint" }, " · ", tr("by the pilot")) : null)),
           h("time", { datetime: s.when || "", title: s.when ? fmtDateTime(s.when) : "" },
             dur, dur && s.when ? " · " : "", s.when ? when(s.when) : null));
       })))));

@@ -70,7 +70,6 @@ def facts(
     default_reviewer: str | None = "codex",
     usage: dict[str, ProviderUsageFact] | None = None,
     snapshot_error: str | None = None,
-    lock_held: bool = True,
     active_action: tuple[str, str] | None = None,
     landing_task: str | None = None,
 ) -> PilotFacts:
@@ -84,7 +83,6 @@ def facts(
         default_reviewer=default_reviewer,
         usage=usage or {},
         snapshot_error=snapshot_error,
-        lock_held=lock_held,
         active_action=active_action,
         landing_task=landing_task,
     )
@@ -138,13 +136,6 @@ def test_action_table_has_the_five_actions() -> None:
         state("pilot"),
         "none",
         "guard_snapshot_error",
-    ),
-    (
-        "rule0_lock_not_held_never_acts",
-        facts(task("CHG-1.1", state="ready", why_code="ready_to_start"), lock_held=False),
-        state("pilot"),
-        "none",
-        "guard_lock",
     ),
 ])
 def test_rule0_guards(
@@ -645,3 +636,31 @@ def test_next_line(
     assert got["next"]["code"] == expected_code, name
     for part in expected_substrings:
         assert part in got["next"]["text"], (name, got["next"]["text"])
+
+
+def test_next_line_looks_past_a_waiting_first_task() -> None:
+    got = decide(facts(
+        task("CHG-1.1", state="pending", why_code="waiting_dependency", why_text="Waits.", todo_index=0),
+        task("CHG-1.2", state="ready", why_code="ready_to_start", todo_index=1),
+    ), state("pilot"), AT)
+    assert got["next"]["text"] == "CHG-1.2 — ready to start"
+
+
+@pytest.mark.parametrize("code", ["usage_limit", "ci_failed"])
+def test_next_line_mentions_usage_limit_and_failed_ci(code: str) -> None:
+    got = decide(facts(task("CHG-1.1", state="blocked", why_code=code, why_text="Stopped.", in_todo=False,
+                            todo_index=None, ci_fix_used=True)), state("pilot"), AT)
+    assert (got["next"]["task"], got["next"]["code"]) == ("CHG-1.1", code)
+
+
+def test_backoff_from_the_future_does_not_stall() -> None:
+    tries = {"CHG-1.1 start": {"count": 3, "at": "2030-01-01T00:00:00Z", "code": "ready_to_start"}}
+    got = decide(facts(task("CHG-1.1", state="ready", why_code="ready_to_start")),
+                 state("pilot", tries=tries), AT)
+    assert got["action"] == "start"
+
+
+@pytest.mark.parametrize("action,text", [("resume", "Resuming CHG-1.1"), ("publish", "Publishing CHG-1.1")])
+def test_next_line_names_every_running_action(action: str, text: str) -> None:
+    got = decide(facts(active_action=(action, "CHG-1.1")), state("pilot"), AT)
+    assert got["next"]["text"] == text
