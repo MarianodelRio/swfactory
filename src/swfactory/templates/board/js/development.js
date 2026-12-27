@@ -193,7 +193,12 @@ function column(key, label, color, tasks) {
     col.addEventListener("dragover", (e) => { if (ui.dragging) { e.preventDefault(); col.classList.add("drop"); } });
     col.addEventListener("dragleave", () => col.classList.remove("drop"));
     col.addEventListener("drop", (e) => { e.preventDefault(); col.classList.remove("drop"); document.body.classList.remove("is-dragging");
-      const task = taskOf(ui.dragging); ui.dragging = null; if (task) startDialog(task); });
+      const task = taskOf(ui.dragging), off = ui.dragOffset || { x: 0, y: 0 };
+      ui.dragging = null; ui.dragOffset = null;
+      if (task && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+        ui.dropped = { key: "card:" + task.id, left: e.clientX - off.x, top: e.clientY - off.y };
+      }
+      if (task) startDialog(task); });
   }
   return col;
 }
@@ -280,8 +285,13 @@ function card(task) {
           sensitiveTags(task)),
         actions.length ? h("div", { class: "card-acts" }, actions) : null]);
   if (draggable) {
-    node.addEventListener("dragstart", (e) => { ui.dragging = task.id; node.classList.add("dragging"); document.body.classList.add("is-dragging"); e.dataTransfer.setData("text/plain", task.id); });
-    node.addEventListener("dragend", () => { ui.dragging = null; node.classList.remove("dragging"); document.body.classList.remove("is-dragging"); });
+    node.addEventListener("dragstart", (e) => {
+      const r = node.getBoundingClientRect();
+      ui.dragging = task.id;
+      ui.dragOffset = Number.isFinite(e.clientX) && Number.isFinite(e.clientY) ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 0, y: 0 };
+      node.classList.add("dragging"); document.body.classList.add("is-dragging"); e.dataTransfer.setData("text/plain", task.id);
+    });
+    node.addEventListener("dragend", () => { ui.dragging = null; ui.dragOffset = null; node.classList.remove("dragging"); document.body.classList.remove("is-dragging"); });
   }
   return node;
 }
