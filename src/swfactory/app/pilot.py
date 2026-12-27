@@ -10,7 +10,7 @@ from typing import Any
 
 from swfactory.app import planning, task_context
 from swfactory.app.pilot_actions import ACTIONS, PILOT_LEAD_NOTE, execute_action
-from swfactory.app.pilot_facts import UNSET, RUNNING_STATES, collect_facts, effective_max, facts_from_snapshot
+from swfactory.app.pilot_facts import RUNNING_STATES, UNSET, collect_facts, effective_max, facts_from_snapshot
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import say
