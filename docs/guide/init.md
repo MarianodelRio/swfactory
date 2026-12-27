@@ -34,7 +34,14 @@ no friction. Your feedback drives it, and every change it proposes comes with it
    --tb=short`, `ruff check --output-format=concise`, `mypy --no-pretty --hide-error-context`,
    `npm test -- --silent`, `eslint --format=unix`); none is rewritten without your OK. Sensitive
    data (a public repository, content gates in CI, a rule in the docs) is handled with changes to
-   your repository, such as a local check, an approval category or a rule in `AGENTS.md`.
+   your repository, such as a local check, an approval category or a rule in `AGENTS.md`. For fixed
+   ports and shared services, init proposes per resource whether to do **nothing** (dynamic port,
+   Testcontainers, SQLite), **isolate** each task workspace (mapping `[workspace.env]` with
+   `{number}`, `{id}` and `{port}`..`{port+9}`, plus setup/archive hooks and small repo defaults if
+   needed), or **serialize** access (`[verify] exclusive`/`max_parallel` for checks, or
+   `[[environments]]` with `env lock` for manual use). Every task workspace receives
+   `SWFACTORY_WORKSPACE_NUMBER`, `SWFACTORY_WORKSPACE_ID` and `SWFACTORY_PORT_BASE` (never set in
+   the main checkout).
 4. **One plan**, with the agreed configuration values and repository changes (Makefile targets,
    scripts, workspace hooks, rules), and these lists (plus, for a repository already prepared,
    the config changes below):

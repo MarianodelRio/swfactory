@@ -54,19 +54,34 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 
 ## 4. Environment and worktree isolation
 
-- Evidence: services the tests need, Compose, `[workspace]` or `orca.yaml` hooks, per-worktree database and ports,
-  what a fresh worktree lacks, and `doctor`'s `machine` (`cores`, `available_memory_mb`).
-- Recommend: a setup hook that leaves a new worktree ready (and an archive hook that removes what it
-  created); `ready` when a service must be up; `exclusive` when tasks would share one. Once
-  `init --trial` runs, propose `[verify] max_parallel` from `max(1, min(cores //
-  busy_cores_of_heaviest_check, available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores`
-  or `peak_memory_mb` is `null`); note that other load on the machine during the trial distorts
-  those numbers.
-- Alternatives: shared environment as it is, with its risk; no hook; another `max_parallel`.
-- Changes: `[verify] ready` (a command written like a check, failing within 2 minutes when the
-  service is down), `[verify] exclusive`, `[verify] max_parallel`, `[verify] timeout_minutes`,
-  `[workspace] setup`, `archive` and `copy` (untracked files such as `.env`); `orca.yaml` scripts
-  are used if unset.
+- Evidence: services the tests need, Compose, `[workspace]` or `orca.yaml` hooks, fixed ports and
+  shared services (with `path:line` and key names, never `.env` values), what a fresh worktree lacks,
+  and `doctor`'s `machine` (`cores`, `available_memory_mb`). Note that swfactory exports
+  `SWFACTORY_WORKSPACE_NUMBER`, `SWFACTORY_WORKSPACE_ID` and `SWFACTORY_PORT_BASE` (first of 10
+  ports, `+0`..`+9`) to setup/archive hooks, `[verify] ready`, checks, acceptance commands and agents
+  in every task workspace (never in the main checkout).
+- Recommend: decide per resource as one decision with a recommendation:
+  - **nothing**: when tests already isolate themselves (port 0, Testcontainers, in-memory or in-tree
+    SQLite, mocks).
+  - **isolate**: map the repo's variable names in `[workspace.env]` using `{number}`, `{id}`,
+    `{port}`, `{port+1}`..`{port+9}` (plus optional `[workspace] port_base`), with a `[workspace]
+    setup` hook to create the per-task resource and `archive` to drop it. If the repo code
+    hardcodes a port or database name, propose a small repo change to read the env var with a
+    default for the person to approve (see `references/isolation.md`).
+  - **serialize**: when a resource cannot be parameterised (hard-coded callback port, licensed or
+    external service, hardware). Use `[verify] exclusive` or `[verify] max_parallel` for test
+    collisions (verify ignores `env lock`), and `[[environments]]` + `env lock` for an agent's
+    manual use of a shared environment.
+  Also recommend `[verify] ready` when a service must be up, and once `init --trial` runs, propose
+  `[verify] max_parallel` from `max(1, min(cores // busy_cores_of_heaviest_check,
+  available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores` or `peak_memory_mb` is
+  `null`); note that other load on the machine during the trial distorts those numbers.
+- Alternatives: shared environment as it is, with its risk; isolate vs serialize; no hook; another
+  `max_parallel` or `[workspace] port_base`.
+- Changes: `[workspace.env]`, `[workspace] port_base`, `setup`, `archive` and `copy` (untracked
+  files such as `.env`; `orca.yaml` scripts are used if unset), `[verify] ready` (a command written
+  like a check, failing within 2 minutes when the service is down), `[verify] exclusive`,
+  `[verify] max_parallel`, `[verify] timeout_minutes`, and any approved repo change.
 
 ## 5. Integration
 
