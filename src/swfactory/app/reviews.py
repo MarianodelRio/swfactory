@@ -96,8 +96,10 @@ def _delta(run: ReviewRun, record: State, cwd: Path,
     previous = completed[-1]
     report = review_status.review_report(record, previous["id"])
     chain = len(list(takewhile(lambda r: "delta" in r, reversed(completed))))
-    if (report is None or report.get("historical") or previous.get("empty_diff") or chain >= DELTA_MAX_CHAIN
-            or (run.get("integration") and not previous.get("integration"))
+    in_to_merge = record.get("state") == "to_merge"
+    if (report is None or report.get("historical") or previous.get("empty_diff")
+            or (not in_to_merge and chain >= DELTA_MAX_CHAIN)
+            or (not in_to_merge and run.get("integration") and not previous.get("integration"))
             or previous["design_digest"] != run["design_digest"]
             or previous["commit"] == run["commit"]
             or not git.is_ancestor(previous["commit"], run["commit"], cwd)):
@@ -108,7 +110,7 @@ def _delta(run: ReviewRun, record: State, cwd: Path,
         if decision is None or decision.review != "repeat_incoming":
             return None
         incoming = decision.incoming
-    if git.has_binary(previous["commit"], run["commit"], cwd):
+    if not in_to_merge and git.has_binary(previous["commit"], run["commit"], cwd):
         return None
     delta: ReviewRunDelta = {"from_run": previous["id"], "from_commit": previous["commit"]}
     return {**delta, "incoming": incoming} if incoming else delta
@@ -287,7 +289,7 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     if agent is not None and agent not in config.AGENT_NAMES:
         raise FactoryError("review_agent_unknown",
                            f"unknown review agent '{agent}'; use one of: {', '.join(config.AGENT_NAMES)}", EXIT_USAGE)
-    if record["state"] not in ("in_progress", "in_review"):
+    if record["state"] not in ("in_progress", "in_review", "to_merge"):
         task_states.reject(record, "review", f"it is {record['state']}")
     cfg = task_context.task_config(ctx)
     delivered: list[dict[str, Any]] = []
@@ -303,6 +305,19 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
     agent, agent_source = reviewers.resolve_reviewer(agent, attempt=attempt, cfg=cfg, lead=attempt.get("agent"))
     if not agent:
         raise FactoryError("review_agent_missing", "name the reviewer with --agent", EXIT_USAGE)
+    if record["state"] == "to_merge":
+        cwd_check = task_context.workspace_path(record)
+        judge_check = task_context.freshness_judge(task, record, cfg, ctx)
+        active_runs = [r for r in review_status.review_runs_of(record)
+                       if r["status"] in task_states.UNFINISHED_RUNS]
+        if not active_runs:
+            completed = [r for r in review_status.review_runs_of(record) if r["status"] == "completed"]
+            last_run = completed[-1] if completed else None
+            last_report = review_status.review_report(record, last_run["id"]) if last_run else None
+            if (last_run is None or last_report is None or last_report.get("historical")
+                    or last_report["verdict"] != "pass" or not cwd_check.is_dir() or judge_check is None
+                    or judge_check(last_run["commit"]).review != "repeat_incoming"):
+                task_states.reject(record, "review", "nothing new to review")
     # Always the reviewer's model, never the lead's.
     model, effort, warnings = models.for_role(cfg, str(agent), "reviewer", Path.home(), task_context.orca_in_use(ctx))
     if not any(r["status"] in task_states.UNFINISHED_RUNS
@@ -323,16 +338,17 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         raise proof.invalid("task definitions differ from the approved design; register and reapprove the change")
     required = proof.requirements(text, task)
     plan_digest = verification.digest(verification.plan(task, cfg["checks"]))
-    unproven = task_evidence.check_problems(task, record, last_behavior, cwd, cfg, ctx)
-    if unproven:
-        raise FactoryError("verify_needed", f"verify {task_id} before a review: its checks do not prove the "
-                           "current code", EXIT_PRECONDITION, unproven, next=f"swfactory task verify {task_id}")
-    outdated = task_evidence.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
-    if outdated:
-        message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
-                   "--manual (--refresh --reason, or new --evidence) before the review")
-        raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
-                           next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
+    if record["state"] != "to_merge":
+        unproven = task_evidence.check_problems(task, record, last_behavior, cwd, cfg, ctx)
+        if unproven:
+            raise FactoryError("verify_needed", f"verify {task_id} before a review: its checks do not prove the "
+                               "current code", EXIT_PRECONDITION, unproven, next=f"swfactory task verify {task_id}")
+        outdated = task_evidence.outdated_manual_evidence(task, record, last_behavior, cwd, ctx)
+        if outdated:
+            message = (f"manual evidence is stale or missing for {', '.join(outdated)}: renew it with task verify "
+                       "--manual (--refresh --reason, or new --evidence) before the review")
+            raise FactoryError("manual_evidence_stale", message, EXIT_PRECONDITION, outdated,
+                               next=f"swfactory task verify {task_id} --manual <AC> --refresh --reason <why>")
     checks_rec = record.get("checks")
     evidence = set((checks_rec.get("evidence") or {}).values()) if checks_rec else set()
     evidence.update(ev for e in record.get("acceptance", {}).values() if (ev := e.get("evidence")))
@@ -358,22 +374,27 @@ def start(task_id: str, agent: str | None, ctx: Context, allow_empty_diff: bool 
         "evidence": sorted(evidence),
         "acceptance_evidence": {key: value.get("evidence") for key, value in record["acceptance"].items()},
         "acceptance_status": {
-            key: value.get("status") if task_evidence.covers_behavior(value, last_behavior, cwd, judge) else "stale"
+            key: (value.get("status")
+                  if record["state"] == "to_merge" or task_evidence.covers_behavior(value, last_behavior, cwd, judge)
+                  else "stale")
             for key, value in record["acceptance"].items()},
         "previous_findings": review_policy.findings(record, REVIEW), "period": record.get("review_period", 0),
     }
     run["evidence"].append(f"git:{run['commit']}")
     if empty_diff:
         run["empty_diff"] = True
-    if review_status.is_integration(task, ctx):
+    if record["state"] != "to_merge" and review_status.is_integration(task, ctx):
         run["integration"] = True
-    delta = None if whole else _delta(run, record, cwd, judge)
+    delta = None if (whole and record["state"] != "to_merge") else _delta(run, record, cwd, judge)
     if delta:
         run["delta"] = delta
+    if record["state"] == "to_merge" and not (delta and delta.get("incoming")):
+        # waiting to be merged, only what came in from the base is reviewed: never the whole task again
+        task_states.reject(record, "review", "nothing new to review")
     selected: ReviewRun = cast(ReviewRun, {})
 
     def reserve(state: State) -> State:
-        if state["state"] not in ("in_progress", "in_review"):
+        if state["state"] not in ("in_progress", "in_review", "to_merge"):
             task_states.reject(state, "review", "the task changed while reserving the review")
         if state["state"] == "in_progress":  # the first review hands over the notes and moves the task
             state = task_states.deliver_notes(state, delivered)
@@ -544,7 +565,8 @@ def complete(task_id: str, run_id: str, path: Path, ctx: Context) -> tuple[dict[
                    and git.run(["rev-parse", "HEAD"], cwd) == run["commit"] and git.is_clean(cwd))
         # A task paused by a usage limit is still under review: another agent's report counts.
         phase = state.get("blocked_from") if task_states.limited(state) else state["state"]
-        historical = (not current or newer or active["status"] == "cancelled" or phase != "in_review"
+        valid_phase = phase == "in_review" or (phase == "to_merge" and "incoming" in (run.get("delta") or {}))
+        historical = (not current or newer or active["status"] == "cancelled" or not valid_phase
                       or run.get("period", 0) != state.get("review_period", 0)
                       or not review_status.context_matches(run, task, state, task_context.task_config(ctx), ctx))
         submitted = json.loads(json.dumps(report))

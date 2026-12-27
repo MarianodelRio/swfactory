@@ -15,3 +15,7 @@
 - **Base moved** (`merge` mode): publish merges `origin/<base>` into the branch and pushes it,
   waits for the CI of that new commit, and merges only that commit. If it did not finish
   (`next_step`), publish again with `--wait-ci 30`; another task landing at the time also makes it wait.
+- **`review_of_incoming` (`started: true`)**: code the task depends on arrived from the base since its
+  review, so publish started a review of only those files. Run
+  `swfactory task wait <task> --review --json`, then publish again; if the review found problems,
+  stop and tell the person in one sentence (what came in and what the reviewer found).

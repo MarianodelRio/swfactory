@@ -49,7 +49,7 @@ class Result:
 def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base: str, main_checkout: Path,
          state_root: Path, task_id: str | None = None, deferred: str = "",
          proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None,
-         code_scanning: str = "off") -> Result:
+         code_scanning: str = "off", gate: Callable[[str], str | None] | None = None) -> Result:
     """Merge pull request `number` of `branch` into `base`. `minutes` is the most it waits in total
     (the turn and the CI together; 0 waits for nothing). `worktree` is where the branch is checked
     out. `deferred` names what the task left to CI. A pull request without CI is merged as it is only
@@ -57,7 +57,9 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
     merged in now or in an earlier try, `checks(folder)` runs the project checks in the worktree first
     (`{"passed": bool, "checks": {...}}`). The task's verify lock is held while the worktree changes.
     `code_scanning` is `[git] code_scanning`: `block` refuses to merge a PR that adds code scanning alerts
-    (one that cannot be read does not stop it), `warn` reports them in the result, `off` asks nothing."""
+    (one that cannot be read does not stop it), `warn` reports them in the result, `off` asks nothing.
+    `gate(tip)` is called with the final commit right before merging; if it returns a reason, the merge
+    stops with it."""
     started = time.monotonic()
     deadline = started + minutes * 60
     who = task_id or branch
@@ -66,7 +68,7 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
         with locks.landing_turn(state_root, who) as (held, holder):
             if held:
                 return _land(branch, worktree, number, base, main_checkout, state_root, task_id, deferred,
-                             proven, checks, started, deadline, code_scanning)
+                             proven, checks, started, deadline, code_scanning, gate)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             by = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
@@ -78,7 +80,7 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
 def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path, state_root: Path,
           task_id: str | None, deferred: str, proven: str | None,
           checks: Callable[[Path], dict[str, Any]] | None, pushed: float, deadline: float,
-          code_scanning: str = "off") -> Result:
+          code_scanning: str = "off", gate: Callable[[str], str | None] | None = None) -> Result:
     upstream = f"origin/{base}"
     updated: str | None = None
     while True:
@@ -130,6 +132,8 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
             if scan["status"] == "ok" and scan["count"]:
                 return Result(False, scanning_blocker(number, scan), ci=ci, updated=updated, commit=tip,
                               code_scanning=scan)
+        if gate is not None and (stop := gate(tip)):
+            return Result(False, stop, ci=ci, updated=updated, commit=tip, code_scanning=scan)
         try:
             git.pr_merge(number, main, tip)
         except FactoryError as exc:

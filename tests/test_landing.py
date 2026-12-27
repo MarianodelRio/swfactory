@@ -332,7 +332,9 @@ def test_publish_merges_the_base_into_a_task_and_reports_it(finished, fake_gh, c
     assert any("base was merged into" in w for w in out["warnings"])
 
 
-def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(finished, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+):
     repo, work = finished["repo"], finished["workspace"]
     shared = git("diff", "--name-only", "main...HEAD", cwd=work).split()[0]
     assert cli(capsys, "task", "publish", TASK)[0] == 0
@@ -352,6 +354,9 @@ def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(fini
     (work / shared).write_text("both\n", encoding="utf-8")
     git("commit", "-qam", "Merge main", cwd=work)
     code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0 and out["data"]["review_of_incoming"]["started"] is True
+    _complete_incoming_review(finished, tmp_path, out["data"]["review_of_incoming"]["run"], verdict="pass")
+    code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0 and out["data"]["merged"], out
 
 
@@ -365,3 +370,166 @@ def test_a_commit_added_after_the_review_is_not_merged_automatically(finished, f
     assert code == 0, out
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert "1 commit(s) were added after" in out["data"]["next_step"] and "task rework" in out["data"]["next_step"]
+
+
+def test_gate_stops_merge_with_tip_after_update_and_ci(env):
+    env.move_base()
+    seen = []
+
+    def gate(tip):
+        seen.append(tip)
+        return "review of incoming code required"
+
+    result = env.land(gate=gate)
+    assert not result.merged
+    assert result.reason == "review of incoming code required"
+    assert result.commit == env.head() == seen[0]
+    assert result.updated == env.head()
+    assert result.ci["status"] == "passed"
+    assert env.merges() == []
+
+
+def _complete_incoming_review(done_env, tmp_path, run_id, verdict="pass", findings=()):
+    import json
+
+    from review_support import report_data
+
+    from swfactory.app import reviews, task_context
+
+    ctx = task_context.Context(done_env["repo"].root, done_env["store"])
+    run = next(r for r in done_env["store"].read_task(TASK)["review_runs"] if r["id"] == run_id)
+    path = tmp_path / f"{run_id}.json"
+    path.write_text(json.dumps(report_data(run, findings, verdict)))
+    reviews.complete(TASK, run_id, path, ctx)
+
+
+def test_incoming_dependency_stops_merge_and_starts_delta_review_and_republish_merges(
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+):
+    repo, store = finished["repo"], finished["store"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    # 1. Commit on main bumps a dependency -> publish does not merge, starts delta review of incoming
+    repo.commit("pyproject.toml", "[project]\nname = 'x'\n", "bump dep")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    data = out["data"]
+    assert (data["merged"], data["state"]) == (False, "to_merge")
+    roi = data["review_of_incoming"]
+    assert roi["incoming"] == ["pyproject.toml"]
+    assert roi["started"] is True and roi["run"]
+    assert "pyproject.toml" in data["next_step"] and "publish again when it passes" in data["next_step"]
+    run = next(r for r in store.read_task(TASK)["review_runs"] if r["id"] == roi["run"])
+    assert run["delta"]["incoming"] == ["pyproject.toml"]
+    assert [c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]] == []
+
+    # 3. After the review of what came in passes, publishing again merges
+    _complete_incoming_review(finished, tmp_path, roi["run"], verdict="pass")
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert len([c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]) == 1
+
+
+def test_incoming_readme_typo_merges_without_review(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo = finished["repo"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("README.md", "fixed typo\n", "docs: typo")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert "review_of_incoming" not in out["data"]
+
+
+def test_incoming_unrelated_module_merges_without_review(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo = finished["repo"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("src/unrelated.py", "X = 1\n", "unrelated module")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert "review_of_incoming" not in out["data"]
+
+
+def test_second_incoming_change_while_review_open_asks_for_second_review_and_publish_twice_is_idempotent(
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+):
+    repo, store = finished["repo"], finished["store"]
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+
+    # First incoming change: pyproject.toml
+    repo.commit("pyproject.toml", "[project]\nname = 'x'\n", "bump dep")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    first_run_id = out["data"]["review_of_incoming"]["run"]
+    assert out["data"]["review_of_incoming"]["incoming"] == ["pyproject.toml"]
+
+    # 4. While that review is open, another commit on main changes config/runtime.ini
+    repo.commit("config/runtime.ini", "[app]\ndebug = false\n", "runtime setting")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+
+    # First review passes (at the first updated commit)
+    _complete_incoming_review(finished, tmp_path, first_run_id, verdict="pass")
+
+    # Publish with CI green does not merge: asks again for a review of ONLY the second change
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
+    roi2 = out["data"]["review_of_incoming"]
+    assert roi2["incoming"] == ["config/runtime.ini"]
+    assert roi2["run"] != first_run_id
+    run2 = next(r for r in store.read_task(TASK)["review_runs"] if r["id"] == roi2["run"])
+    assert run2["delta"]["incoming"] == ["config/runtime.ini"]
+
+    # 5. Once second review passes, publishing twice: one merge, second returns already_merged
+    _complete_incoming_review(finished, tmp_path, roi2["run"], verdict="pass")
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+    assert len([c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]) == 1
+
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert out["data"]["merged"] is True
+    assert out["data"]["already_merged"] is True
+    assert out["data"]["state"] == "done"
+    assert any("PR #1 was already merged" in w for w in out["warnings"])
+    assert len([c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]) == 1
+
+
+def test_review_off_gets_no_gate(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, store = finished["repo"], finished["store"]
+    cfg_path = repo.root / ".factory" / "config.toml"
+    cfg_path.write_text(cfg_path.read_text() + '\n[review]\nmode = "never"\n' if cfg_path.exists()
+                        else '[review]\nmode = "never"\n')
+    store.update_task(TASK, lambda s: {**s, "review_runs": [], "reviews": []}, "clear")
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    set_git(repo, integrate="merge")
+    fake_gh.set_pr(1, checks=GREEN)
+    repo.commit("pyproject.toml", "[project]\nname = 'x'\n", "bump dep")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+    code, out = cli(capsys, "task", "publish", TASK)
+    assert code == 0, out
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
+
+
+def test_reviews_start_on_to_merge_with_nothing_new_is_refused(finished, capsys):  # noqa: F811
+    from swfactory.app import reviews, task_context
+    from swfactory.core.output import FactoryError
+
+    ctx = task_context.Context(finished["repo"].root, finished["store"])
+    with pytest.raises(FactoryError) as exc_info:
+        reviews.start(TASK, None, ctx)
+    assert exc_info.value.code == "invalid_transition"
+    assert "nothing new to review" in exc_info.value.message

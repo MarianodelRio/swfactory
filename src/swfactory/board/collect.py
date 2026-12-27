@@ -100,7 +100,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["design_changed"] = active and not task["approved"]
         row["runs"] = (activity.runs(task["id"], record, home, ctx.store.root, roots=transcripts, index=run_index)
                        if record and record.get("workspace") else [])
-        if (row["review_status"] or {}).get("review") in ("running", "pending") and row["state"] == "in_review":
+        if ((row["review_status"] or {}).get("review") in ("running", "pending")
+                and row["state"] in ("in_review", "to_merge")):
             activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
         needing = activity.needing(row["runs"]) if active else None
         needs_say = activity.needs_say(needing) if needing else None

@@ -318,6 +318,13 @@ The PR also gets a commit status, `swfactory/evidence`, that says what was prove
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
 protection rules. Quick changes get one too when their checks passed on what was committed.
+
+In `merge` mode, before merging a PR the Factory checks whether anything arrived from the base since
+the task's last passing review ([ADR 0002](../decisions/0002-one-freshness-rule.md)). Documentation,
+Factory records and unrelated code merge as usual; if code the task touches or depends on
+(dependencies, configuration, migrations) came in, publish leaves the PR open, starts a delta
+review of only what came in, and merges once that review passes on the final commit. Publishing an
+already merged task again returns ok without merging twice.
 The PR body opens with a plain-language summary (from `swfactory task finish --summary` or the
 change's goal), followed by open findings if any (not confirmed as fixed), the criteria with
 their status, the local checks, the reviews, the memory updates and any files changed outside the
