@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.app import improve_run, task_branch, task_execution, task_status
+from swfactory.app import why as app_why
 from swfactory.cli.spec import TASK_ID, Command, Group, Result, arg, state_dir, task_context, task_ids
 from swfactory.core.output import EXIT_USAGE, Compact, FactoryError, compact_checks
 from swfactory.store import config, paths
@@ -26,10 +27,36 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
             kept["verify_lock"] = row["verify_lock"]
         if row.get("unpublished"):
             kept["unpublished"] = True
+        if "why" in row and row["state"] != "done":
+            kept["why"] = app_why.compact_why(row["why"])
         rows.append({**kept, "attention": notes} if notes else kept)
     ids = tuple(prefix for row in data["tasks"] for prefix in (f"{row['id']} ", f"{row['id']}:"))
     general = [n for n in data["attention"] if not n.startswith(ids)] if ids else list(data["attention"])
-    return {"summary": data["summary"], "tasks": rows, **({"attention": general} if general else {})}
+    changes = [{"id": c["id"], "why": app_why.compact_why(c["why"])} for c in (data.get("changes") or [])]
+    return {
+        "summary": data["summary"],
+        "tasks": rows,
+        **({"changes": changes} if "changes" in data else {}),
+        **({"attention": general} if general else {}),
+    }
+
+
+def _status_markdown(data: dict[str, Any]) -> str:
+    lines: list[str] = []
+    for c in data.get("changes") or []:
+        why = c.get("why") or {}
+        text = why.get("text") or ""
+        nxt = why.get("next") or ""
+        lines.append(f"{c['id']}: {text}" + (f" Next: {nxt}" if nxt and nxt != "Nothing." else ""))
+    for row in data.get("tasks") or []:
+        why = row.get("why") or {}
+        text = why.get("text") or row.get("state") or ""
+        nxt = why.get("next") or row.get("next_step") or ""
+        suffix = f" Next: {nxt}" if nxt and nxt != "Nothing to do." else ""
+        lines.append(f"{row['id']} [{row['state']}]: {text}{suffix}")
+    for note in data.get("attention") or []:
+        lines.append(f"! {note}")
+    return "\n".join(lines) if lines else "No tasks."
 
 
 def _improve_extract(data: dict[str, Any]) -> dict[str, Any]:
@@ -145,7 +172,9 @@ STATUS = Command(
     name="status",
     help="summary of changes and tasks",
     handler=lambda a: task_status.status(task_context(), full=a.full),
-    compact=Compact(_status, ("tasks",)),
+    compact=Compact(_status, ("tasks", "changes")),
+    markdown=_status_markdown,
+    markdown_unless_full=True,
     examples=((),),
 )
 

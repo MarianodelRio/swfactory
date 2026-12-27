@@ -156,6 +156,32 @@ class TaskStore:
         message = f"{self._json(task_id)} is unreadable and has no events to rebuild it"
         raise FactoryError("state_corrupted", message, EXIT_ERROR)
 
+    def entered_at(self, task_id: str) -> str | None:
+        """When the task entered its current `(state, blocked_reason)`, from the tail of its events."""
+        try:
+            lines = self._events(task_id).read_bytes().splitlines()
+        except OSError:
+            return None
+        target: tuple[Any, Any] | None = None
+        entered: str | None = None
+        for raw in reversed(lines):
+            try:
+                entry = json.loads(raw.decode("utf-8"))
+                st = entry["state"]
+                key = (st["state"], st.get("blocked_reason"))
+                at = entry.get("at")
+            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+                continue
+            if target is None:
+                if key[0] is None:
+                    return None
+                target = key
+            elif key != target:
+                break
+            if isinstance(at, str):
+                entered = at
+        return entered
+
     def create_claim(self, task_id: str, attempt: int) -> None:
         """Create the claim with its content in one step: a hard link fails if the claim exists."""
         self.root.mkdir(parents=True, exist_ok=True)

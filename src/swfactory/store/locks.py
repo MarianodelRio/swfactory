@@ -377,6 +377,17 @@ def _holder(lock: Path) -> dict[str, Any]:
         return {}
 
 
+def landing_holder(root: Path) -> dict[str, Any] | None:
+    """The live holder of `landing.lock`, read from `landing.holder` without taking the lock."""
+    data = _read(root / "locks" / "landing.holder")
+    if not data or not data.get("task"):
+        return None
+    pid = data.get("pid")
+    if not isinstance(pid, int) or system.process_start(pid) is None:
+        return None
+    return data
+
+
 def _path(root: Path, environment: str) -> Path:
     if not NAME.fullmatch(environment):
         message = f"'{environment}' is not a usable environment name (letters, digits, '.', '_', '-')"

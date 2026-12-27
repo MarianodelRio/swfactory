@@ -29,6 +29,9 @@ from swfactory.app import (
     task_views,
 )
 from swfactory.app import memory as project_memory
+from swfactory.app import (
+    why as app_why,
+)
 from swfactory.app.task_context import Context
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states
@@ -81,12 +84,20 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
         ws_entry = workspace_numbers.lookup(ctx.store.root, task_context.workspace_path(record))
         if ws_entry is not None:
             ws_env_info = {"number": ws_entry["number"], "id": ws_entry["id"], "port_base": ws_entry["port_base"]}
+    statuses = review_status.gates(task, record, cfg, ctx) if record else {}
+    ci = (task_remote_checks.ci_status(record, ctx)
+          if record and record.get("published_at") else None)
+    scanning = (task_remote_checks.code_scanning_status(record, ctx)
+                if record and record.get("published_at") else None)
+    why_data = app_why.explain_task(
+        task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=True, ci=ci, scanning=scanning,
+    )
     return {**definition, **shown, **_brief_parts(task), "record": record, "behind": _behind(record, ctx),
             "setup": task_launch.setup_status(task_id, record, ctx) if record and record.get("workspace") else None,
             **({"workspace_env": ws_env_info} if ws_env_info is not None else {}),
             "models": _helper_models(attempts, cfg),
             "review_agent": reviewers.review_agent(record, cfg),
-            "review_status": review_status.gates(task, record, cfg, ctx) if record else {},
+            "review_status": statuses,
             "review_integration": review_status.covers_whole_change(task, record, ctx),
             "freshness": (task_evidence.task_freshness(task, record, cfg, ctx)
                           if record and record["state"] in task_views.ACTIVE else None),
@@ -97,10 +108,9 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
                if owed_checks or owed_acceptance else {}),
             "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
             "unpublished": task_views.unpublished(task, record, cfg),
-            **({"ci": task_remote_checks.ci_status(record, ctx)} if record and record.get("published_at") else {}),
-            **({"code_scanning": scanning}
-               if record and record.get("published_at")
-               and (scanning := task_remote_checks.code_scanning_status(record, ctx)) else {})}
+            "why": why_data,
+            **({"ci": ci} if record and record.get("published_at") else {}),
+            **({"code_scanning": scanning} if scanning else {})}
 
 
 def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
@@ -118,11 +128,15 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
     pending = task_views.unverified(task, stored)
     workspace = stored.get("workspace")
     pull_request = stored.get("pull_request")
+    why_data = app_why.explain_task(
+        task, record, ctx, cfg=cfg, statuses=statuses, ask_ci=False, ask_base=False,
+    )
     data: dict[str, Any] = {
         "id": task_id, "title": task["title"], "state": state, "reason": row["reason"], "branch": row["branch"],
         "workspace_path": str(task_context.workspace_path(stored)) if workspace else None,
         "setup": task_launch.setup_status(task_id, stored, ctx) if workspace else None,
         "next_step": task_status.next_step(row, record, task, cfg, ctx, ask=False, statuses=statuses),
+        "why": app_why.compact_why(why_data),
         "acceptance": {"verified": len(task["acceptance"]) - len(pending), "total": len(task["acceptance"]),
                        "pending": pending},
         "review_status": statuses,
