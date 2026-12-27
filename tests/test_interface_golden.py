@@ -157,6 +157,7 @@ OUTPUT_ARGV: dict[str, list[str]] = {
     "pilot mode": ["copilot"],
     "pilot pause": [],
     "pilot continue": [],
+    "pilot retry": ["x"],
     "agent status": ["r"],
     "agent stop": ["r"],
     "agent open": ["r"],
@@ -413,6 +414,7 @@ WIRING_CALLS: list[tuple[str, list[str]]] = [
     ("pilot mode (autopilot)", ["pilot", "mode", "autopilot", "--confirm"]),
     ("pilot pause", ["pilot", "pause"]),
     ("pilot continue", ["pilot", "continue"]),
+    ("pilot retry", ["pilot", "retry", "CHG-0001-01"]),
 ]
 
 
@@ -534,7 +536,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (board_daemon, "board.daemon", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {}}),
             (board_page, "board.page", {"snapshot": {}}),
             (board_server, "board.server", {"serve": None}),
-            (pilot, "pilot", {"status": ({}, []), "set_mode": ({}, []), "set_paused": ({}, [])}),
+            (pilot, "pilot", {"status": ({}, []), "set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():

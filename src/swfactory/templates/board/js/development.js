@@ -98,11 +98,21 @@ function whyText(task) {
   return msgText(w);
 }
 const isCiPassedMerge = (task) => Boolean(
-  task.why && task.why.code === "ready_to_merge" && task.integrate === "merge"
+  task.why && actionCode(task) === "ready_to_merge" && task.integrate === "merge"
   && task.ci && task.ci.status === "passed" && task.pull_request && task.pull_request.number
 );
+// A task Pilot set aside keeps the buttons of what it was before (in `why.refs`).
+const isHeld = (task) => Boolean(task.why && task.why.code === "pilot_held");
+function actionCode(task) {
+  const under = isHeld(task) && (task.why.refs || []).find((r) => r.type === "why_code");
+  return under ? under.id : (task.why && task.why.code) || "";
+}
+const retryButton = (task) => isHeld(task) && canAct()
+  ? button(tr("Retry"), { cls: "sm", key: "pilot-retry:" + task.id, onclick: () => retryPilot(task) }) : null;
+const retryPilot = (task) => act("pilot-retry:" + task.id, "api/pilot/retry", { task: task.id },
+  () => toast(tr("The pilot will try {id} again", { id: shortId(task.id) })));
 function attentionAction(task) {
-  const code = (task.why && task.why.code) || "";
+  const code = actionCode(task);
   if (!canAct()) return null;
   if (code === "usage_limit") return limitButtons(task);
   if (code === "account_error") {
@@ -155,7 +165,7 @@ function attentionAction(task) {
     return [button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), recover];
   if (recover) return recover;
   if (code === "pr_closed") return prTag(task);
-  if (code === "pilot_held") {
+  if (isHeld(task)) {
     if (task.state === "to_merge" && task.unpublished) return button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) });
     if (task.can_continue) return button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
     if (task.lead_run && task.liveness === "alive") return button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + task.id, onclick: () => focusTerminal({ task: task.id }, "term:" + task.id) });
@@ -168,7 +178,7 @@ function copy(text) {
 }
 // Every alert is on the card of its task, in its column. This bar is only for the one thing that belongs to no card: all the usage limits at once.
 function limitBar(tasks) {
-  const stopped = canAct() ? tasks.filter((t) => t.why && t.why.code === "usage_limit") : [];
+  const stopped = canAct() ? tasks.filter((t) => t.why && actionCode(t) === "usage_limit") : [];
   const resumable = stopped.filter((t) => t.can_resume), movable = stopped.filter((t) => t.can_relaunch);
   if (stopped.length < 2) return null;
   return h("section", { class: "limit-bar", "aria-label": tr("Usage limits") },
@@ -280,26 +290,29 @@ function card(task) {
     : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: tr("Its agent waits in the background for the review") }, tr("Waiting for the review"))
     : null;
   const ciMerge = isCiPassedMerge(task);
+  const under = actionCode(task);
   const actions = task.column === "todo" ? [] : [
-    code === "usage_limit" && canAct() ? limitButtons(task) : null,
-    ["agent_asks", "agent_permission", "agent_unstarted", "agent_error", "agent_idle", "agent_unknown", "setup_failed",
+    under === "usage_limit" && canAct() ? limitButtons(task) : null,
+    (["agent_asks", "agent_permission", "agent_unstarted", "agent_error", "agent_idle", "agent_unknown", "setup_failed",
      "account_error", "design_changed", "design_change_requested", "agent_closed", "blocked", "paused", "review_stuck",
-     "workspace_missing", "category_approval", "approval_expired", "reviewer_ended", "findings_unattended", "pilot_held"].includes(code) && canAct() ? attentionAction(task) : null,
-    code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
+     "workspace_missing", "category_approval", "approval_expired", "reviewer_ended", "findings_unattended"].includes(under)
+      || (isHeld(task) && task.state !== "to_merge" && under !== "usage_limit")) && canAct() ? attentionAction(task) : null,
+    under === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
       ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
     checkNowButton(task),
-    (task.unpublished || code === "not_published" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+    (task.unpublished || under === "not_published" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
+    retryButton(task),
   ].flat().filter(Boolean);
   const lineColor = whyTone === "amber" ? "color:var(--amber)" : whyTone === "red" ? "color:var(--red)" : null;
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     task.column === "todo" ? h("div", { class: "card-foot" },
-        code === "start_failed" ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: tip }, line.text)
+        code === "start_failed" || isHeld(task) ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: tip }, line.text)
           : h("span", { class: "st grey", style: "font-size:12px", title: tip }, line.text),
         h("span", { class: "spacer" }),
-        canAct() ? [code === "start_failed" ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+        canAct() ? [retryButton(task), code === "start_failed" ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
           button(tr("Start"), { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
           button("", { cls: "sm ghost icon desk", aria: tr("Move back to Planning"), title: tr("Move back to Planning"), icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: tr("lead") }),

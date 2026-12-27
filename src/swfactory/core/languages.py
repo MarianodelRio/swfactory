@@ -82,6 +82,8 @@ def say(key: str, *, count: int | None = None, **params: Any) -> dict[str, Any]:
         fmt_params: dict[str, Any] = {"count": count, **params}
     else:
         fmt_params = params
+    # A param that is itself a message (`{"text", "msg"}`) reads as its English text here; the page translates it.
+    fmt_params = {k: v["text"] if isinstance(v, dict) and "msg" in v else v for k, v in fmt_params.items()}
     if params:
         msg["params"] = params
     return {"text": template.format(**fmt_params), "msg": msg}

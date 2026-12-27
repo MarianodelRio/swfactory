@@ -256,6 +256,7 @@ def collect_facts(
             why_who=str(why_dict.get("who") or "nobody"),
             why_text=str(why_dict.get("text") or ""),
             why_next=str(why_dict.get("next") or ""),
+            why_msg=why_dict.get("msg"),
             in_todo=in_todo,
             todo_index=todo_order.get(tid),
             integrate=integrate,

@@ -38,10 +38,10 @@ _WAIT_CODES = frozenset({"publish_running", "agent_limited", "start_running", "c
 # Trying again cannot help: the person is asked at once.
 _HOLD_CODES = frozenset({"ci_cancelled", "ci_log_unavailable", "lead_not_started"})
 _MERGE_WAITS = {
-    "turn_busy": "another merge is running",
-    "base_moved": "base branch moved; retrying",
-    "scanning_pending": "code scanning is pending",
-    "incoming_review": "incoming review is running",
+    "turn_busy": say("another merge is running"),
+    "base_moved": say("base branch moved; retrying"),
+    "scanning_pending": say("code scanning is pending"),
+    "incoming_review": say("incoming review is running"),
 }
 
 
@@ -92,13 +92,13 @@ def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
     return say("Could not start {task}: {error}", task=task, error=error)
 
 
-def _merge_wait_reason(data: Mapping[str, Any]) -> str | None:
+def _merge_wait_reason(data: Mapping[str, Any]) -> dict[str, Any] | None:
     """Why a merge that did not happen only has to be tried again later, from `publish`'s reason code."""
     code = data.get("reason")
     if code == "ci_pending":
         ci = data.get("ci")
         pending = ", ".join(str(x) for x in (ci.get("pending") or ()) if x) if isinstance(ci, Mapping) else ""
-        return f"CI is still running ({pending})" if pending else "CI is still running"
+        return say("CI is still running ({checks})", checks=pending) if pending else say("CI is still running")
     return _MERGE_WAITS.get(str(code))
 
 
@@ -443,9 +443,8 @@ class PilotEngine:
                 if wait_reason := _merge_wait_reason(data):
                     self._log_wait(_said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
-                        "outcome": "waiting", "code": why_code, "error": wait_reason,
-                    }, say("{task} waits: {reason}", task=task_id,
-                           reason=store_pilot.clean_line(wait_reason) or "?")))
+                        "outcome": "waiting", "code": why_code, "error": wait_reason["text"],
+                    }, say("{task} waits: {reason}", task=task_id, reason=wait_reason)))
                     return
                 reason = str(data.get("next_step") or (warnings[-1] if warnings else "") or "not merged")
                 outcome = self._record_failure(task_id, action, reason, why_code, revision)

@@ -193,7 +193,8 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
         return make_why(
             "tasks_need_you", "person",
             say("{count} task(s) need you.", count=len(need)),
-            say("{task}: {next}", task=need[0][0], next=need[0][1]["next"]),
+            say("{task}: {next}", task=need[0][0],
+                next={"text": need[0][1]["next"], "msg": need[0][1]["next_msg"]}),
             refs=[{"type": "task", "id": tid} for tid, _ in need],
         )
     moving = [(tid, w) for tid, w in f.tasks
@@ -203,7 +204,8 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
         return make_why(
             "tasks_moving", moving[0][1]["who"],
             say("{count} task(s) in progress.", count=len(moving)),
-            say("{task}: {next}", task=moving[0][0], next=moving[0][1]["next"]),
+            say("{task}: {next}", task=moving[0][0],
+                next={"text": moving[0][1]["next"], "msg": moving[0][1]["next_msg"]}),
             refs=[{"type": "task", "id": tid} for tid, _ in moving],
         )
     if any(w["code"] == "ready_to_start" for _, w in f.tasks):

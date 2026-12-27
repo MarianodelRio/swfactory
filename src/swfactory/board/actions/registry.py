@@ -36,6 +36,7 @@ _ORDERED: tuple[Action, ...] = (
     task.CLEANUP_TASK,
     pilot.PILOT_MODE,
     pilot.PILOT_PAUSE,
+    pilot.PILOT_RETRY,
 )
 
 

@@ -74,6 +74,7 @@ RECOVER_TASK = "/api/tasks/recover"
 CLEANUP_TASK = "/api/tasks/cleanup"
 PILOT_MODE = "/api/pilot/mode"
 PILOT_PAUSE = "/api/pilot/pause"
+PILOT_RETRY = "/api/pilot/retry"
 ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 

@@ -89,7 +89,7 @@ function pilotPanel() {
   const eng = p.engine || {};
   let engLine;
   if (eng.error) {
-    engLine = h("div", { class: "pilot-meta bad" }, tr("Stopped: {reason}", { reason: eng.error }));
+    engLine = h("div", { class: "pilot-meta bad" }, tr("Engine stopped: {reason}", { reason: eng.error }));
   } else if (eng.running) {
     engLine = h("div", { class: "pilot-meta" },
       eng.last_tick_at ? tr("Running · checked {ago}", { ago: ago(eng.last_tick_at) }) : tr("Running"));

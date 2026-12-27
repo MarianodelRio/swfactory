@@ -56,6 +56,7 @@ class TaskPilotFact:
     why_who: str = "person"
     why_text: str = ""
     why_next: str = ""
+    why_msg: Mapping[str, Any] | None = None
     in_todo: bool = False
     todo_index: int | None = None
     integrate: str = "pr"
@@ -200,6 +201,12 @@ def _merge_sort_key(task: TaskPilotFact) -> tuple[int, float, str]:
     return (1, 0.0, task.id)
 
 
+def _reason(task: TaskPilotFact) -> Any:
+    """The task's explanation as a `say` param: still translatable when the board knows its message."""
+    text = why.clean_param(task.why_text)
+    return {"text": text, "msg": dict(task.why_msg)} if task.why_msg else text
+
+
 def _todo_info(first: TaskPilotFact, facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextInfo:
     """What a To do task not yet started waits for; `ready_to_start` when nothing stops it."""
     if _is_held(first, state):
@@ -208,7 +215,7 @@ def _todo_info(first: TaskPilotFact, facts: PilotFacts, state: Mapping[str, Any]
         return _next_info(
             first.id,
             first.why_code,
-            say("{task} — {reason}", task=first.id, reason=why.clean_param(first.why_text)),
+            say("{task} — {reason}", task=first.id, reason=_reason(first)),
         )
     if facts.running_count >= facts.effective_max_running:
         return _next_info(first.id, "slots", say("{task} — waits for a free place", task=first.id))
@@ -285,7 +292,7 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
             return _next_info(
                 t.id,
                 t.why_code,
-                say("{task} — {reason}", task=t.id, reason=why.clean_param(t.why_text)),
+                say("{task} — {reason}", task=t.id, reason=_reason(t)),
             )
     return _next_info(None, "empty", say("Nothing in To do"))
 

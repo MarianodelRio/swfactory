@@ -277,15 +277,16 @@ function nextBox(task) {
         w.code === "start_failed" ? button(tr("Dismiss"), { key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
         button(tr("Start"), { cls: "primary", disabled: task.state !== "ready", key: "start:" + task.id, onclick: () => startDialog(task) }),
         button(tr("Move back to Planning"), { key: "todo:" + task.id, onclick: () => sendToDo(task, true) }),
+        retryButton(task),
       ];
     } else if (task.column === "planning") {
       if (task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
     } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
       const ciMerge = isCiPassedMerge(task);
       actions = [
-        w.code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+        actionCode(task) === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
           ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-        (task.unpublished || w.code === "not_published" || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+        (task.unpublished || actionCode(task) === "not_published" || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
         task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: ciMerge ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
         checkNowButton(task),
         button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) }),
@@ -293,6 +294,7 @@ function nextBox(task) {
     } else {
       actions = [attentionAction(task)];
     }
+    if (isHeld(task) && task.column !== "todo") actions.push(retryButton(task));
   }
   const body = h("div", {},
     h("div", {}, mainText),

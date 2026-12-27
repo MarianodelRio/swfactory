@@ -297,6 +297,24 @@ def set_mode(
     }, warnings
 
 
+def retry(ctx: Context, task: str, *, changed_by: str = "cli") -> tuple[dict[str, Any], list[str]]:
+    """Clear the hold and the failed tries of one task, so Pilot attempts it again."""
+    found = False
+
+    def apply(state: dict[str, Any]) -> dict[str, Any]:
+        nonlocal found
+        keys = [key for key in state["tries"] if key.partition(" ")[0] == task]
+        found = state["held"].pop(task, None) is not None or bool(keys)
+        for key in keys:
+            state["tries"].pop(key)
+        if found:
+            state["changed_by"] = changed_by
+        return state
+
+    store_pilot.update(ctx.store.root, apply)
+    return {"task": task, "retried": found}, []
+
+
 def _said_fields(said: dict[str, Any]) -> dict[str, Any]:
     return {"text": said["text"], "msg": said["msg"]}
 
