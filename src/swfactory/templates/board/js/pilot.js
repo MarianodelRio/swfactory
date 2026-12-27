@@ -6,24 +6,27 @@ function pilotButton(btn) {
   const p = data && data.pilot;
   if (!p) return;
   btn.title = tr("Execution mode");
+  // On a narrow screen only the icon or dot (and "1/2" while it runs) stays; the title names it.
+  const label = (text) => h("span", { class: "pilot-label" }, text);
+  const dot = (color) => h("i", { class: "pilot-dot " + color, "aria-hidden": "true" });
   if (pilotStopped(p)) {
     btn.className = "btn sm ghost pilot-btn bad";
-    btn.replaceChildren(h("i", { class: "pilot-dot red", "aria-hidden": "true" }), tr("Pilot stopped"));
+    btn.replaceChildren(dot("red"), label(tr("Pilot stopped")));
     return;
   }
   btn.className = "btn sm ghost pilot-btn";
   if (p.mode === "copilot") {
-    btn.replaceChildren(ICON.pilot(), tr("Copilot"));
+    btn.replaceChildren(ICON.pilot(), label(tr("Copilot")));
     return;
   }
   if (p.paused) {
-    btn.replaceChildren(h("i", { class: "pilot-dot amber", "aria-hidden": "true" }), tr("Paused"));
+    btn.replaceChildren(dot("amber"), label(tr("Paused")));
     return;
   }
-  const label = p.mode === "autopilot"
+  const full = p.mode === "autopilot"
     ? tr("Autopilot · {running}/{max}", { running: p.running, max: p.max_running })
     : tr("Pilot · {running}/{max}", { running: p.running, max: p.max_running });
-  btn.replaceChildren(h("i", { class: "pilot-dot green", "aria-hidden": "true" }), label);
+  btn.replaceChildren(dot("green"), label(full), h("span", { class: "pilot-short num" }, `${p.running}/${p.max_running}`));
 }
 function pilotPanel() {
   const p = data && data.pilot;

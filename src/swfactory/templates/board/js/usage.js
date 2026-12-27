@@ -42,7 +42,8 @@ function usageButton(btn) {
   }
   const level = best ? levelOf(best.pct) : "";
   btn.title = best ? tr("{agent} {window} at {percent} %", { agent: agentName(best.provider), window: best.label, percent: best.pct }) : tr("Usage");
-  btn.replaceChildren(...(level ? [h("i", { class: "usage-dot " + level, "aria-hidden": "true" })] : []), tr("Usage"));  // never a null child: the DOM writes it as "null"
+  btn.replaceChildren(...(level ? [h("i", { class: "usage-dot " + level, "aria-hidden": "true" })] : []),
+    ICON.usage(), h("span", { class: "usage-label" }, tr("Usage")));  // on a phone: the icon and the dot only  // never a null child: the DOM writes it as "null"
 }
 function usagePanel() {
   return visibleUsage().map((u) => {
