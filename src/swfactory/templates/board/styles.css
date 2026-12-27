@@ -235,6 +235,9 @@
   .pilot-btn { gap: 6px; font-size: 12px; color: var(--n11); }
   .pilot-btn[aria-expanded="true"] { background: var(--n3); color: var(--n12); }
   .pilot-btn.bad { color: var(--red); }
+  .pilot-short { display: none; }
+  .usage-btn > svg { display: none; }
+  body.phone .usage-btn > svg { display: inline; } body.phone .usage-btn .usage-label { display: none; }
   .pilot-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
   .pilot-dot.green { background: var(--green-dot); }
   .pilot-dot.amber { background: var(--amber-dot); }
@@ -422,7 +425,8 @@
   }
   @media (max-width: 1440px) { header { gap: 14px; } .live span { display: none; } }
   @media (max-width: 1240px) { #repo { max-width: 110px; } }
-  @media (max-width: 1040px) { #notify span, #theme span { display: none; } }  /* icon only; the title names it */
+  @media (max-width: 1040px) { #notify span, #theme span, .pilot-btn .pilot-label { display: none; }
+    .pilot-btn .pilot-short { display: inline; } }  /* icon only; the title names it */
   @media (max-width: 900px) { #repo, .brand .sep { display: none; } }
   @media (max-width: 820px) {
     header { gap: 14px; padding: 0 14px; } .search, .live span { display: none; }
@@ -434,7 +438,7 @@
     .onboard { grid-template-columns: minmax(0, 1fr); }
   }
   /* Phone (<= 600 px): the same board, moved and simplified: one column, a bottom sheet, 44 px targets, 16 px inputs. */
-  body.phone header { gap: 10px; padding: 0 12px; height: 48px; }
+  body.phone header { gap: 6px; padding: 0 10px; height: 48px; }
   body.phone .brand .sep, body.phone .brand b, body.phone .branch, body.phone .search, body.phone .spacer,
   body.phone kbd, body.phone .desk, body.phone .seg, body.phone details.tech, body.phone .trow.static { display: none; }
   body.phone .col[data-col="done"], body.phone .card .card-foot .tag, body.phone .acs { display: none; }

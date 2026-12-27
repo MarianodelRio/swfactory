@@ -288,6 +288,10 @@ def board_json(state: dict[str, Any] = S):
                   for t in state["tasks"]],
         "approval_categories": [],
         "providers": {"installed": ["claude", "codex"], "agent": "claude", "reviewer": "codex"},
+        "pilot": {"mode": "copilot", "paused": False, "max_running": 2, "max_running_source": "config",
+                  "quota_threshold": 90, "running": 0, "next": None,
+                  "engine": {"alive": True, "running": True, "last_tick_at": now(), "error": None},
+                  "recent": []},
     }
 
 

@@ -198,6 +198,7 @@ const ICON = {
   bell: () => svg("0 0 16 16", ["M4 6.5a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4H2.5S4 9.5 4 6.5Z", "M6.5 12.5a1.5 1.5 0 0 0 3 0"], { stroke: true, size: 14 }),
   moon: () => svg("0 0 16 16", "M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3Z", { stroke: true, size: 14 }),
   sun: () => svg("0 0 16 16", ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z", "M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"], { stroke: true, size: 14 }),
+  usage: () => svg("0 0 16 16", ["M3 13V9", "M8 13V5", "M13 13V3"], { stroke: true, size: 14 }),
   pilot: () => svg("0 0 16 16", ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Z", "M8 8l3-3"], { stroke: true, size: 14 }),
 };
 // A status ring: empty (to do), half (working), full with a check (done), dashed (being designed).
