@@ -217,9 +217,9 @@ function sensitiveTags(task) {
 }
 function card(task) {
   const change = changeOf(task.change) || {};
-  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "blocked", "paused", "category_approval", "approval_expired", "unpublished"].includes(task.attention.kind));
+  const stopped = Boolean(task.attention && ["usage_limit", "needs_you", "agent_stopped", "agent_account", "design_changed", "design_change_requested", "blocked", "paused", "category_approval", "approval_expired", "unpublished", "review_findings", "reviewer_ended"].includes(task.attention.kind));
   const tone = stopped ? " amber" : task.attention && task.attention.kind !== "ready_to_merge" ? " red"
-    : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") ? " teal" : "";
+    : task.state === "to_merge" && !(task.ci && task.ci.status === "pending") && !["running", "reserved", "launch_unknown", "pending"].includes((task.review_status || {}).review) ? " teal" : "";
   const openKey = pressed(() => openTask(task.id));
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),

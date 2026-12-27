@@ -102,6 +102,13 @@ def attention(
         if pull_request.get("closed"):
             number = pull_request.get("number")
             return {"kind": "pr_closed", **say("PR #{number} was closed without merging", number=number)}
+        rev_status = (row.get("review_status") or {}).get("review")
+        if rev_status == "failed":
+            return {"kind": "review_findings", **say("The review of what came in found problems")}
+        if rev_status == "reviewer_ended":
+            return {"kind": "reviewer_ended", **say("The reviewer ended without a result")}
+        if rev_status in (*task_states.UNFINISHED_RUNS, "pending"):
+            return None
         status = (row.get("ci") or {}).get("status")
         if status == "failed":
             number = pull_request.get("number")

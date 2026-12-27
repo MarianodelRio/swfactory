@@ -85,6 +85,28 @@ assertEq(phaseOf(ended).text, "The reviewer ended without a result", "reviewer_e
 assertEq(phaseOf(ended).tone, "amber", "reviewer_ended phase tone");
 assertEq(activityOf(ended).text, "The reviewer ended without a result", "reviewer_ended activity text");
 assertEq(activityOf(ended).tone, "amber", "reviewer_ended activity tone");
+
+// to_merge with running review of incoming code -> blue "Reviewing what came in"
+const incomingRunning = {
+  ...base,
+  state: "to_merge",
+  review_status: { review: "running" },
+  runs: [],
+};
+assertEq(phaseOf(incomingRunning).text, "Reviewing what came in", "incomingRunning phase text");
+assertEq(phaseOf(incomingRunning).tone, "blue", "incomingRunning phase tone");
+assertEq(activityOf(incomingRunning).text, "Reviewing what came in", "incomingRunning activity text");
+
+// to_merge with review findings -> amber "Review findings" and attention alert
+const incomingFailed = {
+  ...base,
+  state: "to_merge",
+  review_status: { review: "failed" },
+  attention: { kind: "review_findings", text: "The review of what came in found problems" },
+  runs: [],
+};
+assertEq(phaseOf(incomingFailed).text, "Review findings", "incomingFailed phase text");
+assertEq(phaseOf(incomingFailed).tone, "amber", "incomingFailed phase tone");
 })();""")
 
 

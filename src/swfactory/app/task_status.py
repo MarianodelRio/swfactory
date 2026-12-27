@@ -51,7 +51,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         if observe:
             record = limits.refresh(task["id"], ctx)
         row = task_row(task, record, liveness, task_views.broken_link(record), cfg, ctx)
-        reviewing = record is not None and row["state"] == "in_review" and (
+        reviewing = record is not None and row["state"] in ("in_review", "to_merge") and (
             row["review_status"].get("review") in ("running", "pending"))
         needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
                    if record and record["state"] in task_views.ACTIVE else None)
@@ -200,6 +200,17 @@ def next_step(
     if state == "interrupted":
         return f"swfactory task recover {task['id']}"
     if state == "to_merge" and record:
+        if statuses is None:
+            statuses = review_status.gates(task, record, cfg, ctx)
+        rev = statuses.get(review_policy.REVIEW)
+        if rev in task_states.UNFINISHED_RUNS:
+            return f"review of incoming code is running, then swfactory task publish {task['id']}"
+        if rev == "reviewer_ended":
+            return ("the reviewer ended without a result: cancel that review (swfactory task review-cancel "
+                    f"{task['id']} --review <id>) and request another")
+        if rev == "failed":
+            return (f"the review of incoming code found issues: swfactory task rework {task['id']}, "
+                    "or merge the PR yourself")
         return _after_finish(record, task, ctx, ask)
     if state == "done":
         if task_cleanup.cleanup_pending(record, cfg):

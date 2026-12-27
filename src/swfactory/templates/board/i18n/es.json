@@ -314,6 +314,7 @@
     "one": "Revisión fallida · {count} hallazgo",
     "other": "Revisión fallida · {count} hallazgos"
   },
+  "Review findings": "Hallazgos de revisión",
   "Review findings — no agent working": "Hallazgos de revisión — ningún agente trabajando",
   "Review findings — waiting for you": "Hallazgos de revisión — esperando tu respuesta",
   "Review passed": "Revisión superada",
@@ -323,6 +324,7 @@
   "Reviewed by {agent} ({why})": "Revisado por {agent} ({why})",
   "Reviewers": "Revisores",
   "Reviewing": "En revisión",
+  "Reviewing what came in": "Revisando lo que entró",
   "Reviews|verb": "Revisa",
   "Review|noun": "Revisión",
   "Round {n}": "Ronda {n}",
@@ -414,6 +416,7 @@
   "The designer stopped at a usage limit": "El diseñador se detuvo por límite de uso",
   "The designer waits for you to start it: run `swfactory agent open {run}` to see its command": "El diseñador espera a que lo inicies: ejecuta `swfactory agent open {run}` para ver su comando",
   "The new agent cannot be given extra instructions here: it continues from the last checkpoint.": "Aquí no se pueden dar instrucciones extra al nuevo agente: continúa desde el último punto de control.",
+  "The review of what came in found problems": "La revisión de lo que entró encontró problemas",
   "The reviewer ended without a result": "El revisor terminó sin resultado",
   "The setup hook failed, so its agent never started: fix the cause and run swfactory task setup {task}": "Falló el hook de configuración, así que su agente no se inició: corrige la causa y ejecuta swfactory task setup {task}",
   "The task goes back to In progress and a new {agent} agent works on your feedback in the same branch; checks and reviews run again and the same pull request is updated.": "La tarea vuelve a En curso y un nuevo agente {agent} trabaja en tus comentarios en la misma rama; las comprobaciones y revisiones se ejecutan de nuevo y se actualiza el mismo pull request.",
