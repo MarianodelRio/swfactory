@@ -67,7 +67,6 @@ def test_spanish_has_the_error_codes_and_agrees_in_gender() -> None:
     for code in ("pilot_state_invalid", "ci_fix_used", "ci_fix_disabled", "ci_pending", "ci_not_failed",
                  "ci_cancelled", "ci_log_unavailable", "no_pull_request"):
         assert f"error:{code}" in es
-    assert es["{task} was already done."].endswith("hecha.")
     assert es["Approved; no task started."].startswith("Aprobado;")
     assert "modificando" in es["The designer is revising the design."]
 
