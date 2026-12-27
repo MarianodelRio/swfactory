@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from swfactory.app import task_catalog, task_merges
@@ -17,12 +18,25 @@ MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's
 
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
 _merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
+# Cached `(json_stamp, waits_for_merge)` per task so non-waiting tasks are not re-parsed every poll.
+_watch_states: dict[tuple[str, str], tuple[tuple[int, int] | None, bool]] = {}
 
 
-def prune(root: str, task_ids: Any) -> None:
-    """Forget merge checks for tasks this repository no longer has."""
-    for key in [k for k in _merge_checks if k[0] == root and k[1] not in task_ids]:
+def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
+    """Forget merge checks for tasks that left the catalog or are done."""
+    done = set(done_ids)
+    for key in [k for k in _merge_checks if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
         _merge_checks.pop(key, None)
+    for key in [k for k in _watch_states if k[0] == root and k[1] not in task_ids]:
+        _watch_states.pop(key, None)
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 def _waits_for_merge(record: State | None) -> bool:
@@ -44,7 +58,24 @@ def check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
     return found
 
 
-def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None = None) -> list[str]:
+def _needs_watch(ctx: Context, task_id: str, records: Mapping[str, State | None] | None) -> bool:
+    if records is not None and task_id in records:
+        return _waits_for_merge(records[task_id])
+    key = (str(ctx.store.root), task_id)
+    json_stamp = _stamp(ctx.store.root / f"{task_id}.json")
+    if json_stamp is None and _stamp(ctx.store.root / f"{task_id}.events.jsonl") is None:
+        _watch_states[key] = (None, False)
+        return False
+    cached = _watch_states.get(key)
+    if json_stamp is not None and cached is not None and cached[0] == json_stamp:
+        return cached[1]
+    waits = _waits_for_merge(ctx.store.read_task(task_id))
+    _watch_states[key] = (json_stamp, waits)
+    return waits
+
+
+def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None = None,
+                 records: Mapping[str, State | None] | None = None) -> list[str]:
     """Notice a merge on GitHub soon: ask about each ready-to-merge task's pull request when its last
     answer is `MERGE_WAIT_SECONDS` old. One call per task at a time, never for any other task."""
     root, now_ = str(ctx.store.root), time.monotonic()
@@ -53,7 +84,7 @@ def watch_merges(ctx: Context, catalog: Mapping[str, Mapping[str, Any]] | None =
     for task_id in tasks:
         cached = _merge_checks.get((root, task_id))
         stale = cached is None or now_ - cached[0] >= MERGE_WAIT_SECONDS
-        if stale and _waits_for_merge(ctx.store.read_task(task_id)):
+        if stale and _needs_watch(ctx, task_id, records):
             due.append(task_id)
 
     def ask(task_id: str) -> list[str]:

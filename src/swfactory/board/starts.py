@@ -17,6 +17,16 @@ _starts: dict[tuple[str, str], dict[str, Any]] = {}
 _starts_lock = threading.Lock()
 
 
+def prune(state_dir: Path, task_ids: Any, done_ids: Any = ()) -> None:
+    """Forget start markers for tasks that left the catalog or are done (unless actively starting)."""
+    root = str(state_dir)
+    done = set(done_ids)
+    with _starts_lock:
+        for key in [k for k, v in _starts.items()
+                    if k[0] == root and (k[1] not in task_ids or (k[1] in done and not v.get("since")))]:
+            _starts.pop(key, None)
+
+
 def begin_start(state_dir: Path, task_id: str, agent: str | None, ctx: Context) -> str:
     """Record that a Start of this task is running, or refuse a second one. Returns the task id."""
     key = (str(state_dir), task_id)

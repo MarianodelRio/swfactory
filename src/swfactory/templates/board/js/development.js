@@ -80,7 +80,7 @@ const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 8
 const unstarted = (task) => (task.runs || []).find((r) => r.kind !== "subagent" && r.state === "unstarted");
 // Opens a terminal for a run nobody has started; one the person starts shows its command in the task's panel.
 const openRun = (task, run) => act("open:" + run, "api/runs/open", { run }, (d) => {
-  if (d.command) { ui.commands[run] = d.command; openTask(task.id); }
+  if (d.command) { cacheSet(ui.commands, run, d.command, run); openTask(task.id); }
   toast(d.command ? tr("Run the command in any terminal") : d.message || tr("Terminal opened"));
 });
 const SUGGESTION_LABELS = {

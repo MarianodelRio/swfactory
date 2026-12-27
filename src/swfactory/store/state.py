@@ -19,7 +19,8 @@ import copy
 import json
 import os
 import re
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +82,19 @@ def empty_state(task_id: str) -> State:
 
 
 TASK_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # one path component, never `..`
+_TAIL_CHUNK = 65536
+_entered_at_lock = threading.Lock()
+_entered_at_cache: dict[tuple[str, str], tuple[int, int, str | None]] = {}
+
+
+def prune_entered_at(root: Path, keep_ids: Collection[str], drop_ids: Collection[str] = ()) -> None:
+    """Forget cached `entered_at` entries for tasks that left the catalog or are done."""
+    root_key = str(root)
+    keep = set(keep_ids)
+    drop = set(drop_ids)
+    with _entered_at_lock:
+        for key in [k for k in _entered_at_cache if k[0] == root_key and (k[1] not in keep or k[1] in drop)]:
+            _entered_at_cache.pop(key, None)
 
 
 class TaskStore:
@@ -157,29 +171,62 @@ class TaskStore:
         raise FactoryError("state_corrupted", message, EXIT_ERROR)
 
     def entered_at(self, task_id: str) -> str | None:
-        """When the task entered its current `(state, blocked_reason)`, from the tail of its events."""
+        """When the task entered its current `(state, blocked_reason)`, cached by `(mtime, size)`."""
+        path = self._events(task_id)
+        cache_key = (str(self.root), task_id)
         try:
-            lines = self._events(task_id).read_bytes().splitlines()
+            st = path.stat()
         except OSError:
+            with _entered_at_lock:
+                _entered_at_cache.pop(cache_key, None)
             return None
+        with _entered_at_lock:
+            cached = _entered_at_cache.get(cache_key)
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2]
+        entered = self._scan_entered_at_tail(path)
+        with _entered_at_lock:
+            _entered_at_cache[cache_key] = (st.st_mtime_ns, st.st_size, entered)
+        return entered
+
+    @staticmethod
+    def _scan_entered_at_tail(path: Path) -> str | None:
         target: tuple[Any, Any] | None = None
         entered: str | None = None
-        for raw in reversed(lines):
-            try:
-                entry = json.loads(raw.decode("utf-8"))
-                st = entry["state"]
-                key = (st["state"], st.get("blocked_reason"))
-                at = entry.get("at")
-            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
-                continue
-            if target is None:
-                if key[0] is None:
-                    return None
-                target = key
-            elif key != target:
-                break
-            if isinstance(at, str):
-                entered = at
+        try:
+            with path.open("rb") as handle:
+                end = handle.seek(0, os.SEEK_END)
+                tail = b""
+                done = False
+                while end > 0 and not done:
+                    chunk_size = min(_TAIL_CHUNK, end)
+                    start = end - chunk_size
+                    handle.seek(start)
+                    buf = handle.read(chunk_size) + tail
+                    end = start
+                    parts = buf.split(b"\n")
+                    tail, lines = (parts[0], parts[1:]) if start > 0 else (b"", parts)
+                    for raw in reversed(lines):
+                        if not raw:
+                            continue
+                        try:
+                            entry = json.loads(raw.decode("utf-8"))
+                            st_obj = entry["state"]
+                            key = (st_obj["state"], st_obj.get("blocked_reason"))
+                            at = entry.get("at")
+                        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+                            continue
+                        if target is None:
+                            if key[0] is None:
+                                return None
+                            target = key
+                        elif key != target:
+                            done = True
+                            break
+                        if isinstance(at, str):
+                            entered = at
+        except OSError:
+            return None
         return entered
 
     def create_claim(self, task_id: str, attempt: int) -> None:

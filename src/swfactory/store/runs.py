@@ -18,6 +18,7 @@ import copy
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -55,6 +56,9 @@ ACCOUNT_ERRORS = ("oauth_org_not_allowed", "authentication_failed", "billing_err
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STATE_VARIABLE = "SWFACTORY_STATE"
 RUN_VARIABLE = "SWFACTORY_RUN"
+
+_run_cache_lock = threading.Lock()
+_run_cache: dict[str, dict[str, tuple[int, int, Run]]] = {}
 
 
 def now() -> str:
@@ -101,6 +105,9 @@ def _write(root: Path, run: Run) -> None:
     if token is not None:
         masked["control"]["token"] = token
     system.write_atomic(_path(root, run["id"]), json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
+    with _run_cache_lock:
+        if cached := _run_cache.get(str(root)):
+            cached.pop(run["id"], None)
 
 
 def _lock(root: Path, run_id: str) -> Any:
@@ -220,10 +227,43 @@ def update(root: Path, run_id: str, fn: Callable[[Run], Run | None]) -> Run:
 
 def list_runs(root: Path, subject: RunSubject | None = None) -> list[Run]:
     """Every readable run, oldest first, optionally those of one subject ({"kind", "id"})."""
-    found = [run for path in sorted(_dir(root).glob("*.json"))
-             if RUN_ID.fullmatch(path.stem) and (run := read(root, path.stem))]
-    if subject is not None:
-        found = [r for r in found if r["subject"] == subject]
+    try:
+        entries = list(os.scandir(_dir(root)))
+    except OSError:
+        return []
+    root_key = str(root)
+    with _run_cache_lock:
+        snapshot = dict(_run_cache.get(root_key, {}))
+    present: set[str] = set()
+    updates: dict[str, tuple[int, int, Run]] = {}
+    found: list[Run] = []
+    for entry in entries:
+        if not entry.name.endswith(".json"):
+            continue
+        stem = entry.name[:-5]
+        if not RUN_ID.fullmatch(stem):
+            continue
+        present.add(stem)
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = snapshot.get(stem)
+        if hit is not None and hit[0] == stamp[0] and hit[1] == stamp[1]:
+            run: Run | None = hit[2]
+        else:
+            run = read(root, stem)
+            if run is not None:
+                updates[stem] = (stamp[0], stamp[1], run)
+        if run is not None and (subject is None or run["subject"] == subject):
+            found.append(cast(Run, dict(run)))  # callers may change their copy, never the cache
+    with _run_cache_lock:
+        cached = _run_cache.setdefault(root_key, {})
+        for stem, val in updates.items():
+            cached[stem] = val
+        for stale in [rid for rid in cached if rid not in present]:
+            cached.pop(stale, None)
     return sorted(found, key=lambda r: (r["created_at"], r["id"]))
 
 

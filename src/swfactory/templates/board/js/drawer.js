@@ -2,15 +2,17 @@
 let drawerKey = "";
 function fetchDesign(id) {
   if (EMBEDDED) return;
+  const openId = () => ui.drawer && ui.drawer.id;
   fetch("api/design?change=" + encodeURIComponent(id), { cache: "no-store" }).then((r) => r.json()).then((answer) => {
-    ui.design[id] = answer.markdown !== undefined ? answer : { error: answer.error || tr("not found") }; renderDrawer();
-  }).catch((e) => { ui.design[id] = { error: e.message }; renderDrawer(); });
+    cacheSet(ui.design, id, answer.markdown !== undefined ? answer : { error: answer.error || tr("not found") }, openId()); renderDrawer();
+  }).catch((e) => { cacheSet(ui.design, id, { error: e.message }, openId()); renderDrawer(); });
 }
 const tokensInFlight = new Set();
 async function fetchTokens(taskId) {
   if (EMBEDDED || !TOKEN || tokensInFlight.has(taskId)) return;
   tokensInFlight.add(taskId);
-  if (!ui.tokens[taskId]) { ui.tokens[taskId] = { loading: true }; renderDrawer(); }
+  const openId = () => ui.drawer && ui.drawer.id;
+  if (!ui.tokens[taskId]) { cacheSet(ui.tokens, taskId, { loading: true }, openId()); renderDrawer(); }
   try {
     const reply = await fetch("api/tokens?task=" + encodeURIComponent(taskId), {
       cache: "no-store",
@@ -19,9 +21,9 @@ async function fetchTokens(taskId) {
     const text = await reply.text();
     let answer = null;
     try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    ui.tokens[taskId] = reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
+    cacheSet(ui.tokens, taskId, reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` }, openId());
   } catch (e) {
-    ui.tokens[taskId] = { error: e.message || String(e) };
+    cacheSet(ui.tokens, taskId, { error: e.message || String(e) }, openId());
   } finally {
     tokensInFlight.delete(taskId);
     renderDrawer();
@@ -31,7 +33,8 @@ const timelineInFlight = new Set();
 async function fetchTimeline(taskId) {
   if (EMBEDDED || !TOKEN || timelineInFlight.has(taskId)) return;
   timelineInFlight.add(taskId);
-  if (!ui.timelines[taskId]) { ui.timelines[taskId] = { loading: true }; renderDrawer(); }
+  const openId = () => ui.drawer && ui.drawer.id;
+  if (!ui.timelines[taskId]) { cacheSet(ui.timelines, taskId, { loading: true }, openId()); renderDrawer(); }
   try {
     const reply = await fetch("api/timeline?task=" + encodeURIComponent(taskId), {
       cache: "no-store",
@@ -40,9 +43,9 @@ async function fetchTimeline(taskId) {
     const text = await reply.text();
     let answer = null;
     try { answer = JSON.parse(text); } catch (e) { answer = null; }
-    ui.timelines[taskId] = reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` };
+    cacheSet(ui.timelines, taskId, reply.ok && answer ? answer : { error: (answer && answer.error) || text || `HTTP ${reply.status}` }, openId());
   } catch (e) {
-    ui.timelines[taskId] = { error: e.message || String(e) };
+    cacheSet(ui.timelines, taskId, { error: e.message || String(e) }, openId());
   } finally {
     timelineInFlight.delete(taskId);
     renderDrawer();

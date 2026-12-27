@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,15 @@ LOGGED_KEYS = ("task", "change", "run", "idea", "agent", "reviewer", "category",
                "replace", "relaunch", "remove", "confirm", "keep", "fresh",
                "mode", "paused", "max_running", "quota_threshold")
 VALUE_LIMIT = 80
+LOG_MAX_BYTES = 1024 * 1024
+
+
+def rotate_log(log: Path, max_bytes: int | None = None) -> None:
+    """Keep `log` bounded by rotating `log -> log.1` once it reaches `max_bytes`."""
+    limit = LOG_MAX_BYTES if max_bytes is None else max_bytes
+    with contextlib.suppress(OSError):
+        if log.stat().st_size >= limit:
+            os.replace(log, log.with_name(f"{log.name}.1"))
 
 
 def attribute(step: dict[str, Any], by: Any, provider: str | None) -> None:
@@ -39,6 +49,7 @@ def _value(value: Any) -> str:
 
 def log_action(log: Path, path: str, body: dict[str, Any], status: int, code: str | None) -> None:
     """Append the line of one board action; a log that cannot be written never fails the action."""
+    rotate_log(log)
     words = [now(), "action", "POST", path, *(f"{k}={_value(body[k])}" for k in LOGGED_KEYS if k in body),
              f"status={status}", f"code={code}" if code else ("ok" if status < 400 else "failed")]
     with contextlib.suppress(OSError), log.open("a", encoding="utf-8", newline="\n") as file:

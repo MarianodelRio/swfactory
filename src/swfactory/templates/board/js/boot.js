@@ -6,7 +6,9 @@ function setHash() {
 }
 // What the page shows of a value: without the moments and counters that change on every read and are
 // never printed (relative times are live labels, so they need no re-render).
-const VOLATILE = new Set(["generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of"]);
+const VOLATILE = new Set([
+  "generated_at", "minutes_since_checkpoint", "last_activity", "active", "checked_at", "as_of", "last_tick_at",
+]);
 const semantic = (value) => JSON.stringify(value, (key, v) => VOLATILE.has(key) ? undefined : v);
 // Run `replace` and give the focus (and cursor) back to the element with the same keys under `root`.
 function keepingFocus(root, replace) {
@@ -296,11 +298,29 @@ function use(next) {
   changesById = new Map((data.changes || []).map((c) => [c.id, c]));
   updateTitle();
   if (hadData) notifyNeeded(prevAlerts);
+  const openId = ui.drawer ? ui.drawer.id : null;
   for (const id of Object.keys(ui.design)) {
+    if (!changesById.has(id) && id !== openId) { delete ui.design[id]; continue; }
     if (semantic(before.get(id)) === semantic(changesById.get(id))) continue;
     // The open design stays on screen until its new text arrives.
     if (ui.drawer && ui.drawer.id === id) fetchDesign(id); else delete ui.design[id];
   }
+  for (const id of Object.keys(ui.tokens)) {
+    if (!tasksById.has(id) && id !== openId) delete ui.tokens[id];
+  }
+  for (const id of Object.keys(ui.timelines)) {
+    if (!tasksById.has(id) && id !== openId) delete ui.timelines[id];
+  }
+  const liveRuns = new Set();
+  for (const t of data.tasks || []) for (const r of t.runs || []) if (r.run) liveRuns.add(r.run);
+  for (const c of data.changes || []) if (c.agent && c.agent.run) liveRuns.add(c.agent.run);
+  for (const id of Object.keys(ui.commands)) {
+    if (!liveRuns.has(id)) delete ui.commands[id];
+  }
+  trimMap(ui.design, UI_CACHE_LIMIT, openId);
+  trimMap(ui.tokens, UI_CACHE_LIMIT, openId);
+  trimMap(ui.timelines, UI_CACHE_LIMIT, openId);
+  trimMap(ui.commands, UI_CACHE_LIMIT, null);
 }
 function banner(parsed) {
   const problems = [parsed.planning_error ? tr("Ideas, groups and To do are unreadable: {error}", { error: parsed.planning_error }) : "",

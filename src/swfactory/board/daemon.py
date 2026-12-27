@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import hosts
+from swfactory.board import audit as board_audit
 from swfactory.core import system
 from swfactory.core.output import EXIT_ERROR, FactoryError
 from swfactory.store import config
@@ -77,6 +78,7 @@ def start(main_checkout: Path, state_dir: Path, port: int | None) -> dict[str, A
         cfg = config.load_config(main_checkout / ".factory" / "config.toml")
         chosen = _free_port(port or cfg["board"]["port"])
         launch = secrets.token_hex(8)
+        board_audit.rotate_log(state_dir / LOG_FILE)
         with (state_dir / LOG_FILE).open("a", encoding="utf-8") as log:
             process = subprocess.Popen(
                 [sys.executable, "-m", "swfactory", "board", "serve", "--port", str(chosen)],

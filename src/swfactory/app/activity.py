@@ -219,12 +219,13 @@ def needs_say(agent: dict[str, Any], who: str = "An agent") -> dict[str, Any]:
 
 
 def runs(task_id: str, record: State, home: Path, state_root: Path, roots: list[Path] | None = None,
-         index: dict[tuple[str, str], list[run_records.Run]] | None = None) -> list[dict[str, Any]]:
+         index: dict[tuple[str, str], list[run_records.Run]] | None = None,
+         scan_subagents: bool = True) -> list[dict[str, Any]]:
     """The task's agents (from their run records), then its subagents: the ones their hooks reported and
     the ones providers keep in their own session folders."""
     selected = task_runs(task_id, record, state_root, index)
     found = [_agent(run) for run in selected]
-    workspace = workspace_path(record)
+    workspace = workspace_path(record) if scan_subagents else None
     return found + _subagents(selected, workspace, home, roots)
 
 
