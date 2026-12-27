@@ -1,0 +1,311 @@
+"""Pure deterministic Pilot decision rules (rules 0, 1, 3, 5, 6; backoff/hold; next line).
+
+No files, no clock, no git: `at` is passed as a parameter so equal facts yield identical output.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, TypedDict
+
+from swfactory.core.clock import parse_time
+from swfactory.core.languages import say
+from swfactory.domain import limit_text, why
+
+ACTIONS: tuple[str, ...] = ("start", "resume", "publish", "ci_fix", "merge")
+MODES: tuple[str, ...] = ("copilot", "pilot", "autopilot")
+BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 900)  # 1, 5, 15 minutes before holding on the next failure
+DEFAULT_QUOTA_THRESHOLD = 90
+_WAITING_MERGE_CODES = frozenset({
+    "ci_running",
+    "scanning_pending",
+    "ready_to_merge",
+    "merging",
+    "finished",
+    "not_published",
+})
+
+
+class NextInfo(TypedDict):
+    task: str | None
+    code: str
+    text: str
+    msg: dict[str, Any]
+
+
+class Decision(TypedDict):
+    action: str
+    task: str | None
+    rule: str
+    why_code: str | None
+    next: NextInfo
+    stale_held: list[str]
+    stale_tries: list[str]
+
+
+@dataclass(frozen=True)
+class TaskPilotFact:
+    id: str
+    state: str
+    why_code: str
+    why_who: str = "person"
+    why_text: str = ""
+    why_next: str = ""
+    in_todo: bool = False
+    todo_index: int | None = None
+    integrate: str = "pr"
+    lead_provider: str | None = None
+    can_resume: bool = False
+    starting: bool = False
+    limit_provider: str | None = None
+    limit_resets_at: str | None = None
+
+
+@dataclass(frozen=True)
+class ProviderUsageFact:
+    provider: str
+    display_name: str = ""
+    used_percent: float | None = None
+    resets_at: str | None = None
+    blocked_by_limit: bool = False
+
+
+@dataclass(frozen=True)
+class PilotFacts:
+    tasks: tuple[TaskPilotFact, ...] = ()
+    running_count: int = 0
+    effective_max_running: int = 2
+    quota_threshold: int = DEFAULT_QUOTA_THRESHOLD
+    default_lead: str | None = None
+    default_reviewer: str | None = None
+    usage: dict[str, ProviderUsageFact] = field(default_factory=dict)
+    snapshot_error: str | None = None
+    lock_held: bool = True
+    active_action: tuple[str, str] | None = None
+    landing_task: str | None = None
+
+
+def _next_info(task: str | None, code: str, said: dict[str, Any]) -> NextInfo:
+    return {
+        "task": task,
+        "code": code,
+        "text": str(said["text"]),
+        "msg": dict(said["msg"]),
+    }
+
+
+def _stale_entries(
+    tasks_by_id: Mapping[str, TaskPilotFact],
+    state: Mapping[str, Any],
+) -> tuple[list[str], list[str]]:
+    stale_held: list[str] = []
+    for tid, entry in (state.get("held") or {}).items():
+        if not isinstance(entry, Mapping):
+            stale_held.append(str(tid))
+            continue
+        task = tasks_by_id.get(tid)
+        if task is None or (task.why_code != "pilot_held" and task.why_code != entry.get("code")):
+            stale_held.append(str(tid))
+
+    stale_tries: list[str] = []
+    for key, entry in (state.get("tries") or {}).items():
+        if not isinstance(entry, Mapping):
+            stale_tries.append(str(key))
+            continue
+        tid, _, _action = str(key).partition(" ")
+        task = tasks_by_id.get(tid)
+        if task is None or task.why_code != entry.get("code"):
+            stale_tries.append(str(key))
+    return stale_held, stale_tries
+
+
+def _is_held(task: TaskPilotFact, state: Mapping[str, Any]) -> bool:
+    if task.why_code == "pilot_held":
+        return True
+    entry = (state.get("held") or {}).get(task.id)
+    return isinstance(entry, Mapping) and entry.get("code") == task.why_code
+
+
+def _in_backoff(task_id: str, action: str, why_code: str, state: Mapping[str, Any], at: str) -> bool:
+    entry = (state.get("tries") or {}).get(f"{task_id} {action}")
+    if not isinstance(entry, Mapping) or entry.get("code") != why_code:
+        return False
+    count = entry.get("count")
+    if type(count) is not int or count < 1:
+        return False
+    if count > len(BACKOFF_SECONDS):
+        return True
+    last_at = parse_time(entry.get("at"))
+    now_at = parse_time(at)
+    if last_at is None or now_at is None:
+        return False
+    delay = BACKOFF_SECONDS[count - 1]
+    return (now_at - last_at).total_seconds() < delay
+
+
+def _can_attempt(task: TaskPilotFact, action: str, state: Mapping[str, Any], at: str) -> bool:
+    if _is_held(task, state):
+        return False
+    return not _in_backoff(task.id, action, task.why_code, state, at)
+
+
+def _quota_blocker(
+    task: TaskPilotFact,
+    facts: PilotFacts,
+) -> tuple[str, float | None, str | None] | None:
+    provider = task.lead_provider or facts.default_lead
+    if not provider:
+        return None
+    usage = facts.usage.get(provider)
+    if usage is None:
+        return None
+    label = usage.display_name or provider.capitalize()
+    if usage.blocked_by_limit:
+        return label, usage.used_percent, usage.resets_at
+    if usage.used_percent is not None and usage.used_percent >= facts.quota_threshold:
+        return label, usage.used_percent, usage.resets_at
+    return None
+
+
+def _todo_tasks(tasks: tuple[TaskPilotFact, ...]) -> list[TaskPilotFact]:
+    todo = [t for t in tasks if t.in_todo]
+    todo.sort(key=lambda t: (t.todo_index if t.todo_index is not None else 999999, t.id))
+    return todo
+
+
+def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextInfo:
+    if facts.active_action is not None:
+        act, tid = facts.active_action
+        if act == "start":
+            return _next_info(tid, "starting", say("Starting {task}", task=tid))
+        if act == "merge":
+            return _next_info(tid, "merging", say("Merging {task}", task=tid))
+    if facts.landing_task:
+        return _next_info(facts.landing_task, "merging", say("Merging {task}", task=facts.landing_task))
+    for t in facts.tasks:
+        if t.starting:
+            return _next_info(t.id, "starting", say("Starting {task}", task=t.id))
+    if state.get("paused"):
+        return _next_info(None, "paused", say("Paused"))
+
+    todo = _todo_tasks(facts.tasks)
+    unstarted = [t for t in todo if t.state in ("pending", "ready") or t.why_code == "pilot_held"]
+    if unstarted:
+        first = unstarted[0]
+        if _is_held(first, state):
+            return _next_info(first.id, "pilot_held", say("{task} — needs you", task=first.id))
+        if first.why_code != "ready_to_start":
+            return _next_info(
+                first.id,
+                first.why_code,
+                say("{task} — {reason}", task=first.id, reason=why.clean_param(first.why_text)),
+            )
+        if facts.running_count >= facts.effective_max_running:
+            return _next_info(first.id, "slots", say("{task} — waits for a free place", task=first.id))
+        if blocker := _quota_blocker(first, facts):
+            label, pct, resets_at = blocker
+            time_str = limit_text.clock(resets_at) if resets_at else None
+            if pct is not None and time_str:
+                return _next_info(
+                    first.id,
+                    "quota",
+                    say(
+                        "{task} — {provider} at {pct} %, until {time}",
+                        task=first.id,
+                        provider=label,
+                        pct=int(round(pct)),
+                        time=time_str,
+                    ),
+                )
+            if pct is not None:
+                return _next_info(
+                    first.id,
+                    "quota",
+                    say("{task} — {provider} at {pct} %", task=first.id, provider=label, pct=int(round(pct))),
+                )
+            if time_str:
+                return _next_info(
+                    first.id,
+                    "quota",
+                    say("{task} — {provider} usage limit until {time}", task=first.id, provider=label, time=time_str),
+                )
+            return _next_info(
+                first.id,
+                "quota",
+                say("{task} — {provider} usage limit", task=first.id, provider=label),
+            )
+        if _in_backoff(first.id, "start", first.why_code, state, at):
+            return _next_info(first.id, "backoff", say("{task} — retrying soon", task=first.id))
+        return _next_info(first.id, "ready_to_start", say("{task} — ready to start", task=first.id))
+
+    for t in facts.tasks:
+        if t.state == "to_merge" and t.why_code in _WAITING_MERGE_CODES:
+            return _next_info(
+                t.id,
+                t.why_code,
+                say("{task} — {reason}", task=t.id, reason=why.clean_param(t.why_text)),
+            )
+    return _next_info(None, "empty", say("Nothing in To do"))
+
+
+def decide(facts: PilotFacts, state: Mapping[str, Any], at: str) -> Decision:
+    """Pure deterministic tick decision (rules 0, 1, 3, 5, 6 in PR 1)."""
+    tasks_by_id = {t.id: t for t in facts.tasks}
+    stale_held, stale_tries = _stale_entries(tasks_by_id, state)
+
+    def result(action: str, task: str | None, rule: str, why_code: str | None, nxt: NextInfo) -> Decision:
+        return {
+            "action": action,
+            "task": task,
+            "rule": rule,
+            "why_code": why_code,
+            "next": nxt,
+            "stale_held": stale_held,
+            "stale_tries": stale_tries,
+        }
+
+    # Rule 0: Guards
+    mode = str(state.get("mode") or "copilot")
+    if mode == "copilot":
+        return result("none", None, "guard_copilot", None,
+                      _next_info(None, "copilot", say("Copilot: you start and merge")))
+    if mode != "pilot":
+        return result("none", None, "guard_mode_unsupported", None,
+                      _next_info(None, "mode_unsupported", say("Autopilot mode is not enabled yet.")))
+    if state.get("paused"):
+        return result("none", None, "guard_paused", None, _next_info(None, "paused", say("Paused")))
+    if facts.snapshot_error is not None:
+        return result(
+            "none", None, "guard_snapshot_error", None,
+            _next_info(None, "snapshot_error", say("Cannot read the board: {error}",
+                                                   error=why.clean_param(facts.snapshot_error))),
+        )
+    if not facts.lock_held:
+        return result("none", None, "guard_lock", None,
+                      _next_info(None, "other_engine", say("Another process runs the pilot")))
+
+    nxt = _compute_next(facts, state, at)
+
+    # Rule 1: resume (usage_limit + can_resume)
+    for t in facts.tasks:
+        if t.why_code == "usage_limit" and t.can_resume and _can_attempt(t, "resume", state, at):
+            return result("resume", t.id, "resume", t.why_code, nxt)
+
+    # Rule 3: publish (Pilot: not_published + integrate == "pr")
+    for t in facts.tasks:
+        if t.why_code == "not_published" and t.integrate == "pr" and _can_attempt(t, "publish", state, at):
+            return result("publish", t.id, "publish", t.why_code, nxt)
+
+    # Rule 5: start (running < max_running, To do order, ready_to_start, quota ok)
+    if facts.running_count < facts.effective_max_running:
+        for t in _todo_tasks(facts.tasks):
+            if t.starting or t.why_code != "ready_to_start":
+                continue
+            if _quota_blocker(t, facts) is not None:
+                continue
+            if _can_attempt(t, "start", state, at):
+                return result("start", t.id, "start", t.why_code, nxt)
+
+    # Rule 6: none
+    return result("none", None, "none", None, nxt)

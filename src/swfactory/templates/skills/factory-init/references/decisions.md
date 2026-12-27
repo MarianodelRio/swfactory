@@ -76,12 +76,16 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   `[verify] max_parallel` from `max(1, min(cores // busy_cores_of_heaviest_check,
   available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores` or `peak_memory_mb` is
   `null`); note that other load on the machine during the trial distorts those numbers.
+  Also propose `[pilot] max_running` (tasks Pilot runs at once) from `doctor`'s `machine` (`cores`
+  and `available_memory_mb`): `max(1, min(4, cores // 4, available_memory_gb // 4))`, fallback `2`
+  when unknown, and say why in one line.
 - Alternatives: shared environment as it is, with its risk; isolate vs serialize; no hook; another
-  `max_parallel` or `[workspace] port_base`.
+  `max_parallel`, `[pilot] max_running`, or `[workspace] port_base`.
 - Changes: `[workspace.env]`, `[workspace] port_base`, `setup`, `archive` and `copy` (untracked
   files such as `.env`; `orca.yaml` scripts are used if unset), `[verify] ready` (a command written
   like a check, failing within 2 minutes when the service is down), `[verify] exclusive`,
-  `[verify] max_parallel`, `[verify] timeout_minutes`, and any approved repo change.
+  `[verify] max_parallel`, `[verify] timeout_minutes`, `[pilot] max_running`, and any approved repo
+  change.
 
 ## 5. Integration
 

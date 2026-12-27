@@ -27,6 +27,7 @@ from swfactory.board import collect as board_collect
 from swfactory.board import daemon, details, timeline
 from swfactory.board import merges as board_merges
 from swfactory.board import page as board_page_mod
+from swfactory.board import pilot as board_pilot
 from swfactory.board import starts as board_starts
 from swfactory.board import usage as board_usage
 from swfactory.board.actions import registry as board_actions_registry
@@ -138,6 +139,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
                                      orca_at=usage["as_of"])
 
     snapshot_cache = board_cache.Snapshot(compute)
+    pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 30  # an idle connection must not hold a thread forever
@@ -266,6 +268,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if starting:
                 board_starts.end_start(state_dir, starting, failure)
             snapshot_cache.invalidate()  # the next poll shows what the action changed
+            pilot_engine.wake()
             board_audit.log_action(state_dir / daemon.LOG_FILE, self.path, body, status,
                                    failure.code if failure else None)
             self._send(status, "application/json", mask_secrets(json.dumps(envelope)).encode("utf-8"))
@@ -319,12 +322,14 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
 
     def watch() -> None:
         while not stopping.wait(IDLE_CHECK_SECONDS):
-            if time.monotonic() - last_seen[0] > idle_minutes * 60:
+            if time.monotonic() - last_seen[0] > idle_minutes * 60 and not pilot_engine.keeps_board_alive():
                 stopping.set()
+        pilot_engine.wake()
         server.shutdown()
 
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    pilot_thread = pilot_engine.start()
     threading.Thread(target=watch, daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.5)
@@ -332,7 +337,9 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         pass
     finally:
         stopping.set()
+        pilot_engine.wake()
         server.server_close()
+        pilot_thread.join(timeout=5)
         snapshot_cache.close()
         if daemon.read_info(state_dir).get("token") == token:
             info_path.unlink(missing_ok=True)

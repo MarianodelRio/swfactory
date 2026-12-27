@@ -60,6 +60,7 @@ KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "freshness": tuple(config.DEFAULTS["freshness"]),
     "docs": tuple(config.DEFAULTS["docs"]),
     "verify": (*config.DEFAULTS["verify"], "max_parallel", "ready"),
+    "pilot": tuple(config.DEFAULTS["pilot"]),
     "init": ("swfactory_version", "agent_settings"),
 }
 # Known sections whose entries the person names (check names, environments, approval categories,

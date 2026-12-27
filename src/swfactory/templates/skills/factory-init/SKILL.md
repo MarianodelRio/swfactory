@@ -2,7 +2,7 @@
 name: factory-init
 description: Prepare or update a repository for the Software Factory. Investigates the repo with subagents, asks every decision with evidence and a recommendation, applies one confirmed plan with backups (create, modify, delete with reason, respect, migrate from another workflow, Orca actions) and tries the setup and checks in a throwaway workspace. Use when the person says /factory-init, asks to prepare, install or update the Factory in a repo, or asks for "only the analysis" ("solo el análisis").
 ---
-<!-- factory-template: skills/factory-init@30 -->
+<!-- factory-template: skills/factory-init@31 -->
 
 # /factory-init
 
@@ -26,7 +26,8 @@ the only one that writes. Show every proposal with its reason and change it as t
 3. **Decide**: ask every question, always, as `references/decisions.md` lists them, one block each:
    evidence, your recommendation, the alternatives and what each changes. For fixed ports and
    shared services, propose **nothing**, **isolate** (`[workspace.env]` and hooks; snippets in
-   `references/isolation.md`), or **serialize** per resource. An obvious answer is still
+   `references/isolation.md`), or **serialize** per resource. Also propose `[pilot] max_running`
+   from `doctor`'s `machine` (fallback `2` when unknown). An obvious answer is still
    asked. Add what the findings or answers raise. On a re-run start from the current value. Nothing
    is written yet.
 4. **Plan**: `swfactory init --plan --json --full`. Present each item with its reason: create, modify

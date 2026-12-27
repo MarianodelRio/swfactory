@@ -27,6 +27,7 @@ from swfactory.app import (
     init,
     memory,
     models,
+    pilot,
     planning,
     quick,
     replies,
@@ -152,6 +153,10 @@ OUTPUT_ARGV: dict[str, list[str]] = {
     "board stop": [],
     "board serve": [],
     "board snapshot": ["f"],
+    "pilot status": [],
+    "pilot mode": ["copilot"],
+    "pilot pause": [],
+    "pilot continue": [],
     "agent status": ["r"],
     "agent stop": ["r"],
     "agent open": ["r"],
@@ -402,6 +407,11 @@ WIRING_CALLS: list[tuple[str, list[str]]] = [
     ("board status", ["board", "status"]),
     ("board stop", ["board", "stop"]),
     ("board snapshot", ["board", "snapshot", "snap.html"]),
+    ("pilot status", ["pilot", "status", "--full"]),
+    ("pilot mode (copilot)", ["pilot", "mode", "copilot"]),
+    ("pilot mode (pilot)", ["pilot", "mode", "pilot", "--max", "3"]),
+    ("pilot pause", ["pilot", "pause"]),
+    ("pilot continue", ["pilot", "continue"]),
 ]
 
 
@@ -523,6 +533,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (board_daemon, "board.daemon", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {}}),
             (board_page, "board.page", {"snapshot": {}}),
             (board_server, "board.server", {"serve": None}),
+            (pilot, "pilot", {"status": ({}, []), "set_mode": ({}, []), "set_paused": ({}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():
@@ -564,7 +575,7 @@ def test_wiring_matches_golden():
     recorded = collect_wiring()
     # Every command in HANDLERS is exercised by at least one wiring row.
     covered = {argv[0] if argv[0] not in ("design", "idea", "quick", "task", "memory", "improve",
-                                          "env", "agent", "board")
+                                          "env", "agent", "board", "pilot")
                else ("design critique " + argv[2] if argv[:2] == ["design", "critique"] else f"{argv[0]} {argv[1]}")
                for _, argv in WIRING_CALLS}
     assert covered == set(cli.HANDLERS)

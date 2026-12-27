@@ -25,6 +25,12 @@ from swfactory.app import (
     task_views,
     trust,
 )
+from swfactory.app import (
+    pilot as app_pilot,
+)
+from swfactory.app import (
+    why as app_why,
+)
 from swfactory.app.task_context import Context
 from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
@@ -33,6 +39,7 @@ from swfactory.board import starts as board_starts
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
 from swfactory.store import config, locks, runs
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, empty_state, iso, now
 from swfactory.store.state import parse as parse_stamp
 
@@ -83,6 +90,10 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
              if any(r is not None and r["state"] in task_views.ACTIVE for r in records.values()) else {})
     run_index = runs.by_subject(ctx.store.root)
     places = locks.verify_places(ctx.store.root)
+    landing = locks.landing_holder(ctx.store.root)
+    pilot_state = store_pilot.read(ctx.store.root)
+    pilot_held = pilot_state.get("held") if pilot_state.get("mode") != "copilot" else {}
+    now_at = now()
     for task in catalog.values():
         record = records[task["id"]]
         stamp = stamps[task["id"]]
@@ -131,6 +142,23 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         approvals = (record.get("category_approvals") if record else None) or []
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in approvals]
+        row["integrate"] = task_views.integrate_mode(task, cfg)
+        row["why"] = app_why.explain_task(
+            task, record, ctx,
+            cfg=cfg, at=now_at, all_tasks=catalog, records=records,
+            run_index=run_index, planning_doc=plan, verify_places=places,
+            landing=landing, accounts=accounts, ask_ci=False, ask_base=False,
+            liveness=row["liveness"], broken=row["broken_link"],
+            statuses=row["review_status"] or {}, ci=row["ci"],
+            scanning=row["code_scanning"],
+            merge_wait_error=(row["merge_wait"] or {}).get("error"),
+            merge_wait_checked_at=(row["merge_wait"] or {}).get("checked_at"),
+            start_failed=row["start_failed"],
+            starting_since=(row["starting"] or {}).get("since"),
+            pilot_held=pilot_held,
+            sensitive=row["sensitive"],
+            unpublished=row["unpublished"],
+        )
         rows.append(row)
     rows.sort(key=_order)
 
@@ -149,6 +177,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     ideas = [{**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
               **board_changes.idea_agent(idea, run_index)}
              for idea in plan.get("ideas") or [] if isinstance(idea, dict)]
+    usage_list = usage.usage_entries(accounts, local_usage, orca_stamp)
     return {
         "repo": ctx.main_checkout.name,
         "path": str(ctx.main_checkout),
@@ -156,7 +185,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "generated_at": now(),
         "sources": {p.name: "ok" if p.has_sessions(home, accounts) else "unavailable"
                     for p in agent_providers.PROVIDERS},
-        "usage": usage.usage_entries(accounts, local_usage, orca_stamp),
+        "usage": usage_list,
         "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
                    "development": sum(1 for r in rows if r["attention"])},
         "ideas": ideas,
@@ -174,6 +203,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "providers": {"installed": [a for a in config.AGENT_NAMES if trust.installed(a)] or list(config.AGENT_NAMES),
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
         "analysis": improve_run.board_state(run_index),
+        "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan),
     }
 
 

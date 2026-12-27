@@ -84,6 +84,10 @@ class TaskFacts:
     reviewer_run: RunFact | None = None
     start_failed_reason: str | None = None
     start_failed_at: str | None = None
+    pilot_held_action: str | None = None
+    pilot_held_error: str | None = None
+    pilot_held_at: str | None = None
+    pilot_held_code: str | None = None
     starting_since: str | None = None
     sensitive_waiting: str | None = None
     sensitive_expired: str | None = None
@@ -120,7 +124,7 @@ class TaskFacts:
 
 
 CODES: frozenset[str] = frozenset({
-    "start_failed", "starting", "merged_cleanup", "done",
+    "start_failed", "pilot_held", "starting", "merged_cleanup", "done",
     "design_not_approved", "waiting_dependency", "not_queued", "ready_to_start",
     "workspace_missing", "usage_limit", "design_changed", "design_change_requested",
     "paused", "review_stuck", "blocked",
@@ -304,12 +308,22 @@ def _checks_rule(f: TaskFacts) -> Why | None:
 def _rule_start_failed(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
     if f.start_failed_reason is None:
         return None
-    return _make(
-        "start_failed", "person",
-        say("Did not start: {reason}", reason=_clean_param(f.start_failed_reason)),
-        say("Press Start again, or dismiss it."),
-        since=f.start_failed_at,
-    )
+    return _make("start_failed", "person",
+                 say("Did not start: {reason}", reason=_clean_param(f.start_failed_reason)),
+                 say("Press Start again, or dismiss it."), since=f.start_failed_at)
+
+
+def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
+    if f.pilot_held_action is None:
+        return None
+    if f.pilot_held_code is not None:
+        if _explain_task(f, at, visited, start_after=_rule_pilot_held)["code"] != f.pilot_held_code:
+            return None
+    error = _clean_param(f.pilot_held_error or "unknown error")
+    text = (say("The pilot could not resume it: {error}", error=error) if f.pilot_held_action == "resume"
+            else say("The pilot could not publish it: {error}", error=error) if f.pilot_held_action == "publish"
+            else say("The pilot could not start it: {error}", error=error))
+    return _make("pilot_held", "person", text, say("Do it yourself, or fix the cause."), since=f.pilot_held_at)
 
 
 def _rule_starting(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
@@ -753,6 +767,7 @@ TaskRule = Callable[[TaskFacts, str, frozenset[str]], Why | None]
 
 TASK_RULES: tuple[TaskRule, ...] = (
     _rule_start_failed,
+    _rule_pilot_held,
     _rule_starting,
     _rule_done,
     _rule_pending_ready,
@@ -766,8 +781,10 @@ TASK_RULES: tuple[TaskRule, ...] = (
 )
 
 
-def _explain_task(f: TaskFacts, at: str, visited: frozenset[str]) -> Why:
-    for rule in TASK_RULES:
+def _explain_task(f: TaskFacts, at: str, visited: frozenset[str],
+                  *, start_after: TaskRule | None = None) -> Why:
+    rules = TASK_RULES[TASK_RULES.index(start_after) + 1:] if start_after is not None else TASK_RULES
+    for rule in rules:
         if result := rule(f, at, visited):
             return result
     return _make("unknown", "nobody", say("No reason recorded."), say("Run status."))
