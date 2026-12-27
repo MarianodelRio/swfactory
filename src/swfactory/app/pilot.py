@@ -241,13 +241,26 @@ def set_mode(
             next='set it in .factory/config.toml: [agents] lead = "claude" (or codex, antigravity)',
         )
 
+    broken = store_pilot.load(ctx.store.root)[1] if mode == "copilot" else None
+    settings_only = False
+    changed: list[tuple[str, dict[str, Any]]] = []
+
     def apply(state: dict[str, Any]) -> dict[str, Any]:
+        nonlocal settings_only
         mode_changed = state.get("mode") != mode
+        # A new limit or threshold alone is not a fresh start: held tasks and retries stay.
+        settings_only = not mode_changed and (max_running is not None or quota_threshold is not None)
+        if max_running is not None and max_running != state.get("max_running"):
+            changed.append(("max_running", say("Up to {n} at once.", n=max_running)))
+        if quota_threshold is not None and quota_threshold != state.get("quota_threshold"):
+            changed.append(("quota_threshold", say("Quota threshold: {n} %.", n=quota_threshold)))
         state["mode"] = mode
         if mode_changed:
             state["paused"] = False
-        state["tries"] = {}
-        state["held"] = {}
+        if not settings_only:
+            state["revision"] += 1
+            state["tries"] = {}
+            state["held"] = {}
         if max_running is not None:
             state["max_running"] = max_running
         if quota_threshold is not None:
@@ -256,26 +269,32 @@ def set_mode(
         state["changed_by"] = changed_by
         return state
 
-    updated = store_pilot.update(ctx.store.root, apply)
+    updated = store_pilot.update(ctx.store.root, apply, recover=mode == "copilot")
     eff_max, source = effective_max(updated, cfg)
-    store_pilot.append_log(ctx.store.root, {
-        "at": updated["changed_at"],
-        "mode": updated["mode"],
-        "action": "mode",
-        "task": None,
-        "outcome": "mode",
-        "code": updated["mode"],
-        **_mode_said(updated["mode"], eff_max),
-        "changed_by": changed_by,
-        "error": None,
-    })
+    lines = [] if settings_only else [("mode", updated["mode"], _mode_said(updated["mode"], eff_max))]
+    # the mode's own line already says how many at once
+    lines += [("settings", code, _said_fields(said)) for code, said in changed
+              if settings_only or code != "max_running"]
+    for action, code, fields in lines:
+        store_pilot.append_log(ctx.store.root, {
+            "at": updated["changed_at"],
+            "mode": updated["mode"],
+            "action": action,
+            "task": None,
+            "outcome": "mode",
+            "code": code,
+            **fields,
+            "changed_by": changed_by,
+            "error": None,
+        })
+    warnings = [f"{broken}; the old file is kept as pilot.json.bak"] if broken else []
     return {
         "mode": updated["mode"],
         "paused": updated["paused"],
         "max_running": eff_max,
         "max_running_source": source,
         "quota_threshold": int(updated.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD),
-    }, []
+    }, warnings
 
 
 def _said_fields(said: dict[str, Any]) -> dict[str, Any]:
@@ -296,6 +315,7 @@ def set_paused(ctx: Context, paused: bool, *, changed_by: str = "cli") -> tuple[
 
     def apply(state: dict[str, Any]) -> dict[str, Any]:
         state["paused"] = paused
+        state["revision"] += 1
         if not paused:
             state["tries"] = {}
             state["held"] = {}

@@ -51,6 +51,7 @@ PILOT_MODE = Action(
     route="/api/pilot/mode",
     fields=(text("mode"), _optional_int("max_running"), _optional_int("quota_threshold"), flag("confirm")),
     handler=_set_mode,
+    locked=False,  # only pilot.json (its own mutex): never waits for a running action
     examples=({"mode": "copilot"}, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
 )
 
@@ -58,6 +59,7 @@ PILOT_PAUSE = Action(
     route="/api/pilot/pause",
     fields=(_required_flag("paused"),),
     handler=_set_paused,
+    locked=False,
     examples=({"paused": True}, {"paused": False}),
 )
 

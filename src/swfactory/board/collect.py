@@ -52,7 +52,8 @@ SENSITIVE_SECONDS = 15.0  # how long uncommitted sensitive paths are reused when
 def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | None = None,
             fetch_antigravity: bool = True, orca_at: str | None = None,
             local_usage: dict[str, dict[str, Any]] | None = None,
-            catalog: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+            catalog: dict[str, dict[str, Any]] | None = None,
+            active_action: tuple[str, str] | None = None) -> dict[str, Any]:
     """The whole board as JSON. It never marks a task interrupted (`/factory-status` does that); the
     one state it applies is a usage limit an agent stopped at. The server records merges separately."""
     cfg = config.load_config(ctx.main_checkout / ".factory" / "config.toml")
@@ -218,7 +219,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                       "agent": cfg["agents"]["lead"] or None, "reviewer": cfg["agents"]["reviewer"] or None},
         "analysis": improve_run.board_state(run_index),
         "pilot": app_pilot.board_payload(ctx, rows, usage_list, cfg, plan, catalog=catalog, records=records,
-                                         run_index=run_index, landing=landing),
+                                         run_index=run_index, landing=landing, active_action=active_action),
     }
 
 

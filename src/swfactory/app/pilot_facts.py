@@ -86,6 +86,16 @@ def _provider_usage_from_snapshot(
     return usage_map
 
 
+def running_task_ids(ctx: Context) -> set[str]:
+    """The tasks that hold a place now, read from the state: the Pilot counts again right before it acts."""
+    found = set()
+    for task_id in task_catalog.catalog(ctx, sync=False):
+        record = ctx.store.read_task(task_id)
+        if record is not None and record["state"] in RUNNING_STATES:
+            found.add(task_id)
+    return found
+
+
 def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[str, State | None]) -> str:
     if record is not None:
         return str(record["state"])
@@ -132,7 +142,6 @@ def collect_facts(
     landing: Mapping[str, Any] | None = UNSET,
     accounts: dict[str, Any] | None = None,
     snapshot_error: str | None = None,
-    lock_held: bool = True,
     active_action: tuple[str, str] | None = None,
     at: str | None = None,
 ) -> domain_pilot.PilotFacts:
@@ -140,7 +149,6 @@ def collect_facts(
     if snapshot_error is not None:
         return domain_pilot.PilotFacts(
             snapshot_error=str(snapshot_error),
-            lock_held=lock_held,
             active_action=active_action,
         )
     cfg = cfg or task_context.task_config(ctx)
@@ -272,7 +280,6 @@ def collect_facts(
         default_reviewer=str(default_reviewer) if default_reviewer else None,
         usage=usage_map,
         snapshot_error=None,
-        lock_held=lock_held,
         active_action=active_action,
         landing_task=str(landing_info["task"]) if landing_info and landing_info.get("task") else None,
     )
@@ -285,7 +292,6 @@ def facts_from_snapshot(
     *,
     cfg: Mapping[str, Any] | None = None,
     plan: Mapping[str, Any] | None = None,
-    lock_held: bool = True,
     active_action: tuple[str, str] | None = None,
     at: str | None = None,
 ) -> domain_pilot.PilotFacts:
@@ -295,7 +301,6 @@ def facts_from_snapshot(
             ctx,
             pilot_state,
             snapshot_error=str(snapshot["refresh_error"]),
-            lock_held=lock_held,
             active_action=active_action,
             at=at,
         )
@@ -308,7 +313,6 @@ def facts_from_snapshot(
         usage_entries=usage_entries,
         cfg=cfg,
         plan=plan,
-        lock_held=lock_held,
         active_action=active_action,
         at=at,
     )

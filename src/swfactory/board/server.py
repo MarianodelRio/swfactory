@@ -157,7 +157,8 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
         local_usage = {name: got for name, cache in usage_caches.items() if not (orca_found[name].get("session")
                        or orca_found[name].get("weekly")) and (got := cache.get()) is not None}
         return board_collect.collect(ctx, home, local_usage=local_usage, fetch_antigravity=False,
-                                     orca_at=usage["as_of"], catalog=catalog)
+                                     orca_at=usage["as_of"], catalog=catalog,
+                                     active_action=pilot_engine.active_action())
 
     snapshot_cache = board_cache.Snapshot(compute)
     pilot_engine = board_pilot.PilotEngine(main_checkout, state_dir, snapshot_cache, acting, stopping)

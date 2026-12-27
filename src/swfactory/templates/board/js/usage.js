@@ -12,7 +12,7 @@ function usageWarning(provider) {
   const usage = (data.usage || []).find((u) => u.provider === provider);
   if (!usage) return "";
   const full = [usage.session, usage.weekly].filter(Boolean).sort((a, b) => percentOf(b) - percentOf(a))[0];
-  if (percentOf(full) < 90) return "";
+  if (percentOf(full) < ((data.pilot && data.pilot.quota_threshold) ?? 90)) return "";
   const until = clockOf(full.resets_at);
   return until
     ? tr("{agent} at {percent} %, resets {until}: the lead may stop soon", { agent: agentName(provider), percent: Math.round(percentOf(full)), until })

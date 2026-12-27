@@ -46,6 +46,12 @@ def dismiss_start(state_dir: Path, task_id: str) -> None:
             del _starts[(str(state_dir), task_id)]
 
 
+def starting_ids(state_dir: Path) -> set[str]:
+    """The tasks a Start is running for."""
+    with _starts_lock:
+        return {task for (root, task), found in _starts.items() if root == str(state_dir) and found.get("since")}
+
+
 def mark_start(row: dict[str, Any], state_dir: Path) -> None:
     """`starting` (since when) while a Start runs, `start_failed` (reason, at) after one failed."""
     with _starts_lock:

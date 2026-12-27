@@ -19,7 +19,8 @@ def _status_markdown(data: dict[str, Any]) -> str:
     running = data.get("running", 0)
     engine = data.get("engine") or {}
     if mode == "copilot":
-        return "Pilot is off (Copilot: you start and merge). Turn it on: swfactory pilot mode pilot"
+        off = "Pilot is off (Copilot: you start and merge). Turn it on: swfactory pilot mode pilot"
+        return f"{off}\nError: {engine['error']}" if engine.get("error") else off
     if engine.get("running"):
         eng_text = f"running, checked {engine.get('last_tick_at') or '-'}"
     else:

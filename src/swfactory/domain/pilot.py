@@ -89,7 +89,6 @@ class PilotFacts:
     default_reviewer: str | None = None
     usage: dict[str, ProviderUsageFact] = field(default_factory=dict)
     snapshot_error: str | None = None
-    lock_held: bool = True
     active_action: tuple[str, str] | None = None
     landing_task: str | None = None
 
@@ -161,7 +160,7 @@ def _in_backoff(task_id: str, action: str, why_code: str, state: Mapping[str, An
     if last_at is None or now_at is None:
         return False
     delay = BACKOFF_SECONDS[count - 1]
-    return (now_at - last_at).total_seconds() < delay
+    return 0 <= (now_at - last_at).total_seconds() < delay  # a clock set back must not stretch the wait
 
 
 def _can_attempt(task: TaskPilotFact, action: str, state: Mapping[str, Any], at: str) -> bool:
@@ -201,9 +200,62 @@ def _merge_sort_key(task: TaskPilotFact) -> tuple[int, float, str]:
     return (1, 0.0, task.id)
 
 
+def _todo_info(first: TaskPilotFact, facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextInfo:
+    """What a To do task not yet started waits for; `ready_to_start` when nothing stops it."""
+    if _is_held(first, state):
+        return _next_info(first.id, "pilot_held", say("{task} — needs you", task=first.id))
+    if first.why_code != "ready_to_start":
+        return _next_info(
+            first.id,
+            first.why_code,
+            say("{task} — {reason}", task=first.id, reason=why.clean_param(first.why_text)),
+        )
+    if facts.running_count >= facts.effective_max_running:
+        return _next_info(first.id, "slots", say("{task} — waits for a free place", task=first.id))
+    if blocker := _quota_blocker(first, facts):
+        label, pct, resets_at = blocker
+        time_str = limit_text.clock(resets_at) if resets_at else None
+        if pct is not None and time_str:
+            return _next_info(
+                first.id,
+                "quota",
+                say(
+                    "{task} — {provider} at {pct} %, until {time}",
+                    task=first.id,
+                    provider=label,
+                    pct=int(round(pct)),
+                    time=time_str,
+                ),
+            )
+        if pct is not None:
+            return _next_info(
+                first.id,
+                "quota",
+                say("{task} — {provider} at {pct} %", task=first.id, provider=label, pct=int(round(pct))),
+            )
+        if time_str:
+            return _next_info(
+                first.id,
+                "quota",
+                say("{task} — {provider} usage limit until {time}", task=first.id, provider=label, time=time_str),
+            )
+        return _next_info(
+            first.id,
+            "quota",
+            say("{task} — {provider} usage limit", task=first.id, provider=label),
+        )
+    if _in_backoff(first.id, "start", first.why_code, state, at):
+        return _next_info(first.id, "backoff", say("{task} — retrying soon", task=first.id))
+    return _next_info(first.id, "ready_to_start", say("{task} — ready to start", task=first.id))
+
+
 def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextInfo:
     if facts.active_action is not None:
         act, tid = facts.active_action
+        if act == "resume":
+            return _next_info(tid, "resuming", say("Resuming {task}", task=tid))
+        if act == "publish":
+            return _next_info(tid, "publishing", say("Publishing {task}", task=tid))
         if act == "start":
             return _next_info(tid, "starting", say("Starting {task}", task=tid))
         if act == "merge":
@@ -221,53 +273,13 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
     todo = _todo_tasks(facts.tasks)
     unstarted = [t for t in todo if t.state in ("pending", "ready") or t.why_code == "pilot_held"]
     if unstarted:
-        first = unstarted[0]
-        if _is_held(first, state):
-            return _next_info(first.id, "pilot_held", say("{task} — needs you", task=first.id))
-        if first.why_code != "ready_to_start":
-            return _next_info(
-                first.id,
-                first.why_code,
-                say("{task} — {reason}", task=first.id, reason=why.clean_param(first.why_text)),
-            )
-        if facts.running_count >= facts.effective_max_running:
-            return _next_info(first.id, "slots", say("{task} — waits for a free place", task=first.id))
-        if blocker := _quota_blocker(first, facts):
-            label, pct, resets_at = blocker
-            time_str = limit_text.clock(resets_at) if resets_at else None
-            if pct is not None and time_str:
-                return _next_info(
-                    first.id,
-                    "quota",
-                    say(
-                        "{task} — {provider} at {pct} %, until {time}",
-                        task=first.id,
-                        provider=label,
-                        pct=int(round(pct)),
-                        time=time_str,
-                    ),
-                )
-            if pct is not None:
-                return _next_info(
-                    first.id,
-                    "quota",
-                    say("{task} — {provider} at {pct} %", task=first.id, provider=label, pct=int(round(pct))),
-                )
-            if time_str:
-                return _next_info(
-                    first.id,
-                    "quota",
-                    say("{task} — {provider} usage limit until {time}", task=first.id, provider=label, time=time_str),
-                )
-            return _next_info(
-                first.id,
-                "quota",
-                say("{task} — {provider} usage limit", task=first.id, provider=label),
-            )
-        if _in_backoff(first.id, "start", first.why_code, state, at):
-            return _next_info(first.id, "backoff", say("{task} — retrying soon", task=first.id))
-        return _next_info(first.id, "ready_to_start", say("{task} — ready to start", task=first.id))
+        infos = [_todo_info(t, facts, state, at) for t in unstarted]
+        return next((i for i in infos if i["code"] == "ready_to_start"), infos[0])
 
+    for code in ("usage_limit", "ci_failed"):
+        for t in facts.tasks:
+            if t.why_code == code:
+                return _next_info(t.id, code, say("{task} — {reason}", task=t.id, reason=why.clean_param(t.why_text)))
     for t in facts.tasks:
         if t.state == "to_merge" and t.why_code in _WAITING_MERGE_CODES:
             return _next_info(
@@ -299,13 +311,6 @@ def _rule_guard_snapshot_error(facts: PilotFacts, state: Mapping[str, Any], at: 
             next=_next_info(None, "snapshot_error",
                             say("Cannot read the board: {error}", error=why.clean_param(facts.snapshot_error))),
         )
-    return None
-
-
-def _rule_guard_lock(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if not facts.lock_held:
-        return _RuleHit("none", None, "guard_lock",
-                        next=_next_info(None, "other_engine", say("Another process runs the pilot")))
     return None
 
 
@@ -368,7 +373,6 @@ RULES: tuple[PilotRule, ...] = (
     _rule_guard_copilot,
     _rule_guard_paused,
     _rule_guard_snapshot_error,
-    _rule_guard_lock,
     _rule_resume,
     _rule_merge,
     _rule_publish,
