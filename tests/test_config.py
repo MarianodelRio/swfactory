@@ -48,7 +48,8 @@ def test_empty_file_returns_defaults(tmp_path):
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
     assert cfg["review"] == {"mode": "always", "quality": "always", "max_failed_rounds": 2}
-    assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"}
+    assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn",
+                          "ci_fix": "once"}
 
 
 def test_full_valid_config(tmp_path):
