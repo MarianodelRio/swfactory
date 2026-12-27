@@ -9,6 +9,10 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-27
+
+Run `/factory-init` in each repository after upgrading: the skills and roles changed (Pilot mode, the automatic CI fix, ports per workspace, blocked-task suggestions, plain-language summaries).
+
 ### Added
 
 - Checks can declare `slot = false` to run outside the shared verify slot: `task verify` and `swfactory check` run light checks first without queuing, record slot checks as `not_run` without taking a queue place if any light check fails, and never queue when only light work remains (#290)
@@ -34,6 +38,18 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - **Ask for changes** on a design that waits for approval: the Designer box sends your text to the designer (`POST /api/changes/request-changes`, framed as changes and not an approval), the viewer shows "Designer is revising…" and `design approve` and the board's Approve refuse with `design_revising` until its turn ends; `/factory-design` revises the same design, validates it and runs the critical review again; board changes gain `revising` (#183)
 - Reject a design from the board, with a reason, and a folded **Rejected** section at the bottom of Planning that lists them (#189).
 - **Clean up** on a Done card of the board removes the finished task's workspace and local branch, after a preview that changes nothing (path, branch, archive hook, uncommitted files and the ignored files such as `.env` or `node_modules/` that would be deleted); `POST /api/tasks/cleanup` runs the same code as `task cleanup` and never ignores a failing hook. New refusal, also for the CLI: `workspace_in_use` when an agent (lead, reviewer, subagent) is still running in the workspace; with `[git] cleanup = "always"` such a workspace is now kept after the merge, with a warning to close that agent (#189).
+- Auto-merge (`integrate = "merge"`) now blocks merging when code the task touches or depends on arrived from the base since its last passing review, starts a delta review of only those incoming files, and merges once it passes; publishing an already-merged task again succeeds without merging twice (#159).
+- The board shows its interface in the repository's language, `[language] artifacts` (English or Spanish for now), and `swfactory doctor` warns when that language has no board translation (#370)
+- The reasoning effort set for Antigravity (`models.antigravity.<role>_effort`) is now passed to `agy` as `--effort`, which `agy` honours since 1.1.10; `swfactory doctor` no longer warns that it is ignored (#420)
+- Each task workspace gets a unique workspace number, 10-port block, and ID (`SWFACTORY_WORKSPACE_NUMBER`, `SWFACTORY_WORKSPACE_ID`, `SWFACTORY_PORT_BASE`), with optional `[workspace] port_base` and `[workspace.env]` mappings delivered to hooks, checks, readiness checks, proofs, and agents. (#425)
+- When a pull request's GitHub Actions CI fails, the lead gets one automatic fix attempt with the failing log (`swfactory task rework <task> --ci`, or **Fix CI** on the board when no lead is running); a second failure goes to the person. Turn it off with `[git] ci_fix = "off"`. (#427)
+- `swfactory status` and `task show` say in one line why each task and design is moving or not, and who acts next (a new `why` object in `--json`). Some misleading next steps are fixed: a design-change block now says to approve the design again, and a PR with failed or running CI is no longer "ready to merge". (#431)
+- Pilot mode: choose Copilot, Pilot or Autopilot from the board's **Execution mode** button or `swfactory pilot mode`. Pilot starts the tasks in your To do list by itself (up to a number at once that `/factory-init` proposes from your machine), resumes them after a usage limit, opens their pull requests and relaunches the one automatic CI fix; Autopilot (`swfactory pilot mode autopilot --confirm`) also merges finished pull requests one at a time once CI and reviews pass. It never approves designs or sensitive files, nor answers agents. `swfactory pilot status`, `swfactory status` and the Execution mode panel show what it is doing. (#433)
+- Cards on the board slide smoothly to their new position when they move (#436)
+- History now says which steps you triggered from the board, and every board action leaves one line in the board log (ids and switches only, never what you wrote).
+- Add an **Analyze** button on the board header and `swfactory improve start` to launch `/factory-improve` in the main checkout and show when the analyst is working or needs you.
+- `swfactory idea add --from <task> [--file <path[:line]>]` records where an out-of-scope idea came from and includes `origin` in `idea list --json`.
+- Agents can now open directly in tmux via `[terminal] open = "tmux"`, with focus and window cleanup support.
 
 ### Changed
 
@@ -44,6 +60,15 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - With `[verify] exclusive`, verifies now run first come, first served (a later one can no longer overtake one that was waiting), the waiting notice says the position in the queue, and `task show --json`, `status --json` and the board show who runs and who waits (`verify_lock`) (#242)
 - One rule for what to repeat when the base branch moves (`freshness.decide`, [ADR 0002](docs/decisions/0002-one-freshness-rule.md)): only documentation or Factory records keep verify, checks and review; code that does not touch the task repeats verify and checks but keeps the review; code the task touches, dependencies, configuration or migrations repeat verify and review only what came in (a delta over the incoming files); `task show --json` and `task update --json` gain `freshness`, and `[freshness] extra_risky_paths` adds your own risky paths (#186)
 - Sensitive approvals: a task that touches a category says so while the agent works (`task show --json` and the board rows gain `sensitive`, with the files), the card turns amber only when the agent waits for the approval or one expired, the board dialog lists the files and offers only the categories that apply, `approve-category` refuses a category the task does not touch, keeps the commit and a digest of the files that triggered it (it expires when one of them changes; approving again replaces it) and `task wait --approval` lets the agent wait for it (#184).
+- Waiting for CI on an up-to-date branch no longer holds the repository's merge turn, the board shows "Waiting for CI" while checks run, and merge-mode tasks with green CI offer Publish (#426)
+- The board now shows the unified "why" explanation, tone, tooltip, and drawer callout for every task, change, and idea. (#431)
+- The board stays fast with hundreds of tasks: it rereads only what changed, forgets finished tasks, rotates its log, and never hangs on a slow GitHub answer (#448).
+- Blocked task cards on the board show what stopped and the agent's suggestion with a single action, design-change blocks link to Planning, and ideas show where they came from.
+- When a lead agent stops on a problem, it proposes continuing, setting it aside, or changing the design (`task block --suggest`, `task redesign`), and re-approving the design automatically tells the lead to continue.
+- The board no longer has a conversation with agents: no reply boxes, notes or transcripts. A card now lights up when an agent needs you, says what it wants and has one button to open its terminal (or to start a new agent if it is gone). Approving designs and requesting changes stay on the board; `swfactory agent reply` and `swfactory task note` work as before.
+- Design, build and status skills now write summaries, status reports, warnings and approval prompts in plain functional terms for a technical product manager rather than internal code paths or jargon.
+- Pull request descriptions now open with a plain-language summary (from `swfactory task finish --summary` or the change's goal) and present acceptance criteria, reviews, open findings, and out-of-scope files in a cleaner format for technical product managers.
+- Replaced the header usage pills with a compact Usage button and popover showing 5-hour and weekly windows, reset times, and plan per agent.
 
 ### Fixed
 
@@ -53,6 +78,41 @@ output, the files under `.factory/` (`schema_version`), and the skills' names an
 - `[git] cleanup = "always"` now closes ended agents' terminals before removing the workspace, retries pending cleanups on sync and board refresh instead of giving up permanently, and keeps merge warnings on the task record to show once on its board card (#271)
 - `git.pr_on_done = "always"` with `integrate = "pr"` is now applied by `swfactory task finish` itself (publishing in-process and returning `published`, or a warning and `next_step` if publishing fails) rather than only by skill text; `pr_on_done = "offer"` sets `next_step` to the publish command; and finished `integrate = "pr"` tasks without a PR yet report `unpublished: true` (`task show`, `status`, board rows) and show **Not published** with a **Publish** button (`POST /api/tasks/publish`) on the board instead of *Ready to merge* (#270)
 - A failed or limited agent no longer shows as finished once its session ends; `task session-attach --role lead` records the agent of an attempt that had none; `task review` also takes `--reviewer`, as an alias of `--agent` (#254)
+- The live code scanning check of a published task reads the alerts at the head of its branch, so commits pushed after `finish` count (#395)
+- Masking secrets in JSON text no longer breaks it: a secret-named key with a number is masked as `"[redacted]"`, and `null`, `true` and `false` are kept (#399).
+- The board drawer now updates task history and token counts when they arrive, loads history when opened from a `#CHG-…` link, moves keyboard focus into the drawer and keeps field focus rings visible, shows "Board unreachable" if the first poll fails, exposes "Send to To do" on phones, and submits the displayed installed agent in the launch dialog (#400)
+- Fixed inaccurate or out-of-order steps in `/factory-quick`, `/factory-status`, `/factory-design`, `/factory-improve`, `/factory-deploy`, and `design_critic.md` so each skill can be followed as written with the current CLI (#401).
+- Handle stray run files, corrupt task history bytes, empty commands, multi-line secrets across the output tail cut, missing `board snapshot` folders, config path validation, known `report` keys, and `design critique start --agent` choices cleanly (#402).
+- A task id that is not a plain file name (`../x`, `a/b`) is refused with `invalid_task_id` before any task file is read or written.
+- On Windows, a symlink loop among session files no longer resolves to the other end of the loop (#408).
+- The board header no longer shows "nullUsage" when no usage window is near its limit (#413).
+- `--json` is read from the parsed arguments, and goes after a group too (`swfactory task --json list`); `swfactory status` keeps alerts that are not about one task; more errors say what to do next; `design register CHG-1 --slug` is refused; `report` and `task wait` show their warnings (#422)
+- Autopilot and auto-merge now merge on repositories without CI instead of waiting forever. Pilot asks for you at once when a lead agent does not start (keeping the automatic CI fix for a later try) or a CI fix cannot be made, retries a branch pushed without a pull request, and a merge noticed twice is recorded once. Pause and Copilot take effect at once, a long action no longer reads as "Pilot stopped", a broken pilot.json is recovered with `swfactory pilot mode copilot`, History says "by the pilot", and the decision log only says what happened. A task the pilot set aside keeps its buttons, has a Retry button (`swfactory pilot retry <task>`) and counts as waiting for you, and Spanish board texts no longer mix in English. (#448)
+- The board keeps showing an agent's account or billing error and the "Continue with another agent" option even after the agent's process exits.
+- In Spanish, the board now translates a task's history, agent roles and status words, and uses the same word for each idea throughout.
+- The board now shows when no agent is fixing review findings or when an agent is waiting for you, labels queued local checks as waiting, and shows local checks before the first checkpoint.
+- `swfactory improve extract` reports cost and sessions more accurately: a Claude folder reached through a symlink is counted once, a continued conversation's cost is counted once (its highest reported total), and sessions of Antigravity designers in the main checkout are included. `--since`/`--until` are read as UTC unless an offset is given and the JSON echoes the `window` used; `--all` covers every recorded task.
+- The board no longer shows a secret that appears in a design error.
+- When the chosen terminal is not available, the hint now lists `tmux` among the `[terminal] open` choices (except on Windows).
+
+## [4.2.0] - 2026-12-21
+Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
+- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
+- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
+- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
+- Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
+- A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
+- Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
+- Running `swfactory` in a sandbox that cannot see the project's state now fails with `state_unreachable` (or `not_a_git_repo` with a hint, when not even Git is visible) and says to run it outside the sandbox (in Antigravity, `BypassSandbox: true`) instead of `task_not_found`; the Antigravity lead is told so when it starts. (#158)
+- `swfactory models` and model names read Orca's catalog again when its recent entries are compressed: on Python 3.14 or newer they are decoded, and otherwise swfactory asks `orca agent models` once; an agent that still cannot be read is named in a warning instead of silently showing an older list (#157)
+- With `[language] artifacts = "es"`, the approval and rejection commits (`Aprueba CHG-3`), the commit that updates skills in task workspaces and the pull request description are written in Spanish; other languages stay in English (#157)
+- `swfactory init --trial` run from a linked worktree now tests that worktree's configuration, `HEAD`, and uncommitted changes instead of the main checkout's base branch, and reports `branch` and `commit` (#166)
+- `swfactory task publish --wait-ci <minutes>` now also waits for the PR's CI when the person merges (`integrate = "pr"`, the default): it reports the result in `ci` and in `next_step` (failed: what to rework; still running: publish again; passed: ready to merge) and never merges. (#164)
+- `swfactory improve extract` says what a verify reused and its result instead of an empty list, and no longer blames the first swfactory command of a compound command for an error: those go to `swfactory_errors_ambiguous` (#170)
+- The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
+- With `[verify] exclusive = true`, a `task verify` that reuses every result no longer waits for another task's verify; it waits only when it has a check to run (#163).
+- Merging the base branch into a task (`task update`) no longer makes the verification and the review stale when it only brings docs, project memory or `.factory/` files; code that comes in, or a conflict you resolve by hand, still does (#162)
+
 ## [4.1.0] - 2026-12-19
 Run `/factory-init` in each repository after upgrading: the skills, the designer role and the design template changed (question tool, a brief per task, the lead starting from it, waiting once for the review, the advisor only in complex tasks).
 - Each task of a design has a `brief` (the goal, what to read first, the pattern to copy, what to avoid): the designer writes it, `design register` and `design approve` warn when it is missing, `task show` gives it with `design_sections` (the parts of the design that concern the task) so the lead no longer reads the whole design by default, and the board opens a task with its brief (or the change's goal), what it touches and what it depends on (#177)
@@ -71,23 +131,6 @@ Run `/factory-init` in each repository after upgrading: the skills, the designer
 - The lead consults the advisor on the plan only in `complex` tasks, and in any task when it is stuck; no longer before every review (#172)
 - `swfactory quick start "<what>" --idea I-N` retires a board idea and records its text in the quick change, and `quick drop` returns that text if the quick change is dropped (#169)
 - `swfactory task verify` now runs on a `to_merge` task when `task update` merged code from the base branch and `freshness` says verification must be repeated, updating the recorded evidence while keeping the task in `to_merge` (#243).
-## [4.2.0] - 2026-12-21
-Run `/factory-init` in each repository after upgrading: the skills and the designer, reviewer and design critic roles changed (recording the critical review, asking for changes, waiting for sensitive approvals, the code scanning question, what to repeat when the base moves).
-- Antigravity reviewers are now told in their brief to run `swfactory` commands outside the sandbox (`BypassSandbox: true`) and read diffs one file at a time rather than in full, and `swfactory` no longer passes `--effort` to `agy` (#240)
-- Claude Code starts again when `[agents] mcp` is `"none"` or a list of server names: the prompt was read as one more MCP config file (#239)
-- A review can mark a change constraint that does not concern the task `not_applicable`, with its reason, instead of claiming it is `satisfied` (#244)
-- Small errors in the agents' instructions: the paths of the roles, where the lead finds its session id, the merge steps of `/factory-quick` only when merging, repositories that edit their ADRs, and designs whose tasks must each leave the base branch green (#168)
-- A review whose reviewer could not run `swfactory` (an Antigravity sandbox) is no longer lost: the reviewer saves its report in a fixed file and swfactory delivers it once the agent goes idle or ends, and `task wait` stops waiting and says so when the reviewer ended or stalled without a result (`status`, `task show` and the board show "the reviewer ended without a result"). Review ids are now 8 characters long, because models mistyped the long ones. (#160)
-- Once a review is recorded or cancelled, its reviewer's agent is closed (never the lead), and `status` lists agents still running for a done task as `lingering_agents`. (#161)
-- Running `swfactory` in a sandbox that cannot see the project's state now fails with `state_unreachable` (or `not_a_git_repo` with a hint, when not even Git is visible) and says to run it outside the sandbox (in Antigravity, `BypassSandbox: true`) instead of `task_not_found`; the Antigravity lead is told so when it starts. (#158)
-- `swfactory models` and model names read Orca's catalog again when its recent entries are compressed: on Python 3.14 or newer they are decoded, and otherwise swfactory asks `orca agent models` once; an agent that still cannot be read is named in a warning instead of silently showing an older list (#157)
-- With `[language] artifacts = "es"`, the approval and rejection commits (`Aprueba CHG-3`), the commit that updates skills in task workspaces and the pull request description are written in Spanish; other languages stay in English (#157)
-- `swfactory init --trial` run from a linked worktree now tests that worktree's configuration, `HEAD`, and uncommitted changes instead of the main checkout's base branch, and reports `branch` and `commit` (#166)
-- `swfactory task publish --wait-ci <minutes>` now also waits for the PR's CI when the person merges (`integrate = "pr"`, the default): it reports the result in `ci` and in `next_step` (failed: what to rework; still running: publish again; passed: ready to merge) and never merges. (#164)
-- `swfactory improve extract` says what a verify reused and its result instead of an empty list, and no longer blames the first swfactory command of a compound command for an error: those go to `swfactory_errors_ambiguous` (#170)
-- The board shows Antigravity's 5-hour and weekly quota when Orca reports it, and the warning before starting a task counts it too (#165).
-- With `[verify] exclusive = true`, a `task verify` that reuses every result no longer waits for another task's verify; it waits only when it has a check to run (#163).
-- Merging the base branch into a task (`task update`) no longer makes the verification and the review stale when it only brings docs, project memory or `.factory/` files; code that comes in, or a conflict you resolve by hand, still does (#162)
 
 ## [4.0.0] - 2026-12-16
 
@@ -746,7 +789,8 @@ First stable release, published as `swfactory` on PyPI.
 
 Initial development version (not published to a package registry).
 
-[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/MarianodelRio/swfactory/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/MarianodelRio/swfactory/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/MarianodelRio/swfactory/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/MarianodelRio/swfactory/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/MarianodelRio/swfactory/compare/v3.5.0...v4.0.0
