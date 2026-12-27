@@ -637,6 +637,25 @@ def test_collect_skips_subagent_scan_for_done_tasks(twenty, home, monkeypatch): 
     assert not any(p in done_ws for p in scanned)
 
 
+def test_fresh_data_after_an_action_waits_past_the_poll_timeout():
+    """The Pilot engine never decides on an old board, however slow the refresh (a slow Windows runner)."""
+    compute = Computing()
+    snapshot = cache.Snapshot(compute, interval=2.0, wait_timeout=0.05)
+    snapshot.get()
+    compute.value = 1
+    compute.release.clear()
+    snapshot.invalidate()
+    result: list[dict] = []
+    reader = threading.Thread(target=lambda: result.append(snapshot.data(fresh=True)), daemon=True)
+    reader.start()
+    reader.join(0.3)  # six poll timeouts
+    assert reader.is_alive() and not result
+    compute.release.set()
+    reader.join(5)
+    assert result and result[0]["value"] == 1
+    snapshot.close()
+
+
 def test_snapshot_bounded_wait_when_refresh_hangs():
     clock, compute = [0.0], Computing()
     snapshot = cache.Snapshot(compute, interval=2.0, clock=lambda: clock[0], wait_timeout=0.05)
