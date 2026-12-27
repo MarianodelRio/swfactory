@@ -92,7 +92,9 @@ CI_CHECK_MODES = ("defer", "local")
 AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
 DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
+WORKSPACE_ENV_PLACEHOLDERS = ("{number}", "{id}", "{port}", *(f"{{port+{i}}}" for i in range(1, 10)))
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
+_WORKSPACE_ENV_PLACEHOLDER = re.compile(r"(?<!\$)\{[^{}]*\}")
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -232,6 +234,27 @@ def _validate_workspace(workspace: dict[str, Any]) -> None:
     patterns = workspace["copy"]
     if not isinstance(patterns, list) or not all(_relative_path(p) for p in patterns):
         raise _invalid(f"workspace.copy must be a list of repository-relative file globs, got {patterns!r}")
+    if "port_base" in workspace:
+        port_base = workspace["port_base"]
+        if type(port_base) is not int or not 1 <= port_base <= 65526:
+            raise _invalid(f"workspace.port_base must be a TCP port number in 1..65526, got {port_base!r}")
+    if "env" in workspace:
+        env = workspace["env"]
+        if not isinstance(env, dict):
+            raise _invalid(f"workspace.env must be a table, got {env!r}")
+        for name, value in env.items():
+            if not isinstance(name, str) or not name.strip():
+                raise _invalid(f"workspace.env keys must be non-empty strings, got {name!r}")
+            if name.upper().startswith(("SWFACTORY_", "ORCA_")):
+                raise _invalid(f"workspace.env.{name} cannot start with SWFACTORY_ or ORCA_")
+            if not isinstance(value, str):
+                raise _invalid(f"workspace.env.{name} must be a string, got {value!r}")
+            for placeholder in _WORKSPACE_ENV_PLACEHOLDER.findall(value):
+                if placeholder not in WORKSPACE_ENV_PLACEHOLDERS:
+                    raise _invalid(
+                        f"workspace.env.{name} has an unknown placeholder {placeholder}; "
+                        f"allowed: {{number}}, {{id}}, {{port}}, {{port+1}}..{{port+9}}"
+                    )
 
 
 def _validate_agents_mcp(mcp: Any) -> None:

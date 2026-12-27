@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
@@ -26,8 +27,20 @@ class Run(NamedTuple):
     exit_code: int | None = None  # of a command that ended by itself
 
 
+def _child_env(env: Mapping[str, str | None] | None) -> dict[str, str] | None:
+    if not env:
+        return None
+    merged = dict(os.environ)
+    for key, value in env.items():
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    return merged
+
+
 def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
-        env: dict[str, str] | None = None) -> Run:
+        env: Mapping[str, str | None] | None = None) -> Run:
     """Run `command` (an argument list, never a shell) in `root/subdir` and write `log`: each line
     as it arrives, then the whole log again, masked as a whole (also when interrupted); `Run.output` is the
     tail of the output. `env` is added to this process's environment. After `timeout_minutes` the
@@ -42,7 +55,7 @@ def run(command: str, root: Path, subdir: str, log: Path, timeout_minutes: int,
             process = subprocess.Popen(
                 system.command_line(command), cwd=root / subdir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                env={**os.environ, **env} if env else None, **system.own_group())
+                env=_child_env(env), **system.own_group())
         except (ValueError, OSError) as exc:
             return _not_run(log, header, str(exc))
         try:
@@ -135,11 +148,12 @@ def run_capture(command: list[str] | str, cwd: Path, timeout: float) -> tuple[in
     return done.returncode, done.stdout
 
 
-def run_ready(command: str, cwd: Path, timeout: float) -> tuple[int | None, str]:
+def run_ready(command: str, cwd: Path, timeout: float,
+              env: Mapping[str, str | None] | None = None) -> tuple[int | None, str]:
     """Run a readiness `command` in `cwd` with `timeout` seconds; `(returncode, outcome_or_reason)`."""
     try:
         done = subprocess.run(system.command_line(command), cwd=cwd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
+                              encoding="utf-8", errors="replace", timeout=timeout, env=_child_env(env))
     except subprocess.TimeoutExpired:
         return None, f"timed out after {timeout:g} s"
     except (ValueError, OSError) as exc:

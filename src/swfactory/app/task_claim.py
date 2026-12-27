@@ -29,6 +29,7 @@ from swfactory.app import (
 from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, task_states
+from swfactory.store import workspace_numbers
 from swfactory.store.state import State
 
 
@@ -57,9 +58,19 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     start_ref = _approved_start(task["change"], base, ctx)
 
     ctx.store.create_claim(task_id, 1)
+    port_warnings: list[str] = []
     try:
         name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # the workspace and its branch
-        workspace = workspaces.create(name, start_ref, ctx.main_checkout, task_context.task_config(ctx))
+        cfg = task_context.task_config(ctx)
+        workspace = workspaces.create(name, start_ref, ctx.main_checkout, cfg)
+        workspace_numbers.ensure(
+            ctx.store.root,
+            ctx.main_checkout,
+            Path(workspace["path"]),
+            task_id=task_id,
+            port_base=cfg["workspace"].get("port_base"),
+            warnings=port_warnings,
+        )
         try:
             def start(state: State) -> State:
                 state = task_states.transition(state, "claim", current="ready")
@@ -76,7 +87,7 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise
     synced += _off_todo(task_id, ctx) + task_branch.push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
-    warnings = synced + hosts.register_repo(ctx.main_checkout, task_context.min_version(ctx))
+    warnings = port_warnings + synced + hosts.register_repo(ctx.main_checkout, task_context.min_version(ctx))
     warnings += hosts.update_card(Path(workspace["path"]), task_id, task["title"], "in_progress", next_action,
                                   discover=True)
     data = {"task": task_id, "state": "in_progress", "workspace": workspace["path"], "path": workspace["path"],
@@ -86,8 +97,11 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
 def _discard_workspace(workspace: dict[str, str], ctx: Context) -> None:
     """Remove a workspace that was just created and is not wanted (best effort)."""
+    ws_path = Path(workspace["path"])
     with contextlib.suppress(FactoryError):
-        workspaces.remove(Path(workspace["path"]), ctx.main_checkout, force=True)
+        workspaces.remove(ws_path, ctx.main_checkout, force=True)
+    with contextlib.suppress(FactoryError):
+        workspace_numbers.release(ctx.store.root, ws_path.name)
     with contextlib.suppress(FactoryError):
         if git.ref_exists(f"refs/heads/{workspace['branch']}", ctx.main_checkout):
             git.delete_branch(workspace["branch"], ctx.main_checkout)

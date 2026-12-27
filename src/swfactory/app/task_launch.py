@@ -68,7 +68,7 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
         raise FactoryError("workspace_missing", f"the workspace of {task_id} no longer exists", EXIT_PRECONDITION)
     ws = record["workspace"]
     assert ws is not None
-    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]))
+    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
     with system.exclusive_lock(workspaces.setup_lock(path)):  # not while a launcher runs it too
         done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
     code = 124 if done.exit_code is None else done.exit_code

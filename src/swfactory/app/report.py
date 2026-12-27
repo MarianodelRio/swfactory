@@ -51,7 +51,7 @@ KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "terminal": tuple(config.DEFAULTS["terminal"]),
     "review": (*config.DEFAULTS["review"], *config.OLD_REVIEW_KEYS, "max_rounds", "instructions"),
     "git": (*config.DEFAULTS["git"], "base"),
-    "workspace": (*config.DEFAULTS["workspace"], "root", "setup", "archive"),
+    "workspace": (*config.DEFAULTS["workspace"], "root", "setup", "archive", "port_base", "env"),
     "language": tuple(config.DEFAULTS["language"]),
     "board": tuple(config.DEFAULTS["board"]),
     "agents": (*config.DEFAULTS["agents"], *config.OLD_MODEL_KEYS),
