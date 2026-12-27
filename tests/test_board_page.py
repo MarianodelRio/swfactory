@@ -307,3 +307,160 @@ def test_no_null_child_is_given_to_replace_children() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if "replaceChildren(" in line:
                 assert ": null" not in line.split("replaceChildren(", 1)[1], f"{path.name}:{number}"
+
+
+def test_text_only_update_skips_flip_and_tick_skips_closed_usage_panel(tmp_path: Path) -> None:
+    from test_board import run_page
+
+    run_page(tmp_path, r"""(() => {
+const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+const assertEq = (got, want, msg) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) {
+    throw new Error(`${msg}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+  }
+};
+
+const byId = new Map();
+const getEl = (id) => {
+  if (!byId.has(id)) {
+    const el = new Element("div");
+    el.attrs.id = id;
+    byId.set(id, el);
+  }
+  return byId.get(id);
+};
+document.getElementById = getEl;
+
+let rectCalls = 0;
+const rects = new Map();
+let pendingRects = null;
+const setNextRects = (entries) => { pendingRects = entries; };
+const mainEl = getEl("main");
+const origReplace = mainEl.replaceChildren.bind(mainEl);
+mainEl.replaceChildren = (...nodes) => {
+  if (pendingRects) {
+    for (const [k, v] of pendingRects) rects.set(k, v);
+    pendingRects = null;
+  }
+  return origReplace(...nodes);
+};
+
+const animations = [];
+window.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+Object.defineProperty(Element.prototype, "dataset", {
+  get() {
+    const out = {};
+    for (const [k, v] of Object.entries(this.attrs)) {
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        out[camel] = v;
+      }
+    }
+    return out;
+  },
+});
+Element.prototype.getAttribute = function (k) {
+  return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+};
+Element.prototype.contains = function (other) {
+  if (other === this) return true;
+  for (const c of this.children) {
+    if (c instanceof Element && c.contains(other)) return true;
+  }
+  return false;
+};
+const matchesSelector = (el, sel) => sel.split(",").some((part) => {
+  const m = part.trim().match(/^\[data-key\^="([^"]+)"\]$/);
+  if (m) return (el.attrs["data-key"] || "").startsWith(m[1]);
+  if (part.trim() === "[data-key]") return "data-key" in el.attrs;
+  if (part.trim() === "[id]") return "id" in el.attrs;
+  return false;
+});
+Element.prototype.querySelectorAll = function (sel) {
+  const out = [];
+  const walk = (node) => {
+    for (const c of node.children) {
+      if (!(c instanceof Element)) continue;
+      if (matchesSelector(c, sel)) out.push(c);
+      walk(c);
+    }
+  };
+  walk(this);
+  return out;
+};
+Element.prototype.getBoundingClientRect = function () {
+  rectCalls += 1;
+  const key = this.attrs["data-key"];
+  return (key && rects.get(key)) || { left: 0, top: 0, width: 200, height: 100 };
+};
+Element.prototype.animate = function (keyframes, options) {
+  animations.push({ key: this.attrs["data-key"], keyframes, options });
+  return { cancel() {} };
+};
+Element.prototype.addEventListener = () => {};
+Element.prototype.querySelector = () => null;
+Element.prototype.classList = { add: () => {}, remove: () => {}, toggle: () => {} };
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+
+const makeData = (tasks) => ({
+  repo: "demo",
+  base: "main",
+  counts: { planning: 0, development: 0 },
+  providers: { installed: ["claude"], agent: "claude", reviewer: "claude" },
+  usage: [{ provider: "claude", plan: "max", usage_status: "ok",
+    session: { used_percent: 25, resets_at: "2099-01-01T00:00:00Z" },
+    weekly: { used_percent: 10, resets_at: "2099-01-07T00:00:00Z" } }],
+  groups: [],
+  ideas: [],
+  changes: [],
+  rejected: [],
+  tasks,
+  quick: [],
+});
+
+use(makeData([
+  { id: "T-1", change: "CHG-1", title: "First", column: "todo", state: "ready", next_step: "step 1" },
+  { id: "T-2", change: "CHG-1", title: "Second", column: "in_progress", state: "in_progress", next_step: "step a" },
+]));
+ui.view = "development";
+rects.set("card:T-1", { left: 10, top: 20, width: 200, height: 100 });
+rects.set("card:T-2", { left: 260, top: 20, width: 200, height: 100 });
+renderNow();
+
+// 1. Text-only update skips both getBoundingClientRect passes.
+rectCalls = 0;
+animations.length = 0;
+use(makeData([
+  { id: "T-1", change: "CHG-1", title: "First (edited)", column: "todo", state: "ready", next_step: "step 2" },
+  { id: "T-2", change: "CHG-1", title: "Second", column: "in_progress", state: "in_progress", next_step: "step b" },
+]));
+renderNow();
+assertEq(rectCalls, 0, "text-only update does not call getBoundingClientRect");
+assertEq(animations.length, 0, "text-only update does not animate");
+
+// 2. Column change measures positions and animates moved card.
+rectCalls = 0;
+animations.length = 0;
+use(makeData([
+  { id: "T-1", change: "CHG-1", title: "First (edited)", column: "in_progress", state: "in_progress",
+    next_step: "step 2" },
+  { id: "T-2", change: "CHG-1", title: "Second", column: "in_progress", state: "in_progress", next_step: "step b" },
+]));
+setNextRects([["card:T-1", { left: 260, top: 140, width: 200, height: 100 }]]);
+renderNow();
+assert(rectCalls > 0, "column change measures getBoundingClientRect");
+assertEq(animations.map((a) => a.key), ["card:T-1"], "moved card animates");
+
+// 3. tick() with usage panel closed builds no DOM nodes.
+let createdNodes = 0;
+const origCreate = document.createElement.bind(document);
+document.createElement = (tag) => { createdNodes += 1; return origCreate(tag); };
+tick();
+assertEq(createdNodes, 0, "tick() with closed usage panel builds no nodes");
+assertEq(getEl("usage-panel").children.length, 0, "closed usage panel stays empty");
+
+// 4. Opening the usage panel builds and renders its blocks.
+setUsageOpen(true);
+assert(createdNodes > 0, "opening usage panel builds nodes");
+assert(getEl("usage-panel").children.length > 0, "opened usage panel renders blocks");
+})();""", token="tok")
