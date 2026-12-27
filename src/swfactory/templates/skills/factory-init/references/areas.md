@@ -35,6 +35,18 @@ what `orca.yaml` runs; whether each worktree gets its own database, port and dep
 fresh worktree lacks (untracked files, installed packages); how big and slow the suite is, and
 tests that cannot run twice at once.
 
+Look for fixed ports and shared services, reporting file, line and key **names** (never `.env*`
+values):
+- Compose files: `ports:` with a literal host port, `container_name:`, volume or network `name:` or
+  `external:`.
+- `.env*`, `.env.example`, `workspace.copy`: key names such as `PORT`, `*_PORT`, `DATABASE_URL`,
+  `*_DB*`, `REDIS_URL`, `*_URL` with `localhost`.
+- Python / Ruby: fixed `DATABASES[...]["NAME"]` or `TEST`, `database.yml`, `alembic.ini`,
+  `conftest.py` URLs or ports.
+- Node: `.listen(N)`, `server.port`, Playwright `webServer`/`baseURL`/`reuseExistingServer`,
+  jest/vitest setup.
+- CI `services:` that checks need (also cross-referenced with area 3).
+
 ## 3. CI
 
 From `ci_jobs`, reading the workflows: what each job runs and how long it takes, which triggers and
