@@ -7,6 +7,7 @@ Raises FactoryError with these codes:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -27,7 +28,7 @@ from swfactory.app import (
     task_views,
 )
 from swfactory.app.task_context import Context
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
@@ -154,16 +155,23 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
+    reason: str | None = None  # why it did not merge, as a fixed code
     conflicts: list[str] = []
     scan: dict[str, Any] | None = None  # the PR's new code scanning alerts, when they were read
     cfg = task_context.task_config(ctx)
     scan_mode = str(cfg["git"]["code_scanning"])
     gate_out: dict[str, Any] = {}
 
+    head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = cast(PullRequest, pull_request) if pull_request else state.get("pull_request")
         state["published_at"] = now()
+        if pull_request and head:  # when this commit and this PR were first published: its CI starts then
+            seen = state.get("ci_since")
+            if not seen or seen.get("head") != head or seen.get("pr") != pull_request["number"]:
+                state["ci_since"] = {"head": head, "pr": pull_request["number"], "at": now()}
         return state
 
     record = ctx.store.update_task(task_id, apply, "publish")
@@ -179,6 +187,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
                        f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
                        "--feedback \"<what changed>\", or merge the PR yourself")
+            reason = "commits_added"
             warnings.append(blocker)
         elif should_merge:
             left_checks, left_acceptance = task_evidence.deferred_to_ci(
@@ -190,8 +199,12 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
                 checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
-                gate=_incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out))
+                gate=_incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
+                pushed_ago=_published_ago(record))
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
+            reason = landed.code
+            if reason == "review_gate" and gate_out.get("review_of_incoming", {}).get("started"):
+                reason = "incoming_review"
             scan = landed.code_scanning
             if landed.updated:
                 warnings.append(f"the base was merged into {branch} ({landed.updated[:9]}): the checks and reviews "
@@ -210,6 +223,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             except FactoryError:
                 merged_at = None
     elif should_merge:
+        reason = "no_pull_request"
         warnings.append(f"PR could not be opened without gh, so {branch} cannot be merged into {base} automatically"
                         if merge and mode != "merge" else
                         f"the task integrates by merge, but without gh it cannot be merged: merge {branch} "
@@ -224,20 +238,28 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     if scan is not None and pull_request:
         shown = task_remote_checks.code_scanning_view(scan_mode, scan, pull_request)
         data["code_scanning"] = shown
-        if shown["count"] and not (shown["blocked"] and blocker and "code scanning alert" in blocker):
+        if shown["count"] and not (shown["blocked"] and reason == "scanning_alerts"):
             warnings.append(task_remote_checks.scanning_line(shown, pull_request["number"]))
-        elif shown["status"] == "pending" and not (blocker and "code scanning" in blocker):
+        elif shown["status"] == "pending" and reason not in ("scanning_pending", "scanning_alerts"):
             warnings.append(f"code scanning has not analysed PR #{pull_request['number']}'s head commit yet (pending)")
         elif shown["status"] == "unavailable" and scan_mode == "block":
             warnings.append(f"code scanning could not be read ({_SCANNING_WHY.get(shown['why'], 'error')}): "
                             "the merge was not stopped by it")
     if blocker:
         data["next_step"] = blocker
+    if reason and not merged:
+        data["reason"] = reason
     if "review_of_incoming" in gate_out:
         data["review_of_incoming"] = gate_out["review_of_incoming"]
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def _published_ago(record: State) -> float | None:
+    """Seconds since the commit of the PR was first published, or None when that is not known."""
+    at = clock.parse_time((record.get("ci_since") or {}).get("at"))
+    return None if at is None else max(0.0, time.time() - at.timestamp())
 
 
 def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str,

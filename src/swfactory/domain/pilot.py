@@ -27,7 +27,8 @@ _WAITING_MERGE_CODES = frozenset({
     "incoming_review_running",
     "incoming_review_needed",
 })
-_MERGE_CODES = frozenset({"ready_to_merge", "not_published", "incoming_review_needed", "finished"})
+_MERGE_CODES = frozenset({"ready_to_merge", "not_published", "pushed_no_pr", "incoming_review_needed",
+                          "finished"})
 
 
 class NextInfo(TypedDict):

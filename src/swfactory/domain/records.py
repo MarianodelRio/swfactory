@@ -619,6 +619,7 @@ class TaskRecord(TypedDict):
     category_approvals: NotRequired[list[CategoryApproval]]
     rework: NotRequired[list[ReworkEntry]]
     ci_fix: NotRequired[CiFixRecord]
+    ci_since: NotRequired[dict[str, Any]]  # `head`, `pr` and when they were first published (`at`)
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
     approval_wait: NotRequired[ApprovalWait | None]

@@ -99,11 +99,15 @@ def check_pull_request(task_id: str, ctx: Context) -> tuple[dict[str, Any], list
     return {"task": task_id, "pull_request": number, "state": state, "merged": merged}, warnings
 
 
+class _ChangedMeanwhile(Exception):
+    """The task left the expected state before its merge could be recorded."""
+
+
 def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed: bool,
                 ctx: Context) -> list[str]:
     def apply(current: State) -> State:
         if current["state"] != state:
-            return current  # something else changed it meanwhile
+            raise _ChangedMeanwhile  # something else changed it: nothing is written
         if merged:
             if current["state"] == "to_merge":
                 current = task_states.transition(current, "merged")
@@ -117,11 +121,15 @@ def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed
     previous = ctx.store.read_task(task_id)
     prev_pr = previous.get("pull_request") if previous else None
     if merged:
-        record = ctx.store.update_task(task_id, apply, "merged")
+        event = "merged"
     elif state == "done" or (prev_pr.get("closed", False) if prev_pr else False) != closed:
-        record = ctx.store.update_task(task_id, apply, "awaiting_merge" if state == "done" else "pr_closed")
+        event = "awaiting_merge" if state == "done" else "pr_closed"
     else:
         return []
+    try:
+        record = ctx.store.update_task(task_id, apply, event)
+    except _ChangedMeanwhile:
+        return []  # whoever recorded it also tidied up
     workspace = record.get("workspace")
     task = task_catalog.catalog(ctx, sync=False).get(task_id)
     warnings = []

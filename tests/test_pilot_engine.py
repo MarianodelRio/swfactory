@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ from swfactory.board import pilot as board_pilot
 from swfactory.board import server as board_server
 from swfactory.cli.dispatch import main
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.domain import pilot as domain_pilot
 from swfactory.store import pilot as store_pilot
 from swfactory.store import runs
 from swfactory.store.state import TaskStore, empty_state, now
@@ -254,6 +256,20 @@ def test_crash_between_claim_and_launch_is_never_claimed_again(
     assert claims == 1
     rec = ctx.store.read_task(TASK)
     assert rec is not None and rec["state"] == "in_progress"
+    # the task is not left looking idle: it is held, and says why
+    held = store_pilot.read(ctx.store.root)["held"][TASK]
+    assert held["code"] == "agent_unknown" and "terminal crashed" in held["error"]
+    code, out = cli_why(pilot_repo, ctx)
+    assert code == "pilot_held" and "did not start" in out
+
+
+def cli_why(repo: Any, ctx: task_context.Context) -> tuple[str, str]:
+    """The `why` of the task as `swfactory status` computes it, and its words."""
+    from swfactory.app import task_status
+
+    rows = task_status.status(_ctx(repo))[0]["tasks"]
+    found = next(r for r in rows if r["id"] == TASK)["why"]
+    return found["code"], json.dumps(found)
 
 
 # --- AC 11: failure retried 1/5/15 then held + why pilot_held -------------------------------------
@@ -660,7 +676,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
             "task": tid, "branch": "w-merge", "integrate": "pr",
             "pull_request": {"number": 1}, "merged": False, "state": "to_merge",
             "ci": {"status": "pending", "failed": [], "pending": ["test"]},
-            "next_step": "PR #1 was not merged: CI is still running (test)",
+            "next_step": "PR #1 was not merged: CI is still running (test)", "reason": "ci_pending",
         }, []
 
     from swfactory.board import watch as board_watch
@@ -687,9 +703,8 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
                for e in store_pilot.read_log(ctx.store.root, limit=10))
 
 
-def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
-    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _red_ci_task(pilot_repo: Any, fake_gh: Any) -> task_context.Context:
+    """A published task whose CI failed, in Pilot mode."""
     (pilot_repo.root / ".factory" / "config.toml").write_text(
         '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
         '[git]\nci_fix = "once"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
@@ -718,6 +733,13 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
     job_url = "https://github.com/example/repo/actions/runs/100/job/11111"
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail", "link": job_url, "workflow": "CI"}])
     fake_gh.set_job_log("11111", "AssertionError: boom\n")
+    return ctx
+
+
+def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
+    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _red_ci_task(pilot_repo, fake_gh)
 
     launched: list[dict[str, Any]] = []
 
@@ -747,6 +769,27 @@ def test_engine_ci_fix_relaunches_previous_agent_and_skips_when_spent(
     snapshot.close()
     assert len(launched) == 1
     assert ctx.store.read_task(TASK)["state"] == "to_merge"
+
+
+def test_engine_ci_fix_that_does_not_launch_keeps_the_try_and_holds(
+    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _red_ci_task(pilot_repo, fake_gh)
+
+    def failing_launch(*_a: Any, **_k: Any) -> Any:
+        raise FactoryError("launch_failed", "terminal crashed", EXIT_PRECONDITION)
+
+    monkeypatch.setattr(task_launch, "launch", failing_launch)
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick(lock_held=True)
+    snapshot.close()
+
+    rec = ctx.store.read_task(TASK)
+    assert rec["state"] == "in_progress" and "ci_fix" not in rec
+    state = store_pilot.read(ctx.store.root)
+    assert state["held"][TASK]["action"] == "ci_fix" and state["tries"] == {}
+    assert cli_why(pilot_repo, ctx)[0] == "pilot_held"
 
 
 def test_engine_thread_retries_lock_and_takes_over_when_released(
@@ -849,3 +892,38 @@ def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
     assert invalidations == 0
     assert snapshot.get() == (body0, etag0)
     snapshot.close()
+
+
+@pytest.mark.parametrize("code", ["ci_pending", "turn_busy", "base_moved", "scanning_pending", "incoming_review"])
+def test_merge_wait_follows_the_reason_code_not_the_words(code: str) -> None:
+    assert board_pilot._merge_wait_reason({"reason": code, "next_step": "reworded"})
+
+
+def test_merge_failure_reason_code_is_not_a_wait() -> None:
+    assert board_pilot._merge_wait_reason({"reason": "ci_failed", "next_step": "CI is still running"}) is None
+
+
+def test_autopilot_retries_a_task_pushed_without_a_pull_request() -> None:
+    task = SimpleNamespace(id=TASK, why_code="pushed_no_pr", published_at=None)
+    facts = SimpleNamespace(landing_task=None, tasks=(task,))
+    hit = domain_pilot._rule_merge(facts, {"mode": "autopilot"}, now())  # type: ignore[arg-type]
+    assert hit is not None and (hit.action, hit.task) == ("merge", TASK)
+
+
+@pytest.mark.parametrize("code", ["ci_cancelled", "ci_log_unavailable"])
+def test_permanent_ci_fix_refusal_is_held_at_once(
+    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, code: str,
+) -> None:
+    ctx = _ctx(pilot_repo)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise FactoryError(code, "cannot be fixed", 3)
+
+    monkeypatch.setattr(board_pilot.app_pilot, "execute_action", refuse)
+    decision = {"action": "ci_fix", "task": TASK, "why_code": "ci_failed"}
+    engine._run_action(decision, store_pilot.read(ctx.store.root), ctx, now())
+    snapshot.close()
+    state = store_pilot.read(ctx.store.root)
+    assert state["held"][TASK]["code"] == "ci_failed" and state["tries"] == {}
