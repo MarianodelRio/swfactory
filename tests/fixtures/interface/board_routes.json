@@ -23,7 +23,9 @@
     "/api/tasks/dismiss-merge-warnings",
     "/api/tasks/unblock",
     "/api/tasks/recover",
-    "/api/tasks/cleanup"
+    "/api/tasks/cleanup",
+    "/api/pilot/mode",
+    "/api/pilot/pause"
   ],
   "get": [
     "/health",

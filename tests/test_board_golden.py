@@ -28,6 +28,7 @@ import swfactory
 from swfactory.app import (
     design,
     improve_run,
+    pilot,
     planning,
     reviewers,
     run_control,
@@ -152,6 +153,11 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("design-idea: idea wins over agent", server.DESIGN_IDEA, {"idea": "", "agent": "gpt"}),
     ("improve-start: missing scope", server.IMPROVE_START, {}),
     ("improve-start: bad agent", server.IMPROVE_START, {"all": True, "agent": "gpt"}),
+    ("pilot-mode: missing mode", server.PILOT_MODE, {}),
+    ("pilot-mode: bad max_running", server.PILOT_MODE, {"mode": "copilot", "max_running": "2"}),
+    ("pilot-mode: bad quota_threshold", server.PILOT_MODE, {"mode": "copilot", "quota_threshold": True}),
+    ("pilot-pause: missing paused", server.PILOT_PAUSE, {}),
+    ("pilot-pause: bad paused", server.PILOT_PAUSE, {"paused": "yes"}),
 ]
 
 
@@ -227,6 +233,8 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("drop-idea", server.DROP_IDEA, {"idea": "I-1"}),
     ("design-idea", server.DESIGN_IDEA, {"idea": "I-1", "agent": "claude"}),
     ("improve-start", server.IMPROVE_START, {"all": True, "agent": "claude"}),
+    ("pilot-mode", server.PILOT_MODE, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
+    ("pilot-pause", server.PILOT_PAUSE, {"paused": True}),
 ]
 
 
@@ -278,6 +286,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
             (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
             (improve_run, "improve_run", {"start": ({}, [])}),
+            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, [])}),
             (planning, "planning", {
                 "refuse_if_revising": None, "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),

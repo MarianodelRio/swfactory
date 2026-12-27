@@ -15,6 +15,7 @@ PARTS: tuple[str, ...] = (
     "js/core.js",
     "js/actions.js",
     "js/usage.js",
+    "js/pilot.js",
     "js/status.js",
     "js/planning.js",
     "js/development.js",

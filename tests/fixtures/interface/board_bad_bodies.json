@@ -479,6 +479,36 @@
     "code": "usage_error",
     "message": "'agent' must be claude or codex or antigravity, not 'gpt'"
   },
+  "pilot-mode: missing mode": {
+    "route": "/api/pilot/mode",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'mode' is required"
+  },
+  "pilot-mode: bad max_running": {
+    "route": "/api/pilot/mode",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'max_running' must be an integer"
+  },
+  "pilot-mode: bad quota_threshold": {
+    "route": "/api/pilot/mode",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'quota_threshold' must be an integer"
+  },
+  "pilot-pause: missing paused": {
+    "route": "/api/pilot/pause",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'paused' must be true or false"
+  },
+  "pilot-pause: bad paused": {
+    "route": "/api/pilot/pause",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'paused' must be true or false"
+  },
   "http: non-json content-type": {
     "route": "/api/tasks/launch",
     "status": 400,

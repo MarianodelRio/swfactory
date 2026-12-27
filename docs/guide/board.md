@@ -74,6 +74,14 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 
 The design viewer opens with the summary described above, with **Approve**, **Reject**, and **Request changes** when the design is awaiting approval.
 
+## Execution mode
+
+The header's **Execution mode** button shows whether swfactory is in **Copilot** (default), **Pilot**
+(`Pilot · 2/3`), **Paused**, or **Pilot stopped** (with a red dot when the engine stopped or hit
+an error). Opening it lets you switch between Copilot and Pilot, pause or continue, change how many
+tasks run at once and the quota threshold, and see the engine state, what comes next, and the last
+20 decisions. See [Pilot mode](pilot.md) for the rules.
+
 ## Usage
 
 The header shows a **Usage** button (with an amber dot from 80 % or a red dot at 100 % when a window
