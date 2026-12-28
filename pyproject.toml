@@ -38,7 +38,7 @@ Issues = "https://github.com/MarianodelRio/swfactory/issues"
 swfactory = "swfactory.entry:run"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
+dev = ["pytest>=8", "pytest-xdist>=3", "pytest-split>=0.10", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
 
 [build-system]
 requires = ["uv_build>=0.8,<0.14"]
