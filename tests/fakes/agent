@@ -102,7 +102,7 @@ def fire(event, payload):
     else:
         payload = {"hook_event_name": event, "session_id": "fake-session", "transcript_path": "/fake/transcript.jsonl",
                    **payload}
-    subprocess.run(command, input=json.dumps(payload).encode(), timeout=60, check=False)
+    subprocess.run(command, input=json.dumps(payload).encode(), timeout=120, check=False)  # Windows starts slowly
 
 
 fire_folder = os.environ.get("FAKE_AGENT_FIRE")

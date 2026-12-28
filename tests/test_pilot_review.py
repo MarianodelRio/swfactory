@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from conftest import CHANGE, TASK
+from launcher_support import wait_for
 from test_pilot_engine import _ctx, _make_engine, pilot_repo  # noqa: F401
 
 from swfactory.app import planning, task_claim, task_launch
@@ -96,11 +97,16 @@ def test_long_action_keeps_the_engine_running(pilot_repo: Any, monkeypatch: pyte
     holder = ctx.store.root / "locks" / "pilot.holder"
     seen: list[str] = []
 
+    def tick_at() -> str | None:
+        try:
+            return str(json.loads(holder.read_text())["last_tick_at"])
+        except PermissionError:  # Windows: the heartbeat is replacing the file right now
+            return None
+
     def slow_claim(*_a: Any, **_k: Any) -> tuple[dict[str, Any], list[str]]:
-        seen.append(json.loads(holder.read_text())["last_tick_at"])  # written before the action
+        seen.append(wait_for(tick_at, what="the holder"))  # written before the action
         clock[0] += 600
-        time.sleep(0.2)
-        seen.append(json.loads(holder.read_text())["last_tick_at"])
+        seen.append(wait_for(lambda: (at := tick_at()) and at > seen[0] and at, what="a heartbeat in the action"))
         raise FactoryError("boom", "boom", EXIT_PRECONDITION)
 
     monkeypatch.setattr(task_claim, "claim", slow_claim)
