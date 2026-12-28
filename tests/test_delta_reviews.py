@@ -106,11 +106,28 @@ def test_delta_review_full_after_merging_the_base(ctx, working, tmp_path):
 
 
 def test_delta_review_full_after_three_deltas_in_a_row(ctx, working, tmp_path):
-    kinds = []
-    for number in range(6):
-        change(working, ctx, name=f"src/fix{number}.py")
-        kinds.append("delta" in review(ctx, tmp_path)["run"])
-    assert kinds == [False, True, True, True, False, True]
+    first = review(ctx, tmp_path)
+    assert "delta" not in first["run"]
+
+    def seed_two_deltas(state):
+        base_run = state["review_runs"][-1]
+        base_report = state["reviews"][-1]
+        d1 = {**base_run, "id": "seed-d1", "delta": {"from_run": base_run["id"], "from_commit": base_run["commit"]}}
+        d2 = {**base_run, "id": "seed-d2", "delta": {"from_run": "seed-d1", "from_commit": base_run["commit"]}}
+        r1 = {**base_report, "run_id": "seed-d1", "round": base_report["round"] + 1}
+        r2 = {**base_report, "run_id": "seed-d2", "round": base_report["round"] + 2}
+        return {**state, "review_runs": [*state["review_runs"], d1, d2], "reviews": [*state["reviews"], r1, r2]}
+
+    ctx.store.update_task(TASK, seed_two_deltas, "seed two delta reviews")
+
+    change(working, ctx, name="src/fix1.py")
+    assert "delta" in review(ctx, tmp_path)["run"]
+
+    change(working, ctx, name="src/fix2.py")
+    assert "delta" not in review(ctx, tmp_path)["run"]
+
+    change(working, ctx, name="src/fix3.py")
+    assert "delta" in reviews.start(TASK, None, ctx)[0]["run"]
 
 
 def test_delta_review_full_without_a_new_commit_or_after_a_rewrite(ctx, working, tmp_path):
