@@ -146,19 +146,34 @@ def designer_asks(agent: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"kind": "needs_you", **activity.needs_say(needs, "The designer")}
 
 
+def designer_busy(agent: dict[str, Any] | None) -> bool:
+    """True when a live designer is working, starting, or waiting on an open subagent."""
+    return bool(
+        agent and agent.get("active")
+        and (agent.get("state") in ("starting", "working") or agent.get("subagent_running"))
+    )
+
+
 def designer_stopped(agent: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A live designer that ended its turn without asking anything."""
-    if agent and agent.get("active") and agent.get("state") == "idle":
+    """A live designer that ended its turn without asking anything or waiting on a subagent."""
+    if agent and agent.get("active") and agent.get("state") == "idle" and not agent.get("subagent_running"):
         return {"kind": "agent_stopped", **say("The designer is waiting for you")}
     return None
 
 
 def change_attention(change: dict[str, Any], designer: dict[str, Any] | None) -> dict[str, Any] | None:
     """What the person has to do for this change: answer its designer, or approve its design."""
-    if change["phase"] not in ("done", "rejected") and (asks := designer_asks(designer)):
+    phase = change["phase"]
+    if phase in ("done", "rejected"):
+        return None
+    if phase in ("approved", "in_development") and not change.get("revising"):
+        if designer and designer.get("active") and designer.get("state") == "waiting":
+            return designer_asks(designer)
+        return None
+    if asks := designer_asks(designer):
         return asks
-    if change["phase"] == "awaiting_approval":
-        if change.get("revising"):  # its designer is at work on the person's request: nothing to do yet
+    if phase == "awaiting_approval":
+        if change.get("revising") or designer_busy(designer):
             return None
         critique = change.get("critique") or {}
         if critique.get("status") == "running":  # it cannot be approved yet
@@ -170,7 +185,7 @@ def change_attention(change: dict[str, Any], designer: dict[str, Any] | None) ->
             return {"kind": "design_ready",
                     **say("The design is ready, but its review found {count} blocker", count=count)}
         return {"kind": "design_ready", **say("The design is ready: read it and approve it")}
-    if (change["phase"] == "in_design"
+    if (phase == "in_design"
             and (change.get("critique") or {}).get("status") != "running"
             and not change.get("revising")):
         return designer_stopped(designer)

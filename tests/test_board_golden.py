@@ -290,7 +290,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (improve_run, "improve_run", {"start": ({}, [])}),
             (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
             (planning, "planning", {
-                "refuse_if_revising": None, "set_group": ({}, []), "set_todo": ({}, []),
+                "refuse_if_revising": None, "finish_approval": [], "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),
                 "design_idea": ({}, []), "read": planning_data, "request_changes": ({"run": "r-des"}, []),
             }),

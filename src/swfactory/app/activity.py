@@ -87,7 +87,8 @@ def _agent(run: run_records.Run) -> dict[str, Any]:
             "task": (run.get("subject") or {}).get("id"),
             "since": run.get("started_at") or run["created_at"], "last_activity": run.get("last_event_at"),
             "detail": _text(detail), "error_kind": run.get("error_kind"), "terminal": run.get("terminal"),
-            "active": live, "can_reply": can_reply, "event_at": run.get("last_event_at") if can_reply else None}
+            "active": live, "subagent_running": live and run_records.has_open_subagent(run),
+            "can_reply": can_reply, "event_at": run.get("last_event_at") if can_reply else None}
 
 
 def _can_reply(run: run_records.Run) -> bool:

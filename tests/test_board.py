@@ -3013,13 +3013,13 @@ def test_collect_needs_you_and_agent_stopped(working, home):
     idea = collect(working, home)["ideas"][0]
     assert idea["attention"]["kind"] == "needs_you"
 
-    # Approved change being redesigned via change-subject run
+    # Approved change being redesigned via change-subject run: waiting raises needs_you; asking requires reapproval
     chg_id = TASK.rsplit("-", 1)[0]
     r_chg = runs.create(state, {"kind": "change", "id": chg_id}, "designer", "claude", "revise",
                         str(working.root), chg_id)
-    runs.update(state, r_chg["id"], lambda r: r.update(agent_state="asking", question="Confirm edit?"))
+    runs.update(state, r_chg["id"], lambda r: r.update(agent_state="waiting", notification="Allow edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
-    assert chg["attention"]["kind"] == "needs_you" and "Confirm edit?" in chg["attention"]["text"]
+    assert chg["attention"]["kind"] == "needs_you" and "waiting for you" in chg["attention"]["text"]
 
 
 def test_page_created_designer_paused_tone_and_resume_primary(tmp_path):

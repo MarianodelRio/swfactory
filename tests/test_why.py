@@ -487,3 +487,108 @@ def test_idle_designer_after_approval_does_not_claim_designer_needs_you(phase: s
     assert got["code"] == "tasks_waiting"
 
 
+@pytest.mark.parametrize("state", ("working", "starting"))
+def test_busy_designer_in_awaiting_approval_is_not_ready_for_person(state: str) -> None:
+    got = explain_change(
+        ChangeFacts(id="CHG-1", phase="awaiting_approval", designer=_run(state, role="designer")),
+        AT,
+    )
+    assert got["code"] == "designing"
+    assert got["who"] == "agent"
+
+    reapproval = explain_change(
+        ChangeFacts(id="CHG-1", phase="awaiting_approval", reapproval=True, designer=_run(state, role="designer")),
+        AT,
+    )
+    assert reapproval["code"] == "design_revising"
+    assert reapproval["who"] == "agent"
+
+
+def test_idle_designer_with_open_subagent_is_busy() -> None:
+    idle_with_sub = _run("idle", role="designer", subagent_running=True)
+    assert explain_change(ChangeFacts(id="CHG-1", phase="in_design", designer=idle_with_sub), AT)["code"] == "designing"
+    assert explain_change(
+        ChangeFacts(id="CHG-1", phase="awaiting_approval", designer=idle_with_sub), AT
+    )["code"] == "designing"
+    assert explain_idea(IdeaFacts(id="I-1", state="designing", designer=idle_with_sub), AT)["code"] == "designing"
+
+
+@pytest.mark.parametrize("state", ("asking", "error", "limited", "unstarted"))
+@pytest.mark.parametrize("phase", ("approved", "in_development"))
+def test_post_approval_designer_non_waiting_states_do_not_hide_tasks(phase: str, state: str) -> None:
+    task_why = explain_task(base_facts(state="ready", in_todo=False), AT)
+    got = explain_change(
+        ChangeFacts(
+            id="CHG-1",
+            phase=phase,
+            designer=_run(state, role="designer", question="Start CHG-1.1?", detail="boom"),
+            tasks=(("CHG-1.1", task_why),),
+        ),
+        AT,
+    )
+    assert got["code"] == "tasks_waiting"
+
+
+@pytest.mark.parametrize("phase", ("approved", "in_development"))
+def test_post_approval_designer_waiting_permission_still_shows(phase: str) -> None:
+    task_why = explain_task(base_facts(state="ready", in_todo=False), AT)
+    got = explain_change(
+        ChangeFacts(
+            id="CHG-1",
+            phase=phase,
+            designer=_run("waiting", role="designer"),
+            tasks=(("CHG-1.1", task_why),),
+        ),
+        AT,
+    )
+    assert got["code"] == "designer_permission"
+    assert got["who"] == "person"
+
+
+def test_app_why_detects_open_subagent_without_status_key(project, store) -> None:  # noqa: F811
+    from conftest import TASK
+    from launcher_support import set_liveness
+
+    from swfactory.app import planning, task_catalog, task_context
+    from swfactory.app import why as app_why
+    from swfactory.store import runs
+    from swfactory.store.state import empty_state
+
+    ctx = task_context.Context(project.root, store)
+    lead = runs.create(store.root, {"kind": "task", "id": TASK}, "lead", "claude", "p", str(project.root), "t")
+    set_liveness(store.root, lead["id"], "alive")
+    runs.record_event(store.root, lead["id"], "SubagentStart", {"agent_id": "sub-1", "agent_type": "Explore"})
+    runs.record_event(store.root, lead["id"], "Stop", {"last_assistant_message": "Waiting for explore."})
+    store.update_task(TASK, lambda _: {
+        **empty_state(TASK),
+        "state": "in_progress",
+        "workspace": {"branch": "feat/1", "path": str(project.root)},
+        "attempts": [{"id": 1, "agent": "claude", "run": lead["id"], "started_at": AT}],
+    }, "claim")
+    all_tasks = task_catalog.catalog(ctx, sync=False)
+    lead_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, all_tasks=all_tasks, at=AT)
+    assert lead_why["code"] == "working"
+
+    # A stale unclosed subagent (> 45 min) no longer counts as running
+    stale_at = "2026-12-28T23:00:00Z"
+    runs.update(store.root, lead["id"], lambda r: r["subagents"][0].update(started="2026-12-28T20:00:00Z"))
+    stale_why = app_why.explain_task(all_tasks[TASK], store.read_task(TASK), ctx, all_tasks=all_tasks, at=stale_at)
+    assert stale_why["code"] == "agent_idle"
+
+    # Idea-linked designer idle with an open subagent is seen by explain_changes too
+    planning.add_idea(store.root, "New idea")
+    designer = runs.create(store.root, {"kind": "idea", "id": "I-1"}, "designer", "claude", "p", str(project.root), "d")
+    set_liveness(store.root, designer["id"], "alive")
+    runs.record_event(store.root, designer["id"], "SubagentStart", {"agent_id": "sub-2", "agent_type": "critic"})
+    runs.record_event(store.root, designer["id"], "Stop", {"last_assistant_message": "Waiting for critic."})
+    planning._update(
+        store.root, lambda d: d.__setitem__("designers", {"CHG-0012": {"idea": "I-1", "run": designer["id"]}})
+    )
+    design_file = project.root / ".factory" / "changes" / "CHG-0012" / "design.md"
+    design_file.write_text(design_file.read_text(encoding="utf-8") + "\nEdited.\n", encoding="utf-8")
+    [chg_why] = app_why.explain_changes([], ctx)
+    assert chg_why["id"] == "CHG-0012"
+    assert chg_why["why"]["code"] == "design_revising"
+    assert chg_why["why"]["who"] == "agent"
+
+

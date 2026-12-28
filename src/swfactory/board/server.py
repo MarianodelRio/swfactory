@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import agents as agent_providers
-from swfactory.app import design, sync, task_catalog, task_merges, task_remote_checks
+from swfactory.app import design, planning, sync, task_catalog, task_merges, task_remote_checks
 from swfactory.app.task_context import Context
 from swfactory.board import audit as board_audit
 from swfactory.board import cache as board_cache
@@ -146,6 +146,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
             merges_at[0] = time.monotonic()
         catalog = task_catalog.catalog(ctx, sync=False)
         if jobs:
+            planning.close_approved_designers(ctx)
             board_merges.watch_merges(ctx, catalog=catalog)  # a merge on GitHub is noticed soon for to_merge tasks
         if usage["accounts"] is None or time.monotonic() - usage["at"] > board_usage.USAGE_SECONDS:
             usage.update(at=time.monotonic(), accounts=ctx.accounts(), base=ctx.base(), as_of=now())

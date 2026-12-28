@@ -87,6 +87,7 @@ function designSummary(change, summary, offered) {
   const crit = change.critique || {};
   const chips = [];
   if (change.revising) chips.push(h("span", { class: "tag info" }, tr("Designer is revising")));
+  else if (designerBusy(change)) chips.push(h("span", { class: "tag info" }, tr("Designing")));
   else if (change.phase === "awaiting_approval" && !reviewing(change)) chips.push(h("span", { class: "tag" }, tr("Awaiting your approval")));
   if (change.phase === "awaiting_approval") {
     if (crit.status === "running") chips.push(h("span", { class: "tag info" }, tr("Critical review running")));

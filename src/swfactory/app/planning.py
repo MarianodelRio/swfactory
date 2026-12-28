@@ -21,6 +21,7 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -30,7 +31,7 @@ from typing import Any, TypeVar, cast
 from swfactory.adapters.agents import commands as agents
 from swfactory.app import design, replies, reviewers, run_control, spawn, task_catalog, task_context
 from swfactory.app.task_context import Context
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import (
     EXIT_ERROR,
     EXIT_PRECONDITION,
@@ -56,6 +57,7 @@ IDEA_MAX = 300
 IDEA_TITLE_MAX = 120
 GROUP_MAX = 60
 REVISING_GRACE = 600  # seconds a resumed designer may take to show its first sign of life
+APPROVAL_CLOSE_GRACE = 300  # seconds after approval/last activity before an idle designer closes
 
 
 def _file(state_dir: Path) -> Path:
@@ -265,16 +267,67 @@ def retire_idea(state_dir: Path, idea_id: str, change_id: str) -> list[str]:
 
 
 def _designer_run(root: Path, change_id: str) -> runs.Run | None:
-    """The last designer run of the idea the change came from, or of the change itself, or None."""
+    """The last designer run of the change or of the idea it came from, or None."""
     designers = read(root).get("designers")
     holder = designers.get(change_id) if isinstance(designers, dict) else None
     idea = holder.get("idea") if isinstance(holder, dict) else None
+    entries = runs.for_subject(root, "change", change_id)
     if isinstance(idea, str) and idea:
-        mine = [r for r in runs.for_subject(root, "idea", idea) if r["role"] == "designer"]
-        if mine:
-            return mine[-1]
-    mine = [r for r in runs.for_subject(root, "change", change_id) if r["role"] == "designer"]
-    return mine[-1] if mine else None
+        entries += runs.for_subject(root, "idea", idea)
+    return max((r for r in entries if r["role"] == "designer"),
+               key=lambda r: (r["created_at"], r["id"]), default=None)
+
+
+def _close_designer(root: Path, run: runs.Run) -> bool:
+    """Stop a designer and, if it stopped, close its terminal when the opener supports it."""
+    stopped = run_control.stop(root, run["id"])
+    if stopped:
+        spawn.close(run)
+    return stopped
+
+
+def finish_approval(root: Path, change_id: str) -> list[str]:
+    """After an approval: drop the `revising` mark and close the change's idle designer, unless the
+    approval ran inside it (`close_approved_designers` closes that one later)."""
+    change = design.full_id(change_id)
+
+    def unmark(data: PlanningDocument) -> None:
+        data["designers"][change].pop("revising", None)
+
+    try:
+        holder = (read(root).get("designers") or {}).get(change)
+        if holder and "revising" in holder:
+            _update(root, unmark)
+        run = _designer_run(root, change)
+    except FactoryError:  # the approval is done: a corrupted planning file must not fail it
+        return []
+    if run is None or os.environ.get(runs.RUN_VARIABLE) == run["id"] or not runs.is_idle(run):
+        return []
+    if not _close_designer(root, run):
+        return [f"{change} was approved but its designer ({run['id']}) could not be stopped: close its terminal"]
+    return []
+
+
+def close_approved_designers(ctx: Context, *, at: str | None = None) -> None:
+    """Close the designers that stayed idle for `APPROVAL_CLOSE_GRACE` after their design's approval."""
+    now = clock.parse_time(at) or datetime.now(UTC)
+    for change_id, folder in design_model.change_folders(ctx.changes_dir):
+        try:
+            approval = design_model.approval_of(folder)
+            if not approval or (folder / "rejection.json").exists() or not design_model.is_current(folder):
+                continue
+            run = _designer_run(ctx.store.root, change_id)
+            if run is None or not runs.is_idle(run, now):
+                continue
+            approved_at = str(approval.get("approved_at") or "")
+            # Started or asked something after the approval: it is working on that, not left over.
+            if max(run["created_at"], str(run.get("last_reply_at") or "")) > approved_at:
+                continue
+            quiet_since = clock.parse_time(max(approved_at, str(run.get("last_event_at") or "")))
+            if quiet_since and (now - quiet_since).total_seconds() >= APPROVAL_CLOSE_GRACE:
+                _close_designer(ctx.store.root, run)
+        except (FactoryError, OSError):
+            continue
 
 
 def revising(root: Path, change_id: str, designers: object = None) -> DesignerRevising | None:
@@ -295,7 +348,7 @@ def revising(root: Path, change_id: str, designers: object = None) -> DesignerRe
     if run is None or runs.liveness(run) == "finished":
         return None
     state, event_at = run.get("agent_state"), run.get("last_event_at")
-    if state in ("starting", "working", "waiting"):
+    if state in ("starting", "working", "waiting") or (state == "idle" and runs.has_open_subagent(run)):
         return {"run": mark["run"], "at": mark["at"]}
     turn_ended = isinstance(event_at, str) and event_at > mark["at"] and run.get("last_event") != "sessionend"
     if state == "idle" and not turn_ended:  # a session ending (the restart) is not the end of the turn
