@@ -349,9 +349,18 @@ def test_every_process_kind_receives_workspace_env(project, tmp_path, monkeypatc
     assert verified["checks"]["results"]["envcheck"] == "passed"
     assert json.loads((ws_path / "ready_seen.json").read_text(encoding="utf-8")) == seen
 
-    # 6. quick proof in a workspace
-    q_entry, _ = quick.start("check proof env", ws_path, _ctx(project.root))
-    proof_script = ws_path / "proof_env.py"
+    # 6. quick proof in a quick worktree
+    q_entry, _ = quick.start("check proof env", _ctx(project.root))
+    q_path = Path(q_entry["path"])
+    q_ws = workspace_numbers.lookup(ctx.store.root, q_path)
+    assert q_ws is not None
+    q_seen = {
+        "SWFACTORY_WORKSPACE_NUMBER": str(q_ws["number"]),
+        "SWFACTORY_WORKSPACE_ID": q_ws["id"],
+        "SWFACTORY_PORT_BASE": str(q_ws["port_base"]),
+        "APP_PORT": str(q_ws["port_base"] + 2),
+    }
+    proof_script = q_path / "proof_env.py"
     proof_script.write_text(
         "import json, os, pathlib, sys; "
         "pathlib.Path('proof_seen.json').write_text(json.dumps({k: os.environ.get(k) for k in "
@@ -360,9 +369,9 @@ def test_every_process_kind_receives_workspace_env(project, tmp_path, monkeypatc
         encoding="utf-8",
     )
     with pytest.raises(FactoryError) as exc:
-        quick.proof_fails(q_entry["id"], f'"{sys.executable}" "{proof_script}" wrong', ws_path, _ctx(project.root))
+        quick.proof_fails(q_entry["id"], f'"{sys.executable}" "{proof_script}" wrong', _ctx(project.root))
     assert exc.value.code == "proof_not_failing"
-    assert json.loads((ws_path / "proof_seen.json").read_text(encoding="utf-8")) == seen
+    assert json.loads((q_path / "proof_seen.json").read_text(encoding="utf-8")) == q_seen
 
 
 def test_workspace_env_change_invalidates_verify_digest(repo):

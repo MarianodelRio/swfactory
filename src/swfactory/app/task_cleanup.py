@@ -65,14 +65,12 @@ def try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
 def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: bool) -> str | None:
     """Run the archive hook in the workspace. A failure refuses the removal unless `ignore_hook_failure`;
     then it is returned as the text of what failed, else None."""
-    command = workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive")
-    if not command:
-        return None
     path = task_context.workspace_path(record)
     ws = record["workspace"]
     assert ws is not None
-    env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
-    done = workspaces.run_hook(command, path, env, workspaces.ARCHIVE_TIMEOUT)
+    done = workspaces.run_archive(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
+    if done is None:
+        return None
     if done.exit_code == 0:
         return None
     why = (f"did not end in {workspaces.ARCHIVE_TIMEOUT} seconds" if done.exit_code is None

@@ -93,6 +93,7 @@ QuickEntry = TypedDict(
         "review": QuickReview,
         "pull_request": QuickPullRequest | None,
         "commit": str | None,
+        "path": str,
         "idea": NotRequired[QuickIdea],
     },
 )

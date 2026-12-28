@@ -5,7 +5,6 @@ from __future__ import annotations
 from swfactory.app import quick
 from swfactory.cli.spec import Command, Group, OneOf, arg, state_dir, task_context
 from swfactory.core.output import Compact, compact_checks
-from swfactory.store import paths
 
 QUICK_ID = arg("id")
 
@@ -20,7 +19,7 @@ QUICK = Group(
                 arg("what"),
                 arg("--idea", help="the board idea (I-N) this change comes from; it is retired"),
             ),
-            handler=lambda a: quick.start(a.what, paths.repo_root(), task_context(), idea_id=a.idea),
+            handler=lambda a: quick.start(a.what, task_context(), idea_id=a.idea),
             examples=(("x",),),
         ),
         Command(
@@ -37,9 +36,9 @@ QUICK = Group(
                 ),
             ),
             handler=lambda a: (
-                quick.proof_passes(a.id, paths.repo_root(), task_context())
+                quick.proof_passes(a.id, task_context())
                 if a.passes
-                else quick.proof_fails(a.id, a.fails, paths.repo_root(), task_context())
+                else quick.proof_fails(a.id, a.fails, task_context())
             ),
             compact=Compact(payload=("output",)),
             examples=(("Q-1", "--passes"), ("Q-1", "--fails", "pytest")),
@@ -48,7 +47,7 @@ QUICK = Group(
             name="quick check",
             help="run project checks and suggest review if risky",
             args=(QUICK_ID,),
-            handler=lambda a: quick.check(a.id, paths.repo_root(), task_context()),
+            handler=lambda a: quick.check(a.id, task_context()),
             compact=Compact(compact_checks, ("checks", "suggest_review")),
             examples=(("Q-1",),),
         ),
@@ -61,9 +60,7 @@ QUICK = Group(
                 arg("--review", choices=["passed"], help="mark review as passed"),
                 arg("--pr", type=int, help="pull request number"),
             ),
-            handler=lambda a: quick.finish(
-                a.id, a.why, a.review == "passed", a.pr, paths.repo_root(), task_context()
-            ),
+            handler=lambda a: quick.finish(a.id, a.why, a.review == "passed", a.pr, task_context()),
             examples=(("Q-1", "--why", "w"),),
         ),
         Command(

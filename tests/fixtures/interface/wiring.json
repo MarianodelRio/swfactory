@@ -369,7 +369,6 @@
       "fn": "quick.start",
       "args": [
         "fix bug",
-        "<REPO>",
         {
           "__type__": "Context",
           "main_checkout": "<MAIN>",
@@ -386,7 +385,6 @@
       "fn": "quick.proof_passes",
       "args": [
         "Q-1",
-        "<REPO>",
         {
           "__type__": "Context",
           "main_checkout": "<MAIN>",
@@ -402,7 +400,6 @@
       "args": [
         "Q-1",
         "pytest",
-        "<REPO>",
         {
           "__type__": "Context",
           "main_checkout": "<MAIN>",
@@ -417,7 +414,6 @@
       "fn": "quick.check",
       "args": [
         "Q-1",
-        "<REPO>",
         {
           "__type__": "Context",
           "main_checkout": "<MAIN>",
@@ -435,7 +431,6 @@
         "done",
         true,
         7,
-        "<REPO>",
         {
           "__type__": "Context",
           "main_checkout": "<MAIN>",
