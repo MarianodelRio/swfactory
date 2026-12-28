@@ -9,6 +9,7 @@ through `mask_secrets`. The warning wording lives in `design.critique_warnings`.
 Raises FactoryError with these codes:
 - critique_not_started (EXIT_PRECONDITION): `result` for a change with no round, or an unknown round.
 - critique_already_recorded (EXIT_PRECONDITION): `result` for a round that already has a result.
+- critique_no_critic (EXIT_PRECONDITION): `result` from an agent run with no critic subagent for the round.
 - usage_error (EXIT_USAGE): a verdict that is not pass/blockers, or blockers that do not match it.
 """
 
@@ -22,6 +23,7 @@ from typing import cast
 from swfactory.core import system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain.records import CritiqueRecord, CritiqueRound, CritiqueVerdict
+from swfactory.store import runs
 
 SCHEMA_VERSION = 1
 VERDICTS = ("pass", "blockers")
@@ -50,8 +52,10 @@ def _write(root: Path, record: CritiqueRecord) -> None:
     system.write_atomic(_path(root, record["change"]), json.dumps(masked, indent=2, ensure_ascii=False) + "\n")
 
 
-def start(root: Path, change: str, design_digest: str, agent: str | None = None) -> CritiqueRound:
-    """Open a round for the exact design version `design_digest`; returns the round."""
+def start(root: Path, change: str, design_digest: str, agent: str | None = None,
+          run: str | None = None) -> CritiqueRound:
+    """Open a round for the exact design version `design_digest`; `run` is the agent run that opened it.
+    Returns the round."""
     with system.exclusive_lock(root / "critiques" / f".{change}.mutex"):
         record: CritiqueRecord = read(root, change) or {
             "schema_version": SCHEMA_VERSION, "change": change, "rounds": [],
@@ -63,14 +67,31 @@ def start(root: Path, change: str, design_digest: str, agent: str | None = None)
             "agent": agent,
             "result": None,
         }
+        if run:
+            round_["run"] = run
         record["rounds"].append(round_)
         _write(root, record)
     return round_
 
 
+def _require_critic(root: Path, change: str, round_: CritiqueRound, run_id: str | None) -> None:
+    """Inside an agent run of the factory, a verdict needs a subagent of that run that started after
+    the round and finished. Outside a run, or in one whose hooks never reported, nothing tells."""
+    run = runs.read(root, run_id) if run_id else None
+    if run is None or not run.get("last_event"):
+        return
+    since = round_["started_at"]
+    if not any(s.get("ended") and (s.get("started") or "") >= since for s in run.get("subagents") or []):
+        raise FactoryError("critique_no_critic",
+                           f"no critic has run for this round of {change}: a verdict is what a critic subagent "
+                           "answered", EXIT_PRECONDITION,
+                           next="launch the design critic subagent, then record the result when it answers")
+
+
 def result(root: Path, change: str, round_id: str | None, verdict: str, blockers: list[str],
-           notes: str | None = None) -> CritiqueRound:
-    """Record what the critic found in a round (the latest one by default); returns the round."""
+           notes: str | None = None, run: str | None = None) -> CritiqueRound:
+    """Record what the critic found in a round (the latest one by default); returns the round.
+    `run` is the agent run recording it, if one does."""
     if verdict not in VERDICTS:
         raise FactoryError("usage_error", f"the verdict is one of {', '.join(VERDICTS)}", EXIT_USAGE)
     checked_verdict: CritiqueVerdict = "pass" if verdict == "pass" else "blockers"
@@ -95,6 +116,7 @@ def result(root: Path, change: str, round_id: str | None, verdict: str, blockers
                 EXIT_PRECONDITION,
                 next=f"swfactory design critique start {change}",
             )
+        _require_critic(root, change, round_, run)
         round_["result"] = {
             "at": now(),
             "verdict": checked_verdict,

@@ -5,8 +5,10 @@ import subprocess
 import pytest
 import yaml
 from conftest import CHANGE, DESIGN, FOLDER, cli, git
+from launcher_support import make_run
 
 from swfactory.cli.dispatch import main
+from swfactory.store import runs
 
 
 @pytest.fixture
@@ -304,22 +306,36 @@ def start_critique(capsys, verdict=None, *blockers, project=None, too_fast=False
         assert cli(capsys, "design", "critique", "result", CHANGE, "--verdict", verdict, *extra)[0] == 0
 
 
-def test_approving_while_the_critique_runs_asks_to_confirm(project, capsys):
+def test_nothing_approves_while_the_critique_runs(project, capsys, monkeypatch):
     start_critique(capsys)
     head = git("rev-parse", "HEAD", cwd=project.root)
-    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
-    assert (code, out["error"]["code"]) == (3, "critique_unconfirmed")
-    assert "still running" in out["error"]["details"][0]
+    for extra in ([], ["--confirm-critique"]):
+        code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", *extra)
+        assert (code, out["error"]["code"]) == (3, "critique_running")
+    monkeypatch.setattr("swfactory.cli.design.stdin_is_terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("asked for the id while the critique runs"))
+    code, out = cli(capsys, "design", "approve", CHANGE, "--confirm-critique")
+    assert (code, out["error"]["code"]) == (3, "critique_running")
     assert git("rev-parse", "HEAD", cwd=project.root) == head and not (project.root / FOLDER / "approval.json").exists()
-    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012", "--confirm-critique")
+
+
+def test_a_running_round_counts_even_if_an_older_one_saw_this_version(project, capsys):
+    start_critique(capsys, "pass", project=project)
+    (project.root / FOLDER / "design.md").write_text(DESIGN + "\nAn edit.\n")
+    start_critique(capsys)
+    (project.root / FOLDER / "design.md").write_text(DESIGN)  # back to the version the first round passed
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
+    assert (code, out["error"]["code"]) == (3, "critique_running")
+
+
+def test_a_round_whose_designer_is_gone_does_not_hold_the_approval(project, capsys, monkeypatch):
+    run = make_run(project.root / ".factory" / "state", project.root, role="designer")
+    monkeypatch.setenv("SWFACTORY_RUN", run["id"])
+    start_critique(capsys)
+    monkeypatch.delenv("SWFACTORY_RUN")
+    runs.update(project.root / ".factory" / "state", run["id"], lambda r: r.update(status="finished"))
+    code, out = cli(capsys, "design", "approve", CHANGE, "--message", "approve CHG-0012")
     assert code == 0, out
-    approval = json.loads((project.root / FOLDER / "approval.json").read_text())
-    assert sorted(approval) == [
-        "approved_at", "approved_by", "change", "confirmed_over_warning", "critique",
-        "design_digest", "message", "method",
-    ]
-    assert approval["critique"] == {"status": "running", "round": "C1", "verdict": None}
-    assert approval["confirmed_over_warning"] is True
 
 
 def test_approving_lists_the_open_blockers(project, capsys):

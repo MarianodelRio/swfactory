@@ -75,6 +75,7 @@ def transition(task: State, action: str, current: str | None = None, reason: str
         result["blocked_from"] = None
         result.pop("blocked_suggestion", None)
         result.pop("blocked_detail", None)
+        result.pop("redesign_from", None)
         return result
 
     target = TRANSITIONS.get((state, action))

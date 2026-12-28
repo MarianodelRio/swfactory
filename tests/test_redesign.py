@@ -117,6 +117,20 @@ def test_redesign_rejects_rejected_change(claimed, store, capsys):
     assert out["error"]["code"] == "task_not_found"  # a rejected change has no tasks to work on
 
 
+def test_the_unchanged_design_does_not_lift_a_requested_change(claimed, store, monkeypatch, capsys):
+    _fake_spawn(monkeypatch, store.root, claimed.root)
+    cli(capsys, "task", "redesign", TASK, "--reason", "Add field")
+    design_file = claimed.root / ".factory" / "changes" / "CHG-0012" / "design.md"
+    original = design_file.read_text()
+    for text in (original, original + "\nAn edit.\n", original):  # nothing, an edit, then the edit undone
+        design_file.write_text(text)
+        assert cli(capsys, "design", "show", "CHG-0012")[0] == 0
+        assert cli(capsys, "task", "show", TASK)[0] == 0
+        record = store.read_task(TASK)
+        assert (record["state"], record["blocked_reason"]) == ("blocked", "design_change_requested")
+        assert not record["notes"] and "lead_told" not in record
+
+
 def test_reapproval_continues_live_lead_and_records_history(claimed, store, monkeypatch, capsys):
     _fake_spawn(monkeypatch, store.root, claimed.root)
     cli(capsys, "task", "redesign", TASK, "--reason", "Add field")

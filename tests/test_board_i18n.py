@@ -265,7 +265,6 @@ def test_attention_items_carry_msg_matching_english_text() -> None:
     assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
     for chg in [
         {"phase": "awaiting_approval", "reapproval": True},
-        {"phase": "awaiting_approval", "reapproval": False, "critique": {"status": "running"}},
         {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1"]}},
         {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1", "b2"]}},
         {"phase": "awaiting_approval", "reapproval": False},

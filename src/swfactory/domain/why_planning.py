@@ -143,18 +143,18 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             say("Approve when it is done."),
             since=f.designer.last_event_at if f.designer else None,
         )
+    if f.critique_running:
+        return make_why(
+            "critique_running", "agent",
+            say("The design is being reviewed."),
+            say("You can approve after it."),
+        )
     if f.phase == "awaiting_approval" and f.reapproval:
         return make_why(
             "design_changed", "person",
             say("The approved design changed."),
             say("Read it and approve again."),
             command=f"swfactory design approve {f.id}",
-        )
-    if f.critique_running:
-        return make_why(
-            "critique_running", "agent",
-            say("The design is being reviewed."),
-            say("You can approve after it."),
         )
     if f.phase == "awaiting_approval":
         text_msg = (say("The design waits for your approval. {count} blocker(s) open.", count=f.blockers_count)

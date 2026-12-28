@@ -1,4 +1,6 @@
 // --- Planning -----------------------------------------------------------------------------------------
+// Its critical review has not answered: it cannot be approved yet.
+function reviewing(change) { return Boolean(change.critique && change.critique.status === "running"); }
 const PHASES = {
   awaiting_approval: { label: tr("Awaiting approval"), tone: "amber", ring: "waiting", order: 0 },
   in_development: { label: tr("In development"), tone: "blue", ring: "working", order: 3 },
@@ -16,7 +18,7 @@ function clearSearchButton() {
 function planningView() {
   const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
     .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
-  const awaiting = changes.filter((c) => c.phase === "awaiting_approval").length;
+  const awaiting = changes.filter((c) => c.phase === "awaiting_approval" && !reviewing(c)).length;
   const ideas = (data.ideas || []).filter((i) => matches(i.title, i.text));
   const sub = [trn("{count} feature", changes.length),
     awaiting ? tr("{count} awaiting approval", { count: awaiting }) : null,
@@ -199,7 +201,7 @@ function featureRow(change) {
       blockers ? [" ", h("span", { class: "tag warn", title: tr("The critical review left open blockers") }, trn("{count} blocker", blockers))] : null),
       needsYou ? h("span", { class: "ell alert-line", title: w ? whyTooltip(w) : designerWords(change) }, designerWords(change)) : null),
     h("span", { class: `st ${needsYou ? "amber" : phase.tone} who` }, designerNeeds ? tr("Designer needs you")
-      : change.reapproval && change.phase === "awaiting_approval" ? tr("Changed, awaiting approval") : phase.label,
+      : reviewing(change) ? tr("Critical review running") : change.reapproval && change.phase === "awaiting_approval" ? tr("Changed, awaiting approval") : phase.label,
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
     h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id, !actions), actions),

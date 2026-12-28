@@ -27,6 +27,7 @@ class CritiqueRound(TypedDict):
     started_at: str
     agent: str | None
     result: CritiqueResult | None
+    run: NotRequired[str]  # the agent run that opened the round, if one did
 
 
 class CritiqueRecord(TypedDict):
@@ -594,6 +595,7 @@ class TaskRecord(TypedDict):
     blocked_from: TaskState | None
     blocked_suggestion: NotRequired[TaskBlockedSuggestion]
     blocked_detail: NotRequired[str]
+    redesign_from: NotRequired[str | None]  # the approved design a change was asked of
     limit: NotRequired[Limit | None]
     limit_ack: NotRequired[str | None]
     workspace: Workspace | None
