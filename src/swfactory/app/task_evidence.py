@@ -20,6 +20,13 @@ def ci_kept_run(run: Mapping[str, Any]) -> bool:
     return bool(run.get("ci")) and run.get("status") in ("passed", "ci")
 
 
+def last_verify_passed(record: State) -> bool:
+    """Whether the last verify passed on committed code: the checks, and every AC proven or left to CI."""
+    checks: Mapping[str, Any] = record.get("checks") or {}
+    return (checks.get("status") == "passed" and not checks.get("dirty")
+            and all(ac.get("status") in ("verified", "deferred") for ac in record["acceptance"].values()))
+
+
 def stale_checks_reason(record: State, judge: Callable[..., freshness.Decision]) -> str | None:
     """Why the recorded checks do not cover what came in from the base, or None when they still hold."""
     runs = [r for r in record.get("verification_runs") or [] if r.get("checks")]

@@ -219,7 +219,7 @@ def _verifiable(task_id: str, ctx: Context) -> tuple[dict[str, Any], State]:
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "to_merge":
         fresh = task_evidence.task_freshness(task, record, task_context.task_config(ctx), ctx)
-        if fresh is not None and fresh["verify"] == "repeat":
+        if (fresh is not None and fresh["verify"] == "repeat") or not task_evidence.last_verify_passed(record):
             return task, record
     task_states.require(record, task_states.WORKING, "verify")
     return task, record
