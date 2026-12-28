@@ -253,3 +253,11 @@ def test_publish_with_merge_true_merges_pr_mode_task(done, fake_gh, capsys):
     assert data["state"] == "done"
     assert len(fake_gh.prs()) == 1
     assert fake_gh.prs()[0]["state"] == "MERGED"
+
+
+def test_republish_keeps_when_the_task_was_first_published(done, fake_gh, capsys):
+    publish(capsys)
+    done["store"].update_task(TASK, lambda s: {**s, "published_at": "2026-01-01T00:00:00Z"}, "x")
+    code, out = publish(capsys)
+    assert code == 0, out
+    assert done["store"].read_task(TASK)["published_at"] == "2026-01-01T00:00:00Z"

@@ -152,9 +152,8 @@ def _timeline_step(event_name: str, at: str, state: dict[str, Any],
         pr = _as_dict(state.get("pull_request"))
         num = pr.get("number")
         said = say("Published PR #{number}", number=num) if num is not None else say("Published")
-        when = _as_str(state.get("published_at"), at)
         return {"what": said["text"], "msg": said["msg"],
-                "who": {"role": "lead", "provider": provider}, "when": when}, False, prev_verify_passed
+                "who": {"role": "lead", "provider": provider}, "when": at}, False, prev_verify_passed
     if event_name == "merged":
         pr = _as_dict(state.get("pull_request"))
         num = pr.get("number")

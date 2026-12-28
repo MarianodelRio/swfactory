@@ -38,7 +38,9 @@ gates. When a task needs a human decision, its card says so, as always.
 If an action fails, Pilot tries again after 1, 5 and 15 minutes. Then it sets the task aside and its
 card says "The pilot could not start it: …" until you act, with the buttons it had before and
 **Retry** (`swfactory pilot retry <task>`), which clears that task's hold. Changing the mode or
-pressing Continue clears all of them.
+pressing Continue clears all of them. For a merge, the tries and the hold stay while the task only
+moves between the steps of merging (CI running, review of what came in, ready to merge…); they end
+when something else happens to it, such as a failed CI or requested changes.
 
 ## Turning it on and off
 

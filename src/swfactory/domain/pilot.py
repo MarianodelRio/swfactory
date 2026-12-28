@@ -12,6 +12,7 @@ from typing import Any, TypedDict
 from swfactory.core.clock import parse_time
 from swfactory.core.languages import say
 from swfactory.domain import limit_text, why
+from swfactory.domain.why_steps import same_step
 
 ACTIONS: tuple[str, ...] = ("start", "resume", "publish", "ci_fix", "merge")
 MODES: tuple[str, ...] = ("copilot", "pilot", "autopilot")
@@ -125,7 +126,8 @@ def _stale_entries(
             stale_held.append(str(tid))
             continue
         task = tasks_by_id.get(tid)
-        if task is None or (task.why_code != "pilot_held" and task.why_code != entry.get("code")):
+        if task is None or (task.why_code != "pilot_held"
+                            and not same_step(entry.get("action"), entry.get("code"), task.why_code)):
             stale_held.append(str(tid))
 
     stale_tries: list[str] = []
@@ -133,9 +135,9 @@ def _stale_entries(
         if not isinstance(entry, Mapping):
             stale_tries.append(str(key))
             continue
-        tid, _, _action = str(key).partition(" ")
+        tid, _, action = str(key).partition(" ")
         task = tasks_by_id.get(tid)
-        if task is None or task.why_code != entry.get("code"):
+        if task is None or not same_step(action, entry.get("code"), task.why_code):
             stale_tries.append(str(key))
     return stale_held, stale_tries
 
@@ -144,12 +146,12 @@ def _is_held(task: TaskPilotFact, state: Mapping[str, Any]) -> bool:
     if task.why_code == "pilot_held":
         return True
     entry = (state.get("held") or {}).get(task.id)
-    return isinstance(entry, Mapping) and entry.get("code") == task.why_code
+    return isinstance(entry, Mapping) and same_step(entry.get("action"), entry.get("code"), task.why_code)
 
 
 def _in_backoff(task_id: str, action: str, why_code: str, state: Mapping[str, Any], at: str) -> bool:
     entry = (state.get("tries") or {}).get(f"{task_id} {action}")
-    if not isinstance(entry, Mapping) or entry.get("code") != why_code:
+    if not isinstance(entry, Mapping) or not same_step(action, entry.get("code"), why_code):
         return False
     count = entry.get("count")
     if type(count) is not int or count < 1:

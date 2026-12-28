@@ -192,3 +192,54 @@ def test_board_shows_the_action_that_is_running(pilot_repo: Any) -> None:
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
     board = board_collect.collect(ctx, Path.home(), fetch_antigravity=False, active_action=("merge", TASK))
     assert board["pilot"]["next"]["text"] == f"Merging {TASK}"
+
+
+def test_a_task_whose_dependency_is_done_is_started(pilot_repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _ctx(pilot_repo)
+    dependent = f"{CHANGE}-02"
+    ctx.store.update_task(TASK, lambda _: {**empty_state(TASK), "state": "done", "merged_at": now()}, "merged")
+    planning.set_todo(dependent, False, ctx)
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    monkeypatch.setattr(task_launch, "launch", lambda *_a, **_k: ({"run": "run-1"}, []))
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick()
+    snapshot.close()
+    assert ctx.store.read_task(dependent) is not None, store_pilot.read_log(ctx.store.root)
+
+
+def test_an_error_after_the_merge_is_not_logged_as_not_merged(
+    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = _ctx(pilot_repo)
+    workspace = {"path": str(pilot_repo.add_worktree("w-done")), "branch": "w-done"}
+    ctx.store.update_task(TASK, lambda _: {**empty_state(TASK), "state": "to_merge", "workspace": workspace}, "finish")
+    store_pilot.update(ctx.store.root, lambda s: {
+        **s, "mode": "autopilot",
+        "tries": {f"{TASK} merge": {"count": 1, "at": "2026-01-01T00:00:00Z", "code": "finished"}},
+    })
+
+    def merged_then_fails(*_a: Any, **_k: Any) -> Any:
+        ctx.store.update_task(TASK, lambda s: {**s, "state": "done", "merged_at": now()}, "merged")
+        raise FactoryError("config_invalid", "bad placeholder", EXIT_PRECONDITION)
+
+    monkeypatch.setattr(board_pilot.app_pilot, "execute_action", merged_then_fails)
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick()
+    snapshot.close()
+    entry = next(e for e in store_pilot.read_log(ctx.store.root) if e["action"] == "merge")
+    assert (entry["outcome"], entry["text"], entry["error"]) == ("done", f"Merged {TASK}.", "bad placeholder")
+    state = store_pilot.read(ctx.store.root)
+    assert state["tries"] == {} and state["held"] == {}
+
+
+def test_merge_tries_keep_counting_when_the_merge_label_changes(pilot_repo: Any,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _ctx(pilot_repo)
+    engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
+    revision = store_pilot.read(ctx.store.root)["revision"]
+    engine._record_failure(TASK, "merge", "boom", "ready_to_merge", revision)
+    engine._record_failure(TASK, "merge", "boom", "incoming_review_needed", revision)
+    snapshot.close()
+    assert store_pilot.read(ctx.store.root)["tries"][f"{TASK} merge"]["count"] == 2

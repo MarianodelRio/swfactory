@@ -459,3 +459,11 @@ def test_explain_task_explicit_landing_none_does_not_read_lock(project, store, m
     app_why.explain_task(task, None, ctx, all_tasks=all_tasks)
     assert calls == 1
 
+
+
+@pytest.mark.parametrize("review_status", ["stale", "missing"])
+@pytest.mark.parametrize(("ci_state", "code"), [("failed", "ci_failed"), ("pending", "ci_running")])
+def test_failed_or_running_ci_wins_over_an_unreviewed_update(review_status: str, ci_state: str, code: str) -> None:
+    facts = base_facts(state="to_merge", pr_number=7, ci_checked=True, ci_state=ci_state,
+                       review_status=review_status, lead_run=None, liveness=None)
+    assert explain_task(facts, AT)["code"] == code

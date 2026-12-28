@@ -18,6 +18,7 @@ from swfactory.core import clock
 from swfactory.core.languages import say
 from swfactory.core.output import FactoryError
 from swfactory.domain import pilot as domain_pilot
+from swfactory.domain.why_steps import same_step
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import TaskStore
 
@@ -318,7 +319,8 @@ class PilotEngine:
             if state["revision"] != revision:
                 return state
             prev = state["tries"].get(key)
-            count = (int(prev["count"]) + 1) if (isinstance(prev, dict) and prev.get("code") == why_code) else 1
+            same = isinstance(prev, dict) and same_step(action, prev.get("code"), why_code)
+            count = int(prev["count"]) + 1 if same else 1
             if count > len(domain_pilot.BACKOFF_SECONDS):
                 state["tries"].pop(key, None)
                 state["held"][task_id] = {"action": action, "error": clean_err, "at": at, "code": why_code}
@@ -392,6 +394,14 @@ class PilotEngine:
                 data, warnings = done
             except FactoryError as exc:
                 self.snapshot_cache.invalidate()
+                if action == "merge" and (record := ctx.store.read_task(task_id)) and record["state"] == "done":
+                    # What failed came after the merge (tidying up): the task was merged.
+                    self._clear_tries(f"{task_id} {action}")
+                    store_pilot.append_log(self.state_dir, _said({
+                        "at": at, "mode": mode, "action": action, "task": task_id,
+                        "outcome": "done", "code": why_code, "error": exc.message,
+                    }, _done_msg(action, task_id)))
+                    return
                 if exc.code in _HOLD_CODES:
                     # A failed launch leaves the task somewhere else: the hold is on where it is now.
                     held_code = self._why_code_now(task_id) if exc.code == "lead_not_started" else why_code
