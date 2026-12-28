@@ -25,8 +25,8 @@ uv tool install .       # install the `swfactory` command from this checkout
 
 While working, run only what you touch (`uv run pytest tests/test_board.py`) or the tests that
 depend on the operating system (`uv run pytest -m platform`); run everything once before the PR.
-On pull requests CI runs everything on Linux and the `platform` subset on macOS and Windows; pushes
-to `main` run everything on all three. A new test module that exercises processes, paths, locks,
+On pull requests CI runs everything on Linux; pushes to `main` and releases run everything on all
+three (Linux, macOS, and Windows). A new test module that exercises processes, paths, locks,
 encodings or the Git/Orca/gh boundary goes in `PLATFORM_MODULES` (`tests/conftest.py`). The fake
 `orca` and `gh` answer inside the test process; mark a test `real_fakes` to spawn them.
 
