@@ -535,7 +535,6 @@
     "one": "El diseño está listo, pero su revisión encontró {count} bloqueante",
     "other": "El diseño está listo, pero su revisión encontró {count} bloqueantes"
   },
-  "The design is ready, but its review is still running": "El diseño está listo, pero su revisión sigue en curso",
   "The design is ready: read it and approve it": "El diseño está listo: léelo y apruébalo",
   "The design of {change} is not approved.": "El diseño de {change} no está aprobado.",
   "The design waits for your approval.": "El diseño espera tu aprobación.",

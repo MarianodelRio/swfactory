@@ -2170,6 +2170,7 @@ def test_board_approve_with_a_critique_asks_then_confirms(live, project):  # noq
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012", "confirm": True}, token)
     assert status == 200, answer
     assert "The design changed after its last critique" in board_page.page()
+    assert 'change.critique.status === "running"' in board_page.page()  # Approve is disabled while it is reviewed
 
 
 def test_a_running_critique_shows_on_the_change_row(working, home):
@@ -2182,7 +2183,8 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     critiques.start(working.root / ".factory" / "state", "CHG-0013", design_model.digest(valid))
     change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
     assert change["critique"]["status"] == "running"
-    assert change["attention"]["text"] == "The design is ready, but its review is still running"
+    assert change["attention"] is None  # not ready: nothing for the person to do yet
+    assert change["why"]["code"] == "critique_running"
 
 
 # --- Answering and discussing from the board (#183) -----------------------------------------------

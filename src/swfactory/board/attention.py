@@ -161,11 +161,11 @@ def change_attention(change: dict[str, Any], designer: dict[str, Any] | None) ->
     if change["phase"] == "awaiting_approval":
         if change.get("revising"):  # its designer is at work on the person's request: nothing to do yet
             return None
+        critique = change.get("critique") or {}
+        if critique.get("status") == "running":  # it cannot be approved yet
+            return None
         if change["reapproval"]:
             return {"kind": "design_changed", **say("The design changed: read it and approve it again")}
-        critique = change.get("critique") or {}
-        if critique.get("status") == "running":
-            return {"kind": "design_ready", **say("The design is ready, but its review is still running")}
         if critique.get("blockers"):
             count = len(critique["blockers"])
             return {"kind": "design_ready",

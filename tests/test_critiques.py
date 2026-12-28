@@ -1,12 +1,14 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import CHANGE, DESIGN, FOLDER, cli
+from launcher_support import make_run
 
 from swfactory.app import design
 from swfactory.domain import design_model
-from swfactory.store import critiques
+from swfactory.store import critiques, runs
 
 
 @pytest.fixture
@@ -140,3 +142,58 @@ def test_too_fast_critique_adds_flag_and_warning(project, capsys):
     critique = shown(capsys)
     assert not critique.get("too_fast")
     assert design.critique_warnings(CHANGE, critique) == []
+
+
+@pytest.fixture
+def designer(project, monkeypatch):
+    """A designer run of the factory, whose hooks have reported."""
+    state = project.root / ".factory" / "state"
+    run = make_run(state, project.root)
+    monkeypatch.setenv("SWFACTORY_RUN", run["id"])
+    runs.record_event(state, run["id"], "SessionStart", {})
+
+    def event(name, agent_id):
+        runs.record_event(state, run["id"], name, {"agent_id": agent_id, "agent_type": "general-purpose"})
+
+    return event
+
+
+def record_pass(capsys):
+    return cli(capsys, "design", "critique", "result", CHANGE, "--verdict", "pass")
+
+
+def test_a_run_cannot_record_a_verdict_without_a_critic(designer, capsys):
+    designer("SubagentStart", "research")  # a subagent from before the round is not its critic
+    designer("SubagentStop", "research")
+    state_file = next((Path.cwd() / ".factory/state/runs").glob("*.json"))
+    stored = json.loads(state_file.read_text())
+    stored["subagents"][0]["started"] = "2000-01-01T00:00:00Z"
+    state_file.write_text(json.dumps(stored))
+    cli(capsys, "design", "critique", "start", CHANGE)
+    code, out = record_pass(capsys)
+    assert (code, out["error"]["code"]) == (3, "critique_no_critic")
+    designer("SubagentStart", "critic")  # still reading
+    assert record_pass(capsys)[1]["error"]["code"] == "critique_no_critic"
+    designer("SubagentStop", "critic")
+    code, out = record_pass(capsys)
+    assert code == 0, out
+
+
+def test_one_critic_does_not_serve_the_next_round(designer, capsys):
+    cli(capsys, "design", "critique", "start", CHANGE)
+    designer("SubagentStart", "critic")
+    designer("SubagentStop", "critic")
+    assert record_pass(capsys)[0] == 0
+    record = critiques.read(Path.cwd() / ".factory/state", CHANGE)
+    record["rounds"][0]["started_at"] = "2999-01-01T00:00:00Z"  # as if the next round started after it
+    record_path_ = Path.cwd() / ".factory/state/critiques" / f"{CHANGE}.json"
+    record["rounds"].append({**record["rounds"][0], "id": "C2", "result": None})
+    record_path_.write_text(json.dumps(record))
+    assert record_pass(capsys)[1]["error"]["code"] == "critique_no_critic"
+
+
+def test_a_run_without_hooks_cannot_be_checked(project, capsys, monkeypatch):
+    run = make_run(project.root / ".factory" / "state", project.root)
+    monkeypatch.setenv("SWFACTORY_RUN", run["id"])
+    cli(capsys, "design", "critique", "start", CHANGE)
+    assert record_pass(capsys)[0] == 0

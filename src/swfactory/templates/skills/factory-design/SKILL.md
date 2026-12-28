@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@24 -->
+<!-- factory-template: skills/factory-design@25 -->
 
 # /factory-design
 
@@ -43,11 +43,12 @@ request.
 7. **Validate**: `swfactory design register <id> --json`; fix every error and warning and repeat
    until it is clean.
 8. **Self-review** with a subagent playing `references/roles/design_critic.md`: one round, and a
-   second only to confirm the fix of a blocker. Record it, so approving can warn if the review is
-   unfinished or found blockers: `swfactory design critique start <id> --json` just before
+   second only to confirm the fix of a blocker. Record it (approving is refused while the review runs,
+   and warns if it found blockers): `swfactory design critique start <id> --json` just before
    launching the critic, and when it answers `swfactory design critique result <id> --verdict
    pass|blockers --blocker "<text>" ...` (one `--blocker` per line of its `BLOCKERS:` block). Fix
-   the blockers, validate again if needed, and record a second round only to confirm the fix. After
+   the blockers, validate again if needed, and record a second round only to confirm the fix. A
+   verdict is only what a critic answered (`critique_no_critic`: launch it, never judge your own). After
    editing a design that was already critiqued, validate and run a short new critique round.
 9. **Present** goal, decisions, risks, plain ACs and tasks, open the file (`orca file open <path>` in
    Orca, else give its path) and

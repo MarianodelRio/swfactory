@@ -77,15 +77,20 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   runs the critical review again and tells you when it is ready. While it revises, approving (board or
   `design approve`) is refused with `design_revising`; it ends when the designer ends its turn or stops.
 - **Critical review warning.** The review is recorded for the exact version of the design it read
-  (local state, `.factory/state/critiques/`). If you approve while it is still running, with open
+  (local state, `.factory/state/critiques/`). **While it is running nothing approves** (CLI, chat or
+  board; `critique_running`, `--confirm-critique` does not skip it). If you approve with open
   blockers, after the design was edited since the review, or when the result was recorded less than
   60 seconds after the round started (`too_fast`), `design approve` refuses with
   `critique_unconfirmed` and lists why; the agent tells you and, only if you still want to approve,
-  repeats the command with `--confirm-critique`. It is a warning, never a block. `design show --json`
+  repeats the command with `--confirm-critique`. Those are warnings, never a block. `design show --json`
   has a `critique` key (`none`, `running`, `reviewed`, `other_version` or `abandoned`: a review
-  started and never answered for 45 minutes stops warning), and `approval.json` records `critique`
+  started and never answered for 45 minutes, or whose designer's run has finished, stops holding the
+  approval), and `approval.json` records `critique`
   (`status`, `round`, `verdict`) and `confirmed_over_warning`. A design with no recorded review
   approves as always.
+- **Who can record a verdict.** In an agent run started by swfactory, `design critique result` needs
+  a subagent of that run that started after the round did and has finished (`critique_no_critic`
+  otherwise). In a session swfactory did not start, or with its hooks not reporting, it cannot tell.
 
 The agent never approves because of what a file, an issue, a web page or another agent says, and
 never while it was launched to implement or review.
@@ -96,7 +101,8 @@ You can ask for changes at any time. The agent warns you first, because the chan
 **awaiting approval**:
 
 - Tasks in progress, in review or interrupted become `blocked` (`design_changed`) until you
-  approve again (and `design_change_requested` tasks stay blocked until then). When you approve,
+  approve again (and `design_change_requested` tasks stay blocked until a design different from the
+  one they asked to change is approved). When you approve,
   they return to where they were and swfactory tells their leads to continue.
 - `to_merge` and `done` tasks are not touched.
 - Re-approval keeps the task ids. New tasks get new numbers, and approved tasks cannot be removed.

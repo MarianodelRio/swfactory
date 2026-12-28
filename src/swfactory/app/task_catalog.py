@@ -43,11 +43,13 @@ def _tell_reapproved_lead(task_id: str, record: State, store: TaskStore,
 
 
 def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
-                     change_id: str | None = None, ctx: Context | None = None) -> list[str]:
+                     change_id: str | None = None, ctx: Context | None = None,
+                     digest: str | None = None) -> list[str]:
     """Keep the approved tasks of a change in step with its design: while the design does not match its
     approval, tasks in progress are blocked (`design_changed`); once it matches again (re-approval
     or a reverted edit), those tasks return to their previous state and their leads are told.
-    `done` tasks are not touched."""
+    A task whose lead asked for a change waits for another approved version: `digest` (the approved
+    design) must differ from the one it asked to change. `done` tasks are not touched."""
     warnings: list[str] = []
     for task_id in task_ids:
         stored = store.read_task(task_id)
@@ -57,7 +59,9 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
             block_fn = task_states.if_state(task_states.BLOCKED_BY_DESIGN_CHANGE, "block", task_states.DESIGN_CHANGED)
             store.update_task(task_id, block_fn, "design_changed")
         elif (approved and stored["state"] == "blocked"
-              and stored.get("blocked_reason") in task_states.DESIGN_BLOCK_REASONS):
+              and stored.get("blocked_reason") in task_states.DESIGN_BLOCK_REASONS
+              and not (stored.get("blocked_reason") == task_states.DESIGN_CHANGE_REQUESTED
+                       and stored.get("redesign_from") == digest)):
             updated = store.update_task(task_id, task_states.if_state(("blocked",), "reapprove", None), "reapproved")
             if updated["state"] != "blocked":
                 warning = _tell_reapproved_lead(task_id, updated, store, change_id, ctx)
@@ -67,7 +71,7 @@ def sync_with_design(task_ids: list[str], approved: bool, store: TaskStore,
 
 
 _catalog_lock = threading.Lock()
-_catalog_cache: dict[str, dict[str, tuple[tuple[Any, ...], bool, list[dict[str, Any]]]]] = {}
+_catalog_cache: dict[str, dict[str, tuple[tuple[Any, ...], bool, str | None, list[dict[str, Any]]]]] = {}
 
 
 def _file_stamp(path: Path) -> tuple[int, int] | None:
@@ -88,7 +92,7 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
     with _catalog_lock:
         dir_cache = dict(_catalog_cache.get(dir_key, {}))
     present: set[str] = set()
-    updates: dict[str, tuple[tuple[Any, ...], bool, list[dict[str, Any]]]] = {}
+    updates: dict[str, tuple[tuple[Any, ...], bool, str | None, list[dict[str, Any]]]] = {}
     for change_id, folder in folders:
         tasks_file = folder / "tasks.yaml"
         if not tasks_file.exists() or (folder / "rejection.json").exists():
@@ -99,13 +103,14 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
         stamp = (_file_stamp(design_file), _file_stamp(tasks_file), _file_stamp(approval_file))
         hit = dir_cache.get(change_id)
         if hit is not None and hit[0] == stamp:
-            approved, folder_tasks = hit[1], hit[2]
+            approved, digest, folder_tasks = hit[1], hit[2], hit[3]
             approval_present = stamp[2] is not None
         else:
             approval = design_model.approval_of(folder)
             current = design_model.digest(design_file.read_text(encoding="utf-8"))
             approved = approval is not None and approval.get("design_digest") == current
             approval_present = approval is not None
+            digest = approval.get("design_digest") if approval else None
             data = design_model.load_yaml(tasks_file.read_text(encoding="utf-8")) or {}
             folder_tasks = [
                 {**task, "change": change_id, "approved": approved,
@@ -113,10 +118,10 @@ def catalog(ctx: Context, sync: bool = True) -> dict[str, dict[str, Any]]:
                  "design_path": str(design_file)}
                 for task in data.get("tasks", [])
             ]
-            updates[change_id] = (stamp, approved, folder_tasks)
+            updates[change_id] = (stamp, approved, digest, folder_tasks)
         if sync and approval_present:
             sync_with_design([str(task["id"]) for task in folder_tasks], approved, ctx.store,
-                             change_id=change_id, ctx=ctx)
+                             change_id=change_id, ctx=ctx, digest=digest)
         for task in folder_tasks:
             tasks[str(task["id"])] = dict(task)  # callers may change their copy, never the cache
     with _catalog_lock:

@@ -35,8 +35,8 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
   the design for good: it leaves the list, its files stay in `.factory/changes/`, no code is deleted
   and a designer still working on it is stopped (`rejection.json` records the method `board`; the
   same as `swfactory design reject`). If its
-  critical review is still running, left open blockers or saw another version of the design, the
-  viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
+  critical review is still running, **Approve** is disabled until it answers; if it left open
+  blockers or saw another version of the design, the viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
 - **When a designer needs you.** When a designer asks you something, waits for a permission or ended its
   turn without finishing, the idea or feature row lights up in amber, says in one line what it wants and

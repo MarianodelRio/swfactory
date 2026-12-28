@@ -75,6 +75,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
     if folder is None:
         raise FactoryError("change_not_found", f"there is no change {change}", EXIT_PRECONDITION)
 
+    approval = design_model.approval_of(folder)
     designer, warnings = planning.request_redesign(change, task_id, reason, ctx)
 
     def apply(state: State) -> State:
@@ -85,6 +86,7 @@ def redesign(task_id: str, reason: str, ctx: Context) -> tuple[dict[str, Any], l
         else:
             updated = task_states.transition(state, "block", reason=task_states.DESIGN_CHANGE_REQUESTED)
         updated["blocked_detail"] = reason
+        updated["redesign_from"] = approval.get("design_digest") if approval else None
         return updated
 
     updated = ctx.store.update_task(task_id, apply, "redesign")

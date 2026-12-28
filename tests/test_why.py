@@ -263,6 +263,8 @@ CHANGE_CASES: list[tuple[ChangeFacts, str, str]] = [
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", revising=True), "design_revising", "agent"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", reapproval=True), "design_changed", "person"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", critique_running=True), "critique_running", "agent"),
+    (ChangeFacts(id="CHG-1", phase="awaiting_approval", critique_running=True, reapproval=True),
+     "critique_running", "agent"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", blockers_count=2), "awaiting_approval", "person"),
     (ChangeFacts(id="CHG-1", phase="in_design", designer=_run("idle", role="designer")), "designer_idle", "person"),
     (ChangeFacts(id="CHG-1", phase="in_design", designer=_run("working", role="designer")), "designing", "agent"),
