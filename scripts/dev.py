@@ -751,6 +751,26 @@ def _wait_pr_checks(
     return False, f"#{pr_num} checks timeout"
 
 
+_CI_FAILURE_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "action_required")
+
+
+def _reduce_ci_states(states: list[str]) -> str:
+    if not states:
+        return "pending"
+    for state in states:
+        if state in _CI_FAILURE_CONCLUSIONS:
+            return state
+    if "cancelled" in states:
+        return "cancelled"
+    if "pending" in states:
+        return "pending"
+    if all(state == "skipped" for state in states):
+        return "skipped"
+    if all(state in ("success", "skipped", "neutral") for state in states):
+        return "success"
+    return states[0]
+
+
 def _os_ci_summary(sha: str, main_root: Path) -> tuple[str, str]:
     run_res = _gh(
         "run", "list", "--branch", "main", "--workflow", "ci.yml",
@@ -766,17 +786,17 @@ def _os_ci_summary(sha: str, main_root: Path) -> tuple[str, str]:
     if view_res.returncode != 0 or not view_res.stdout.strip():
         return "pending", "pending"
     jobs = json.loads(view_res.stdout).get("jobs", [])
-    macos = "pending"
-    windows = "pending"
+    macos_states: list[str] = []
+    windows_states: list[str] = []
     for job in jobs:
         name = str(job.get("name", "")).lower()
         conclusion = job.get("conclusion")
-        state = str(conclusion) if conclusion else "pending"
+        state = str(conclusion).lower() if conclusion else "pending"
         if "macos" in name:
-            macos = state
+            macos_states.append(state)
         elif "windows" in name:
-            windows = state
-    return macos, windows
+            windows_states.append(state)
+    return _reduce_ci_states(macos_states), _reduce_ci_states(windows_states)
 
 
 def cmd_queue(args: argparse.Namespace) -> int:

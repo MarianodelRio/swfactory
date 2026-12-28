@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import CHANGE, DESIGN, FOLDER
+from conftest import CHANGE, DESIGN, FOLDER, build_once
 from test_board import board_task, collect, get, home, live, post, run_page  # noqa: F401
 
 from swfactory.adapters import git as swgit
@@ -57,28 +57,31 @@ def completed_review(repo, store, task_id, commit):
 
 
 @pytest.fixture
-def twenty(repo, fake_orca, home, monkeypatch, capsys):  # noqa: F811
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(twenty_tasks_design())
-    assert main(["design", "approve", CHANGE, "--message", "approve CHG-0012"]) == 0
-    capsys.readouterr()
+def twenty(repo, fake_orca, home, monkeypatch, capsys, snapshots, tmp_path):  # noqa: F811
+    def build():
+        folder = repo.root / FOLDER
+        folder.mkdir(parents=True)
+        (folder / "design.md").write_text(twenty_tasks_design())
+        assert main(["design", "approve", CHANGE, "--message", "approve CHG-0012"]) == 0
+        capsys.readouterr()
+        store = TaskStore(repo.root / ".factory" / "state")
+        for number, state in enumerate(STATES, 1):
+            if state is None:
+                continue
+            task, name = f"{CHANGE}-{number:02}", f"w{number}"
+            path = repo.add_worktree(name)
+            commit = repo.commit(f"src/{name}.py", "x = 1\n", "work", cwd=path)
+            run, report = completed_review(repo, store, task, commit)
+            reviewed = state in ("in_review", "to_merge")
+            record = {**empty_state(task), "state": state, "workspace": {"orca_id": f"repo::{path}", "branch": name},
+                      "attempts": [{"id": 1, "agent": "claude", "started_at": "2026-10-01T10:00:00Z"}],
+                      "review_runs": [run] if reviewed else [], "reviews": [report] if reviewed else []}
+            store.update_task(task, lambda _, record=record: record, "x")
+
+    build_once(snapshots, "twenty-board", tmp_path, monkeypatch, repo.root, build)
     store = TaskStore(repo.root / ".factory" / "state")
-    workspaces = {}
-    for number, state in enumerate(STATES, 1):
-        if state is None:
-            continue
-        task, name = f"{CHANGE}-{number:02}", f"w{number}"
-        path = repo.add_worktree(name)
-        commit = repo.commit(f"src/{name}.py", "x = 1\n", "work", cwd=path)
-        workspaces[task] = path
-        run, report = completed_review(repo, store, task, commit)
-        reviewed = state in ("in_review", "to_merge")
-        record = {**empty_state(task), "state": state, "workspace": {"orca_id": f"repo::{path}", "branch": name},
-                  "attempts": [{"id": 1, "agent": "claude", "started_at": "2026-10-01T10:00:00Z"}],
-                  "review_runs": [run] if reviewed else [], "reviews": [report] if reviewed else []}
-        store.update_task(task, lambda _, record=record: record, "x")
+    workspaces = {f"{CHANGE}-{number:02}": repo.root.parent / "worktrees" / f"w{number}"
+                  for number, state in enumerate(STATES, 1) if state is not None}
     return repo, store, workspaces
 
 
