@@ -10,15 +10,86 @@ Raises FactoryError with these codes:
 from __future__ import annotations
 
 import contextlib
+import os
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git, hosts
-from swfactory.app import spawn, task_catalog, task_context, workspaces
+from swfactory.app import run_control, spawn, task_catalog, task_context, workspaces
 from swfactory.app.task_context import Context
+from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import task_states
 from swfactory.store import runs, workspace_numbers
 from swfactory.store.state import State
+
+AUTO_RETIRE_QUIET_SECONDS = 10 * 60
+
+
+def _own_run_id() -> str:
+    return os.environ.get(runs.RUN_VARIABLE, "").strip()
+
+
+def _terminal_key(run: runs.Run) -> tuple[str, str] | None:
+    terminal = run.get("terminal")
+    opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
+    ref = terminal.get("ref") if terminal else None
+    if not ref or opener_name == "manual":
+        return None
+    return (opener_name, str(ref))
+
+
+def _close_terminals(task_runs: Sequence[runs.Run], seen: set[tuple[str, str]] | None = None) -> None:
+    seen_terminals = set() if seen is None else seen
+    for run in task_runs:
+        key = _terminal_key(run)
+        if key and key not in seen_terminals:
+            seen_terminals.add(key)
+            spawn.close(run)
+
+
+def retire_idle_agents(root: Path, task_id: str) -> list[runs.Run]:
+    """Stop every idle agent of `task_id` and close its terminal, one at a time under a lock.
+    Never stops the caller's own run (`SWFACTORY_RUN`). Returns the runs that were stopped."""
+    own_run = _own_run_id()
+    retired: list[runs.Run] = []
+    seen: set[tuple[str, str]] = set()
+    with system.exclusive_lock(root / ".retire.mutex"):
+        for run in runs.list_runs(root, {"kind": "task", "id": task_id}):
+            if run["id"] == own_run or not runs.is_idle(run):
+                continue
+            if run_control.stop(root, run["id"]):
+                _close_terminals([run], seen)
+                retired.append(run)
+    return retired
+
+
+def _idle_agents(task_runs: Sequence[runs.Run]) -> list[runs.Run]:
+    own_run = _own_run_id()
+    return [run for run in task_runs if run["id"] != own_run and runs.is_idle(run)]
+
+
+def _busy_agents(task_runs: Sequence[runs.Run]) -> list[dict[str, Any]]:
+    own_run = _own_run_id()
+    return [{"run": run["id"], "role": run["role"], "provider": run["provider"]}
+            for run in task_runs
+            if runs.liveness(run) == "alive" and (run["id"] == own_run or not runs.is_idle(run))]
+
+
+def _quiet_enough(record: State, idle: Sequence[runs.Run]) -> bool:
+    merged_at = clock.parse_time(record.get("merged_at"))
+    if merged_at is None:
+        return False
+    latest = merged_at
+    for run in idle:
+        event_at = clock.parse_time(run.get("last_event_at") or run.get("started_at") or run.get("created_at"))
+        if event_at is None:
+            return False
+        if event_at > latest:
+            latest = event_at
+    now_dt = clock.parse_time(clock.now())
+    return now_dt is not None and (now_dt - latest).total_seconds() >= AUTO_RETIRE_QUIET_SECONDS
 
 
 def record_merge_warnings(task_id: str, warnings: list[str], ctx: Context) -> None:
@@ -39,27 +110,35 @@ def record_merge_warnings(task_id: str, warnings: list[str], ctx: Context) -> No
     ctx.store.update_task(task_id, apply, "merge_warnings")
 
 
-def try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
-    """Close ended agents' terminals and clean up when `git.cleanup` is `always`. Never closes a
-    terminal while any run of the task is still alive; never raises."""
-    if alive := workspace_in_use(task_id, ctx):
-        return [f"the workspace of {task_id} was kept: {_in_use_refusal(task_id, alive).message}"]
+def _try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
+    record = ctx.store.read_task(task_id)
+    if record is None:
+        return []
+    path = task_context.workspace_path(record)
+    if path.is_dir() and git.run(["status", "--porcelain"], path).splitlines():
+        return [f"the workspace of {task_id} was kept: the workspace of {task_id} has uncommitted files"]
     task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
-    seen_terminals: set[tuple[str, str]] = set()
-    for run in task_runs:
-        terminal = run.get("terminal")
-        opener_name = str((terminal.get("opener") if terminal else None) or hosts.LEGACY_OPENER)
-        ref = terminal.get("ref") if terminal else None
-        if not ref or opener_name == "manual":
-            continue
-        key = (opener_name, str(ref))
-        if key not in seen_terminals:
-            seen_terminals.add(key)
-            spawn.close(run)
+    if busy := _busy_agents(task_runs):
+        return [f"the workspace of {task_id} was kept: {_in_use_refusal(task_id, busy).message}"]
+    idle = _idle_agents(task_runs)
+    retired: list[runs.Run] = []
+    if idle:
+        if not _quiet_enough(record, idle):
+            return []
+        retired = retire_idle_agents(ctx.store.root, task_id)
+    seen = {k for r in retired if (k := _terminal_key(r))}
+    _close_terminals([r for r in task_runs if runs.liveness(r) != "alive"], seen)
     try:
         return cleanup(task_id, ctx)[1]
     except FactoryError as exc:
         return [f"the workspace of {task_id} was kept: {exc.message}"]
+
+
+def try_auto_cleanup(task_id: str, ctx: Context) -> list[str]:
+    """Retire idle agents once quiet for 10 minutes, close terminals and clean up when `git.cleanup`
+    is on. Never stops a busy agent or cleans a dirty workspace; never raises."""
+    with system.exclusive_lock(ctx.store.root / ".cleanup.mutex"):
+        return _try_auto_cleanup(task_id, ctx)
 
 
 def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: bool) -> str | None:
@@ -84,15 +163,18 @@ def _archive(task_id: str, record: State, ctx: Context, ignore_hook_failure: boo
 
 
 def workspace_in_use(task_id: str, ctx: Context) -> list[dict[str, Any]]:
-    """The agents of a task (lead, reviewer, subagents...) whose process is still alive: removing the
-    workspace under them would break them. Read-only."""
-    return [{"run": run["id"], "role": run["role"], "provider": run["provider"]}
-            for run in runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
-            if runs.liveness(run) == "alive"]
+    """The busy agents of a task (lead, reviewer, subagents...) whose process is still alive: removing
+    the workspace under them would break them. Idle agents are not listed (they are retired). Read-only."""
+    return _busy_agents(runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id}))
 
 
-def _in_use_refusal(task_id: str, alive: list[dict[str, Any]]) -> FactoryError:
-    who = ", ".join(f"the {a['role']} ({a['provider']})" if a.get("provider") else f"the {a['role']}" for a in alive)
+def _format_agents(agents: Sequence[Mapping[str, Any]]) -> str:
+    return ", ".join(f"the {a['role']} ({a['provider']})" if a.get("provider") else f"the {a['role']}"
+                     for a in agents)
+
+
+def _in_use_refusal(task_id: str, alive: Sequence[Mapping[str, Any]]) -> FactoryError:
+    who = _format_agents(alive)
     return FactoryError("workspace_in_use", f"{who} of {task_id} still {'runs' if len(alive) == 1 else 'run'} in its "
                         "workspace: close or stop it first", EXIT_PRECONDITION,
                         [f"{a['role']} {a['run']}" for a in alive])
@@ -111,16 +193,22 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
     leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
     ignored = git.ignored_paths(path) if present else []
     refusal: dict[str, Any] | None = None
-    alive = workspace_in_use(task_id, ctx)
-    if alive:
-        error = _in_use_refusal(task_id, alive)
-        refusal = {"code": error.code, "message": error.message, "details": [f"{a['role']} {a['run']}" for a in alive]}
+    task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
+    busy = _busy_agents(task_runs)
+    idle = _idle_agents(task_runs)
+    if busy:
+        error = _in_use_refusal(task_id, busy)
+        refusal = {"code": error.code, "message": error.message, "details": [f"{a['role']} {a['run']}" for a in busy]}
     elif leftovers:
         refusal = {"code": "workspace_not_clean", "message": f"the workspace of {task_id} has uncommitted files: "
                    "commit or discard them first", "details": leftovers[:20]}
     hook = bool(present and workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive"))
-    steps = [f"Run the archive hook, then remove the workspace {path}." if hook else
-             f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone)."]
+    steps: list[str] = []
+    if idle:
+        noun = "terminal" if len(idle) == 1 else "terminals"
+        steps.append(f"Stop {_format_agents(idle)} (idle) and close {'its' if len(idle) == 1 else 'their'} {noun}.")
+    steps.append(f"Run the archive hook, then remove the workspace {path}." if hook else
+                 f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone).")
     if branch:
         steps.append(f"Delete the local branch {branch} (the merge is on the base branch).")
     return {"task": task_id, "state": record["state"], "path": str(path), "workspace_present": present,
@@ -132,9 +220,9 @@ def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
 def cleanup(task_id: str, ctx: Context, keep: bool = False,
             ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Remove a merged task's workspace and its local branch (or, with `keep`, record that the
-    person keeps them). Refused while an agent still runs in the workspace (`workspace_in_use`), while it
-    has uncommitted or untracked files, and when the
-    repo's archive hook fails (unless `ignore_hook_failure`)."""
+    person keeps them). Retires idle agents as a step; refused while a busy agent still runs in the
+    workspace (`workspace_in_use`), while it has uncommitted or untracked files, and when the repo's
+    archive hook fails (unless `ignore_hook_failure`)."""
     _, record = task_catalog.started_task(task_id, ctx)
     if record["state"] != "done":
         task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
@@ -143,13 +231,17 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
         return {"task": task_id, "kept": True}, []
     workspace = record.get("workspace")
     path = task_context.workspace_path(record)
-    if alive := workspace_in_use(task_id, ctx):
-        raise _in_use_refusal(task_id, alive)
+    if busy := workspace_in_use(task_id, ctx):
+        raise _in_use_refusal(task_id, busy)
     if path.is_dir():
         leftovers = git.run(["status", "--porcelain"], path).splitlines()
         if leftovers:
             raise FactoryError("workspace_not_clean", f"the workspace of {task_id} has uncommitted files",
                                EXIT_PRECONDITION, leftovers[:20])
+    retire_idle_agents(ctx.store.root, task_id)
+    if alive := workspace_in_use(task_id, ctx):
+        raise _in_use_refusal(task_id, alive)
+    if path.is_dir():
         waived = _archive(task_id, record, ctx, ignore_hook_failure)
         workspaces.remove(path, ctx.main_checkout)
     else:
@@ -186,34 +278,35 @@ def cleanup(task_id: str, ctx: Context, keep: bool = False,
 
 def cleanup_pending(record: State | None, cfg: dict[str, Any]) -> bool:
     """A merged task whose workspace is still there and cleanup has not finished or been declined."""
-    return (record is not None and record["state"] == "done" and cfg["git"]["cleanup"] in ("ask", "always")
+    return (record is not None and record["state"] == "done" and bool(cfg["git"]["cleanup"])
             and not record.get("cleanup") and bool(record.get("workspace"))
             and task_context.workspace_path(record).is_dir())
 
 
 def retry_cleanups(ctx: Context) -> list[str]:
-    """Retry cleanup for merged tasks when `git.cleanup` is `always` and the workspace is still
+    """Retry cleanup for merged tasks when `git.cleanup` is on and the workspace is still
     present. Cheap when nothing is pending; never raises."""
     try:
         cfg = task_context.task_config(ctx)
     except FactoryError as exc:
         return [f"cannot retry cleanup: {exc.message}"]
-    if cfg["git"]["cleanup"] != "always" or not ctx.store.root.is_dir():
+    if not cfg["git"]["cleanup"] or not ctx.store.root.is_dir():
         return []
     warnings: list[str] = []
-    for path in sorted(ctx.store.root.glob("*.events.jsonl")):
-        task_id = path.name.removesuffix(".events.jsonl")
-        try:
-            record = ctx.store.read_task(task_id)
-            if not cleanup_pending(record, cfg):
-                continue
-            found = try_auto_cleanup(task_id, ctx)
-            if found:
-                record_merge_warnings(task_id, found, ctx)
-                warnings += found
-        except FactoryError as exc:
-            msg = f"the workspace of {task_id} was kept: {exc.message}"
-            with contextlib.suppress(FactoryError):
-                record_merge_warnings(task_id, [msg], ctx)
-            warnings.append(msg)
+    with system.exclusive_lock(ctx.store.root / ".cleanup.mutex"):
+        for path in sorted(ctx.store.root.glob("*.events.jsonl")):
+            task_id = path.name.removesuffix(".events.jsonl")
+            try:
+                record = ctx.store.read_task(task_id)
+                if not cleanup_pending(record, cfg):
+                    continue
+                found = _try_auto_cleanup(task_id, ctx)
+                if found:
+                    record_merge_warnings(task_id, found, ctx)
+                    warnings += found
+            except FactoryError as exc:
+                msg = f"the workspace of {task_id} was kept: {exc.message}"
+                with contextlib.suppress(FactoryError):
+                    record_merge_warnings(task_id, [msg], ctx)
+                warnings.append(msg)
     return warnings

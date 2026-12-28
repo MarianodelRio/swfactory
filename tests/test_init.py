@@ -756,7 +756,7 @@ def test_missing_keys_are_added_whatever_way_the_table_is_written(project, capsy
     cfg = write_config(project, text)
     apply(capsys, plan(capsys)["plan_id"])
     after = tomllib.loads(cfg.read_text())
-    assert after["git"]["cleanup"] == "ask" and after["verify"]["timeout_minutes"] == 30
+    assert after["git"]["cleanup"] is True and after["verify"]["timeout_minutes"] == 30
     assert after["review"]["max_failed_rounds"] == 2 and "max_rounds" not in after["review"]
     assert plan(capsys)["config"] == []
 

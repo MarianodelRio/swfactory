@@ -23,7 +23,8 @@ def no_ci_grace(monkeypatch):
 
 def set_git(repo, **values):
     path = repo.root / ".factory/config.toml"
-    path.write_text(path.read_text() + "[git]\n" + "".join(f'{k} = "{v}"\n' for k, v in values.items()))
+    lines = "".join(f"{k} = {json.dumps(v)}\n" for k, v in values.items())
+    path.write_text(path.read_text() + "[git]\n" + lines)
 
 
 def set_task_field(repo, **fields):
@@ -70,6 +71,7 @@ def test_a_merge_tidies_the_remote(finished, fake_gh, capsys):  # noqa: F811
 
 
 def test_a_merge_github_refuses_leaves_the_pr_open(finished, fake_gh, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     publish_merge()  # opens PR #1 and merges it
     finished["store"].update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
     fake_gh.set_pr(1, state="OPEN", unmergeable=True)
@@ -96,9 +98,16 @@ def merge(finished, capsys):  # noqa: F811
 
 
 def test_cleanup_is_offered_then_done(finished, capsys):  # noqa: F811
-    task, data = merge(finished, capsys)
-    assert task["next_step"].startswith("merged: remove its workspace?")
-    assert any("remove its workspace" in a for a in data["attention"])
+    from launcher_support import set_liveness
+
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(agent_state="idle", last_event_at=runs.now()))
+    set_liveness(state, run["id"], "alive")  # kept during the 10-min quiet window
+    task, _ = merge(finished, capsys)
+    assert task["next_step"].startswith("merged: cleanup pending")
     code, out = cli(capsys, "task", "cleanup", TASK)
     assert code == 0, out
     assert out["data"]["workspace_removed"] is True
@@ -112,6 +121,14 @@ def merge_status(capsys):
 
 
 def test_cleanup_can_be_declined(finished, capsys):  # noqa: F811
+    from launcher_support import set_liveness
+
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(agent_state="idle", last_event_at=runs.now()))
+    set_liveness(state, run["id"], "alive")
     merge(finished, capsys)
     assert cli(capsys, "task", "cleanup", TASK, "--keep")[0] == 0
     assert finished["workspace"].exists()
@@ -119,6 +136,7 @@ def test_cleanup_can_be_declined(finished, capsys):  # noqa: F811
 
 
 def test_cleanup_never_loses_uncommitted_work(finished, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     (finished["workspace"] / "notes.txt").write_text("not committed\n")
     code, out = cli(capsys, "task", "cleanup", TASK)
@@ -127,7 +145,7 @@ def test_cleanup_never_loses_uncommitted_work(finished, capsys):  # noqa: F811
 
 
 def test_cleanup_always_removes_it_on_merge(finished, capsys):  # noqa: F811
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     merge(finished, capsys)
     assert not finished["workspace"].exists()
 
@@ -141,6 +159,7 @@ def merged_ctx(finished, capsys):  # noqa: F811
     from swfactory.app import task_context
     from swfactory.store.state import TaskStore
 
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     return task_context.Context(finished["repo"].root, TaskStore(finished["repo"].root / ".factory" / "state"))
 
@@ -211,7 +230,7 @@ def test_cleanup_always_closes_ended_terminals_and_cleans_up(finished, fake_orca
 
     from swfactory.store import runs
 
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     state = finished["repo"].root / ".factory" / "state"
     run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
     runs.update(state, run["id"], lambda r: r.update(terminal={"opener": "orca", "ref": "term_1"}))
@@ -227,7 +246,7 @@ def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finish
 
     from swfactory.store import config, runs
 
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     state = finished["repo"].root / ".factory" / "state"
     run1 = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
     runs.update(state, run1["id"], lambda r: r.update(terminal={"opener": "orca", "ref": "term_1"}))
@@ -258,7 +277,7 @@ def test_cleanup_always_never_closes_running_terminal_and_retries_on_sync(finish
 
 
 def test_cleanup_always_retries_after_uncommitted_files_removed(finished, capsys):  # noqa: F811
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     note = finished["workspace"] / "notes.txt"
     note.write_text("not committed\n")
     merge(finished, capsys)
@@ -270,7 +289,7 @@ def test_cleanup_always_retries_after_uncommitted_files_removed(finished, capsys
 
 
 def test_retry_cleanups_never_raises_from_sync(finished, capsys):  # noqa: F811
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     (finished["workspace"] / "notes.txt").write_text("not committed\n")
     merge(finished, capsys)
     code, out = cli(capsys, "sync")
@@ -289,3 +308,178 @@ def test_a_merge_seen_twice_is_recorded_and_tidied_once(finished, capsys, monkey
     events = (ctx.store.root / f"{TASK}.events.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(tidied) == 1
     assert [json.loads(e)["event"] for e in events].count("merged") == 1
+
+
+def test_auto_cleanup_waits_10_minutes_quiet_then_retires_idle_agents(finished, fake_orca, monkeypatch, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.core import clock
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle",
+        last_event_at="2026-12-28T10:00:00Z",
+        terminal={"opener": "orca", "ref": "term_idle"},
+    ))
+    now_at = ["2026-12-28T10:05:00Z"]
+    monkeypatch.setattr(clock, "now", lambda: now_at[0])
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        branch = finished["store"].read_task(TASK)["workspace"]["branch"]
+        git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=finished["repo"].root)
+        # Merged right now (quiet 0s, or 5m after last_event): kept with no warning
+        finished["store"].update_task(TASK, lambda s: {**s, "state": "to_merge"}, "reset")
+        task_merges.apply_merge(TASK, "to_merge", True, "2026-12-28T10:00:00Z", False, task_context())
+        assert finished["workspace"].exists()
+        assert runs.liveness_of(state, run["id"]) == "alive"
+        assert launcher.requests == []
+        assert not (finished["store"].read_task(TASK).get("merge_warnings") or [])
+
+        # Merged > 10m ago, but last_event_at was 5m ago -> still quiet < 10m
+        runs.update(state, run["id"], lambda r: r.update(last_event_at="2026-12-28T10:06:00Z"))
+        now_at[0] = "2026-12-28T10:12:00Z"
+        assert cli(capsys, "sync")[0] == 0
+        assert finished["workspace"].exists()
+        assert runs.liveness_of(state, run["id"]) == "alive"
+
+        # Now both merged_at and last_event_at are >= 10m quiet
+        now_at[0] = "2026-12-28T10:16:00Z"
+        assert cli(capsys, "sync")[0] == 0
+
+    assert not finished["workspace"].exists()
+    assert any(req["command"] == "stop" for req in launcher.requests)
+    assert runs.liveness_of(state, run["id"]) == "finished"
+    assert any(c[:4] == ["terminal", "close", "--terminal", "term_idle"] for c in fake_orca.calls())
+
+
+def test_auto_cleanup_dirty_worktree_keeps_idle_agent_and_warns(finished, fake_orca, monkeypatch, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.core import clock
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle",
+        last_event_at="2026-12-28T09:00:00Z",
+        terminal={"opener": "orca", "ref": "term_dirty"},
+    ))
+    monkeypatch.setattr(clock, "now", lambda: "2026-12-28T12:00:00Z")
+    (finished["workspace"] / "notes.txt").write_text("uncommitted\n")
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        branch = finished["store"].read_task(TASK)["workspace"]["branch"]
+        git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=finished["repo"].root)
+        code, out = cli(capsys, "status")
+        assert code == 0, out
+
+    assert finished["workspace"].exists()
+    assert runs.liveness_of(state, run["id"]) == "alive"
+    assert launcher.requests == []
+    assert not any(c[:2] == ["terminal", "close"] for c in fake_orca.calls())
+    assert any("was kept" in w and "uncommitted" in w
+               for w in (finished["store"].read_task(TASK).get("merge_warnings") or []))
+
+
+def test_auto_cleanup_skips_own_run_from_swfactory_run(finished, monkeypatch, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.core import clock
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle", last_event_at="2026-12-28T09:00:00Z"))
+    monkeypatch.setattr(clock, "now", lambda: "2026-12-28T12:00:00Z")
+    monkeypatch.setenv("SWFACTORY_RUN", run["id"])
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        branch = finished["store"].read_task(TASK)["workspace"]["branch"]
+        git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=finished["repo"].root)
+        cli(capsys, "status")
+
+    assert finished["workspace"].exists()
+    assert runs.liveness_of(state, run["id"]) == "alive"
+    assert launcher.requests == []
+
+
+def test_auto_cleanup_off_leaves_idle_agent_and_workspace_open(finished, fake_orca, monkeypatch, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.core import clock
+    from swfactory.store import runs
+
+    set_git(finished["repo"], cleanup=False)
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle",
+        last_event_at="2026-12-28T09:00:00Z",
+        terminal={"opener": "orca", "ref": "term_keep"},
+    ))
+    monkeypatch.setattr(clock, "now", lambda: "2026-12-28T12:00:00Z")
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        task, _ = merge(finished, capsys)
+
+    assert finished["workspace"].exists()
+    assert runs.liveness_of(state, run["id"]) == "alive"
+    assert launcher.requests == []
+    assert not any(c[:2] == ["terminal", "close"] for c in fake_orca.calls())
+    assert task["next_step"] == "nothing: merged into main"
+
+
+def test_explicit_cleanup_and_preview_retire_idle_agents_immediately(finished, fake_orca, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.board import server
+    from swfactory.store import runs
+
+    set_git(finished["repo"], cleanup=False)
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle",
+        last_event_at=runs.now(),
+        terminal={"opener": "orca", "ref": "term_now"},
+    ))
+    merge(finished, capsys)
+    ctx = task_context()
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        preview, _ = server.act(server.CLEANUP_TASK, {"task": TASK, "preview": True}, ctx)
+        assert preview["refusal"] is None
+        assert any("Stop" in step and "idle" in step for step in preview["steps"])
+        assert runs.liveness_of(state, run["id"]) == "alive"
+
+        removed, _ = server.act(server.CLEANUP_TASK, {"task": TASK}, ctx)
+
+    assert removed["workspace_removed"] is True
+    assert not finished["workspace"].exists()
+    assert any(req["command"] == "stop" for req in launcher.requests)
+    assert runs.liveness_of(state, run["id"]) == "finished"
+    assert any(c[:4] == ["terminal", "close", "--terminal", "term_now"] for c in fake_orca.calls())
+
+
+def test_new_lead_launch_retires_idle_agents_first(finished, fake_orca, capsys):  # noqa: F811
+    from launcher_support import FakeLauncher
+
+    from swfactory.store import runs
+
+    state = finished["repo"].root / ".factory" / "state"
+    run = runs.list_runs(state, {"kind": "task", "id": TASK})[0]
+    runs.update(state, run["id"], lambda r: r.update(
+        agent_state="idle", terminal={"opener": "orca", "ref": "term_old"}))
+    assert cli(capsys, "task", "rework", TASK, "--feedback", "fix x")[0] == 0
+
+    with FakeLauncher(state, run["id"]) as launcher:
+        code, out = cli(capsys, "task", "launch", TASK, "--agent", "claude")
+
+    assert code == 0, out
+    assert any(req["command"] == "stop" for req in launcher.requests)
+    assert runs.liveness_of(state, run["id"]) == "finished"
+    assert any(c[:4] == ["terminal", "close", "--terminal", "term_old"] for c in fake_orca.calls())

@@ -430,3 +430,42 @@ def test_by_subject_caches_unchanged_run_files(tmp_path, monkeypatch):
     fourth = runs.by_subject(tmp_path)
     assert ("task", "CHG-1.1") not in fourth
     assert reads == []
+
+
+def test_is_idle_checks_liveness_agent_state_and_subagents(tmp_path):
+    from launcher_support import set_liveness
+
+    run = create(tmp_path)
+    assert runs.is_idle(run) is False  # created / unknown
+
+    set_liveness(tmp_path, run["id"], "alive")
+    assert runs.is_idle(runs.read(tmp_path, run["id"])) is False  # agent_state is None
+
+    for busy in ("starting", "working", "waiting", "asking", "limited", "error"):
+        runs.update(tmp_path, run["id"], lambda r, s=busy: r.update(agent_state=s, subagents=[]))
+        assert runs.is_idle(runs.read(tmp_path, run["id"])) is False
+
+    for idle_state in ("idle", "ended"):
+        runs.update(tmp_path, run["id"], lambda r, s=idle_state: r.update(agent_state=s, subagents=[]))
+        assert runs.is_idle(runs.read(tmp_path, run["id"])) is True
+
+    # An open subagent keeps the run busy even when agent_state is idle, until it counts as abandoned
+    runs.update(tmp_path, run["id"], lambda r: r.update(
+        agent_state="idle",
+        subagents=[{"id": "s1", "type": "Explore", "started": "2026-10-01T10:00:00Z", "ended": None, "last": None}],
+    ))
+    soon, late = datetime(2026, 10, 1, 10, 44, tzinfo=UTC), datetime(2026, 10, 1, 10, 45, tzinfo=UTC)
+    assert runs.has_open_subagent(runs.read(tmp_path, run["id"]), soon) is True
+    assert runs.is_idle(runs.read(tmp_path, run["id"]), soon) is False
+    assert runs.is_idle(runs.read(tmp_path, run["id"]), late) is True
+
+    # Once the subagent ends, the run is idle again
+    runs.update(tmp_path, run["id"], lambda r: r.update(
+        subagents=[{"id": "s1", "type": "Explore", "started": "2026-10-01T10:00:00Z",
+                    "ended": "2026-10-01T10:01:00Z", "last": None}],
+    ))
+    assert runs.is_idle(runs.read(tmp_path, run["id"])) is True
+
+    # A finished run is not alive, so is_idle is False
+    set_liveness(tmp_path, run["id"], "finished")
+    assert runs.is_idle(runs.read(tmp_path, run["id"])) is False

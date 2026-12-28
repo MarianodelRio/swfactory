@@ -249,3 +249,51 @@ def test_job_id_regex_only_accepts_digits():
     assert swgit._gha_job_id(JOB1_URL) == "11111"
     assert swgit._gha_job_id("https://github.com/example/repo/actions/runs/100/job/abc") is None
     assert swgit._gha_job_id(EXTERNAL_URL) is None
+
+
+def test_pilot_ci_fix_waits_for_busy_lead_and_retires_idle_lead(
+    finished, fake_gh, fake_orca, monkeypatch, tmp_path, capsys,  # noqa: F811
+):
+    import threading
+
+    from launcher_support import FakeLauncher
+
+    from swfactory.app import task_launch
+    from swfactory.board import cache as board_cache
+    from swfactory.board import pilot as board_pilot
+    from swfactory.store import pilot as store_pilot
+
+    _publish_pr(capsys)
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail", "link": JOB1_URL, "workflow": "CI"}])
+    fake_gh.set_job_log("11111", "AssertionError: boom\n")
+
+    ctx = make_ctx()
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
+    run_id = finished["store"].read_task(TASK)["attempts"][-1]["run"]
+    runs.update(ctx.store.root, run_id, lambda r: r.update(
+        agent_state="working", terminal={"opener": "orca", "ref": "term_busy"}))
+
+    launched: list[str] = []
+    monkeypatch.setattr(task_launch, "launch", lambda tid, *_a, **_k: (launched.append(tid) or {"run": "new"}, []))
+
+    home = tmp_path / "home"
+    home.mkdir()
+    snapshot = board_cache.Snapshot(lambda _jobs: collect.collect(make_ctx(), home, fetch_antigravity=False))
+    engine = board_pilot.PilotEngine(finished["repo"].root, ctx.store.root, snapshot,
+                                     threading.Lock(), threading.Event())
+    with FakeLauncher(ctx.store.root, run_id) as launcher:
+        with store_pilot.engine_lock(ctx.store.root):
+            engine.tick()
+        assert launched == []
+        assert runs.liveness_of(ctx.store.root, run_id) == "alive"
+
+        runs.update(ctx.store.root, run_id, lambda r: r.update(agent_state="idle"))
+        snapshot.invalidate()
+        with store_pilot.engine_lock(ctx.store.root):
+            engine.tick()
+        snapshot.close()
+
+    assert launched == [TASK]
+    assert any(req["command"] == "stop" for req in launcher.requests)
+    assert runs.liveness_of(ctx.store.root, run_id) == "finished"
+    assert any(c[:4] == ["terminal", "close", "--terminal", "term_busy"] for c in fake_orca.calls())

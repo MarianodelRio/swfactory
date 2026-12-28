@@ -31,7 +31,7 @@ def task(
     todo_index: int | None = 0,
     merge_requested: bool = False,
     lead_provider: str | None = None,
-    lead_alive: bool = False,
+    lead_busy: bool = False,
     can_resume: bool = False,
     starting: bool = False,
     published_at: str | None = None,
@@ -50,7 +50,7 @@ def task(
         todo_index=todo_index,
         merge_requested=merge_requested,
         lead_provider=lead_provider,
-        lead_alive=lead_alive,
+        lead_busy=lead_busy,
         can_resume=can_resume,
         starting=starting,
         published_at=published_at,
@@ -250,7 +250,7 @@ def test_rule0_guards(
         facts(
             task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
             task("CHG-1.2", state="to_merge", why_code="ci_failed", lead_provider="claude",
-                 lead_alive=False, ci_fix_used=False, in_todo=False, todo_index=None),
+                 lead_busy=False, ci_fix_used=False, in_todo=False, todo_index=None),
             running_count=1,
             effective_max_running=2,
         ),
@@ -262,7 +262,7 @@ def test_rule0_guards(
         facts(
             task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
             task("CHG-1.2", state="to_merge", why_code="ci_failed", lead_provider="claude",
-                 lead_alive=False, ci_fix_used=False, in_todo=False, todo_index=None),
+                 lead_busy=False, ci_fix_used=False, in_todo=False, todo_index=None),
             running_count=0,
             effective_max_running=2,
         ),
@@ -404,8 +404,8 @@ def test_positive_rules_priority_and_selection(
         state("autopilot"),
     ),
     (
-        "never_ci_fix_when_lead_alive",
-        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_alive=True, in_todo=False)),
+        "never_ci_fix_when_lead_busy",
+        facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_busy=True, in_todo=False)),
         state(),
     ),
     (

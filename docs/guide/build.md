@@ -335,17 +335,21 @@ their status, the local checks, the reviews, the memory updates and any files ch
 task's `scope`. Publishing again pushes later commits to the same PR.
 Without a usable `gh`, the branch is pushed and the PR (and the merge) is left to you.
 
-When the task is merged it becomes `done`, its remote branch is deleted, and swfactory offers to
-remove its workspace and local branch (`git.cleanup`: `ask`, `always` or `never`). It never removes
-a workspace with uncommitted files, nor one where an agent (lead, reviewer, subagent) is still running (`workspace_in_use`: close or stop it first). Ignored files (`.env`, `node_modules/`) are deleted with the workspace; the board's **Clean up** dialog lists them first.
+When the task is merged it becomes `done` and its remote branch is deleted. With `git.cleanup = true`
+(the default; `false` leaves them open), once the task has been quiet for 10 minutes, swfactory stops
+its idle agents, closes their terminals, and removes its clean workspace and local branch (one task at
+a time). It never removes a workspace with uncommitted files (keeping idle agents and terminals too, and
+saying so), nor one where a busy agent (working, starting, asking, waiting, limited, error, or with an
+open subagent) is still running (`workspace_in_use`: close or stop it first). Ignored files (`.env`,
+`node_modules/`) are deleted with the workspace; the board's **Clean up** dialog lists them first.
 
 Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
 dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run
-`swfactory task cleanup <task>` again, or add `--ignore-hook-failure` to remove it anyway. With
-`git.cleanup = "always"`, swfactory closes ended agents' terminals first, retries pending cleanups
-on `swfactory sync` and board refresh if a workspace was kept, and keeps merge warnings on the task
-record to show once on its board card. If you remove a worktree by hand
-(`git worktree remove`), the archive hook does not run.
+`swfactory task cleanup <task>` again, or add `--ignore-hook-failure` to remove it anyway. Explicit
+`swfactory task cleanup` retires idle agents as a step without waiting 10 minutes. With
+`git.cleanup = true`, swfactory retries pending cleanups on `swfactory sync` and board refresh if a
+workspace was kept, and keeps merge warnings on the task record to show once on its board card. If you
+remove a worktree by hand (`git worktree remove`), the archive hook does not run.
 
 ## Quick changes: `/factory-quick`
 

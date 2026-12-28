@@ -195,8 +195,6 @@ def awaiting_approval(ctx: Context) -> list[str]:
 def _attention(row: dict[str, Any]) -> list[str]:
     task, state, reason = row["id"], row["state"], row["reason"]
     notes = []
-    if state == "done" and row["next_step"].startswith("merged: remove its workspace"):
-        notes.append(f"{task} is merged: remove its workspace and branch? (swfactory task cleanup {task})")
     if state == "blocked" and reason == task_states.REASON:
         summary = limit_text.describe(row.get("limit"), labels=names.NAMES)
         notes.append(f"{task}: {summary}; resume it with swfactory task resume {task}")
@@ -269,9 +267,7 @@ def next_step(
         return _after_finish(record, task, ctx, ask, ci=ci)
     if state == "done":
         if task_cleanup.cleanup_pending(record, cfg):
-            if cfg["git"]["cleanup"] == "always":
-                return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
-            return f"merged: remove its workspace? (swfactory task cleanup {task['id']}, or --keep)"
+            return f"merged: cleanup pending (swfactory task cleanup {task['id']})"
         return f"nothing: merged into {task_views.base_name(ctx, ask)}"
     return "nothing"
 

@@ -22,6 +22,7 @@ from swfactory.app import (
     run_control,
     task_cards,
     task_catalog,
+    task_cleanup,
     task_context,
     task_execution,
     task_launch,
@@ -168,6 +169,8 @@ def rework(task_id: str, feedback: str, ctx: Context, *, ci: bool = False) -> tu
     except Exception:
         ctx.store.release_claim(task_id)
         raise
+    if ci:
+        task_cleanup.retire_idle_agents(ctx.store.root, task_id)
     warnings += task_cards.card(task, updated, ctx)
     next_step = ("fix the failing checks, verify, review, and finish/publish" if live_run
                  else f"swfactory task launch {task_id} --agent <{'|'.join(config.AGENT_NAMES)}>: "

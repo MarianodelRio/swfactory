@@ -29,7 +29,7 @@ def test_a_merge_into_the_base_makes_it_done(finished, capsys):  # noqa: F811
     git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=repo.root)
     task, _ = row(capsys, TASK)
     assert task["state"] == "done"
-    assert task["next_step"].startswith("merged: remove its workspace?")
+    assert task["next_step"] == "nothing: merged into main"
     assert store.read_task(TASK)["merged_at"].endswith("Z")
     assert row(capsys, DEPENDENT)[0]["state"] == "ready"
 

@@ -96,9 +96,11 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   (they start from the base branch). Approving or rejecting a design commits to the local base
   branch directly and tries to push it; if a protected branch refuses the push, the commit stays
   local and `approve` warns that the base branch was not pushed.
-- Recommend: `cleanup = "ask"`. The mode (Copilot or Autopilot), not the config, decides who merges;
-  swfactory merges with a merge commit, so that method must be allowed.
-- Alternatives: cleanup `always` or `never`.
+- Recommend: `cleanup = true` (close idle agents after 10 minutes quiet and remove the merged
+  workspace and local branch; leaving them open uses a lot of memory with many tasks). The mode
+  (Copilot or Autopilot), not the config, decides who merges; swfactory merges with a merge commit,
+  so that method must be allowed.
+- Alternatives: `cleanup = false` (leave agents and workspaces open after merge; clean up by hand).
 - Changes: `[git] cleanup`.
 - Code scanning, only when `doctor`'s `git.code_scanning` is `true` (the repository uses it; `false` or
   `null` means do not ask and write nothing): what a pull request's new alerts (open on the PR, not on
