@@ -252,6 +252,7 @@ def _prompt(task: dict[str, Any], run: ReviewRun, previous: ReviewReport | None,
         parts.append("Open findings of earlier reviews; assess each blocker and major one in finding_status:\n"
                      + "\n".join(f"- {f['id']} ({f['severity']}) {f.get('file', '')}:{f.get('line', '')} "
                                  f"{' '.join(f['problem'].split())}" for f in open_findings))
+    parts.append(spawn.person_language_note(task_context.task_config(ctx)))
     if (agent_name := run.get("agent")) and (provider_note := agents.prompt_note(str(agent_name), "reviewer")):
         parts.append(provider_note)
     where = report_file(ctx.store.root, run["id"]).resolve()

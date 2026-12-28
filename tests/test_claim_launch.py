@@ -145,7 +145,8 @@ def test_launch_records_the_attempt(project, store, fake_orca, capsys):
     assert run["terminal"] == {"opener": "orca", "ref": handle}
     assert (run["provider"], run["role"], run["model"], run["effort"]) == ("codex", "lead", "gpt-x", "high")
     assert run["subject"] == {"kind": "task", "id": TASK} and run["attempt"] == 1
-    assert run["prompt"] == f"/factory-build {TASK} --reviewer claude"
+    assert run["prompt"].splitlines()[0] == f"/factory-build {TASK} --reviewer claude"
+    assert "Write to the person in English" in run["prompt"]
     assert runs.take_prompt(store.root, run["id"]) == run["prompt"]  # the launcher reads the real one
     assert run["cwd"] == str(Path(store.read_task(TASK)["workspace"]["path"]))
     launch = orca_calls(fake_orca, "terminal create")[0]
@@ -160,7 +161,8 @@ def test_launch_without_a_configured_reviewer_or_model(project, store, fake_orca
     cli(capsys, "task", "claim", TASK)
     cli(capsys, "task", "launch", TASK, "--agent", "claude")
     run = launched_run(store, fake_orca)
-    assert run["prompt"] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
+    assert run["prompt"].splitlines()[0] == f"/factory-build {TASK} --reviewer claude"  # the lead's provider
+    assert "Write to the person in English" in run["prompt"]
     assert run["model"] is None
     assert store.read_task(TASK)["attempts"][0]["model"] is None
 
@@ -253,7 +255,9 @@ def test_a_repo_with_the_skills_before_the_rename_gets_the_old_brief(project, st
     (project.root / ".claude/skills/factory-implement").mkdir(parents=True)
     cli(capsys, "task", "claim", TASK)
     assert cli(capsys, "task", "launch", TASK, "--agent", "claude")[0] == 0
-    assert launched_run(store, fake_orca)["prompt"] == f"/factory-implement {TASK} --reviewer claude"
+    prompt = launched_run(store, fake_orca)["prompt"]
+    assert prompt.splitlines()[0] == f"/factory-implement {TASK} --reviewer claude"
+    assert "Write to the person in English" in prompt
 
 
 def test_launch_records_reviewer_source_and_warns_when_different_from_config(project, store, fake_orca, capsys):

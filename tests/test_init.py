@@ -667,7 +667,7 @@ artifacts = "es"
 
 MISSING_KEYS = {
     "orca.min_version", "terminal.open", "review.mode", "git.cleanup",
-    "git.ci_fix",
+    "git.ci_fix", "language.person",
     "board.port", "agents.lead", "agents.reviewer", "verify.exclusive",
     "verify.timeout_minutes", "verify.ci_checks", "verify.after_update",
 }
@@ -701,7 +701,8 @@ def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
     assert set(values) - set(before) == MISSING_KEYS | {"git.base"}  # also written: the base branch
     for item in data["config"]:
         section, key = item["key"].split(".")
-        assert values[item["key"]] == config.DEFAULTS[section][key] == item["value"]
+        expected = "es" if item["key"] == "language.person" else config.DEFAULTS[section][key]
+        assert values[item["key"]] == expected == item["value"]
     marker = f"# added by swfactory {__version__}: default"
     assert text.count(marker) == len(MISSING_KEYS)
     assert 'code_scanning = "block"  # ours' in text

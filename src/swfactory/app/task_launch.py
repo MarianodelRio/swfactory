@@ -128,14 +128,11 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
         return state
 
     record = ctx.store.update_task(task_id, mark, "launch")
-    prompt = f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}"
-    if provider_note := agents.prompt_note(agent, "lead"):
-        prompt += f"\n{provider_note}"
-    if note:
-        prompt += f"\n{note}"
+    cfg = task_context.task_config(ctx)
+    prompt = spawn.launch_prompt(f"/{_build_skill(ctx)} {task_id} --reviewer {reviewer}", agent, "lead", cfg, note)
     subject: RunSubject = {"kind": "task", "id": task_id}
     number = record["attempts"][-1]["id"]
-    mcp = task_context.task_config(ctx)["agents"]["mcp"]
+    mcp = cfg["agents"]["mcp"]
     warnings += agents.warnings(agent, mcp, task_context.workspace_path(record))
     task_cleanup.retire_idle_agents(ctx.store.root, task_id)
     try:

@@ -2556,9 +2556,12 @@ def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project
     assert (got, data["error"]["code"]) == (409, "session_unknown") and not started
     got, data = post(url + "api/changes/request-changes", {**body, "fresh": True}, token)
     assert got == 200 and data["data"]["mode"] == "new_run" and data["data"]["new_run"] != run, data
-    assert started == [({"kind": "idea", "id": "I-1"}, "designer",
-                        "/factory-design revise CHG-0012: the person asks for changes before approving: "
-                        + body["text"])]
+    assert len(started) == 1
+    assert started[0][:2] == ({"kind": "idea", "id": "I-1"}, "designer")
+    assert started[0][2].splitlines()[0] == (
+        "/factory-design revise CHG-0012: the person asks for changes before approving: " + body["text"]
+    )
+    assert "Write to the person in English" in started[0][2]
     new = runs.read(state, data["data"]["new_run"])
     assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
     assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["data"]["new_run"]

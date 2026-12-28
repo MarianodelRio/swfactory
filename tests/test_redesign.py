@@ -59,7 +59,8 @@ def test_redesign_without_known_designer_starts_fresh_run(claimed, store, monkey
     run, prompt = started[0]
     assert run["cwd"] == str(claimed.root)
     assert run["role"] == "designer"
-    assert f"/factory-design revise CHG-0012: requested by {TASK}: Add timezone field to API" == prompt
+    assert prompt.splitlines()[0] == f"/factory-design revise CHG-0012: requested by {TASK}: Add timezone field to API"
+    assert "Write to the person in English" in prompt
     assert planning.read(store.root)["designers"]["CHG-0012"]["revising"]["run"] == run["id"]
 
 

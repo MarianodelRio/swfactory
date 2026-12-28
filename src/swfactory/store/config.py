@@ -40,7 +40,7 @@ def _defaults() -> dict[str, Any]:
         # files copied into each (`copy`, globs) and the commands run when one is made (`setup`) and removed
         # (`archive`); absent, the repo's `orca.yaml` scripts are used.
         "workspace": {"copy": []},
-        "language": {"artifacts": "en"},
+        "language": {"artifacts": "en", "person": "en"},
         "board": {"port": 8765},
         # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
         # means the lead's own provider. `mcp` limits MCP servers for Claude Code ("all", "none", or names).
@@ -126,6 +126,9 @@ def load_config(path: Path) -> dict[str, Any]:
         if not isinstance(value, list) or not all(_relative_path(p) for p in value):
             raise _invalid(f"memory.{name} must contain relative repository path globs")
 
+    raw_language = raw.get("language")
+    if not isinstance(raw_language, dict) or "person" not in raw_language:
+        config["language"]["person"] = config["language"]["artifacts"]
     _validate(config)
     _read_old_models(config)
     if "mode" not in raw.get("review", {}):
@@ -219,9 +222,10 @@ def _validate(config: dict[str, Any]) -> None:
     _validate_environments(config["environments"])
     _validate_approval_categories(config["approvals"]["categories"])
     _validate_adr_config(config["docs"]["adr"])
-    language = config["language"].get("artifacts")
-    if not isinstance(language, str) or not language.strip() or not language.isprintable():
-        raise _invalid(f"language.artifacts must be a language code or name, got {language!r}")
+    for key in ("artifacts", "person"):
+        language = config["language"].get(key)
+        if not isinstance(language, str) or not language.strip() or not language.isprintable():
+            raise _invalid(f"language.{key} must be a language code or name, got {language!r}")
 
 
 def _validate_workspace(workspace: dict[str, Any]) -> None:

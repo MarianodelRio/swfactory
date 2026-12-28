@@ -37,7 +37,9 @@ def test_launch_runs_the_agent_in_the_terminal_orca_opened(project, fake_orca, m
         wait_for(seen.exists, 30, "the agent to start")
         started = json.loads(wait_for(lambda: seen.read_text() or None, 30, "the agent's report"))
         assert started["run"] == run_id and started["cwd"] == run["cwd"]
-        assert started["argv"][-1] == f"/factory-build {TASK} --reviewer claude"  # the real prompt, from the side file
+        # the real prompt, from the side file
+        assert started["argv"][-1].splitlines()[0] == f"/factory-build {TASK} --reviewer claude"
+        assert "Write to the person in English" in started["argv"][-1]
         assert not (state / "runs" / f"{run_id}.prompt").exists()
         _, shown = cli(capsys, "status")
         assert next(t for t in shown["data"]["tasks"] if t["id"] == TASK)["liveness"] == "alive"

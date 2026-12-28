@@ -188,8 +188,9 @@ def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, ca
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"
     assert launch[launch.index("--title") + 1] == "I-1 · design"
     run = runs.read(state, out["data"]["run"])
-    assert run["prompt"] == ("/factory-design Import bookings from Calendar "
-                             "(board idea I-1: reserve the change with --idea I-1)")
+    assert run["prompt"].splitlines()[0] == ("/factory-design Import bookings from Calendar "
+                                             "(board idea I-1: reserve the change with --idea I-1)")
+    assert "Write to the person in English" in run["prompt"]
     assert (run["provider"], run["role"], run["subject"], run["cwd"]) == (
         "claude", "designer", {"kind": "idea", "id": "I-1"}, str(project.root))
     assert out["data"]["terminal"] == run["terminal"]["ref"] and out["data"]["agent"] == "claude"

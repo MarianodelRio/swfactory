@@ -8,6 +8,7 @@ from pathlib import Path
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import git
 from swfactory.app import init_files, init_plan, init_skills, memory
+from swfactory.domain import language as domain_language
 
 SMALL_REPO_FILES = 30
 DOCS_SMALL = ("conventions.md",)
@@ -59,10 +60,6 @@ def _existing_docs(root: Path) -> list[str]:
 
 
 AGENTS_SECTION = "## Software Factory"
-# `[language] artifacts` codes written out in AGENTS.md; any other value is used as written.
-LANGUAGE_NAMES = {"ca": "Catalan", "de": "German", "en": "English", "es": "Spanish", "fr": "French",
-                  "it": "Italian", "ja": "Japanese", "ko": "Korean", "nl": "Dutch", "pl": "Polish",
-                  "pt": "Portuguese", "ru": "Russian", "zh": "Chinese"}
 AGENTS_KEY = "AGENTS.md#software-factory"  # its hash in [templates]
 # The Factory section of AGENTS.md as older versions installed it: replaced like an untouched file.
 PAST_AGENTS_SECTIONS = frozenset({
@@ -91,8 +88,7 @@ def _section(text: str) -> str | None:
 
 def _agents_template(plan: init_plan.Plan) -> str:
     """The AGENTS.md template with the repo's language and decisions folder filled in."""
-    language = plan.language.strip()
-    name = LANGUAGE_NAMES.get(language.split("-")[0].lower(), language)
+    name = domain_language.display_name(plan.language)
     template = init_skills.read_template("docs/AGENTS.md").replace("{language}", name)
     if plan.adr_dir == memory.DEFAULT_ADR_DIR:
         return template
