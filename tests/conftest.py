@@ -53,7 +53,7 @@ FAKES = Path(__file__).parent / "fakes"
 OVERRIDES = {f"SWFACTORY_{name.upper()}": json.dumps([sys.executable, str(FAKES / name)]) for name in ("orca", "gh")}
 
 # Modules whose behaviour depends on the operating system (processes, signals, locks, paths,
-# encodings, the Git and Orca/gh boundaries): pull requests run them on macOS and Windows too.
+# encodings, the Git and Orca/gh boundaries): `uv run pytest -m platform` runs them locally.
 PLATFORM_MODULES = {
     "test_agent_event", "test_agent_models", "test_agents", "test_antigravity", "test_approve", "test_board",
     "test_checks",
@@ -143,7 +143,7 @@ def isolated_env(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monke
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)  # CI's `-m platform` is not for the pytest a test runs
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)  # a `-m` filter is not for the pytest a test runs
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # the agent running the tests may set it
     monkeypatch.setattr(trust, "which", lambda name: None)  # no agent installed, unless a test says so
     monkeypatch.delenv("APPDATA", raising=False)  # on Windows Orca's real files are there, whatever the home is
