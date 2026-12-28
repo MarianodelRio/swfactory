@@ -524,7 +524,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (sessions, "sessions", {"attach": {}}),
             (task_resume, "task_resume", {"resume": ({}, [])}),
             (config, "config", {"load_config": {"docs": {"adr": "docs/decisions"},
-                                               "board": {"port": 4000, "idle_minutes": 15}}}),
+                                               "board": {"port": 4000}}}),
             (memory, "memory", {"check": {}}),
             (improve, "improve", {"window": ("2026-01-01", "2026-01-02"), "extract": {},
                                   "audit_installed": {}, "audit": {}}),

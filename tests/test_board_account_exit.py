@@ -22,9 +22,6 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def working(project, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
     def build():
-        config = project.root / ".factory" / "config.toml"
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text("[board]\nidle_minutes = 1\n")
         cli(capsys, "task", "claim", TASK)
         cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")
 

@@ -45,7 +45,7 @@ def pilot_repo(repo: Any, fake_orca: Any, fake_gh: Any, monkeypatch: pytest.Monk
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "design.md").write_text(DESIGN, encoding="utf-8")
     (repo.root / ".factory" / "config.toml").write_text(
-        '[agents]\nlead = "claude"\nreviewer = "codex"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
+        '[agents]\nlead = "claude"\nreviewer = "codex"\n[pilot]\nmax_running = 2\n',
         encoding="utf-8",
     )
     assert main(["design", "approve", CHANGE, "--message", f"approve {CHANGE}"]) == 0
@@ -454,11 +454,11 @@ def test_task_merge_is_served_in_copilot(
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
         engine.tick()  # nothing asked: Copilot does nothing
-    assert not store_pilot.is_active(ctx.store.root)
+    assert not store_pilot.has_work(store_pilot.read(ctx.store.root))
 
     code, out = cli(capsys, "task", "merge", TASK)
     assert code == 0 and out["data"]["merge_requested"] is True and started, out
-    assert store_pilot.is_active(ctx.store.root)  # the board stays up to serve it
+    assert store_pilot.has_work(store_pilot.read(ctx.store.root))  # the board stays up to serve it
     code, status = cli(capsys, "status")
     assert status["data"]["pilot"]["merge_requests"] == [TASK]
     assert next(t for t in status["data"]["tasks"] if t["id"] == TASK)["merge_requested"] is True
@@ -493,7 +493,7 @@ def test_task_merge_refuses_what_only_the_person_can_fix(
     assert store_pilot.read(ctx.store.root)["merge_requests"] == {}
 
 
-# --- AC 9, 13: second engine idle, exception inside tick, pause with board down, board idle & stop --
+# --- AC 9, 13: second engine idle, exception inside tick, pause with board down, board stop --
 
 
 def test_engine_lock_is_exclusive_and_exception_keeps_engine_alive(
@@ -524,7 +524,7 @@ def test_engine_lock_is_exclusive_and_exception_keeps_engine_alive(
                for e in store_pilot.read_log(ctx.store.root, limit=20))
 
 
-def test_pause_with_board_down_holds_at_next_start_and_board_no_idle_stop(
+def test_pause_with_board_down_holds_at_next_start(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     # Mode pilot via CLI starts board? Let's test pause while board is down first:
@@ -535,13 +535,12 @@ def test_pause_with_board_down_holds_at_next_start_and_board_no_idle_stop(
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
 
-    # Start the board server in a thread with tiny idle_minutes
-    monkeypatch.setattr(board_server, "IDLE_CHECK_SECONDS", 0.05)
+    # Start the board server in a thread
     monkeypatch.setattr(board_pilot, "TICK_SECONDS", 0.1)
     monkeypatch.setattr(board_pilot, "POLL_SECONDS", 0.05)
     t = threading.Thread(
         target=board_server.serve,
-        args=(pilot_repo.root, ctx.store.root, 0, 0.001, Path.home()),
+        args=(pilot_repo.root, ctx.store.root, 0, Path.home()),
         daemon=True,
     )
     t.start()
@@ -552,8 +551,7 @@ def test_pause_with_board_down_holds_at_next_start_and_board_no_idle_stop(
             info = board_daemon.read_info(ctx.store.root)
             time.sleep(0.02)
         assert info.get("port")
-        # Wait past idle_minutes; paused, wait - while paused, it CAN idle stop; when continued, it does NOT!
-        # First verify while paused, no task is started:
+        # While paused, no task is started:
         time.sleep(0.2)
         assert ctx.store.read_task(TASK) is None
     finally:
@@ -567,18 +565,17 @@ def test_pause_with_board_down_holds_at_next_start_and_board_no_idle_stop(
     assert status_out["data"]["engine"]["running"] is False
 
 
-def test_board_does_not_idle_stop_while_pilot_on_and_payload_has_pilot(
+def test_board_payload_has_pilot(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     ctx = _ctx(pilot_repo)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot", "paused": False})
-    monkeypatch.setattr(board_server, "IDLE_CHECK_SECONDS", 0.05)
     monkeypatch.setattr(board_pilot, "TICK_SECONDS", 10.0)
     monkeypatch.setattr(board_pilot, "POLL_SECONDS", 0.05)
 
     t = threading.Thread(
         target=board_server.serve,
-        args=(pilot_repo.root, ctx.store.root, 0, 0.001, Path.home()),
+        args=(pilot_repo.root, ctx.store.root, 0, Path.home()),
         daemon=True,
     )
     t.start()
@@ -589,9 +586,6 @@ def test_board_does_not_idle_stop_while_pilot_on_and_payload_has_pilot(
             info = board_daemon.read_info(ctx.store.root)
             time.sleep(0.02)
         assert info.get("port")
-        time.sleep(0.25)  # well past idle_minutes (0.06s)
-        assert board_daemon.running(pilot_repo.root, ctx.store.root) is not None
-
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/board", timeout=5) as reply:
             payload = json.loads(reply.read())
         assert "pilot" in payload
@@ -680,7 +674,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
 ) -> None:
     (pilot_repo.root / ".factory" / "config.toml").write_text(
         '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
-        '[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
+        '[pilot]\nmax_running = 2\n',
         encoding="utf-8",
     )
     ctx = _ctx(pilot_repo)
@@ -751,7 +745,7 @@ def _red_ci_task(pilot_repo: Any, fake_gh: Any) -> task_context.Context:
     """A published task whose CI failed, in Autopilot mode."""
     (pilot_repo.root / ".factory" / "config.toml").write_text(
         '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
-        '[git]\nci_fix = "once"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
+        '[git]\nci_fix = "once"\n[pilot]\nmax_running = 2\n',
         encoding="utf-8",
     )
     ctx = _ctx(pilot_repo)

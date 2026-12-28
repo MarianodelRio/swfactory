@@ -59,9 +59,6 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def working(project, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
     def build():
-        config = project.root / ".factory" / "config.toml"
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text("[board]\nidle_minutes = 1\n")  # a board a failing test leaves behind goes away soon
         cli(capsys, "task", "claim", TASK)
         cli(capsys, "task", "launch", TASK, "--agent", "claude", "--reviewer", "claude")
         cli(capsys, "task", "checkpoint", TASK, "--done", "tests for AC-01", "--next", "implement")
@@ -350,14 +347,13 @@ def get(url):
         return reply.status, reply.read()
 
 
-def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home, monkeypatch):
-    monkeypatch.setattr(board_server, "IDLE_CHECK_SECONDS", 0.05)
+def test_server_serves_the_page_and_the_data_until_it_is_stopped(working, home):
     state = working.root / ".factory" / "state"
     errors = []
 
     def serve():
         try:
-            board_server.serve(working.root, state, 0, 0.05, home)
+            board_server.serve(working.root, state, 0, home)
         except Exception as exc:  # shown in the assertion below
             errors.append(repr(exc))
 
@@ -384,7 +380,10 @@ def test_server_serves_the_page_and_the_data_then_stops_when_idle(working, home,
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(other_site, timeout=5)
     assert refused.value.code == 403
-    server.join(timeout=20)  # about 3 s without requests
+    server.join(timeout=1)  # nobody is looking: it stays up
+    assert server.is_alive()
+    daemon.stop(working.root, state)
+    server.join(timeout=20)
     assert not server.is_alive()
     assert not (state / "board.json").exists()
 
@@ -440,7 +439,7 @@ def test_authenticated_stop_survives_client_disconnect(working, home, monkeypatc
 
     monkeypatch.setattr(board_server, "_Server", server_with_disconnecting_client)
     state = working.root / ".factory/state"
-    thread = threading.Thread(target=board_server.serve, args=(working.root, state, 0, 60, home), daemon=True)
+    thread = threading.Thread(target=board_server.serve, args=(working.root, state, 0, home), daemon=True)
     thread.start()
     info = {}
     try:
@@ -675,7 +674,7 @@ def test_broken_pipe_leaves_no_traceback_in_the_board_log(working, home, monkeyp
 
     monkeypatch.setattr(board_server, "_Server", server_with_failing_writes)
     state = working.root / ".factory/state"
-    thread = threading.Thread(target=board_server.serve, args=(working.root, state, 0, 60, home), daemon=True)
+    thread = threading.Thread(target=board_server.serve, args=(working.root, state, 0, home), daemon=True)
     thread.start()
     info = {}
     try:
@@ -702,10 +701,10 @@ def live(project, home):  # noqa: F811
     """A board serving `project` in this process: (url, the page's action token, state dir)."""
     config = project.root / ".factory" / "config.toml"
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text('[board]\nidle_minutes = 1\n\n[approvals.categories.bookings]\npaths = ["src/**"]\n'
+    config.write_text('[approvals.categories.bookings]\npaths = ["src/**"]\n'
                       'description = "booking rules"\n')
     state = project.root / ".factory" / "state"
-    thread = threading.Thread(target=board_server.serve, args=(project.root, state, 0, 1, home), daemon=True)
+    thread = threading.Thread(target=board_server.serve, args=(project.root, state, 0, home), daemon=True)
     thread.start()
     info, deadline = {}, time.monotonic() + 10
     while not info and time.monotonic() < deadline:
@@ -1537,7 +1536,7 @@ def test_stop_run_route_stops_or_refuses_if_still_alive(live, tmp_path, monkeypa
 
 def test_open_run_route_reopens_and_returns_manual_command(live, project, tmp_path):
     url, token, state = live
-    (project.root / ".factory" / "config.toml").write_text('[board]\nidle_minutes = 1\n\n[terminal]\nopen = "manual"\n')
+    (project.root / ".factory" / "config.toml").write_text('[terminal]\nopen = "manual"\n')
     run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
     code, data = post(url + "api/runs/open", {"run": run["id"]}, token)
     assert code == 200 and data["data"]["run"] == run["id"] and data["data"]["opener"] == "manual"

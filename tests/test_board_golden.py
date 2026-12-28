@@ -499,8 +499,7 @@ def write_all() -> None:
         root = Path(tmp)
         state = root / ".factory" / "state"
         state.mkdir(parents=True)
-        (root / ".factory" / "config.toml").write_text("[board]\nidle_minutes = 1\n", encoding="utf-8")
-        thread = threading.Thread(target=server.serve, args=(root, state, 0, 1, root), daemon=True)
+        thread = threading.Thread(target=server.serve, args=(root, state, 0, root), daemon=True)
         thread.start()
         info: dict[str, Any] = {}
         deadline = time.monotonic() + 10

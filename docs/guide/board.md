@@ -182,13 +182,14 @@ The board refreshes itself while it is visible (showing **Live** in the header w
 runs, a task waits for its merge on GitHub, an idea is being designed or a usage analysis runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The `/api/board` endpoint sends gzip-compressed JSON with an `ETag` (`304 Not Modified` when nothing changed), and the page skips re-rendering when only clocks tick. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
 tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
 once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
-tab is hidden, so the board also stays open. It is light or dark like your
+tab is hidden. It is light or dark like your
 system until you choose with the **Light** / **Dark** button at the top right.
 
 ![Development kanban board in dark theme](../assets/board-development-dark.png)
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it
 last read and reads again behind that answer, so a change made outside the board shows one refresh
-later. It does nothing while nobody is looking, and it stops by itself after `board.idle_minutes` (default 30) without visits. Close it with **"close
+later. It never stops by itself: it runs until you stop it, and Autopilot
+stops with it (asked in chat while Autopilot is on, the skill confirms first). Close it with **"close
 the board"** (or "cierra el tablero"; `/factory-board`) or `swfactory board stop`, and check it
 with `swfactory board status`. `swfactory board start` (or `open`) takes `--port` instead of
 `board.port`, and `swfactory board serve` runs it in the foreground. `swfactory board snapshot board.html` writes a single file with the

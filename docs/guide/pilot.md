@@ -63,8 +63,8 @@ swfactory pilot status                           # what it is doing, what comes 
 ```
 
 The engine lives in the board's process: **if the board is stopped, nothing happens**, and
-`pilot status` says so. While Autopilot is on or a merge you asked for is pending, the board does not
-stop by itself when nobody looks at it. `swfactory board stop` stops both.
+`pilot status` says so. The board never stops by itself;
+`swfactory board stop` stops both.
 
 Autopilot needs to know which agent starts the tasks: `[agents] lead` in `.factory/config.toml`. "Up to N
 at once" comes from `[pilot] max_running`, which `/factory-init` proposes from your machine; `--max`

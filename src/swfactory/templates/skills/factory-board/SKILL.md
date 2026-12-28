@@ -2,11 +2,11 @@
 name: factory-board
 description: Open, close or check the Software Factory board — a live board of the repository in two tabs, Planning (ideas, features and their designs) and Development (the tasks being built, who builds them and how they go). Use for "/factory-board", "open the board" / "abre el tablero", "close the board" / "cierra el tablero", "is the board open?" / "¿está el tablero abierto?", "give me the board URL" / "dame la URL del tablero", or "save a snapshot of the board" / "haz una foto del tablero".
 ---
-<!-- factory-template: skills/factory-board@10 -->
+<!-- factory-template: skills/factory-board@11 -->
 
 # /factory-board
 
-Reply in the person's language. Use only the `swfactory board` commands below, with `--json`, and
+Reply in the person's language. Use only the `swfactory` commands below, with `--json`, and
 read each answer. On its own the board only records facts it sees (merges, deploys); nothing here
 needs confirmation. The person's own clicks on the page go through the same commands the skills
 use, so you never repeat them from here: approve a design awaiting approval, keep ideas and start
@@ -19,8 +19,10 @@ Rejecting a design stays in chat (`/factory-design`).
   the system browser. Give the person the `url` from the answer (usually
   `http://127.0.0.1:8765/`; another port if that one is busy): it works in any browser on this
   machine. Mention any warning.
-- **Close**: `swfactory board stop --json`. Without this it also stops by itself after
-  `board.idle_minutes` (30 by default) with nobody looking.
+- **Close**: `swfactory board stop --json`. The board never stops by itself. The Autopilot runs
+  inside it: if `swfactory pilot status --json` says the mode is `autopilot`, first tell the person
+  that it stops with the board (no task starts or merges until the board is opened again) and close
+  only if they confirm.
 - **Status / URL**: `swfactory board status --json` → whether it is running, its `url` and since when.
 - **Snapshot** (a single HTML file to keep or share): `swfactory board snapshot <file.html> --json`.
 

@@ -70,7 +70,7 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 `max_failed_rounds` · `[git]`
 `cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[terminal]` `open` (`auto`, `orca`, `manual` or a terminal)
 · `[workspace]` `root`, `copy`, `setup`, `archive` · `[models.<provider>]` model and
-effort per role · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]` ·
+effort per role · `[board]` port · `[language]` `artifacts` · `[docs.adr]` ·
 `[[environments]]`; also `[verify]`, `[review] instructions`, `[approvals.categories]`,
 `[memory]` and a check's `ci` and `cwd`: see
 https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/configuration.md
