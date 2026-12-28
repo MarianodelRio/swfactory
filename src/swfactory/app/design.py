@@ -34,6 +34,7 @@ from swfactory.adapters import git
 from swfactory.app import sync, task_catalog, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import system
+from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.domain import design_model, language, verification
 from swfactory.domain.records import CritiqueRound
@@ -106,26 +107,36 @@ def _parse_time(value: Any) -> datetime | None:
         return None
 
 
+def critique_warnings_say(change_id: str, critique: dict[str, Any]) -> list[dict[str, Any]]:
+    """Translatable `say` entries for `critique_warnings`."""
+    blockers: list[str] = critique["blockers"]
+    warnings: list[dict[str, Any]] = []
+    if critique["status"] == "running":
+        warnings = [say("The critical review of {id} is still running: its findings are not in yet", id=change_id)]
+    elif critique["status"] == "other_version":
+        warnings = [say(
+            "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blocker",  # noqa: E501
+            count=len(blockers), id=change_id,
+        ) if blockers else say(
+            "The design of {id} changed after its critical review: the reviewed version was another", id=change_id,
+        )]
+        warnings += [{"text": f"blocker: {b}"} for b in blockers]
+    elif critique["status"] == "reviewed" and blockers:
+        warnings = [say("The critical review of {id} left {count} blocker open", count=len(blockers), id=change_id)]
+        warnings += [{"text": f"blocker: {b}"} for b in blockers]
+    if critique.get("too_fast"):
+        n = critique.get("elapsed_seconds", 0)
+        warnings.append(say(
+            "the critique of {id} was recorded {n} s after it started: no critic could have read the design in that time",  # noqa: E501
+            id=change_id, n=n,
+        ))
+    return warnings
+
+
 def critique_warnings(change_id: str, critique: dict[str, Any]) -> list[str]:
     """What the person should know before approving, from `critique_status`: [] when the review
     passed, was never recorded or was abandoned. The only place the wording lives."""
-    blockers: list[str] = critique["blockers"]
-    count = f"{len(blockers)} blocker{'' if len(blockers) == 1 else 's'}"
-    warnings: list[str] = []
-    if critique["status"] == "running":
-        warnings = [f"The critical review of {change_id} is still running: its findings are not in yet"]
-    elif critique["status"] == "other_version":
-        text = f"The design of {change_id} changed after its critical review: the reviewed version was another"
-        warnings = [text + (f", and it had {count}" if blockers else "")] + [f"blocker: {b}" for b in blockers]
-    elif critique["status"] == "reviewed" and blockers:
-        warnings = [f"The critical review of {change_id} left {count} open"] + [f"blocker: {b}" for b in blockers]
-    if critique.get("too_fast"):
-        n = critique.get("elapsed_seconds", 0)
-        warnings.append(
-            f"the critique of {change_id} was recorded {n} s after it started: "
-            "no critic could have read the design in that time"
-        )
-    return warnings
+    return [str(entry["text"]) for entry in critique_warnings_say(change_id, critique)]
 
 
 def approval_warnings(change_id: str, changes_dir: Path, state_root: Path) -> list[str]:

@@ -27,7 +27,9 @@ function trn(key, count, params) {
 }
 function trErr(code, fallback) {
   const key = code ? `error:${code}` : "";
-  if (key && LANG !== "en" && typeof I18N[key] === "string") return I18N[key];
+  if (key && LANG !== "en" && typeof I18N[key] === "string") {
+    return fallback && fallback !== I18N[key] ? `${I18N[key]}: ${fallback}` : I18N[key];
+  }
   return fallback || code || "";
 }
 function msgText(obj) {

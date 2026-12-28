@@ -248,7 +248,7 @@ def set_mode(
     def apply(state: dict[str, Any]) -> dict[str, Any]:
         nonlocal settings_only
         mode_changed = state.get("mode") != mode
-        # A new limit or threshold alone is not a fresh start: held tasks and retries stay.
+        # A new limit or threshold alone is not a fresh start: retries stay.
         settings_only = not mode_changed and (max_running is not None or quota_threshold is not None)
         if max_running is not None and max_running != state.get("max_running"):
             changed.append(("max_running", say("Up to {n} at once.", n=max_running)))
@@ -260,7 +260,6 @@ def set_mode(
         if not settings_only:
             state["revision"] += 1
             state["tries"] = {}
-            state["held"] = {}
         if max_running is not None:
             state["max_running"] = max_running
         if quota_threshold is not None:

@@ -163,7 +163,7 @@ def collect_facts(
     quota_threshold = int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD)
     default_lead = pilot_state.get("lead") or cfg["agents"]["lead"] or None
     default_reviewer = pilot_state.get("reviewer") or cfg["agents"]["reviewer"] or None
-    held = pilot_state.get("held") if pilot_state.get("mode") != "copilot" else {}
+    held = pilot_state.get("held") or {}
     now_at = at or clock.now()
     at_dt = clock.parse_time(now_at) or datetime.now(UTC)
 

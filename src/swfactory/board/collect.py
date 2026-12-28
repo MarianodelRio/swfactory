@@ -36,6 +36,7 @@ from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
+from swfactory.core.languages import say
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import task_states, verification
 from swfactory.domain.why import TaskFacts, is_needs_you
@@ -97,7 +98,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     places = locks.verify_places(ctx.store.root)
     landing = locks.landing_holder(ctx.store.root)
     pilot_state = store_pilot.read(ctx.store.root)
-    pilot_held = pilot_state.get("held") if pilot_state.get("mode") != "copilot" else {}
+    pilot_held = pilot_state.get("held") or {}
     now_at = now()
     task_extras: dict[str, dict[str, Any]] = {}
     for task in catalog.values():
@@ -140,12 +141,16 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         row["approval_waiting"] = _approval_waiting(record)
         row["ci_fix"] = record.get("ci_fix") if record else None
         row["ci_fix_mode"] = cfg["git"]["ci_fix"]
-        row["attention"] = attention.attention(row, needs=needs_say, account_error=account_error_say)
+        row["attention"] = attention.attention(
+            row, needs=needs_say, account_error=account_error_say,
+            published=bool(record and record.get("published_at")),
+        )
         row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
                                 if record and record["state"] in task_views.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
         row["merged_at"] = record.get("merged_at") if record else None
         row["merge_warnings"] = list((record.get("merge_warnings") if record else None) or [])
+        row["merge_warnings_msg"] = [_merge_warning_msg(w) for w in row["merge_warnings"]]
         approvals = (record.get("category_approvals") if record else None) or []
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in approvals]
@@ -245,6 +250,25 @@ _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], tuple[str, ...], float, list[dict[str, Any]]]] = {}
 UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on", "account_error"}
 UNREAD_RUN = {"started"}
+
+
+_MERGE_WARNING_PATTERNS: tuple[tuple[re.Pattern[str], Any], ...] = (
+    (re.compile(r"^the workspace of (\S+) was kept: (.+)$"),
+     lambda m: say("The workspace of {task} was kept: {reason}", task=m.group(1), reason=m.group(2))),
+    (re.compile(r"^the archive hook of (\S+) failed and was ignored: what it should have removed may be left behind \((.*)\)$"),  # noqa: E501
+     lambda m: say("The archive hook of {task} failed and was ignored: what it should have removed may be left behind ({detail})", task=m.group(1), detail=m.group(2))),  # noqa: E501
+    (re.compile(r"^the local branch (\S+) was kept: (.+)$"),
+     lambda m: say("The local branch {branch} was kept: {reason}", branch=m.group(1), reason=m.group(2))),
+    (re.compile(r"^the remote branch (\S+) was not deleted: (.+)$"),
+     lambda m: say("The remote branch {branch} was not deleted: {reason}", branch=m.group(1), reason=m.group(2))),
+)
+
+
+def _merge_warning_msg(warning: str) -> dict[str, Any]:
+    for pattern, builder in _MERGE_WARNING_PATTERNS:
+        if match := pattern.match(warning):
+            return dict(builder(match))
+    return {"text": warning}
 
 
 def _quick_items(state_dir: Path) -> list[dict[str, Any]]:

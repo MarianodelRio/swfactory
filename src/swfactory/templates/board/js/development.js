@@ -164,7 +164,11 @@ function attentionAction(task) {
   if (code === "agent_closed" && task.can_continue)
     return [button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) }), recover];
   if (recover) return recover;
-  if (code === "pr_closed") return prTag(task);
+  if (code === "pr_closed") return [
+    button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }),
+    prTag(task) ? h("a", { class: "btn sm", href: safeUrl(task.pull_request.url) || "#",
+      target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+    button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (isHeld(task)) {
     if (task.state === "to_merge" && task.unpublished) return button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) });
     if (task.can_continue) return button(tr("Resume"), { cls: "sm primary", key: "resume:" + task.id, onclick: () => resumeTask(task, false) });
@@ -270,15 +274,17 @@ function card(task) {
   const tone = ["amber", "red", "teal"].includes(whyTone) ? " " + whyTone : "";
   const tip = whyTooltip(w);
   const openKey = pressed(() => openTask(task.id));
+  const mergeWarns = (task.merge_warnings_msg && task.merge_warnings_msg.length)
+    ? task.merge_warnings_msg : (task.merge_warnings || []);
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
     h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, tr("Merged")), h("span", {}, when(task.merged_at))),
-    (task.merge_warnings || []).length ? h("div", { class: "critique-warn" },
-      h("ul", {}, task.merge_warnings.map((warn) => h("li", {}, warn)))) : null,
-    (task.can_cleanup || (task.merge_warnings || []).length) && canAct() ? h("div", { class: "actions" },
+    mergeWarns.length ? h("div", { class: "critique-warn" },
+      h("ul", {}, mergeWarns.map((warn) => h("li", {}, lineText(warn))))) : null,
+    (task.can_cleanup || mergeWarns.length) && canAct() ? h("div", { class: "actions" },
       task.can_cleanup ? button(tr("Clean up"), { cls: "sm", key: "cleanup:" + task.id, onclick: () => cleanupDialog(task) }) : null,
-      (task.merge_warnings || []).length ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss-warn:" + task.id,
+      mergeWarns.length ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss-warn:" + task.id,
         onclick: () => dismissMergeWarnings(task) }) : null) : null);
   const line = cardLine(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
@@ -300,7 +306,7 @@ function card(task) {
     under === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
       ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
     checkNowButton(task),
-    (task.unpublished || under === "not_published" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+    (task.unpublished || under === "not_published" || under === "pr_closed" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
     retryButton(task),
   ].flat().filter(Boolean);

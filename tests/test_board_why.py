@@ -290,3 +290,58 @@ if (!c.className.includes("amber") || !c.textContent.includes("The agent stopped
 if (btns(c).length) throw new Error("snapshot must have no buttons: " + btns(c).map((b) => b.textContent));
 """
     run_page(tmp_path, snap, token="")
+
+
+def test_closed_pr_on_to_merge_offers_recovery_actions(tmp_path) -> None:
+    run_page(tmp_path, """(() => {
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
+const labels = (node) => {
+  if (!node) return [];
+  if (Array.isArray(node)) return node.flatMap(labels);
+  if (typeof node === "string") return [];
+  const own = (node.tag === "BUTTON" || (node.tag === "A" && (node.className || "").includes("btn")))
+    ? [node.textContent.trim()] : [];
+  return own.concat(...node.children.map(labels));
+};
+const task = {
+  id: "CHG-7.1",
+  change: "CHG-7",
+  title: "Closed PR task",
+  state: "to_merge",
+  column: "in_review",
+  agent: "claude",
+  liveness: null,
+  checks_failed: [],
+  acceptance: {},
+  runs: [],
+  pull_request: { number: 7, url: "https://github.com/o/r/pull/7", closed: true },
+  why_needs_you: true,
+  why: {
+    code: "pr_closed",
+    text: "PR #7 was closed without merging.",
+    msg: { key: "PR #{n} was closed without merging.", params: { n: 7 } },
+    who: "person",
+    next: "Reopen it, or request changes.",
+    next_msg: { key: "Reopen it, or request changes." },
+  },
+};
+for (const [name, got] of [
+  ["attentionAction", labels(attentionAction(task))],
+  ["nextBox", labels(nextBox(task))],
+  ["card", labels(card(task))],
+]) {
+  for (const want of ["Publish", "Request changes"]) {
+    if (!got.includes(want)) throw new Error(name + " missing " + want + ": " + JSON.stringify(got));
+  }
+}
+for (const [name, got] of [
+  ["attentionAction", labels(attentionAction(task))],
+  ["nextBox", labels(nextBox(task))],
+]) {
+  if (!got.some((s) => s.includes("Open PR #7"))) {
+    throw new Error(name + " missing Open PR #7: " + JSON.stringify(got));
+  }
+}
+})();""", token="tok")
+

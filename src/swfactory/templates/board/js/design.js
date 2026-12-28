@@ -168,7 +168,7 @@ async function submitChangeRequest(change, free) {
       ? tr("The designer moved on — try again when it has finished")
       : error.code === "needs_terminal"
         ? tr("The designer is waiting in its terminal: answer it there")
-        : trErr(error.code, error.message || String(error));
+        : (error.message || String(error));
     return { ok: false, error: msg };
   } finally {
     st.sending = false;

@@ -284,13 +284,14 @@ function nextBox(task) {
       ];
     } else if (task.column === "planning") {
       if (task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
-    } else if (task.state === "to_merge" && !(task.pull_request && task.pull_request.closed)) {
+    } else if (task.state === "to_merge") {
       const ciMerge = isCiPassedMerge(task);
+      const prClosed = Boolean(task.pull_request && task.pull_request.closed);
       actions = [
-        actionCode(task) === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
+        !prClosed && actionCode(task) === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
           ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-        (task.unpublished || actionCode(task) === "not_published" || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-        task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: ciMerge ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+        (task.unpublished || actionCode(task) === "not_published" || prClosed || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+        task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: ciMerge || prClosed ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
         checkNowButton(task),
         button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) }),
       ];
@@ -391,7 +392,7 @@ function approveBox(change) {
     : tr("Read the design. Approving it makes its tasks ready to plan. Or reject it, with a reason.");
   const approve = approveControl(change, tr("Approve {id}", { id: change.id }), tr("Confirm: approve {id}", { id: change.id }));
   const reject = button(tr("Reject"), { cls: "ghost reject", key: "reject:" + change.id, onclick: () => rejectDialog(change) });
-  const lines = change.critique_warnings || [];
+  const lines = critiqueLines(change);
   const note = lines.length ? critiqueWarning(lines) : change.critique && change.critique.status === "reviewed" ? h("div", { class: "faint", style: "font-size:12px" }, tr("✓ Critical review passed")) : null;
   return phone ? [h("div", { class: "callout" }, h("div", {}, text), note), h("div", { class: "pin" }, approve, reject)]
     : [h("div", { class: "callout" }, h("div", {}, text), note, h("div", { class: "actions" }, approve, reject)), null];

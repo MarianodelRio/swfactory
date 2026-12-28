@@ -394,8 +394,7 @@ def explain_task(
         locks.landing_holder(ctx.store.root) if landing is _UNSET else landing
     )
     if pilot_held is None:
-        pstate = store_pilot.read(ctx.store.root)
-        pilot_held = pstate.get("held") if pstate.get("mode") != "copilot" else {}
+        pilot_held = store_pilot.read(ctx.store.root).get("held") or {}
     task_id = str(task["id"])
     if facts_cache is not None and task_id in facts_cache:
         facts = facts_cache[task_id]

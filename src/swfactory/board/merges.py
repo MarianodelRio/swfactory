@@ -18,6 +18,7 @@ MERGE_WAIT_SECONDS = 15.0  # how long GitHub's answer on a ready-to-merge task's
 
 # When GitHub was last asked whether a ready-to-merge task's PR is merged, and why it could not be.
 _merge_checks: dict[tuple[str, str], tuple[float, str, str | None]] = {}  # (monotonic, iso time, error)
+_merge_error_codes: dict[tuple[str, str], str] = {}
 # Cached `(json_stamp, waits_for_merge)` per task so non-waiting tasks are not re-parsed every poll.
 _watch_states: dict[tuple[str, str], tuple[tuple[int, int] | None, bool]] = {}
 
@@ -27,6 +28,7 @@ def prune(root: str, task_ids: Any, done_ids: Any = ()) -> None:
     done = set(done_ids)
     for key in [k for k in _merge_checks if k[0] == root and (k[1] not in task_ids or k[1] in done)]:
         _merge_checks.pop(key, None)
+        _merge_error_codes.pop(key, None)
     for key in [k for k in _watch_states if k[0] == root and k[1] not in task_ids]:
         _watch_states.pop(key, None)
 
@@ -53,8 +55,10 @@ def check_merge(ctx: Context, task_id: str) -> tuple[dict[str, Any], list[str]]:
         found = task_merges.check_pull_request(task_id, ctx)
     except FactoryError as exc:
         _merge_checks[key] = (time.monotonic(), iso(time.time()), mask_secrets(exc.message))
+        _merge_error_codes[key] = exc.code
         raise
     _merge_checks[key] = (time.monotonic(), iso(time.time()), None)
+    _merge_error_codes.pop(key, None)
     return found
 
 
@@ -104,5 +108,9 @@ def merge_wait(ctx: Context, task_id: str, record: State | None) -> dict[str, An
     not be, why."""
     if not _waits_for_merge(record):
         return None
-    cached = _merge_checks.get((str(ctx.store.root), task_id))
-    return {"checked_at": cached[1] if cached else None, "error": cached[2] if cached else None}
+    key = (str(ctx.store.root), task_id)
+    cached = _merge_checks.get(key)
+    data: dict[str, Any] = {"checked_at": cached[1] if cached else None, "error": cached[2] if cached else None}
+    if cached and cached[2] is not None and (code := _merge_error_codes.get(key)):
+        data["error_code"] = code
+    return data
