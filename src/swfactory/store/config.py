@@ -13,7 +13,8 @@ from typing import Any
 
 from swfactory.adapters import agents as agent_providers
 from swfactory.adapters import hosts
-from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.core import system
+from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.domain.verification import Check as Check
 
 SCHEMA_VERSION = 1
@@ -431,3 +432,63 @@ def _choice(key: str, value: Any, allowed: tuple[str, ...]) -> None:
 def _invalid(message: str) -> FactoryError:
     return FactoryError("config_invalid", message, EXIT_PRECONDITION,
                         next="fix .factory/config.toml as the message says, then run the command again")
+
+
+def _update_git_cleanup_toml(body: str, cleanup: bool) -> str:
+    """Return `body` with `[git] cleanup` set to `cleanup`, preserving formatting and comments."""
+    val = "true" if cleanup else "false"
+    data = tomllib.loads(body)
+    wanted = {**data, "git": {**data.get("git", {}), "cleanup": cleanup}}
+    header = re.search(r"^[ \t]*\[[ \t]*git[ \t]*\][ \t]*(?:#[^\n]*)?$", body, re.MULTILINE)
+    if header:
+        following = re.search(r"^[ \t]*\[", body[header.end():], re.MULTILINE)
+        end = header.end() + following.start() if following else len(body)
+        section = body[header.end():end]
+        replaced, count = re.subn(
+            r"^([ \t]*cleanup[ \t]*=[ \t]*)(?:true|false)([ \t]*(?:#[^\n]*)?)$",
+            rf"\g<1>{val}\g<2>",
+            section,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        candidate = (body[:header.end()] + replaced + body[end:]) if count else (
+            f"{body[:header.end()]}\ncleanup = {val}{section}{body[end:]}"
+        )
+    else:
+        replaced, count = re.subn(
+            r"^([ \t]*git[ \t]*\.[ \t]*cleanup[ \t]*=[ \t]*)(?:true|false)([ \t]*(?:#[^\n]*)?)$",
+            rf"\g<1>{val}\g<2>",
+            body,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        if count:
+            candidate = replaced
+        else:
+            sep = "\n\n" if body.strip() else ""
+            candidate = f"{body.rstrip()}{sep}[git]\ncleanup = {val}\n"
+    try:
+        parsed = tomllib.loads(candidate)
+    except tomllib.TOMLDecodeError:
+        parsed = None
+    if parsed != wanted:
+        raise FactoryError("config_edit_failed", "cannot update git.cleanup automatically in .factory/config.toml",
+                           EXIT_PRECONDITION)
+    return candidate
+
+
+def set_git_cleanup(main_checkout: Path, state_dir: Path, cleanup: bool) -> tuple[dict[str, Any], list[str]]:
+    """Persist `[git] cleanup` in `.factory/config.toml` atomically under a mutex."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path = main_checkout / ".factory" / "config.toml"
+    with system.exclusive_lock(state_dir / ".config.mutex"):
+        if path.exists():
+            load_config(path)
+            body = path.read_text(encoding="utf-8-sig")
+            candidate = _update_git_cleanup_toml(body, cleanup)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            val = "true" if cleanup else "false"
+            candidate = f"schema_version = {SCHEMA_VERSION}\n\n[git]\ncleanup = {val}\n"
+        system.write_atomic(path, mask_secrets(candidate))
+    return {"git": {"cleanup": cleanup}}, []

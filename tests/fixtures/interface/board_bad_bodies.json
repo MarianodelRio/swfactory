@@ -263,6 +263,18 @@
     "code": "usage_error",
     "message": "'paused' must be true or false"
   },
+  "config: missing git_cleanup": {
+    "route": "/api/config",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'git_cleanup' must be true or false"
+  },
+  "config: bad git_cleanup": {
+    "route": "/api/config",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'git_cleanup' must be true or false"
+  },
   "http: non-json content-type": {
     "route": "/api/tasks/launch",
     "status": 400,

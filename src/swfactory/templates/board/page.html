@@ -23,34 +23,41 @@
 <header>
   <div class="brand">
     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="4" height="14" rx="2" fill="#D97757" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="8" y="3" width="4" height="10" rx="2" fill="#4285F4" style="stroke:var(--n8)" stroke-width="0.6"/><rect x="14" y="3" width="4" height="6" rx="2" fill="#FFFFFF" style="stroke:var(--n8)" stroke-width="0.6"/></svg>
-    <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span><span class="branch" id="base" hidden></span>
+    <b>swfactory</b><span class="sep">/</span><span class="mono dim ell" id="repo">…</span>
   </div>
   <nav role="tablist" aria-label="Views" data-i18n-aria-label="Views">
     <button class="tab" role="tab" id="tab-planning" aria-selected="true" data-view="planning"><span data-i18n="Planning">Planning</span> <span class="count" id="count-planning" hidden></span></button>
     <button class="tab" role="tab" id="tab-development" aria-selected="false" data-view="development"><span data-i18n="Development">Development</span> <span class="count" id="count-development" hidden></span></button>
   </nav>
   <div class="spacer"></div>
-  <div class="pilot" id="pilot" hidden>
-    <button class="btn sm ghost pilot-btn" type="button" id="pilot-btn" aria-expanded="false" aria-haspopup="dialog"></button>
-    <div class="pilot-pop" id="pilot-panel" role="dialog" aria-label="Execution mode" data-i18n-aria-label="Execution mode" hidden></div>
+  <div class="hdr-right">
+    <div class="quick-wrap" id="quick" hidden>
+      <button class="btn sm ghost quick-btn" type="button" id="quick-btn" aria-expanded="false" aria-haspopup="dialog"></button>
+      <div class="quick-pop" id="quick-panel" role="dialog" aria-label="Quick changes" data-i18n-aria-label="Quick changes" hidden></div>
+    </div>
+    <div class="pilot" id="pilot" hidden>
+      <button class="mode-pill copilot" type="button" id="pilot-btn" aria-expanded="false" aria-haspopup="menu"></button>
+      <div class="mode-pop" id="pilot-panel" role="menu" aria-label="Execution mode" data-i18n-aria-label="Execution mode" hidden></div>
+    </div>
+    <div class="quick-wrap" id="activity" hidden>
+      <button class="btn icon ghost" type="button" id="activity-btn" aria-label="Activity" data-i18n-aria-label="Activity" aria-expanded="false" aria-haspopup="dialog"></button>
+      <div class="quick-pop" id="activity-panel" role="dialog" aria-label="Activity" data-i18n-aria-label="Activity" hidden></div>
+    </div>
+    <button class="btn sm" type="button" id="pause-btn" hidden></button>
+    <button class="btn icon ghost" type="button" id="config-btn" aria-label="Config" data-i18n-aria-label="Config"></button>
   </div>
-  <div class="usage" id="usage" hidden>
-    <button class="btn sm ghost usage-btn" type="button" id="usage-btn" aria-expanded="false" aria-haspopup="dialog"></button>
-    <div class="usage-pop" id="usage-panel" role="dialog" aria-label="Agent usage" data-i18n-aria-label="Agent usage" hidden></div>
-  </div>
-  <label class="search">
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-    <span class="sr" data-i18n="Search">Search</span><input id="search" placeholder="Search features and tasks" data-i18n-placeholder="Search features and tasks" autocomplete="off"><kbd id="search-kbd">/</kbd><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" data-i18n-aria-label="Clear search" hidden>×</button>
-  </label>
-  <button class="btn sm ghost desk" type="button" id="analyze" hidden></button>
-  <button class="btn sm ghost desk" type="button" id="notify" hidden></button>
-  <div class="live" id="live"><i></i><span id="updated" data-i18n="Loading…">Loading…</span></div>
-  <button class="btn sm ghost" type="button" id="theme"></button>
 </header>
 <div class="banner" id="banner" hidden></div>
+<div class="search-bar" id="search-bar" hidden>
+  <label class="search">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="sr" data-i18n="Search">Search</span><input id="search" placeholder="Search features and tasks" data-i18n-placeholder="Search features and tasks" autocomplete="off"><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" data-i18n-aria-label="Clear search" hidden>×</button>
+  </label>
+</div>
 <main id="main"></main>
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" tabindex="-1" aria-label="Details" data-i18n-aria-label="Details"></aside>
+<aside class="drawer config-drawer" id="config-drawer" tabindex="-1" aria-label="Config" data-i18n-aria-label="Config"></aside>
 <dialog id="dialog"></dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

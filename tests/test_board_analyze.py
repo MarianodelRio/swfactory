@@ -12,10 +12,16 @@ from swfactory.store import runs
 DOM_HARNESS = """
 const _els = {};
 document.getElementById = (id) => _els[id] || (_els[id] = new Element("div"));
+Element.prototype.addEventListener = function(ev, fn) { (this._on = this._on || {})[ev] = fn; };
+Element.prototype.classList = { toggle() {}, add() {}, remove() {}, contains() { return false; } };
 Element.prototype.showModal = function() { this.open = true; };
 Element.prototype.close = function() { this.open = false; };
 Element.prototype.focus = function() {};
 Element.prototype.cloneNode = function() { return this; };
+Element.prototype.contains = function(other) {
+  if (other === this) return true;
+  return (this.children || []).some((c) => c instanceof Element && c.contains(other));
+};
 Element.prototype.querySelector = function(sel) {
   const cls = sel.startsWith(".") ? sel.slice(1).split(".") : null;
   const walk = (node) => {
@@ -25,6 +31,22 @@ Element.prototype.querySelector = function(sel) {
     return null;
   };
   return walk(this);
+};
+Element.prototype.querySelectorAll = function(sel) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node === "string") return;
+    if (node.attrs && (node.attrs["data-key"] || node.attrs.id)) out.push(node);
+    for (const c of node.children || []) walk(c);
+  };
+  walk(this);
+  return out;
+};
+const findAnalyzeBtn = (root) => {
+  if (!root || typeof root === "string") return null;
+  if (root.tag === "BUTTON" && root.attrs.id === "analyze") return root;
+  for (const c of root.children || []) { const f = findAnalyzeBtn(c); if (f) return f; }
+  return null;
 };
 """
 
@@ -120,22 +142,24 @@ def test_board_page_analyze_button_states(tmp_path):
         "analysis": None,
     }
 
-    # Snapshot hides Analyze
+    # Snapshot hides Analyze inside Config
     run_page(tmp_path, DOM_HARNESS + f"""(() => {{
         use({json.dumps(base_data)});
+        setConfigOpen(true);
         renderNow();
-        if (!$("analyze").hidden) throw new Error("snapshot must hide #analyze");
+        if (findAnalyzeBtn($("config-drawer"))) throw new Error("snapshot must hide #analyze");
     }})();""", token="")
 
-    # Idle: Analyze opens dialog with period choices + soft hint when < 8 tasks
+    # Idle: Analyze inside Config opens dialog with period choices + soft hint when < 8 tasks
     run_page(tmp_path, DOM_HARNESS + f"""(() => {{
         use({json.dumps(base_data)});
+        setConfigOpen(true);
         renderNow();
-        const btn = $("analyze");
-        if (btn.hidden || !btn.textContent.includes("Analyze")) {{
-            throw new Error("expected Analyze button: " + btn.textContent);
+        const btn = findAnalyzeBtn($("config-drawer"));
+        if (!btn || !btn.textContent.includes("Analyze")) {{
+            throw new Error("expected Analyze button: " + (btn && btn.textContent));
         }}
-        btn.onclick();
+        btn._on.click();
         const dlg = $("dialog");
         if (!dlg.open) throw new Error("dialog should open");
         const text = dlg.textContent;
@@ -144,7 +168,7 @@ def test_board_page_analyze_button_states(tmp_path):
         }}
     }})();""", token="tok")
 
-    # Working: Analyzing... with blue dot, opens dialog with Open terminal and Stop
+    # Working: Analyzing... with blue dot inside Config, opens dialog with Open terminal and Stop
     working_data = {
         **base_data,
         "analysis": {
@@ -157,11 +181,14 @@ def test_board_page_analyze_button_states(tmp_path):
     }
     run_page(tmp_path, DOM_HARNESS + f"""(() => {{
         use({json.dumps(working_data)});
+        setConfigOpen(true);
         renderNow();
-        const btn = $("analyze");
-        if (!btn.textContent.includes("Analyzing")) throw new Error("expected Analyzing...: " + btn.textContent);
+        const btn = findAnalyzeBtn($("config-drawer"));
+        if (!btn || !btn.textContent.includes("Analyzing")) {{
+            throw new Error("expected Analyzing...: " + (btn && btn.textContent));
+        }}
         if (!btn.querySelector(".dot.blue")) throw new Error("expected blue dot");
-        btn.onclick();
+        btn._on.click();
         const dlg = $("dialog");
         if (!dlg.open) throw new Error("expected status dialog on Analyzing click");
         if (!dlg.textContent.includes("Open terminal") || !dlg.textContent.includes("Stop")) {{
@@ -169,7 +196,7 @@ def test_board_page_analyze_button_states(tmp_path):
         }}
     }})();""", token="tok")
 
-    # Asking: Analysis needs you with amber dot, enters alertItems/title, clicking calls api/terminal
+    # Asking: Analysis needs you with amber dot inside Config, enters alertItems/title, clicking calls api/terminal
     asking_data = {
         **base_data,
         "analysis": {
@@ -182,11 +209,12 @@ def test_board_page_analyze_button_states(tmp_path):
     }
     run_page(tmp_path, DOM_HARNESS + f"""(() => {{
         use({json.dumps(asking_data)});
+        setConfigOpen(true);
         renderNow();
         if (!document.title.startsWith("(1)")) throw new Error("expected (1) in title: " + document.title);
-        const btn = $("analyze");
-        if (!btn.textContent.includes("Analysis needs you")) {{
-            throw new Error("expected Analysis needs you: " + btn.textContent);
+        const btn = findAnalyzeBtn($("config-drawer"));
+        if (!btn || !btn.textContent.includes("Analysis needs you")) {{
+            throw new Error("expected Analysis needs you: " + (btn && btn.textContent));
         }}
         if (!btn.querySelector(".dot.amber")) throw new Error("expected amber dot");
         let posted = null;
@@ -196,7 +224,7 @@ def test_board_page_analyze_button_states(tmp_path):
             return {{ ok: true, status: 200, headers: new Headers(),
                       text: async () => ok, json: async () => JSON.parse(ok) }};
         }};
-        btn.onclick();
+        btn._on.click();
         if (!posted || posted.url !== "api/terminal" || posted.body.run !== "repo-analyst-1") {{
             throw new Error("expected api/terminal for analyst run, got: " + JSON.stringify(posted));
         }}

@@ -7,7 +7,7 @@ where its information comes from.
 live board of the repository in your browser, or in an Orca browser tab. The same address works in any
 browser on your machine: it is `http://127.0.0.1:8765/` by default (another port if that one is busy;
 `swfactory board status` prints it). Its interface follows `[language] artifacts` (English or Spanish;
-any other language keeps it in English). It has two tabs: **Planning**, about what to build, and
+any other language keeps it in English). It has two tabs: **Planning**, about what to build,
 **Development**, about the tasks being built. Press `1`/`2` to switch, `/` or `Cmd`/`Ctrl`+`K` to search.
 
 ## Planning
@@ -61,24 +61,19 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 
 The design viewer opens with the summary described above, with **Approve** when the design is awaiting approval.
 
-## Execution mode
+## Execution mode and Activity
 
-The header's **Execution mode** button shows whether swfactory is in **Copilot** (default), **Autopilot** (`Autopilot · 2/3`), **Paused**, or **Engine stopped** (with a red dot when the engine stopped or hit
-an error). Opening it lets you switch between Copilot and Autopilot (Autopilot merges on its own, so it asks for a second click), pause or continue, change how many
-tasks run at once and the quota threshold (`Don't start above N % quota`, 50–100 %, default 90 %), and see the engine state, what comes next, and the last
-20 decisions. See [Copilot and Autopilot](pilot.md) for the rules.
+The header's coloured **mode pill** shows whether swfactory is in **Copilot** (blue, default), **Autopilot** (green), **Autopilot · Paused** (amber), or **Engine stopped** (red). Opening it lets you switch between Copilot and Autopilot in two clicks (pill → choice). In Autopilot, a **Pause / Resume** button sits next to the mode pill, and a small mode badge in the corner of the work columns shows the mode at a glance. See [Copilot and Autopilot](pilot.md) for the rules.
 
-## Usage
+The **Activity** button (a clock beside the mode pill) opens the latest 20 things the factory did (decisions, starts, merges, holds, failures and mode changes from the pilot log), grouped by day. A dot on it means there is something newer than the last time you opened it.
 
-The header shows a **Usage** button (with an amber dot from 80 % or a red dot at 100 % when a window
-nears its limit, and a tooltip naming the highest window). Opening it shows a panel with one block
-per provider: its plan (when Orca reports one), both the 5-hour and weekly windows with their bars
-and reset times, read in the background at most once a minute (backing off to 5 minutes on failure
-so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data
-is shown for every provider it reports. Without Orca, Antigravity's quota comes from
-`agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while installed Claude
-and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's
-provider is at 90 % or more warns you; it does not block.
+## Config and usage
+
+The header's **Config** (`⚙`) button opens a drawer with:
+- **Usage & quota** (an amber dot on `⚙` from 80 %, or red at 100 %, with a tooltip naming the highest window): one block per provider with its plan (when Orca reports one), both the 5-hour and weekly windows with their bars and reset times, read in the background at most once a minute (backing off to 5 minutes on failure so a slow or missing CLI never stalls the board). When Orca is running, Orca's active account data is shown for every provider it reports. Without Orca, Antigravity's quota comes from `agy usage --json` (always its **Gemini** group's 5-hour and weekly windows), while installed Claude and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's provider is at 90 % or more warns you; it does not block. You can also set the quota threshold (`Don't start above N %`, 50–100 %, default 90 %).
+- **Execution**: **Tasks at once** (1–10) and **Cleanup after merge** (`git.cleanup` in `.factory/config.toml`).
+- **Appearance & alerts**: **Light** / **Dark** theme (following your system until you choose) and **Browser alerts**.
+- **Usage analysis**: **Analyze** (`swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal).
 
 A task stopped by a [usage limit](status.md#usage-limits) says until when on its card; resume it with
 `swfactory task resume <task>` once the limit resets (Autopilot does it by itself).
@@ -116,9 +111,8 @@ A task stopped by a [usage limit](status.md#usage-limits) says until when on its
   `swfactory task rework <task> --feedback "…"`: the task goes back to *In progress*, a new lead agent continues
   it in the same workspace and branch, and the new commits land in the same PR.
 - **Done**: merged this week, the most recent first, with a button for older ones.
-- **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
-  waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
-  marks and PR links (merged ones folded).
+- **Quick changes** (header button and dropdown, when there are any): read-only list of open (from the last 7 days),
+  waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state and PR links (merged ones folded).
 - **When an agent needs you.** You answer agents in their terminal: the board has no chat, reply boxes or
   notes. When an agent asks a question, waits for a permission, ends its turn without finishing, or is
   blocked or paused, its card says *Stopped* with that one line. To reply or leave a note from a terminal,
@@ -156,12 +150,12 @@ choice for that tab. The text can look a little soft there, since the phone show
 
 ## Running, closing and snapshots
 
-The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 2 seconds while Autopilot is on (and not paused), an agent works, a review
-runs, a task waits for its merge on GitHub, an idea is being designed or a usage analysis runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The `/api/board` endpoint sends gzip-compressed JSON with an `ETag` (`304 Not Modified` when nothing changed), and the page skips re-rendering when only clocks tick. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
-tab's title always shows how many cards give a notice; turning on **Alerts** in the header (the browser asks for permission) notifies you
+The board refreshes itself while it is visible: every 2 seconds while Autopilot is on (and not paused), an agent works, a review
+runs, a task waits for its merge on GitHub, an idea is being designed or a usage analysis runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The `/api/board` endpoint sends gzip-compressed JSON with an `ETag` (`304 Not Modified` when nothing changed), and the page skips re-rendering when only clocks tick. If the board server becomes unreachable, a banner appears at the top. Open sections, folded groups, and filters are remembered per repository. The
+tab's title always shows how many cards give a notice; turning on **Browser alerts** in **Config** (the browser asks for permission) notifies you
 once when a card starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden. It is light or dark like your
-system until you choose with the **Light** / **Dark** button at the top right.
+system until you choose in **Config**.
 
 ![Development kanban board in dark theme](../assets/board-development-dark.png)
 It is a small local server (`127.0.0.1` only) that runs in the background. It answers with what it

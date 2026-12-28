@@ -118,6 +118,7 @@ def test_page_pilot_button_states_and_busy_polling(tmp_path: Path) -> None:
     html = board_page.page()
     assert 'id="pilot-btn"' in html
     assert 'id="pilot-panel"' in html
+    assert 'id="pause-btn"' in html
 
     run_page(tmp_path, """
 if (BUSY_MS !== 2000) throw new Error("expected BUSY_MS === 2000, got " + BUSY_MS);
@@ -130,11 +131,15 @@ data = baseData({
   next: { task: null, code: "copilot", text: "Copilot: you start tasks and ask to merge",
           msg: { key: "Copilot: you start tasks and ask to merge", params: {} } },
   engine: { alive: true, running: true, last_tick_at: new Date().toISOString(), error: null },
-  recent: [],
+  recent: [], activity: [],
 });
 const btn = new Element("button");
+const pbtn = new Element("button");
 pilotButton(btn);
+pauseButton(pbtn);
 if (!btn.textContent.includes("Copilot")) throw new Error("expected Copilot, got " + btn.textContent);
+if (!btn.className.includes("copilot")) throw new Error("expected copilot class: " + btn.className);
+if (!pbtn.hidden) throw new Error("pause button must be hidden in Copilot");
 if (working()) throw new Error("copilot should not be busy");
 
 data = baseData({
@@ -143,10 +148,13 @@ data = baseData({
   next: { task: "CHG-1.2", code: "ready_to_start", text: "CHG-1.2 — ready to start",
           msg: { key: "{task} — ready to start", params: { task: "CHG-1.2" } } },
   engine: { alive: true, running: true, last_tick_at: new Date().toISOString(), error: null },
-  recent: [],
+  recent: [], activity: [],
 });
 pilotButton(btn);
-if (!btn.textContent.includes("Autopilot · 2/3")) throw new Error("expected Autopilot · 2/3, got " + btn.textContent);
+pauseButton(pbtn);
+if (!btn.textContent.includes("Autopilot")) throw new Error("expected Autopilot, got " + btn.textContent);
+if (!btn.className.includes("autopilot")) throw new Error("expected autopilot class: " + btn.className);
+if (pbtn.hidden || !pbtn.textContent.includes("Pause")) throw new Error("expected visible Pause button in Autopilot");
 if (!working()) throw new Error("active pilot should be busy");
 
 data = baseData({
@@ -154,10 +162,15 @@ data = baseData({
   quota_threshold: 90, running: 1,
   next: { task: null, code: "paused", text: "Paused", msg: { key: "Paused", params: {} } },
   engine: { alive: true, running: true, last_tick_at: new Date().toISOString(), error: null },
-  recent: [],
+  recent: [], activity: [],
 });
 pilotButton(btn);
-if (!btn.textContent.includes("Paused")) throw new Error("expected Paused, got " + btn.textContent);
+pauseButton(pbtn);
+if (!btn.textContent.includes("Autopilot · Paused")) {
+  throw new Error("expected Autopilot · Paused, got " + btn.textContent);
+}
+if (!btn.className.includes("paused")) throw new Error("expected paused class: " + btn.className);
+if (pbtn.hidden || !pbtn.textContent.includes("Resume")) throw new Error("expected Resume button when paused");
 if (working()) throw new Error("paused pilot should not be busy");
 
 data = baseData({
@@ -165,14 +178,11 @@ data = baseData({
   quota_threshold: 90, running: 0,
   next: { task: null, code: "empty", text: "Nothing in To do", msg: { key: "Nothing in To do", params: {} } },
   engine: { alive: false, running: false, last_tick_at: null, error: null },
-  recent: [],
+  recent: [], activity: [],
 });
 pilotButton(btn);
 if (!btn.textContent.includes("Engine stopped")) throw new Error("expected Engine stopped, got " + btn.textContent);
-if (!btn.children.some((c) => c instanceof Element
-    && c.className.includes("pilot-dot") && c.className.includes("red"))) {
-  throw new Error("expected red dot when stopped");
-}
+if (!btn.className.includes("stopped")) throw new Error("expected stopped class: " + btn.className);
 
 data = baseData({
   mode: "copilot", paused: false, max_running: 3, max_running_source: "config",
@@ -180,7 +190,7 @@ data = baseData({
   next: { task: null, code: "copilot", text: "Copilot: you start tasks and ask to merge",
           msg: { key: "Copilot: you start tasks and ask to merge", params: {} } },
   engine: { alive: true, running: true, last_tick_at: null, error: "pilot.json is unreadable" },
-  recent: [],
+  recent: [], activity: [],
 });
 pilotButton(btn);
 if (!btn.textContent.includes("Engine stopped")) {
@@ -224,12 +234,7 @@ data = {
     next: { task: "CHG-1.2", code: "ready_to_start", text: "CHG-1.2 — ready to start",
             msg: { key: "{task} — ready to start", params: { task: "CHG-1.2" } } },
     engine: { alive: true, running: true, last_tick_at: new Date(Date.now() - 10000).toISOString(), error: null },
-    recent: [
-      { at: "2026-12-27T10:00:00Z", text: "Up to 2 at once.",
-        msg: { key: "Up to {n} at once.", params: { n: 2 } } },
-      { at: "2026-12-27T10:01:00Z", text: "Started CHG-1.1.",
-        msg: { key: "Started {task}.", params: { task: "CHG-1.1" } } },
-    ],
+    recent: [], activity: [],
   },
 };
 
@@ -237,57 +242,40 @@ const panel = h("div");
 panel.replaceChildren(...pilotPanel());
 const text = panel.textContent;
 for (const expected of ["Copilot", "Autopilot",
-                        "Autopilot: also merges when CI and reviews pass",
-                        "Pause", "changed here", "Running · checked",
-                        "Next: CHG-1.2 — ready to start", "Started CHG-1.1."]) {
+                        "You start each task and ask to merge each PR.",
+                        "Starts up to N tasks, fixes CI once, and merges when green."]) {
   if (!text.includes(expected)) throw new Error("missing in panel: " + expected + "\\nGOT: " + text);
 }
+if (text.includes("Started CHG-1.1")) throw new Error("pilot log should not be in mode popover");
 
 const walk = (n) => (typeof n === "string" ? [] : [n, ...(n.children || []).flatMap(walk)]);
-const all = walk(panel);
-const buttons = all.filter((e) => e.tag === "BUTTON");
-const autoBtn = buttons.find((b) => b.textContent.includes("Autopilot"));
-if (!autoBtn) throw new Error("Autopilot button missing");
-
-const copilotBtn = buttons.find((b) => b.textContent.trim() === "Copilot");
+const buttons = walk(panel).filter((e) => e.tag === "BUTTON");
+const copilotBtn = buttons.find((b) => b.textContent.includes("Copilot"));
 await copilotBtn._on.click();
-const pauseBtn = buttons.find((b) => b.textContent.trim() === "Pause");
-await pauseBtn._on.click();
 
-const inputs = all.filter((e) => e.tag === "INPUT");
-if (inputs.length !== 2) throw new Error("expected 2 number inputs, got " + inputs.length);
-inputs[0].value = "4";
-await inputs[0]._on.change();
-inputs[1].value = "75";
-await inputs[1]._on.change();
+const pbtn = new Element("button");
+pauseButton(pbtn);
+await pbtn.onclick();
 
 const apiCalls = calls.filter((c) => c.url.startsWith("api/pilot/"));
-if (apiCalls.length !== 4) throw new Error("expected 4 pilot API calls, got " + JSON.stringify(apiCalls));
+if (apiCalls.length !== 2) throw new Error("expected 2 pilot API calls, got " + JSON.stringify(apiCalls));
 if (apiCalls[0].url !== "api/pilot/mode" || apiCalls[0].body.mode !== "copilot") throw new Error("bad call 0");
 if (apiCalls[1].url !== "api/pilot/pause" || apiCalls[1].body.paused !== true) throw new Error("bad call 1");
-if (apiCalls[2].url !== "api/pilot/mode" || apiCalls[2].body.max_running !== 4) throw new Error("bad call 2");
-if (apiCalls[3].url !== "api/pilot/mode" || apiCalls[3].body.quota_threshold !== 75) throw new Error("bad call 3");
 
+// Two-click switch from Copilot to Autopilot (click pill -> click Autopilot sends confirm: true)
 data.pilot.mode = "copilot";
 panel.replaceChildren(...pilotPanel());
-const switchBtn = walk(panel).find((e) => e.tag === "BUTTON" && e.textContent.includes("Autopilot"));
-// Autopilot: the first click only arms it, the second posts it with confirm
-await switchBtn._on.click();
-if (calls.filter((c) => c.url.startsWith("api/pilot/")).length !== 4) {
-  throw new Error("one click must not switch to Autopilot");
-}
-if (!ui.armed["pilot:autopilot"]) throw new Error("the first click arms Autopilot");
-await switchBtn._on.click();
+const autoBtn = walk(panel).find((e) => e.tag === "BUTTON" && e.textContent.includes("Autopilot"));
+await autoBtn._on.click();
 const autoCall = calls.filter((c) => c.url.startsWith("api/pilot/")).at(-1);
 if (autoCall.body.mode !== "autopilot" || autoCall.body.confirm !== true) {
   throw new Error("bad autopilot call " + JSON.stringify(autoCall));
 }
 
 const settle = () => new Promise((done) => setImmediate(done));
-await settle();  // the click does not return its request
+await settle();
 global._failLead = true;
-ui.armed["pilot:autopilot"] = true;
-await switchBtn._on.click();
+await autoBtn._on.click();
 await settle();
 const toasts = $("toasts").children.map((t) => t.textContent);
 if (!toasts.some((t) => t.includes("Autopilot needs to know which agent starts the tasks"))) {

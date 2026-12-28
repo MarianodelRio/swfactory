@@ -135,9 +135,11 @@ class Element extends Node {
   set textContent(v) { this.children = v === null || v === undefined ? [] : [String(v)]; }
 }
 const byId = {};
-for (const id of ["drawer", "live", "updated", "banner", "main", "repo", "pilot", "pilot-btn", "pilot-panel",
-                  "usage", "usage-btn", "usage-panel",
-                  "base", "tab-planning", "count-planning", "tab-development", "count-development", "dialog"]) {
+for (const id of ["drawer", "config-drawer", "config-btn", "banner", "main", "repo",
+                  "pilot", "pilot-btn", "pilot-panel", "pause-btn", "quick", "quick-btn", "quick-panel",
+                  "search-bar", "search", "search-clear",
+                  "tab-planning", "count-planning", "tab-development", "count-development", "activity", "activity-btn",
+                  "activity-panel", "dialog"]) {
   byId[id] = new Element("div");
   byId[id].attrs.id = id;
 }
@@ -181,11 +183,8 @@ const findBtns = (n) => !n || typeof n === "string" ? []
   // 3. Board unreachable on first load (data is null, first fetchBoard fails)
   fetch = () => Promise.reject(new Error("connect ECONNREFUSED"));
   await fetchBoard();
-  if (byId.updated.textContent !== "Board unreachable") {
-    throw new Error("item 3: expected Board unreachable, got: " + JSON.stringify(byId.updated.textContent));
-  }
-  if (!byId.live.className.includes("stale")) {
-    throw new Error("item 3: expected stale class on #live, got: " + byId.live.className);
+  if (byId.banner.hidden || !byId.banner.textContent.includes("Could not refresh the board")) {
+    throw new Error("item 3: expected unreachable banner, got: " + JSON.stringify(byId.banner.textContent));
   }
 
   const task1 = {
@@ -454,16 +453,17 @@ renderNow();
 assert(rectCalls > 0, "column change measures getBoundingClientRect");
 assertEq(animations.map((a) => a.key), ["card:T-1"], "moved card animates");
 
-// 3. tick() with usage panel closed builds no DOM nodes.
+// 3. tick() with Config closed builds no DOM nodes.
 let createdNodes = 0;
 const origCreate = document.createElement.bind(document);
 document.createElement = (tag) => { createdNodes += 1; return origCreate(tag); };
 tick();
-assertEq(createdNodes, 0, "tick() with closed usage panel builds no nodes");
-assertEq(getEl("usage-panel").children.length, 0, "closed usage panel stays empty");
+assertEq(createdNodes, 0, "tick() with closed Config drawer builds no nodes");
+assertEq(getEl("config-drawer").children.length, 0, "closed Config drawer stays empty");
 
-// 4. Opening the usage panel builds and renders its blocks.
-setUsageOpen(true);
-assert(createdNodes > 0, "opening usage panel builds nodes");
-assert(getEl("usage-panel").children.length > 0, "opened usage panel renders blocks");
+// 4. Opening the Config drawer builds and renders usage blocks.
+setConfigOpen(true);
+assert(createdNodes > 0, "opening Config drawer builds nodes");
+assert(getEl("config-drawer").children.length > 0, "opened Config drawer renders content");
+assert(getEl("config-drawer").textContent.includes("Claude"), "opened Config drawer includes usage");
 })();""", token="tok")

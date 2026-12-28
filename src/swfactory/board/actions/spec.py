@@ -69,6 +69,16 @@ def read_flag(body: dict[str, Any], field: str) -> bool:
     return value
 
 
+def required_flag(name: str) -> Field:
+    def _read(body: dict[str, Any]) -> bool:
+        value = body.get(name)
+        if not isinstance(value, bool):
+            raise FactoryError("usage_error", f"'{name}' must be true or false", EXIT_USAGE)
+        return value
+
+    return Field(name, _read)
+
+
 def read_optional(body: dict[str, Any], field: str, limit: int = 2000) -> str | None:
     value = body.get(field)
     if value is None or (isinstance(value, str) and not value.strip()):

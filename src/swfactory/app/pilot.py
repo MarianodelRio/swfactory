@@ -6,6 +6,7 @@ Fact gathering lives in `app/pilot_facts.py` and action execution in `app/pilot_
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from swfactory.adapters import git
@@ -26,6 +27,7 @@ from swfactory.store.state import State
 __all__ = [
     "ACTIONS",
     "RUNNING_STATES",
+    "activity_log",
     "board_payload",
     "collect_facts",
     "execute_action",
@@ -36,6 +38,23 @@ __all__ = [
     "status",
     "status_summary",
 ]
+
+ACTIVITY_OUTCOMES = frozenset({"done", "held", "failed", "requested", "mode"})
+ACTIVITY_LIMIT = 20
+
+
+def activity_log(state_dir: Path, limit: int = ACTIVITY_LIMIT) -> list[dict[str, Any]]:
+    """Fact entries from `pilot-log.jsonl` (newest first): actions taken, mode changes, holds,
+    failures, merge requests and engine errors; omits `waiting`, `skipped` and routine engine chatter."""
+    entries = store_pilot.read_log(state_dir, limit=None)
+    facts: list[dict[str, Any]] = []
+    for entry in reversed(entries):
+        outcome = entry.get("outcome")
+        if outcome in ACTIVITY_OUTCOMES or (outcome == "engine" and bool(entry.get("error"))):
+            facts.append(entry)
+            if len(facts) >= limit:
+                break
+    return facts
 
 
 def _pilot_next(
@@ -111,6 +130,7 @@ def board_payload(
             "error": engine["error"],
         },
         "recent": store_pilot.read_log(ctx.store.root, limit=20),
+        "activity": activity_log(ctx.store.root),
     }
 
 
