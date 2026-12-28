@@ -106,21 +106,21 @@ def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[
     return "pending"
 
 
-def _lead_alive(
+def _lead_busy(
     task_id: str,
     record: State | None,
     row: Mapping[str, Any] | None,
     run_index: dict[tuple[str, str], list[runs.Run]],
 ) -> bool:
-    if row is not None and row.get("liveness") == "alive":
-        return True
     mine = run_index.get(("task", task_id), [])
     run_id = record["attempts"][-1].get("run") if record and record.get("attempts") else None
     lead = next((r for r in mine if r["id"] == run_id), None) if run_id else None
     if lead is None:
         leads = [r for r in mine if r["role"] == "lead"]
         lead = leads[-1] if leads else None
-    return lead is not None and runs.liveness(lead) == "alive"
+    if lead is not None:
+        return runs.liveness(lead) == "alive" and not runs.is_idle(lead)
+    return row is not None and row.get("liveness") == "alive"
 
 
 UNSET: Any = object()  # `landing` not given (None means: no landing runs)
@@ -257,7 +257,7 @@ def collect_facts(
             todo_index=todo_order.get(tid),
             merge_requested=merge_requested,
             lead_provider=lead_provider,
-            lead_alive=_lead_alive(tid, record, row, run_index),
+            lead_busy=_lead_busy(tid, record, row, run_index),
             can_resume=can_resume,
             starting=starting,
             published_at=published_at,

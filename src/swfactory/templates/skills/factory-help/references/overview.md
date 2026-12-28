@@ -51,7 +51,7 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 | `blocked` | Paused, design changed, review not converging, a decision or a missing dependency | Resolve it, then unblock; or hand it to another agent |
 | `interrupted` | The lead's terminal closed early | "recover <task>" ("recupera <task>") |
 | `to_merge` | Finished; not merged yet | Publish; merge the PR |
-| `done` | Merged into the base branch | Nothing (remove its workspace if offered) |
+| `done` | Merged into the base branch | Nothing (cleaned up automatically when `git.cleanup` is on) |
 
 ## What to say
 
@@ -68,7 +68,7 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
 
 `[checks]` test, lint, typecheck, build · `[review]` `mode` (`auto`/`always`/`never`),
 `max_failed_rounds` · `[git]`
-`cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[terminal]` `open` (`auto`, `orca`, `manual` or a terminal)
+`cleanup` (`true`/`false`) · `[agents]` default providers · `[terminal]` `open` (`auto`, `orca`, `manual` or a terminal)
 · `[workspace]` `root`, `copy`, `setup`, `archive` · `[models.<provider>]` model and
 effort per role · `[board]` port · `[language]` `artifacts` · `[docs.adr]` ·
 `[[environments]]`; also `[verify]`, `[review] instructions`, `[approvals.categories]`,

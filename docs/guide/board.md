@@ -199,7 +199,7 @@ process or user on the same machine can read the board and act on it: it is mean
 single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
-minute it fetches `origin`, records the tasks whose work was merged (`to_merge` → `done`) and retries pending `cleanup = "always"` removals, and it
+minute it fetches `origin`, records the tasks whose work was merged (`to_merge` → `done`) and retries pending `git.cleanup = true` removals (retiring idle agents once quiet for 10 minutes), and it
 marks the tasks whose agents stopped at a usage limit. (When Autopilot is on or a merge is requested, the engine runs in the background every 30 seconds; see [Copilot and Autopilot](pilot.md).) A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
 **Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
@@ -212,7 +212,7 @@ or a design change refuse it with the reason. `swfactory task unblock` and `task
 A **Done** card whose workspace is still there has **Clean up**: its dialog (also a preview that changes nothing) shows the workspace path,
 the local branch to delete, whether the archive hook runs, any uncommitted files and, in amber, the **ignored** files that will be deleted with the folder
 (`.env`, `node_modules/`, which `git status` does not show). It is refused, with the button disabled, while the workspace has uncommitted files
-(they are listed) or an agent (lead, reviewer, subagent) is still running in it (it says which). It runs the same code as `swfactory task cleanup`
+(they are listed) or a busy agent is still running in it (it says which); idle agents are listed as a step and stopped on confirm. It runs the same code as `swfactory task cleanup`
 and never `--ignore-hook-failure`: if the archive hook fails the board says so and the workspace is kept.
 Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses are for `/factory-status`. Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).

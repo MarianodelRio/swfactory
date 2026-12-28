@@ -73,7 +73,7 @@ class TaskPilotFact:
     todo_index: int | None = None
     merge_requested: bool = False  # the person asked to merge the finished work it has now
     lead_provider: str | None = None
-    lead_alive: bool = False
+    lead_busy: bool = False
     can_resume: bool = False
     starting: bool = False
     published_at: str | None = None
@@ -349,7 +349,7 @@ def _rule_ci_fix(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleH
     if not automatic(state) or facts.ci_fix_mode == "off" or facts.running_count >= facts.effective_max_running:
         return None
     for t in facts.tasks:
-        if t.why_code != "ci_failed" or t.lead_alive or t.ci_fix_used:
+        if t.why_code != "ci_failed" or t.lead_busy or t.ci_fix_used:
             continue
         if _quota_blocker(t, facts) is not None:
             continue

@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from swfactory.core import system
+from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain.records import (
     RunAgentState,
@@ -48,6 +48,7 @@ CREATED_GRACE_SECONDS = 120  # a run nobody started after this long is a failed 
 MANUAL_GRACE_SECONDS = 24 * 3600  # a manual run waits for the person to run its command
 MESSAGE_LIMIT = 300
 SUBAGENT_LIMIT = 20  # subagents kept in a run: the newest
+SUBAGENT_ABANDONED_SECONDS = 45 * 60  # an unfinished subagent older than this no longer counts
 REPLY_LIMIT = 20  # replies from the person kept in a run: the newest
 REPLY_EXCERPT = 120  # characters of a reply kept (masked): never the whole text
 RATE_LIMIT_ERRORS = ("rate_limit",)
@@ -302,6 +303,23 @@ def liveness_of(root: Path, run_id: str | None) -> str:
     """`liveness` of the run with that id; "unknown" when there is none (a record from before runs)."""
     run = read(root, run_id) if run_id else None
     return liveness(run) if run else "unknown"
+
+
+def has_open_subagent(run: Run, at: datetime | None = None) -> bool:
+    """Whether a subagent of `run` started and has not ended. One that started long ago is taken as
+    abandoned: its stop hook was lost."""
+    at = at or datetime.now(UTC)
+    for sub in run.get("subagents") or []:
+        started = None if sub.get("ended") else clock.parse_time(sub.get("started"))
+        if started and (at - started).total_seconds() < SUBAGENT_ABANDONED_SECONDS:
+            return True
+    return False
+
+
+def is_idle(run: Run, at: datetime | None = None) -> bool:
+    """Whether `run` is alive and its agent ended or is idle, with no open subagent."""
+    return (liveness(run, at) == "alive" and run.get("agent_state") in ("ended", "idle")
+            and not has_open_subagent(run, at))
 
 
 def terminal_ref(root: Path, run_id: str | None) -> str | None:

@@ -22,7 +22,7 @@ from typing import Any
 
 from swfactory.adapters import hosts
 from swfactory.adapters.agents import commands as agents
-from swfactory.app import reviewers, spawn, task_catalog, task_context, task_views, workspaces
+from swfactory.app import reviewers, spawn, task_catalog, task_cleanup, task_context, task_views, workspaces
 from swfactory.app.task_context import Context
 from swfactory.core import system
 from swfactory.core.output import EXIT_CONFLICT, EXIT_PRECONDITION, EXIT_UNAVAILABLE, FactoryError
@@ -137,6 +137,7 @@ def launch(task_id: str, agent: str | None, reviewer: str | None, ctx: Context,
     number = record["attempts"][-1]["id"]
     mcp = task_context.task_config(ctx)["agents"]["mcp"]
     warnings += agents.warnings(agent, mcp, task_context.workspace_path(record))
+    task_cleanup.retire_idle_agents(ctx.store.root, task_id)
     try:
         launched = spawn.start(ctx.store.root, subject, "lead", agent, prompt, str(task_context.workspace_path(record)),
                                f"{task_context.short_id(task_id)} · lead", model, effort, where,

@@ -96,6 +96,7 @@ def assert_kept(finished):  # noqa: F811
 
 
 def test_cleanup_runs_the_archive_hook_with_the_environment_then_removes(finished, tmp_path, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     archive_hook(tmp_path, finished["repo"], code=0)
     code, out = cli(capsys, "task", "cleanup", TASK)
@@ -115,6 +116,7 @@ def test_cleanup_without_a_hook_just_removes_the_worktree(finished, capsys):  # 
 
 
 def test_the_archive_hook_may_come_from_orca_yaml(finished, tmp_path, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     file = tmp_path / "from_yaml.py"
     file.write_text(f"open({str(tmp_path / 'yaml-ran')!r}, 'w').write('1')\n")
@@ -125,6 +127,7 @@ def test_the_archive_hook_may_come_from_orca_yaml(finished, tmp_path, capsys):  
 
 
 def test_a_failing_hook_keeps_the_workspace(finished, tmp_path, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     archive_hook(tmp_path, finished["repo"])
     code, out = cli(capsys, "task", "cleanup", TASK)
@@ -137,6 +140,7 @@ def test_a_failing_hook_keeps_the_workspace(finished, tmp_path, capsys):  # noqa
 
 
 def test_ignore_hook_failure_removes_it_and_warns(finished, tmp_path, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     archive_hook(tmp_path, finished["repo"])
     code, out = cli(capsys, "task", "cleanup", TASK, "--ignore-hook-failure")
@@ -159,6 +163,7 @@ def test_ignore_hook_failure_without_a_failure_reports_nothing(finished, capsys)
 
 
 def test_a_workspace_with_uncommitted_files_is_not_removed(finished, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     (finished["workspace"] / "scratch.txt").write_text("x")
     code, out = cli(capsys, "task", "cleanup", TASK)
@@ -167,6 +172,7 @@ def test_a_workspace_with_uncommitted_files_is_not_removed(finished, capsys):  #
 
 
 def test_keep_with_ignore_hook_failure_is_a_usage_error(finished, capsys):  # noqa: F811
+    set_git(finished["repo"], cleanup=False)
     merge(finished, capsys)
     code, out = cli(capsys, "task", "cleanup", TASK, "--keep", "--ignore-hook-failure")
     assert (code, out["ok"]) == (EXIT_USAGE, False)
@@ -174,7 +180,7 @@ def test_keep_with_ignore_hook_failure_is_a_usage_error(finished, capsys):  # no
 
 
 def test_after_merge_a_failing_hook_keeps_the_workspace(finished, tmp_path, capsys):  # noqa: F811
-    set_git(finished["repo"], cleanup="always")
+    set_git(finished["repo"], cleanup=True)
     archive_hook(tmp_path, finished["repo"])
     branch = finished["store"].read_task(TASK)["workspace"]["branch"]
     git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=finished["repo"].root)
@@ -214,7 +220,7 @@ def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, c
 
     monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     (project.root / ".factory/config.toml").write_text(
-        'schema_version = 1\n[review]\nmode = "never"\n' + CHECKS
+        'schema_version = 1\n[review]\nmode = "never"\n[git]\ncleanup = false\n' + CHECKS
     )
 
     assert cli(capsys, "task", "claim", TASK)[0] == 0

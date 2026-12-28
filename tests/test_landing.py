@@ -7,7 +7,7 @@ import re
 import pytest
 from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import publish_merge
+from test_integrate import publish_merge, set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as gitmod
@@ -332,6 +332,7 @@ def test_the_wait_is_one_total_for_the_turn_and_the_ci(env, clock):
 
 def test_publish_merges_the_base_into_a_task_and_reports_it(finished, fake_gh, capsys, clock):  # noqa: F811
     repo = finished["repo"]
+    set_git(repo, cleanup=False)  # keep the workspace to look at what was merged into it
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)
     repo.commit("base.txt", "base\n", "base moved")

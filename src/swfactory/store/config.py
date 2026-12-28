@@ -29,10 +29,12 @@ def _defaults() -> dict[str, Any]:
         "terminal": {"open": "auto"},
         "checks": {},
         "review": {"mode": "auto", "max_failed_rounds": 2},  # optional: instructions (repository file paths)
-        # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`). `git.code_scanning`: what a
-        # pull request's new code scanning alerts do: `off` (not read), `warn` (shown) or `block` (stop the merge).
-        # `git.ci_fix`: `once` (default: one automatic rework per failure cycle) or `off`.
-        "git": {"cleanup": "ask", "code_scanning": "warn",
+        # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`). `git.cleanup`: whether
+        # swfactory stops idle agents and removes the workspace and local branch after merge.
+        # `git.code_scanning`: what a pull request's new code scanning alerts do: `off` (not read), `warn` (shown)
+        # or `block` (stop the merge). `git.ci_fix`: `once` (default: one automatic rework per failure cycle)
+        # or `off`.
+        "git": {"cleanup": True, "code_scanning": "warn",
                 "ci_fix": "once"},
         # Where task workspaces are made (`root`, absent: `<repo>-worktrees` next to the repo), the untracked
         # files copied into each (`copy`, globs) and the commands run when one is made (`setup`) and removed
@@ -83,7 +85,6 @@ OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effor
 REVIEW_MODES = ("auto", "always", "never")
 # The two review types before 3.5, now one `[review] mode`; still read, and moved by `init`.
 OLD_REVIEW_KEYS = ("quality", "conformance")
-CLEANUP_MODES = ("ask", "always", "never")
 CODE_SCANNING_MODES = ("off", "warn", "block")
 CI_FIX_MODES = ("once", "off")
 CI_CHECK_MODES = ("defer", "local")
@@ -194,7 +195,7 @@ def _validate(config: dict[str, Any]) -> None:
     if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
         raise _invalid("review.instructions must be a list of repository-relative file paths, "
                        f"got {instructions!r}")
-    _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
+    _bool("git.cleanup", config["git"]["cleanup"])
     _choice("git.code_scanning", config["git"]["code_scanning"], CODE_SCANNING_MODES)
     _choice("git.ci_fix", config["git"]["ci_fix"], CI_FIX_MODES)
     if "base" in config["git"] and (not isinstance(config["git"]["base"], str) or not config["git"]["base"].strip()):

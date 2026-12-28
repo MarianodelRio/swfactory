@@ -142,8 +142,8 @@ def apply_merge(task_id: str, state: str, merged: bool, when: str | None, closed
 
 
 def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
-    """Tidy up after a merge: delete the remote branch, and remove the workspace and the local
-    branch when `git.cleanup` is `always` (with `ask`, the person is asked)."""
+    """Tidy up after a merge: delete the remote branch, and retire idle agents and remove the
+    workspace and local branch when `git.cleanup` is on."""
     warnings: list[str] = []
     ws = record.get("workspace")
     branch = ws.get("branch") if ws else None
@@ -152,7 +152,7 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
             git.delete_remote_branch(branch, ctx.main_checkout)
         except FactoryError as exc:
             warnings.append(f"the remote branch {branch} was not deleted: {exc.message}")
-    if task_context.task_config(ctx)["git"]["cleanup"] == "always":
+    if task_context.task_config(ctx)["git"]["cleanup"]:
         warnings += task_cleanup.try_auto_cleanup(task_id, ctx)
     if warnings:
         task_cleanup.record_merge_warnings(task_id, warnings, ctx)

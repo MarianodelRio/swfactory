@@ -2591,6 +2591,8 @@ def test_cleanup_is_a_board_action_and_the_page_explains_first():
 
 
 def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finished, home, capsys):  # noqa: F811
+    cfg_path = finished["repo"].root / ".factory" / "config.toml"
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + "\n[git]\ncleanup = false\n", encoding="utf-8")
     assert task_in(collect(finished["repo"], home))["can_cleanup"] is False  # not merged yet
     subprocess.run(["git", "-C", str(finished["repo"].root), "merge", "-q", "--no-ff", "-m", "merge",
                     TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]],
@@ -2734,9 +2736,9 @@ if (!posted || posted.route !== "api/tasks/recover" || posted.body.agent !== "co
 def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
     from swfactory.store import config
 
-    # Set cleanup = "always" and leave an uncommitted file so merge produces a warning.
+    # Set cleanup = true and leave an uncommitted file so merge produces a warning.
     cfg_path = finished["repo"].root / ".factory" / "config.toml"
-    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + '\n[git]\ncleanup = "always"\n', encoding="utf-8")
+    cfg_path.write_text(cfg_path.read_text(encoding="utf-8") + "\n[git]\ncleanup = true\n", encoding="utf-8")
     config.load_config.cache_clear() if hasattr(config.load_config, "cache_clear") else None
     (finished["workspace"] / "notes.txt").write_text("not committed\n")
     branch = TaskStore(finished["repo"].root / ".factory" / "state").read_task(TASK)["workspace"]["branch"]
