@@ -228,7 +228,8 @@ repository declares in `.factory/config.toml` (see [Configuration](configuration
 read-only, that the target commit is merged into the base branch, that CI is green for that exact
 commit, that the change's tasks are `done`, and what ships since the last recorded deploy. It never
 deploys anything itself: triggering is not approving. If the environment declares a
-`deploy_command`, it gives you that command to run yourself and starts nothing. Otherwise it starts your deploy workflow only when
+`deploy_command`, it gives you that command to run yourself (or asks you to tag a release first
+when `{tag}` has no version tag yet) and starts nothing. Otherwise it starts your deploy workflow only when
 GitHub itself guarantees a human must approve the run (the environment has required reviewers and
 self-review is prevented), and then the run just waits on GitHub for that reviewer. Otherwise it
 gives you the exact `gh workflow run` command or the Actions page to use yourself. It never

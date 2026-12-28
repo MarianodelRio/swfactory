@@ -217,7 +217,8 @@ def test_a_dirty_worktree_is_not_updated(env):
 
 def test_a_worktree_in_the_middle_of_a_merge_gives_a_clear_reason(env):
     env.move_base()
-    swgit.git_path("MERGE_HEAD", env.work).write_text(env.head() + "\n")  # as a killed merge leaves it
+    merge_head = env.work / git("rev-parse", "--git-path", "MERGE_HEAD", cwd=env.work)
+    merge_head.write_text(env.head() + "\n")  # as a killed merge leaves it
     result = env.land()
     assert not result.merged and "middle of a merge" in result.reason and env.merges() == []
 

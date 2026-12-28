@@ -90,7 +90,7 @@ CI_FIX_MODES = ("once", "off")
 CI_CHECK_MODES = ("defer", "local")
 AFTER_UPDATE_MODES = ("local", "ci")
 ENVIRONMENT_TIERS = ("production", "staging", "testing", "development", "other")
-DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}")
+DEPLOY_COMMAND_PLACEHOLDERS = ("{sha}", "{ref}", "{tag}")
 WORKSPACE_ENV_PLACEHOLDERS = ("{number}", "{id}", "{port}", *(f"{{port+{i}}}" for i in range(1, 10)))
 _PLACEHOLDER = re.compile(r"(?<!\$)\{\s*[A-Za-z_][\w.-]*\s*\}")  # `${VAR}` is the shell's, not ours
 _WORKSPACE_ENV_PLACEHOLDER = re.compile(r"(?<!\$)\{[^{}]*\}")
@@ -411,9 +411,9 @@ def validate_deploy_commands(environments: list[dict[str, Any]]) -> None:
             raise _invalid(err)
 
 
-def fill_deploy_command(command: str, sha: str | None, ref: str | None) -> str:
+def fill_deploy_command(command: str, sha: str | None, ref: str | None, tag: str | None = None) -> str:
     """The environment's `deploy_command` with the placeholders whose value is known filled in."""
-    for placeholder, value in zip(DEPLOY_COMMAND_PLACEHOLDERS, (sha, ref), strict=True):
+    for placeholder, value in zip(DEPLOY_COMMAND_PLACEHOLDERS, (sha, ref, tag), strict=True):
         if value:
             command = command.replace(placeholder, value)
     return command

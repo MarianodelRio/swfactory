@@ -192,21 +192,46 @@ def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]
     else:
         warnings.append("no environment in .factory/config.toml has a deploy_check")
     data = {"task": task_id, "checked": checked, "deploy": record.get("deploy") or {}}
-    commands = _deploy_commands(record, declared, ctx)
+    commands, command_warnings = _deploy_commands(record, declared, ctx)
+    warnings += command_warnings
     if commands:
         data["deploy_commands"] = commands
     return data, warnings
 
 
-def _deploy_commands(record: State, environments: list[dict[str, Any]], ctx: Context) -> dict[str, str]:
+def _deploy_commands(
+    record: State, environments: list[dict[str, Any]], ctx: Context
+) -> tuple[dict[str, str], list[str]]:
     """Each environment's `deploy_command` for a merged task: `{sha}` is the commit its deploy was
-    checked for (or the base head), `{ref}` the base branch. Unknown values stay as written."""
+    checked for (or the base head), `{ref}` the base branch, `{tag}` the first version tag that
+    contains that commit. Commands with an unresolved placeholder are omitted with a warning."""
     declared = [env for env in environments if env.get("deploy_command")]
     if not declared:
-        return {}
+        return {}, []
     head, ref = _base_head(ctx), ctx.base()
     deploy = record.get("deploy") or {}
-    return {env["name"]: config.fill_deploy_command(
-        env["deploy_command"],
-        (entry.get("checked_sha") if (entry := deploy.get(env["name"])) else None) or head, ref)
-        for env in declared}
+    tags_by_sha: dict[str, str | None] = {}
+    commands: dict[str, str] = {}
+    warnings: list[str] = []
+    for env in declared:
+        name = env["name"]
+        template = env["deploy_command"]
+        sha = (entry.get("checked_sha") if (entry := deploy.get(name)) else None) or head
+        tag: str | None = None
+        if "{tag}" in template and sha is not None:
+            if sha not in tags_by_sha:
+                tags_by_sha[sha] = git.first_version_tag(sha, ctx.main_checkout)
+            tag = tags_by_sha[sha]
+        missing = [p for p, v in zip(config.DEPLOY_COMMAND_PLACEHOLDERS, (sha, ref, tag), strict=True)
+                   if p in template and not v]
+        if "{tag}" in missing:
+            why = f"no version tag contains {sha} yet" if sha is not None else "the base commit is unknown"
+            warnings.append(f"environments[{name}].deploy_command needs {{tag}}, and {why}: tag a release first")
+            continue
+        if missing:
+            warnings.append(
+                f"environments[{name}].deploy_command cannot fill {', '.join(missing)}: {ctx.base_error() or 'no base'}"
+            )
+            continue
+        commands[name] = config.fill_deploy_command(template, sha, ref, tag)
+    return commands, warnings

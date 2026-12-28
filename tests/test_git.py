@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Repo
+from conftest import git as run_git
 
 from swfactory.adapters import git
 
@@ -60,3 +61,21 @@ def test_worktree_heads_returns_main_and_worktree_commits(repo: Repo) -> None:
 def test_worktree_heads_returns_empty_on_git_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git, "_try", lambda args, cwd=None: None)
     assert git.worktree_heads(tmp_path) == {}
+
+
+def test_first_version_tag_returns_oldest_version_tag_containing_commit(repo: Repo) -> None:
+    c0 = repo.commit("a.txt", "0\n", "c0")
+    run_git("tag", "v1.3.0", c0, cwd=repo.root)
+    c1 = repo.commit("a.txt", "1\n", "c1")
+    run_git("tag", "nightly", c1, cwd=repo.root)
+    assert git.first_version_tag(c1, repo.root) is None
+
+    c2 = repo.commit("a.txt", "2\n", "c2")
+    run_git("tag", "v1.10.0", c2, cwd=repo.root)
+    run_git("tag", "-a", "v1.4.0", "-m", "1.4.0", c2, cwd=repo.root)
+    assert git.first_version_tag(c1, repo.root) == "v1.4.0"
+
+
+def test_first_version_tag_handles_missing_commit_and_empty_sha(repo: Repo) -> None:
+    assert git.first_version_tag("0" * 40, repo.root) is None
+    assert git.first_version_tag("", repo.root) is None

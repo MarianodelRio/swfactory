@@ -167,8 +167,9 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
 - Alternatives: none declared; add `deploy_check`, `start_command`, `stop_command`,
   `reset_command`.
 - Changes: `[[environments]]` with `name`, `tier`, `isolated_from_production` (only if the person
-  confirms), `agent_may_act_freely`, `deploy_command` (`{sha}` and `{ref}` stand for the commit and
-  the base branch, for example `make deploy SHA={sha}`).
+  confirms), `agent_may_act_freely`, `deploy_command` (`{sha}`, `{ref}` and `{tag}` stand for the
+  commit, the base branch and the first version tag containing it, for example
+  `make deploy SHA={sha}`).
 
 ## 11. Approval categories
 

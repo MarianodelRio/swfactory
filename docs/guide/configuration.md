@@ -124,9 +124,11 @@ deploy_command = "make deploy SHA={sha}"
 
 After the readiness checks, `/factory-deploy` gives you that command to run yourself, instead of
 building a `gh workflow run` line or queuing a workflow. Nothing in swfactory ever runs it.
-`{sha}` (the commit) and `{ref}` (the base branch) are the only placeholders; any other `{name}`
-makes `swfactory task check-deploy` fail (and `swfactory doctor` warn), while shell variables such
-as `${NAME}` are left as written.
+`{sha}` (the commit), `{ref}` (the base branch) and `{tag}` (the first version tag containing the
+commit) are the only placeholders; any other `{name}` makes `swfactory task check-deploy` fail
+(and `swfactory doctor` warn), while shell variables such as `${NAME}` are left as written. If
+`deploy_command` uses `{tag}` and no version tag contains the commit yet, the deploy step tells you
+to tag a release first instead of printing a command with a hole.
 `swfactory task check-deploy <task>` also reports it, filled in, under `deploy_commands`.
 
 ## Checks

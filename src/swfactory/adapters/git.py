@@ -216,6 +216,11 @@ def head(cwd: Path) -> str | None:
     return _try(["rev-parse", "HEAD"], cwd)
 
 
+def first_version_tag(commit: str, cwd: Path) -> str | None:  # the oldest `v1.2.3` / `1.2.3` tag containing it
+    tags = _try(["tag", "--contains", commit, "--sort=version:refname", "--list", "v[0-9]*.*", "[0-9]*.*"], cwd)
+    return tags.splitlines()[0] if commit and tags else None
+
+
 def ref_tips(refs: list[str], cwd: Path) -> str:
     """Each of the full ref names `refs` that exists, with its commit, in one call."""
     return _try(["for-each-ref", "--format=%(refname) %(objectname)", *refs], cwd) or ""
@@ -311,11 +316,6 @@ def pending_paths(cwd: Path) -> list[str]:
     """Every path with a change not committed yet: modified, deleted, both sides of a rename and
     untracked files that are not ignored."""
     return sorted({path for _, paths in _status(cwd) for path in paths if path})
-
-
-def git_path(name: str, cwd: Path) -> Path:
-    """Where `name` is in the Git folder of the checkout at `cwd` (`git rev-parse --git-path`)."""
-    return cwd / run(["rev-parse", "--git-path", name], cwd)
 
 
 def worktree_add(path: Path, branch: str, start_ref: str, cwd: Path) -> None:

@@ -292,12 +292,16 @@ def test_environment_commands_must_be_strings(tmp_path):
 
 @pytest.mark.parametrize("command", [
     "make deploy SHA={sha}",
-    "./deploy.sh --ref {ref} --sha {sha}",
+    "make deploy TAG={tag}",
+    "./deploy.sh --ref {ref} --sha {sha} --tag {tag}",
     "make deploy ENV=${ENV} SHA={sha}",  # shell variables are not placeholders
     "find . -name x -exec rm {} ;",
 ])
 def test_environment_deploy_command_accepts_sha_and_ref(tmp_path, command):
+    from swfactory.store.config import validate_deploy_commands
+
     cfg = load_config(write(tmp_path, f'[[environments]]\nname = "x"\ndeploy_command = "{command}"\n'))
+    validate_deploy_commands(cfg["environments"])
     assert cfg["environments"][0]["deploy_command"] == command
 
 
@@ -312,7 +316,7 @@ def test_environment_deploy_command_must_be_a_string(tmp_path):
 
 @pytest.mark.parametrize("placeholder", ["{shaa}", "{environment}", "{SHA}", "{ sha }", "{short-sha}"])
 def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, placeholder):
-    from swfactory.store.config import validate_deploy_commands
+    from swfactory.store.config import DEPLOY_COMMAND_PLACEHOLDERS, validate_deploy_commands
 
     text = f'[[environments]]\nname = "x"\ndeploy_command = "make deploy {placeholder}"\n'
     cfg = load_config(write(tmp_path, text))
@@ -320,7 +324,15 @@ def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, place
         validate_deploy_commands(cfg["environments"])
     message = exc.value.message
     assert "environments[x].deploy_command" in message
-    assert placeholder in message and "{sha}" in message and "{ref}" in message
+    assert placeholder in message and all(p in message for p in DEPLOY_COMMAND_PLACEHOLDERS)
+
+
+def test_fill_deploy_command_replaces_known_placeholders():
+    from swfactory.store.config import fill_deploy_command
+
+    assert fill_deploy_command("make deploy TAG={tag} SHA={sha} REF={ref}", "abc", "main", "v1.4.0") == (
+        "make deploy TAG=v1.4.0 SHA=abc REF=main"
+    )
 
 
 # --- approval categories -----------------------------------------------------------------------
