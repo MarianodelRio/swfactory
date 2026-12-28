@@ -180,43 +180,6 @@ def _in_use_refusal(task_id: str, alive: Sequence[Mapping[str, Any]]) -> Factory
                         [f"{a['role']} {a['run']}" for a in alive])
 
 
-def cleanup_preview(task_id: str, ctx: Context) -> dict[str, Any]:
-    """What `cleanup` would remove, for the board to show before the person agrees, and `refusal` when it
-    would be refused now. Changes nothing and does not run the archive hook."""
-    _, record = task_catalog.started_task(task_id, ctx)
-    if record["state"] != "done":
-        task_states.reject(record, "clean up", f"it is {record['state']}; only a merged (done) task is cleaned up")
-    path = task_context.workspace_path(record)
-    ws = record.get("workspace")
-    branch = ws.get("branch") if ws else None
-    present = path.is_dir()
-    leftovers = git.run(["status", "--porcelain"], path).splitlines() if present else []
-    ignored = git.ignored_paths(path) if present else []
-    refusal: dict[str, Any] | None = None
-    task_runs = runs.list_runs(ctx.store.root, {"kind": "task", "id": task_id})
-    busy = _busy_agents(task_runs)
-    idle = _idle_agents(task_runs)
-    if busy:
-        error = _in_use_refusal(task_id, busy)
-        refusal = {"code": error.code, "message": error.message, "details": [f"{a['role']} {a['run']}" for a in busy]}
-    elif leftovers:
-        refusal = {"code": "workspace_not_clean", "message": f"the workspace of {task_id} has uncommitted files: "
-                   "commit or discard them first", "details": leftovers[:20]}
-    hook = bool(present and workspaces.hook(ctx.main_checkout, task_context.task_config(ctx), "archive"))
-    steps: list[str] = []
-    if idle:
-        noun = "terminal" if len(idle) == 1 else "terminals"
-        steps.append(f"Stop {_format_agents(idle)} (idle) and close {'its' if len(idle) == 1 else 'their'} {noun}.")
-    steps.append(f"Run the archive hook, then remove the workspace {path}." if hook else
-                 f"Remove the workspace {path}." if present else f"Forget the workspace {path} (the folder is gone).")
-    if branch:
-        steps.append(f"Delete the local branch {branch} (the merge is on the base branch).")
-    return {"task": task_id, "state": record["state"], "path": str(path), "workspace_present": present,
-            "branch": branch, "archive_hook": hook,
-            "uncommitted": leftovers[:20], "uncommitted_count": len(leftovers),
-            "ignored": ignored[:5], "ignored_count": len(ignored), "refusal": refusal, "steps": steps}
-
-
 def cleanup(task_id: str, ctx: Context, keep: bool = False,
             ignore_hook_failure: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Remove a merged task's workspace and its local branch (or, with `keep`, record that the

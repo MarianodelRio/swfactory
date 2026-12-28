@@ -12,8 +12,7 @@ Raises FactoryError with these codes:
 - change_not_found (EXIT_PRECONDITION): no change folder has that id.
 - task_not_found / task_not_approved / task_started (EXIT_PRECONDITION): a task that cannot be
   put on the to-do list.
-- change_rejected / no_designer (EXIT_PRECONDITION) and the codes of `replies.send`: from asking a designer
-  for changes.
+- the codes of `replies.send`: from asking a designer for changes.
 - design_revising (EXIT_PRECONDITION): the designer is still revising a design the person asked changes to.
 - agent_missing (EXIT_USAGE) and the `orca_*` codes: from launching the agent.
 """
@@ -53,8 +52,8 @@ from swfactory.store.state import now
 
 _T = TypeVar("_T")
 SCHEMA_VERSION = 1
-IDEA_MAX = 300
-IDEA_TITLE_MAX = 120
+IDEA_MAX = 1000
+IDEA_TITLE_MAX = 80
 GROUP_MAX = 60
 REVISING_GRACE = 600  # seconds a resumed designer may take to show its first sign of life
 APPROVAL_CLOSE_GRACE = 300  # seconds after approval/last activity before an idle designer closes
@@ -111,7 +110,9 @@ def _find(data: PlanningDocument, idea_id: str) -> IdeaRecord:
 
 
 def _idea_text(text: str) -> str:
-    clean = re.sub(r"\s+", " ", text).strip()
+    """The text with tidy spaces; its line breaks and blank lines between paragraphs are kept."""
+    lines = "\n".join(" ".join(line.split()) for line in text.splitlines())
+    clean = re.sub(r"\n{3,}", "\n\n", lines).strip()
     if not clean or len(clean) > IDEA_MAX:
         raise FactoryError("usage_error", f"an idea needs 1-{IDEA_MAX} characters (got {len(clean)})", EXIT_USAGE)
     return clean
@@ -127,13 +128,23 @@ def _idea_title(title: str | None) -> str | None:
     return clean
 
 
-def add_idea(state_dir: Path, text: str, title: str | None = None,
-             from_task: str | None = None, file: str | None = None) -> tuple[IdeaRecord, list[str]]:
-    """Save a loose idea: whitespace and newlines collapse to single spaces, 1-300 characters,
-    with an optional short one-line title and optional origin (`{task, file}`)."""
+def _refuse_repeated(title: str | None, text: str) -> None:
+    if title and " ".join(title.split()).casefold() == " ".join(text.split()).casefold():
+        raise FactoryError("usage_error", "title and text must differ: a short headline in the title and the "
+                           "details in the text", EXIT_USAGE)
+
+
+def add_idea(state_dir: Path, text: str, title: str | None = None, from_task: str | None = None,
+             file: str | None = None, run_id: str | None = None) -> tuple[IdeaRecord, list[str]]:
+    """Save a loose idea: a text of 1-1000 characters, an optional short one-line title and its origin
+    (`{agent, task, file}`; the agent is that of the run `run_id`, when an agent saves it)."""
     clean = _idea_text(text)
     clean_title = _idea_title(title)
+    _refuse_repeated(clean_title, clean)
     origin: IdeaOrigin = {}
+    run = runs.read(state_dir, run_id) if run_id else None
+    if run is not None:
+        origin["agent"] = run["provider"]
     if from_task is not None and from_task.strip():
         origin["task"] = design.full_id(from_task)
     if file is not None and file.strip():
@@ -168,6 +179,7 @@ def edit_idea(state_dir: Path, idea_id: str, *,
             idea["text"] = clean_text
         if title is not None:
             idea["title"] = clean_title
+        _refuse_repeated(idea.get("title"), idea["text"])
         return idea
 
     return _update(state_dir, change), []
@@ -227,7 +239,7 @@ def design_brief(idea: IdeaRecord) -> str:
     """The prompt that starts designing an idea; `/factory-design` reserves the change with
     `--idea <id>`, which retires the idea (see `retire_idea`)."""
     title = idea.get("title")
-    summary = f"{title}: {idea['text']}" if isinstance(title, str) and title.strip() else idea["text"]
+    summary = f"{title}\n\n{idea['text']}" if isinstance(title, str) and title.strip() else idea["text"]
     return f"/factory-design {summary} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
 
 
@@ -367,27 +379,12 @@ def refuse_if_revising(root: Path, change_id: str) -> None:
                            "ready", EXIT_PRECONDITION, next="wait for the designer to finish its turn")
 
 
-def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
-                    expect: str | None = None) -> tuple[dict[str, Any], list[str]]:
-    """The person asks the designer of a design waiting for approval to change it: the framed `changes` reply goes to
-    its run (as `agent reply --kind changes`) and the change is marked as being revised until that agent ends its
-    turn (`revising`). With `fresh`, and only if the designer left no session to resume, a new designer starts on
-    the change instead. The text is never in an error or an answer."""
-    change = design.full_id(change_id)
-    folder = design_model.change_folder(ctx.changes_dir, change) if design_model.CHANGE_ID.match(change) else None
-    if folder is None:
-        raise FactoryError("change_not_found", f"there is no change {change_id}", EXIT_PRECONDITION)
-    design._refuse_rejected(change, folder)
+def _ask_designer(ctx: Context, change: str, run: runs.Run, text: str) -> dict[str, Any]:
+    """Send `text` to the change's designer as a `changes` reply (as `agent reply --kind changes`), or start a new
+    designer on the change when it left no session to resume, and mark the change as being revised until that agent
+    ends its turn (`revising`). The text is never in an error or an answer."""
     root = ctx.store.root
-    problem = run_control.check_text(text)
-    if problem:
-        raise FactoryError("usage_error", problem, EXIT_USAGE)
-    run = _designer_run(root, change)
-    if run is None:
-        raise FactoryError("no_designer", f"no designer run is known for {change}: it was not designed from the board",
-                           EXIT_PRECONDITION, next=f"tell its designer in its own terminal, or run /factory-design "
-                                                   f"to revise {change}")
-    if fresh and not run.get("session_id"):
+    if not run.get("session_id"):
         brief = spawn.launch_prompt(
             f"/factory-design revise {change}: the person asks for changes before approving: {text}",
             run["provider"], "designer", task_context.task_config(ctx),
@@ -405,11 +402,10 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
         runs.add_reply(root, run["id"], "changes", "board", text, "new_run")
         sent = {"run": run["id"], "mode": "new_run", "new_run": started["id"], **spawn.receipt(started)}
     else:
-        sent = replies.send(root, lambda: ctx, run["id"], text, "changes", "board", expect)
-    holder_run = str(sent.get("new_run") or run["id"])
+        sent = replies.send(root, lambda: ctx, run["id"], text, "changes", "board", None)
 
-    _mark_revising(root, change, holder_run)
-    return {**sent, "change": change}, []
+    _mark_revising(root, change, str(sent.get("new_run") or run["id"]))
+    return {**sent, "change": change}
 
 
 def _mark_revising(root: Path, change: str, holder_run: str) -> None:
@@ -426,16 +422,16 @@ def _mark_revising(root: Path, change: str, holder_run: str) -> None:
 
 
 def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """Ask the change's designer to revise (used by `task redesign`): reuse `request_changes` when a
-    designer run is known, otherwise start a fresh designer run on the change in the main checkout."""
+    """Ask the change's designer to revise (used by `task redesign`): its designer when one is known,
+    otherwise a fresh designer run on the change in the main checkout."""
     change = design.full_id(change_id)
     problem = run_control.check_text(text)
     if problem:
         raise FactoryError("usage_error", problem, EXIT_USAGE)
     root = ctx.store.root
-    if _designer_run(root, change) is not None:  # say who asks, so the designer follows approved-edits
+    if (run := _designer_run(root, change)) is not None:  # say who asks, so the designer follows approved-edits
         asked = f"{change} is approved; {task_id}'s lead asks for this change: {text}"
-        return request_changes(change, asked, True, ctx)
+        return _ask_designer(ctx, change, run, asked), []
     where = task_context.opener(ctx)
     chosen, warnings = reviewers.launch_choices(None, None, ctx)
     lead = chosen["agent"]

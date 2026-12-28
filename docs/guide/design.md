@@ -69,12 +69,11 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   task workspaces start from it. It never pushes your own unpushed commits: then it only warns.
   Once approved, an idle designer is closed at once on a board or CLI approval (or a few minutes
   after its turn ends when you approved in chat inside the designer).
-- **Reject** with `reject CHG-1` and a reason, or with **Reject** in the board's design viewer
-  (it asks for the reason and stops a designer still working on it). A rejection is final: to take the idea up again,
+- **Reject** with `reject CHG-1` and a reason, told to its designer or in any chat. A rejection is final: to take the idea up again,
   design a new change.
 - From a terminal you can also run `swfactory design approve CHG-1` and type the id.
-- **Ask for changes before approving.** In the chat, say what to change; on the board, press **Request
-  changes** in the design viewer and write what should change. The designer revises the same `design.md`, validates it,
+- **Ask for changes before approving.** Tell the designer in its terminal (or your chat) what to change. It
+  revises the same `design.md`, validates it,
   runs the critical review again and tells you when it is ready. While it revises, approving (board or
   `design approve`) is refused with `design_revising`; it ends when the designer ends its turn or stops.
 - **Critical review warning.** The review is recorded for the exact version of the design it read

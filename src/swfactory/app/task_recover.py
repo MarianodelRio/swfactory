@@ -241,45 +241,6 @@ def recover(task_id: str, confirm: bool, ctx: Context, replace: bool = False) ->
     return data, warnings
 
 
-def recover_preview(task_id: str, ctx: Context, agent: str | None = None) -> dict[str, Any]:
-    """What `recover --confirm` would do, for the board to show before the person agrees: the
-    recovery report plus `steps` in plain words, `needs_replace` (the previous agent is alive, so
-    confirming stops it) and `refusal` (why confirming would fail now). Changes nothing."""
-    task, _ = task_catalog.started_task(task_id, ctx)
-    liveness, current = task_views.liveness_and_interrupt(task, ctx, persist=False)
-    assert current is not None
-    record = current
-    task_states.require(record, RECOVERABLE, "recover")
-    if record["state"] == "blocked" and record["blocked_reason"] in task_states.DESIGN_BLOCK_REASONS:
-        task_states.reject(record, "recover", "it is blocked by a design change: approve the design again first")
-    if record["state"] in ("interrupted", "blocked"):
-        liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    broken = task_views.broken_link(record)
-    report = _recovery_report(task, record, liveness, broken, ctx)
-    refusal: dict[str, str] | None = None
-    if broken:
-        refusal = {"code": "workspace_missing", "message": f"the workspace of {task_id} no longer exists"}
-    elif ctx.store.read_claim(task_id) is None:
-        refusal = {"code": "not_claimed", "message": f"{task_id} has no claim to reassign"}
-    attempt = record["attempts"][-1]
-    previous = {k: attempt.get(k) for k in ("agent", "model", "reviewer")}
-    chosen_agent = agent or previous["agent"]
-    files = len(report["git_status"] or [])
-    commits = len(report["commits"] or [])
-    steps: list[str] = []
-    if liveness == "alive":
-        steps.append("Stop the previous agent: it is still running, and it will be stopped.")
-    elif liveness != "finished":
-        steps.append("Stop the previous agent if it is still running (swfactory cannot tell).")
-    if record["state"] == "blocked":
-        steps.append(f"Clear the block ('{record['blocked_reason']}').")
-    steps.append(f"Close attempt {attempt['id']} and open attempt {len(record['attempts']) + 1} on branch "
-                 f"{report['branch']}, in the same workspace: {files} uncommitted file{'s' if files != 1 else ''} "
-                 f"and {commits} commit{'s' if commits != 1 else ''} stay as they are.")
-    steps.append(f"Start a new {chosen_agent or 'lead'} agent there; it continues from the last checkpoint.")
-    return {**report, "needs_replace": liveness == "alive", "refusal": refusal, "steps": steps}
-
-
 def _recovery_report(
     task: dict[str, Any], record: State, liveness: str | None, broken: bool | None, ctx: Context
 ) -> dict[str, Any]:

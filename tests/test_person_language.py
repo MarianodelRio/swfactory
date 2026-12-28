@@ -78,12 +78,12 @@ def test_designer_launches_tell_the_agent_the_person_language(project, store, fa
     assert idea_run is not None
     _assert_person_instruction(idea_run["prompt"], "Spanish")
 
-    # Fresh designer via request_changes when the earlier designer left no session_id.
+    # Fresh designer via request_redesign when the earlier designer left no session_id.
     reg_code, reg_out = cli(capsys, "design", "register", "--slug", "calendar-sync", "--idea", "I-1")
     assert reg_code == 0, reg_out
     registered_change = reg_out["data"]["change"]
     ctx = task_context.Context(project.root, store)
-    changed = planning.request_changes(registered_change, "Split into two tasks", True, ctx)[0]
+    changed = planning.request_redesign(registered_change, TASK, "Split into two tasks", ctx)[0]
     fresh_prompt = runs.take_prompt(store.root, changed["new_run"]) or ""
     assert _assert_person_instruction(fresh_prompt, "Spanish") == _assert_person_instruction(
         idea_run["prompt"], "Spanish"

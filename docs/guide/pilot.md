@@ -43,8 +43,8 @@ start a designer, or start anything that is not in To do. It never forces a push
 or review gates. When a task needs a human decision, its card says so, as always.
 
 If an action fails, it is tried again after 1, 5 and 15 minutes. Then the task is set aside and its
-card says "The pilot could not start it: …" until you act, with the buttons it had before and
-**Retry** (`swfactory pilot retry <task>`), which clears that task's hold; a merge you asked for is
+card says "The pilot could not start it: …" until you act, with the button it had before.
+`swfactory pilot retry <task>` clears that task's hold; a merge you asked for is
 dropped, so ask again. Pressing Continue clears all of them; changing the mode keeps set-aside tasks
 visible. For a merge, the tries and the hold stay while the task only moves between the steps of
 merging (CI running, review of what came in, ready to merge…); they end when something else happens to

@@ -139,8 +139,8 @@ def test_lead_saves_out_of_scope_problems_as_ideas():
     for needle in (
         "out-of-scope problem",
         "do not fix it",
-        'swfactory idea add --from <task> --file <path:line> "<problem>" --json',
-        "300",
+        'swfactory idea add --from <task> --file <path:line> --title "<headline>" "<problem>" --json',
+        "≤ 80 chars",
         "keep working",
         "--suggest <continue|set_aside|change_design>",
         "swfactory task redesign <task>",

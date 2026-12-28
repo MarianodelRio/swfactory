@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
+
 from swfactory.app import planning
-from swfactory.cli.spec import Command, Group, arg, state_dir, task_context, task_id
+from swfactory.cli.spec import Command, Group, Rule, arg, state_dir, task_context, task_id
 from swfactory.core.output import Compact
-from swfactory.store import config
+from swfactory.store import config, runs
 
 IDEA_ID = arg("idea")
 
@@ -25,13 +27,17 @@ IDEA = Group(
             name="idea add",
             help="save an idea",
             args=(
-                arg("text"),
-                arg("--title", help="optional short one-line title"),
+                arg("text", help=f"what and why (max {planning.IDEA_MAX} characters)"),
+                arg("--title", help=f"short one-line title (max {planning.IDEA_TITLE_MAX} characters, no task ids "
+                                    "or file paths); required with --from"),
                 arg("--from", dest="from_task", type=task_id, help="task (CHG-N.M) where this idea came up"),
                 arg("--file", help="optional file or file:line where it was found"),
             ),
-            handler=lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file),
-            examples=(("x",),),
+            handler=lambda a: planning.add_idea(state_dir(), a.text, a.title, from_task=a.from_task, file=a.file,
+                                                run_id=os.environ.get(runs.RUN_VARIABLE)),
+            rules=(Rule(lambda a: a.from_task is not None and not (a.title or "").strip(),
+                        "swfactory idea add: --from needs --title (a short headline) besides the text"),),
+            examples=(("x",), ("The details", "--title", "A headline", "--from", "CHG-1.1")),
         ),
         Command(
             name="idea edit",

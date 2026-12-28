@@ -30,7 +30,7 @@ def test_add_list_and_drop_ideas(project, state, capsys):
     code, out = cli(capsys, "idea", "add", "  Import bookings\n from   Google\tCalendar  ")
     assert code == 0, out
     assert out["data"]["id"] == "I-1"
-    assert out["data"]["text"] == "Import bookings from Google Calendar"
+    assert out["data"]["text"] == "Import bookings\nfrom Google Calendar"
     assert out["data"]["state"] == "open" and out["data"]["designing"] is None
     assert out["data"]["created_at"].endswith("Z")
     cli(capsys, "idea", "add", "Second")
@@ -52,7 +52,7 @@ def test_drop_accepts_all_spellings(state):
     assert planning.read(state)["ideas"] == []
 
 
-@pytest.mark.parametrize("text", ["", "   \n ", "x" * 301])
+@pytest.mark.parametrize("text", ["", "   \n ", "x" * 1001])
 def test_idea_text_is_validated(state, text):
     with pytest.raises(FactoryError) as caught:
         planning.add_idea(state, text)
@@ -60,9 +60,9 @@ def test_idea_text_is_validated(state, text):
 
 
 def test_idea_length_counts_after_collapsing(state):
-    idea, _ = planning.add_idea(state, "ab  \n" * 100)  # 500 raw characters, 299 once collapsed
-    assert idea["text"] == " ".join(["ab"] * 100)
-    assert len(idea["text"]) == 299
+    idea, _ = planning.add_idea(state, "ab  \n" * 300)  # 1500 raw characters, 899 once collapsed
+    assert idea["text"] == "\n".join(["ab"] * 300)
+    assert len(idea["text"]) == 899
 
 
 def test_unknown_idea(project, capsys):
@@ -77,11 +77,12 @@ def test_idea_is_masked_on_disk(state):
 
 
 def test_idea_add_with_origin_and_list(project, state, capsys):
-    code, out = cli(capsys, "idea", "add", "--from", "12.1", "--file", "cache.py:88", "Drop stale cache")
+    code, out = cli(capsys, "idea", "add", "--from", "12.1", "--file", "cache.py:88",
+                    "--title", "Stale cache", "Drop stale cache")
     assert code == 0, out
     assert out["data"]["origin"] == {"task": "CHG-12.1", "file": "cache.py:88"}
 
-    code, out2 = cli(capsys, "idea", "add", "--from", "CHG-12.2", "Missing test")
+    code, out2 = cli(capsys, "idea", "add", "--from", "CHG-12.2", "--title", "A test", "Missing test")
     assert code == 0, out2
     assert out2["data"]["origin"] == {"task": "CHG-12.2"}
 
@@ -188,8 +189,8 @@ def test_design_idea_launches_in_the_main_checkout(project, state, fake_orca, ca
     assert launch[launch.index("--worktree") + 1] == f"path:{project.root}"
     assert launch[launch.index("--title") + 1] == "I-1 · design"
     run = runs.read(state, out["data"]["run"])
-    assert run["prompt"].splitlines()[0] == ("/factory-design Import bookings from Calendar "
-                                             "(board idea I-1: reserve the change with --idea I-1)")
+    assert run["prompt"].startswith("/factory-design Import bookings\nfrom Calendar "
+                                    "(board idea I-1: reserve the change with --idea I-1)")
     assert "Write to the person in English" in run["prompt"]
     assert (run["provider"], run["role"], run["subject"], run["cwd"]) == (
         "claude", "designer", {"kind": "idea", "id": "I-1"}, str(project.root))
@@ -278,10 +279,10 @@ def test_idea_edit(project, state, capsys):
     assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Initial description")
     code, out = cli(capsys, "idea", "edit", "I-1", "--text", "Updated\ndescription")
     assert code == 0, out
-    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Updated description")
+    assert (out["data"]["title"], out["data"]["text"]) == ("Short name", "Updated\ndescription")
     code, out = cli(capsys, "idea", "edit", "I-1", "--title", "")
     assert code == 0, out
-    assert out["data"]["title"] is None and out["data"]["text"] == "Updated description"
+    assert out["data"]["title"] is None and out["data"]["text"] == "Updated\ndescription"
     code, out = cli(capsys, "idea", "edit", "I-1")
     assert code == 2 and out["error"]["code"] == "usage_error"
     code, out = cli(capsys, "idea", "edit", "I-99", "--title", "x")

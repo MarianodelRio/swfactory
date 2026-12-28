@@ -121,6 +121,7 @@ class IdeaDesigning(TypedDict):
 
 
 class IdeaOrigin(TypedDict):
+    agent: NotRequired[str]
     task: NotRequired[str]
     file: NotRequired[str]
 

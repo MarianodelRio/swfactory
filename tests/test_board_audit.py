@@ -8,6 +8,7 @@ import pytest
 from conftest import TASK
 from test_board import home, live, post, run_page  # noqa: F401 (home and live are fixtures)
 
+from swfactory.app import planning
 from swfactory.board import server, timeline
 from swfactory.store.state import TaskStore
 
@@ -67,19 +68,25 @@ def test_timeline_says_who(tmp_path, event, by, role, via):
         assert step["who"]["provider"] is None
 
 
-def test_board_actions_are_stamped_and_logged(live):  # noqa: F811
+def test_board_actions_are_stamped_and_logged(live, monkeypatch):  # noqa: F811
     url, token, state = live
+
+    def set_todo(_task, _remove, ctx):
+        ctx.store.update_task(TASK, lambda s: {**s, "blocked_reason": "planned"}, "todo")
+        return {}, []
+
+    monkeypatch.setattr(planning, "set_todo", set_todo)
     TaskStore(state).update_task(TASK, keep, "claim")
-    status, _ = post(url + server.DISMISS_MERGE_WARNINGS[1:], {
+    status, _ = post(url + server.TODO_TASK[1:], {
         "task": TASK, "group": f"g\n{TOKEN_LIKE}", "keep": True, "change": "x" * 500,
         "feedback": "private words", "note": "private words", "title": "private words"}, token)
     assert status == 200
     assert events(state)[-1]["by"] == {"via": "board"}
-    status, _ = post(url + server.DISMISS_MERGE_WARNINGS[1:], {}, token)
+    status, _ = post(url + server.TODO_TASK[1:], {}, token)
     assert status != 200
     log = (state / "board.log").read_text(encoding="utf-8")
     ok, failed = [line for line in log.splitlines() if " action " in line]
-    assert f"action POST {server.DISMISS_MERGE_WARNINGS} task={TASK} " in ok
+    assert f"action POST {server.TODO_TASK} task={TASK} " in ok
     assert ok.endswith("status=200 ok")
     assert "keep=true" in ok and "change=" + "x" * 80 + " " in ok and "x" * 81 not in ok
     assert "private" not in log and TOKEN_LIKE not in log and token not in log

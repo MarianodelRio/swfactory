@@ -72,17 +72,3 @@ function usagePanel() {
     return h("div", { class: "usage-agent" }, head, ...rows);
   });
 }
-const resumeTask = (task, relaunch) => act((relaunch ? "relaunch:" : "resume:") + task.id, "api/tasks/resume",
-  { task: task.id, relaunch }, (result) => {
-    if (result.state !== "blocked") toast(relaunch ? tr("{id} relaunched", { id: shortId(task.id) }) : tr("{id} resumed", { id: shortId(task.id) }));
-  });
-const resumeAll = (tasks, relaunch) => runBatch(tasks, (t) => (relaunch ? "relaunch:" : "resume:") + t.id,
-  "api/tasks/resume", (t) => ({ task: t.id, relaunch }),
-  (n) => relaunch ? trn("Relaunched {count} task", n) : trn("Resumed {count} task", n));
-function limitButtons(task) {
-  return [button(tr("Resume"), { cls: "sm", key: "resume:" + task.id, disabled: !task.can_resume,
-      title: task.can_resume ? tr("Continue in the same session") : tr("Available after the reset"), onclick: () => resumeTask(task, false) }),
-    task.can_relaunch ? armedButton("relaunch:" + task.id, tr("Relaunch on the active account"), tr("Close its agents and relaunch?"),
-      () => resumeTask(task, true), "sm", true) : null];
-}
-

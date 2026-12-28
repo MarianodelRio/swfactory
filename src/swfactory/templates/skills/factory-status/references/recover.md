@@ -10,7 +10,7 @@ another agent or provider to take over ("relaunch CHG-12.1 with claude opus" / "
 2. Compare the acceptance criteria with the evidence and summarize what is missing in plain words
    (omit JSON or branch jargon unless asked).
 3. Decide with the person:
-   - `liveness: alive` → propose continuing in its terminal (**Open terminal** on the board). If the
+   - `liveness: alive` → propose continuing in its terminal. If the
      person says it is abandoned (out of quota, stuck, they want another agent), confirm with
      `--replace` in step 4, which stops it.
    - `liveness: finished` or the task is `interrupted` → propose `swfactory task resume <task> --json`:

@@ -46,7 +46,6 @@ ALLOWED_CYCLE_EDGES: set[tuple[str, str]] = set()
 # Cross-module uses of another module's private names: (caller_module_id, "target_module_id._name").
 # Shrink-only: expose a public function instead of adding new entries.
 ALLOWED_PRIVATE_USES: set[tuple[str, str]] = {
-    ('app.planning', 'app.design._refuse_rejected'),
     ('board.details', 'app.design._task_block'),
 }
 
@@ -81,7 +80,7 @@ DEFAULT_TEST_MAX_LINES = 1000
 SIZE_LIMITS: dict[str, int] = {
     'src/swfactory/app/design.py': 850,
     'src/swfactory/app/improve.py': 1050,
-    'tests/test_board.py': 3050,
+    'tests/test_board.py': 2500,
 }
 
 

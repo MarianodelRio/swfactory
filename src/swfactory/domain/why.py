@@ -303,7 +303,7 @@ def _rule_start_failed(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | 
         return None
     return _make("start_failed", "person",
                  say("Did not start: {reason}", reason=_clean_param(f.start_failed_reason)),
-                 say("Press Start again, or dismiss it."), since=f.start_failed_at)
+                 say("Fix it, then run /factory-build {task}.", task=f.id), since=f.start_failed_at)
 
 
 def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None:
@@ -317,8 +317,8 @@ def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | No
             else say("The pilot could not merge it: {error}", error=error) if f.pilot_held_action == "merge"
             else say("The pilot could not fix its CI: {error}", error=error) if f.pilot_held_action == "ci_fix"
             else say("The pilot could not start it: {error}", error=error))
-    # `refs` keeps what the task was before the hold: the board shows that state's buttons next to Retry.
-    return _make("pilot_held", "person", text, say("Fix what it says and press Retry, or do it yourself."),
+    # `refs` keeps what the task was before the hold.
+    return _make("pilot_held", "person", text, say("Fix what it says and retry it, or do it yourself."),
                  since=f.pilot_held_at, command=f"swfactory pilot retry {f.id}",
                  refs=[{"type": "why_code", "id": under}])
 

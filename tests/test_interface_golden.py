@@ -289,6 +289,7 @@ FLAG_RULE_ARGVS: list[list[str]] = [
     ["env", "lock", "staging", "--task", TASK, "--ttl", "0"],
     ["design", "register", CHANGE, "--idea", "I-1"],
     ["design", "group", CHANGE],
+    ["idea", "add", "some text", "--from", TASK],
     ["task", "verify", TASK, "--only", "unit", "--force"],
     ["task", "verify", TASK, "--quick", "--force"],
     ["task", "verify", TASK, "--quick", "--manual", "AC-01", "--evidence", "e.txt"],

@@ -46,20 +46,19 @@ async function runBatch(items, keyOf, route, bodyOf, summary) {
   if (!items.length) return;
   for (const item of items) ui.pending[keyOf(item)] = true;
   render();
-  let ok = 0, blocked = 0;
+  let ok = 0;
   const warnings = [], errors = [];
   try {
     for (const item of items) {
       try {
         const answer = await postAction(route, bodyOf(item));
-        if ((answer.data || {}).state === "blocked") blocked++; else ok++;
+        ok++;
         for (const w of answer.warnings || []) if (!warnings.includes(w)) warnings.push(w);
       } catch (error) {
         errors.push(error.message || String(error));
       }
     }
     if (ok) toast(summary(ok));
-    if (blocked) toast(trn("{count} task is still blocked", blocked));
     for (const w of warnings) toast(w);
     if (errors.length) toast(errors.length > 1 ? tr("{error} (+{n} more)", { error: errors[0], n: errors.length - 1 }) : errors[0], true);
   } finally {
@@ -115,19 +114,6 @@ function critiqueDialog(change, lines) {
     h("div", { class: "dim", style: "font-size:13px" }, note),
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn primary", type: "submit" }, tr("Approve anyway")))));
 }
-// Rejecting is final and needs the person's own words: the reason is required, as in `design reject`.
-function rejectDialog(change) {
-  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
-      const reason = ($("reject-reason").value || "").trim(); if (!reason) return; close();
-      act("reject:" + change.id, "api/changes/reject", { change: change.id, reason }, (d) => {
-        toast(tr("{id} rejected", { id: change.id })); if (d && d.designer_stopped) toast(tr("Its designer was stopped")); }); } },
-    h("h2", {}, tr("Reject {id}?", { id: change.id })),
-    h("div", { class: "dim", style: "font-size:13px" }, change.title),
-    h("label", { class: "sr", for: "reject-reason" }, tr("Reason for rejecting")),
-    h("textarea", { class: "field", id: "reject-reason", rows: 2, required: true, placeholder: tr("Reason for rejecting (required)") }),
-    h("div", { class: "faint", style: "font-size:12px" }, tr("Marks this design as rejected and moves it to Rejected, at the bottom of Planning. Files stay in .factory/changes/ and no code is deleted. A designer still working on it is stopped. This cannot be undone.")),
-    h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn danger", type: "submit" }, tr("Reject design")))));
-}
 function approveControl(change, label, confirmLabel, cls) {
   if (change.revising) return button(tr("Designer is revising…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   if (reviewing(change)) return button(tr("Critical review running"), { key: "approve:" + change.id, cls, disabled: true, title: tr("You can approve after it.") });
@@ -162,8 +148,6 @@ function providerForm(values, withReviewer) {
     () => { warn(); if (follows) { values.reviewer = values.agent; if (withReviewer) showReviewer(); } })),
     withReviewer ? reviews : null, warning];
 }
-const dismissStart = (task) => act("dismiss:" + task.id, "api/tasks/dismiss-start", { task: task.id });
-const dismissMergeWarnings = (task) => act("dismiss-warn:" + task.id, "api/tasks/dismiss-merge-warnings", { task: task.id });
 function startDialog(task) {
   const values = {};
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
@@ -184,93 +168,12 @@ function designDialog(idea) {
         (d) => toast(d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) : tr("Design started"))); } },
     h("h2", {}, tr("Design this idea")),
     idea.title ? h("div", { style: "font-weight:500" }, idea.title) : null,
-    h("div", { class: "dim" }, idea.text),
+    h("div", { class: "dim idea-full" }, idea.text),
     providerForm(values, false),
     h("div", { class: "faint", style: "font-size:12px" }, tr("Opens an agent with /factory-design in the main checkout. It asks you its questions in its terminal.")),
     h("div", { class: "actions" }, cancelButton(close),
       h("button", { class: "btn primary", type: "submit" }, tr("Start design")))));
 }
-function editIdeaDialog(idea) {
-  const values = { title: idea.title || "", text: idea.text || "" };
-  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
-      const text = (values.text || "").trim(); if (!text) return; close();
-      act("edit:" + idea.id, "api/ideas/edit", { idea: idea.id, title: values.title, text }); } },
-    h("h2", {}, tr("Edit idea")),
-    h("input", { class: "field", maxlength: 120, placeholder: tr("Title (optional)"), value: values.title,
-      oninput: (e) => { values.title = e.target.value; } }),
-    h("textarea", { class: "field", maxlength: 300, required: true, placeholder: tr("Description"), value: values.text,
-      oninput: (e) => { values.text = e.target.value; } }),
-    h("div", { class: "actions" }, cancelButton(close),
-      h("button", { class: "btn primary", type: "submit" }, tr("Save")))));
-}
-function fixCiTask(task) {
-  act("fix-ci:" + task.id, "api/tasks/rework", { task: task.id, ci: true },
-    () => toast(tr("{id} is back in progress", { id: shortId(task.id) })));
-}
-function reworkDialog(task) {
-  const values = {};
-  openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();
-      if (!(values.feedback || "").trim()) return; close();
-      act("rework:" + task.id, "api/tasks/rework", { task: task.id, feedback: values.feedback.trim() },
-        () => toast(tr("{id} is back in progress", { id: shortId(task.id) }))); } },
-    h("h2", {}, tr("Request changes on {id}", { id: shortId(task.id) })),
-    h("div", { class: "dim" }, task.title),
-    h("textarea", { class: "field", required: true, placeholder: tr("What should change? Be as specific as in a pull request review."),
-      oninput: (e) => { values.feedback = e.target.value; } }),
-    h("div", { class: "faint", style: "font-size:12px" },
-      tr("The task goes back to In progress and a new {agent} agent works on your feedback in the same branch; checks and reviews run again and the same pull request is updated.", { agent: agentName(task.agent) || tr("lead") })),
-    h("div", { class: "actions" }, cancelButton(close),
-      h("button", { class: "btn primary", type: "submit" }, tr("Request changes")))));
-}
-// Recover and Unblock say what will happen first: the board answers a preview (it changes nothing), and the button comes after it.
-function explainDialog(task, o) {
-  const st = { data: null, replace: false };
-  const values = o.values ? o.values(task) : {};
-  const fields = o.fields ? o.fields(values) : null;
-  const payload = (base) => (o.payload ? { ...base, ...o.payload(values) } : base);
-  const box = h("div", { class: "explain" }, h("div", { class: "dim" }, tr("Checking what will happen…")));
-  const ok = h("button", { class: "btn primary", type: "submit", disabled: true }, o.confirm);
-  const sync = () => { ok.disabled = !st.data || Boolean(st.data.refusal) || Boolean(o.needsReplace && o.needsReplace(st.data) && !st.replace); };
-  openDialog((close) => {
-    postAction(o.route, payload({ task: task.id, preview: true })).then((answer) => {
-      st.data = answer.data || {};
-      box.replaceChildren(...[o.body(st.data),  // replaceChildren writes null and arrays as text
-        st.data.refusal ? h("div", { class: "critique-warn", role: "alert" }, st.data.refusal.message) : null,
-        o.needsReplace && o.needsReplace(st.data) ? h("label", { class: "check" },
-          h("input", { type: "checkbox", onchange: (e) => { st.replace = e.target.checked; sync(); } }),
-          " ", tr("It is still running. Stop it and replace it.")) : null].flat(Infinity).filter(Boolean));
-      sync();
-    }, (error) => box.replaceChildren(h("div", { class: "critique-warn", role: "alert" }, error.message || String(error))));
-    return h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); if (ok.disabled) return; close();
-        act(o.key + ":" + task.id, o.route, payload({ task: task.id, replace: st.replace }), o.done, o.failed); } },
-      h("h2", {}, o.heading(shortId(task.id))), h("div", { class: "dim" }, task.title), fields, box,
-      h("div", { class: "actions" }, cancelButton(close), ok));
-  });
-}
-const stepList = (steps) => [h("div", { class: "faint", style: "font-size:12px" }, tr("What will happen:")),
-  h("ol", { class: "steps" }, (steps || []).map((step) => h("li", {}, step)))];
-const recoverDialog = (task, preferredAgent) => explainDialog(task, { heading: (id) => tr("Recover {id}", { id }), confirm: tr("Recover task"), key: "recover", route: "api/tasks/recover",
-  values: (t) => { const installed = (data.providers && data.providers.installed) || [];
-    if (preferredAgent && installed.includes(preferredAgent)) return { agent: preferredAgent };
-    return { agent: installed.includes(t.agent) ? t.agent : undefined }; },
-  fields: (values) => providerForm(values, false),
-  payload: (values) => ({ agent: values.agent }),
-  needsReplace: (d) => d.needs_replace,
-  body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), " · ", d.git_status && d.git_status.length ? trn("{count} uncommitted file kept", d.git_status.length) : tr("no uncommitted files")),
-    stepList(d.steps), h("div", { class: "faint", style: "font-size:12px" }, tr("The new agent cannot be given extra instructions here: it continues from the last checkpoint."))],
-  done: (r) => toast(tr("{id} recovered", { id: shortId(task.id) })) });
-const unblockDialog = (task) => explainDialog(task, { heading: (id) => tr("Unblock {id}", { id }), confirm: tr("Unblock task"), key: "unblock", route: "api/tasks/unblock",
-  body: (d) => [h("div", {}, d.blocked_reason ? tr("Blocked: {reason}", { reason: d.blocked_reason }) : tr("Blocked")), stepList(d.steps)],
-  done: (r) => toast(r.state ? tr("{id} unblocked ({state})", { id: shortId(task.id), state: trEnum(r.state) }) : tr("{id} unblocked", { id: shortId(task.id) })) });
-const cleanupDialog = (task) => explainDialog(task, { heading: (id) => tr("Clean up {id}", { id }), confirm: tr("Remove workspace"), key: "cleanup", route: "api/tasks/cleanup",
-  body: (d) => [h("div", {}, h("span", { class: "mono" }, d.branch || ""), " · ", d.uncommitted_count ? trn("{count} uncommitted file", d.uncommitted_count) : tr("no uncommitted files")),
-    stepList(d.steps),
-    d.refusal && d.refusal.details && d.refusal.code === "workspace_not_clean" ? h("div", { class: "mono faint", style: "font-size:12px" }, d.refusal.details.join(", ")) : null,
-    d.ignored_count ? h("div", { class: "critique-warn" },
-      d.ignored_count > d.ignored.length
-        ? tr("These ignored files will be deleted: {files} (+{n})", { files: d.ignored.join(", "), n: d.ignored_count - d.ignored.length })
-        : tr("These ignored files will be deleted: {files}", { files: d.ignored.join(", ") })) : null],
-  done: (r) => toast(tr("{id}: workspace removed", { id: shortId(task.id) })) });
 function groupDialog(change) {
   const values = { name: "" };
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault();

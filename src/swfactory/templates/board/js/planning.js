@@ -5,13 +5,14 @@ function designerBusy(change) {
   const a = change.agent;
   return Boolean(a && a.active && (a.state === "starting" || a.state === "working" || a.subagent_running));
 }
+// A design's phase: only the order of its row and the ring before it. Its state word comes from its card.
 const PHASES = {
-  awaiting_approval: { label: tr("Awaiting approval"), tone: "amber", ring: "waiting", order: 0 },
-  in_development: { label: tr("In development"), tone: "blue", ring: "working", order: 3 },
-  approved: { label: tr("Approved"), tone: "grey", ring: "ready", order: 2 },
-  in_design: { label: tr("In design"), tone: "grey", ring: "design", order: 1 },
-  done: { label: tr("Done"), tone: "green", ring: "done", order: 4 },
-  rejected: { label: tr("Rejected"), tone: "grey", ring: "rejected", order: 5 },
+  awaiting_approval: { ring: "waiting", order: 0 },
+  in_design: { ring: "design", order: 1 },
+  approved: { ring: "ready", order: 2 },
+  in_development: { ring: "working", order: 3 },
+  done: { ring: "done", order: 4 },
+  rejected: { ring: "rejected", order: 5 },
 };
 function clearSearchButton() {
   return ui.query.trim() ? button(tr("Clear search"), { cls: "sm", onclick: () => {
@@ -23,7 +24,7 @@ function planningView() {
   const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
     .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
   const awaiting = changes.filter((c) => c.card.state === "Design ready").length;
-  const ideas = (data.ideas || []).filter((i) => matches(i.title, i.text));
+  const ideas = (data.ideas || []).filter((i) => matches(i.id, i.title, i.text));
   const sub = [trn("{count} feature", changes.length),
     awaiting ? tr("{count} awaiting approval", { count: awaiting }) : null,
     ideas.length ? trn("{count} idea", ideas.length) : null]
@@ -52,8 +53,7 @@ function planningView() {
     h("div", { class: "head" }, h("div", {}, h("h1", {}, tr("Planning")), h("div", { class: "sub" }, sub)),
       h("div", { class: "spacer" }),
       canAct() ? button(tr("New idea"), { icon: ICON.plus(), onclick: () => {
-        if (ui.folded.has("ideas")) { ui.folded.delete("ideas"); saveUiState(); render(); }
-        requestAnimationFrame(() => { const input = $("idea-input"); if (input) input.focus(); });
+        openComposer();
       } }) : null),
     ideasBlock(ideas),
     sections.length ? sections : emptyNode,
@@ -76,55 +76,64 @@ function rejectedBlock() {
         r.reason ? h("div", { class: "rej-reason clamp-2", title: r.reason }, r.reason) : null),
       h("span", { class: "faint", style: "font-size:12px" }, when(r.rejected_at))))) : null);
 }
-function ideaOriginTag(origin) {
-  if (!origin || (!origin.task && !origin.file)) return null;
-  return h("span", { class: "tag", style: "margin-top:4px" },
-    tr("from"), " ",
-    origin.task ? h("button", { class: "link mono", style: "font-size:inherit",
-      onclick: stop(() => openTask(origin.task)) }, origin.task) : null,
-    origin.task && origin.file ? " · " : null,
-    origin.file ? h("span", { class: "mono" }, origin.file) : null);
+// Who saved an idea: the person, or an agent and the task it was working on.
+function ideaSource(origin) {
+  const { agent, task, file } = origin || {};
+  return h("span", { class: "meta idea-source" },
+    agent ? [avatar(agent), agentName(agent)] : task ? null : tr("You"),
+    task ? h("span", { class: "mono" }, task) : null,
+    file ? h("span", { class: "mono ell", title: file }, file.split(/[\\/]/).pop()) : null);
+}
+function ideaCard(idea) {
+  const cause = causeText(idea);
+  const open = () => openIdea(idea.id);
+  return h("article", { class: "card idea-card " + cardTone(idea.card), "data-key": "card:" + idea.id, role: "button", tabindex: "0",
+      onclick: open, onkeydown: pressed(open) },
+    h("div", { class: "meta" }, h("span", { class: "mono" }, idea.id), h("span", { class: "spacer" }), stateBadge(idea)),
+    idea.title ? h("div", { class: "ctitle clamp-2" }, idea.title) : null,
+    h("div", { class: "idea-text " + (idea.title ? "clamp-3" : "clamp-4") }, idea.text),
+    cause ? h("div", { class: "cause clamp-2", title: whyTooltip(idea.why) }, cause) : null,
+    h("div", { class: "card-foot" }, ideaSource(idea.origin), h("span", { class: "spacer" }),
+      canAct() && idea.card.button === "design" ? designButton(idea) : null));
+}
+const designButton = (idea, cls) => button(tr("Design"), { cls: cls || "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) });
+function openComposer() {
+  ui.ideaOpen = true;
+  if (ui.folded.has("ideas")) { ui.folded.delete("ideas"); saveUiState(); }
+  render();
+  requestAnimationFrame(() => { const input = $("idea-title-input"); if (input) input.focus(); });
+}
+// A person may fill only one of the two fields: it is saved as a note with no title.
+function addIdea() {
+  const title = (ui.ideaTitleDraft || "").trim(), text = (ui.ideaDraft || "").trim();
+  if (!title && !text) return;
+  act("idea:add", "api/ideas/add", { text: text || title, title: text && title ? title : null },
+    () => { ui.ideaDraft = ""; ui.ideaTitleDraft = ""; ui.ideaOpen = false; });
+}
+function submitOnCtrlEnter(e) {
+  if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault(); e.target.blur(); e.target.form.requestSubmit();
+}
+function ideaComposer() {
+  if (!ui.ideaOpen) return h("button", { class: "more idea-add", type: "button", "data-key": "idea:new", onclick: openComposer }, tr("+ Write down an idea…"));
+  return h("form", { class: "card idea-composer", onsubmit: (e) => { e.preventDefault(); addIdea(); }, onkeydown: submitOnCtrlEnter },
+    h("input", { class: "field", id: "idea-title-input", maxlength: 80, placeholder: tr("Title (optional)"), "aria-label": tr("Idea title"),
+      value: ui.ideaTitleDraft || "", oninput: (e) => { ui.ideaTitleDraft = e.target.value; } }),
+    h("textarea", { class: "field", id: "idea-input", maxlength: 1000, placeholder: tr("Description"), "aria-label": tr("Description"),
+      value: ui.ideaDraft || "", oninput: (e) => { ui.ideaDraft = e.target.value; } }),
+    h("div", { class: "card-foot" }, h("span", { class: "spacer" }),
+      button(tr("Cancel"), { cls: "sm ghost", onclick: () => { ui.ideaOpen = false; render(); } }),
+      h("button", { class: "btn sm primary", type: "submit" }, tr("Add idea"))));
 }
 function ideasBlock(ideas) {
   if (!canAct() && !ideas.length) return null;
   const folded = ui.folded.has("ideas");
-  const rows = ideas.map((idea) => {
-    const designing = idea.state === "designing";
-    const ended = designing && (!idea.agent || !idea.agent.active);  // its designer's terminal is closed: it does not run
-    const lit = cardLit(idea.card);
-    const cause = causeText(idea);
-    return h("div", { class: "row" + (lit ? " amber" : "") },
-      ring(lit ? "waiting" : designing ? "design" : "rejected"),
-      h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
-        ideaOriginTag(idea.origin),
-        cause ? h("div", { class: "alert-line ell", title: whyTooltip(idea.why) }, cause) : null),
-      h("span", { class: "st " + cardTone(idea.card) }, designing ? avatar(idea.designing && idea.designing.agent) : null, cardText(idea)),
-      h("span", { class: "faint", style: "font-size:12px" }, when(designing ? idea.designing && idea.designing.started_at : idea.created_at)),
-      canAct() ? [
-        designing ? null : button(tr("Edit"), { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
-        idea.card.button === "design" ? button(tr("Design"), { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }) : null,
-        designing && !ended && idea.designing && (idea.designing.run || idea.designing.terminal) && idea.agent.status !== "created"
-          ? button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id, onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
-        armedButton("drop:" + idea.id, tr("Dismiss"), tr("Dismiss idea?"), () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)] : null);
-  });
-  const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
-      const text = ($("idea-input").value || "").trim(); if (!text) return;
-      const title = ($("idea-title-input").value || "").trim();
-      act("idea:add", "api/ideas/add", { text, title: title || null }, () => { ui.ideaDraft = ""; ui.ideaTitleDraft = ""; }); } },
-    ICON.plus(),
-    h("label", { class: "sr", for: "idea-title-input" }, tr("Idea title")),
-    h("input", { id: "idea-title-input", maxlength: 120, placeholder: tr("Title (optional)"), style: "flex:0 1 220px",
-      value: ui.ideaTitleDraft || "", oninput: (e) => { ui.ideaTitleDraft = e.target.value; } }),
-    h("label", { class: "sr", for: "idea-input" }, tr("New idea")),
-    h("input", { id: "idea-input", maxlength: 300, placeholder: tr("Write down an idea and press Enter"), value: ui.ideaDraft || "",
-      oninput: (e) => { ui.ideaDraft = e.target.value; } }),
-    h("button", { class: "sr", type: "submit" }, tr("Add idea"))) : null;
   return h("section", { class: "block" },
     h("div", { class: "block-h" }, h("button", { class: "fold", "aria-expanded": String(!folded), "data-key": "fold:ideas",
       onclick: () => { toggleSet(ui.folded, "ideas"); render(); } },
       ICON.chevron(), h("span", { class: "label" }, tr("Ideas"))), ideas.length ? h("span", { class: "count" }, ideas.length) : null,
       h("span", { class: "faint", style: "font-size:12px" }, tr("Not designed yet"))),
-    folded ? null : h("div", { class: "panel" }, rows, add));
+    folded ? null : [ideas.length ? h("div", { class: "ideas-grid" }, ideas.map(ideaCard)) : null, canAct() ? ideaComposer() : null]);
 }
 function groupBlock(name, changes, titled) {
   const key = "group:" + name;
@@ -157,11 +166,8 @@ function groupBlock(name, changes, titled) {
 const numId = (id) => Number((String(id).match(/\d+/) || [0])[0]);
 function progress(tasks) {
   if (!tasks.length) return null;
-  const color = (t) => {
-    const tone = toneOf(t);
-    return tone === "grey" ? null : toneColor(tone);
-  };
-  return h("span", { class: "progress", title: tasks.map((t) => `${shortId(t.id)} ${phaseOf(t).text}`).join("\n") },
+  const color = (t) => cardTone(t.card) === "grey" ? null : toneColor(cardTone(t.card));
+  return h("span", { class: "progress", title: tasks.map((t) => `${shortId(t.id)} ${cardText(t)}`).join("\n") },
     tasks.map((t) => h("i", { style: color(t) ? `background:${color(t)}` : null })));
 }
 function featureRow(change) {
@@ -173,8 +179,7 @@ function featureRow(change) {
   let actions = null;
   const blockers = change.critique && change.critique.status === "reviewed" ? change.critique.blockers.length : 0;
   if (canAct() && change.card.button === "approve") {
-    actions = [button(tr("Read design"), { cls: "sm", onclick: () => openChange(change.id) }),
-      approveControl(change, tr("Approve"), tr("Approve {id}?", { id: change.id }), "sm")];
+    actions = approveControl(change, tr("Approve"), tr("Approve {id}?", { id: change.id }), "sm");
   } else if (canAct() && sendable.length) {
     actions = button(sendable.length === 1 ? tr("Send to To do") : tr("Send {count} to To do", { count: sendable.length }), { cls: "sm", key: "send:" + change.id,
       onclick: () => sendable.length === 1 ? sendToDo(sendable[0]) : runBatch(sendable, (t) => "todo:" + t.id, "api/tasks/todo",
@@ -194,12 +199,12 @@ function featureRow(change) {
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
     h("span", { class: "acts" }, actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
-  return h("div", { class: "feat" + (lit ? " amber" : "") + (change.phase === "done" ? " done" : "") },
+  return h("div", { class: "feat" + (lit ? " " + cardTone(change.card) : "") + (change.phase === "done" ? " done" : "") },
     header, open ? featureBody(change, tasks) : null);
 }
 function featureBody(change, tasks) {
   const rows = tasks.map((task) => {
-    const phase = phaseOf(task);
+    const tone = cardTone(task.card);
     let action = null;
     if (canAct() && !task.todo && task.state === "ready") action = button(tr("Send to To do"), { cls: "sm desk", key: "todo:" + task.id, onclick: () => sendToDo(task) });
     else if (canAct() && task.todo && task.column === "todo") action = button(tr("In To do"), { cls: "sm ghost desk", icon: ICON.close(), title: tr("Remove from To do (move back to Planning)"), key: "todo:" + task.id, onclick: () => sendToDo(task, true) });
@@ -207,7 +212,7 @@ function featureBody(change, tasks) {
     return h("div", { class: "trow", "data-key": "trow:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id),
         onkeydown: pressed(() => openTask(task.id)) },
       h("span", { class: "mono faint" }, shortId(task.id)), h("span", { class: "ell" }, task.title),
-      h("span", { class: `st ${phase.tone} ell` }, h("i", { class: "dot", style: `background:${toneColor(phase.tone)}` }), phase.text),
+      h("span", { class: `st ${tone} ell`, title: causeText(task) || null }, h("i", { class: "dot", style: `background:${toneColor(tone)}` }), cardText(task)),
       h("span", { class: "avs" }, avatar(task.agent, { role: tr("lead") }), task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: tr("reviewer") }) : null),
       h("span", { class: "act" }, action || h("span", { class: "faint", style: "font-size:12px" }, when(task.merged_at || task.updated_at))));
   });

@@ -82,6 +82,18 @@
   },
   {
     "argv": [
+      "idea",
+      "add",
+      "some text",
+      "--from",
+      "CHG-0012-01"
+    ],
+    "exit": 2,
+    "message": "swfactory idea add: --from needs --title (a short headline) besides the text",
+    "next": "swfactory idea add --help"
+  },
+  {
+    "argv": [
       "task",
       "verify",
       "CHG-0012-01",
