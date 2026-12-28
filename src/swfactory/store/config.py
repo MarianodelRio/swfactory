@@ -39,7 +39,7 @@ def _defaults() -> dict[str, Any]:
         # (`archive`); absent, the repo's `orca.yaml` scripts are used.
         "workspace": {"copy": []},
         "language": {"artifacts": "en"},
-        "board": {"port": 8765, "idle_minutes": 30},
+        "board": {"port": 8765},
         # The providers /factory-build uses by default: an empty lead means "ask", an empty reviewer
         # means the lead's own provider. `mcp` limits MCP servers for Claude Code ("all", "none", or names).
         "agents": {"lead": "", "reviewer": "", "mcp": "all"},
@@ -213,7 +213,6 @@ def _validate(config: dict[str, Any]) -> None:
     port = config["board"]["port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise _invalid(f"board.port must be a TCP port number, got {port!r}")
-    _positive("board.idle_minutes", config["board"]["idle_minutes"])
     _positive("verify.timeout_minutes", config["verify"]["timeout_minutes"])
     _choice("verify.ci_checks", config["verify"]["ci_checks"], CI_CHECK_MODES)
     _choice("verify.after_update", config["verify"]["after_update"], AFTER_UPDATE_MODES)

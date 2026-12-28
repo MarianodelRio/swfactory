@@ -12,7 +12,7 @@ DEFAULTS = {
     "git": {"cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"},
     "workspace": {"copy": []},
     "language": {"artifacts": "en"},
-    "board": {"port": 8765, "idle_minutes": 30},
+    "board": {"port": 8765},
     "agents": {"lead": "", "reviewer": "", "mcp": "all"},
     "models": {},
     "environments": [],
@@ -85,7 +85,7 @@ artifacts = "es"
         "git": {"cleanup": "always", "code_scanning": "warn", "ci_fix": "once"},
         "workspace": {"copy": []},
         "language": {"artifacts": "es"},
-        "board": {"port": 8765, "idle_minutes": 30},
+        "board": {"port": 8765},
         "agents": {"lead": "", "reviewer": "", "mcp": "all"},
         "models": {},
         "environments": [],
@@ -183,7 +183,7 @@ def test_invalid_toml(tmp_path):
     assert str(path) in message
 
 
-@pytest.mark.parametrize("text", ["[board]\nport = 0\n", "[board]\nport = \"8765\"\n", "[board]\nidle_minutes = 0\n"])
+@pytest.mark.parametrize("text", ["[board]\nport = 0\n", "[board]\nport = \"8765\"\n"])
 def test_board_values_are_validated(tmp_path, text):
     assert "board." in invalid(write(tmp_path, text))
 

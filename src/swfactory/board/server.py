@@ -46,7 +46,6 @@ from swfactory.core.output import (
 )
 from swfactory.store.state import TaskStore, now
 
-IDLE_CHECK_SECONDS = 15.0
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 APPROVE_DESIGN = "/api/changes/approve"
 REJECT_DESIGN = "/api/changes/reject"
@@ -119,13 +118,12 @@ class _Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
 
-def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, home: Path) -> None:
+def serve(main_checkout: Path, state_dir: Path, port: int, home: Path) -> None:
     """Serve the board in the foreground until stopped (`POST /stop` with the token in
-    `board.json`, Ctrl-C or SIGTERM) or idle for `idle_minutes`."""
+    `board.json`, Ctrl-C or SIGTERM). It never stops by itself: the Autopilot runs inside it."""
     other = daemon.running(main_checkout, state_dir)
     if other:
         raise FactoryError("board_running", f"a board is already running at {other['url']}", EXIT_CONFLICT)
-    last_seen = [time.monotonic()]
     token = secrets.token_urlsafe(24)
     # The page's own token for its actions: only in the page this process serves (read same-origin
     # only, thanks to the Host check), never in board.json, a snapshot or the CLI's answers.
@@ -183,7 +181,6 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if path == "/health":
                 health = {"factory_board": True, "pid": os.getpid(), "repo": str(main_checkout)}
                 return self._send(200, "application/json", json.dumps(health).encode("utf-8"))
-            last_seen[0] = time.monotonic()
             if path == "/":
                 lang = board_page_mod.repo_language(main_checkout)
                 html = board_page_mod.page(token=action_token, lang=lang).encode("utf-8")
@@ -270,7 +267,6 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
             if origin is not None and origin not in (f"http://127.0.0.1:{bound}", f"http://localhost:{bound}"):
                 self._drain()
                 return self._send(403, "text/plain", b"forbidden")
-            last_seen[0] = time.monotonic()
             starting: str | None = None
             failure: FactoryError | None = None
             body: dict[str, Any] = {}
@@ -356,9 +352,7 @@ def serve(main_checkout: Path, state_dir: Path, port: int, idle_minutes: float, 
     system.replace(pending, info_path)
 
     def watch() -> None:
-        while not stopping.wait(IDLE_CHECK_SECONDS):
-            if time.monotonic() - last_seen[0] > idle_minutes * 60 and not pilot_engine.keeps_board_alive():
-                stopping.set()
+        stopping.wait()  # `server.shutdown` cannot be called from the thread that serves
         pilot_engine.wake()
         server.shutdown()
 

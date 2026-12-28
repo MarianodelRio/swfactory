@@ -137,10 +137,6 @@ class PilotEngine:
         with self._active_lock:
             return self._active_action
 
-    def keeps_board_alive(self) -> bool:
-        """True while Autopilot runs (not paused) or a requested merge waits."""
-        return store_pilot.is_active(self.state_dir)
-
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self._run, name="pilot-engine", daemon=True)
         thread.start()

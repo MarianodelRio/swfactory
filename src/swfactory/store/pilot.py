@@ -120,10 +120,6 @@ def has_work(state: dict[str, Any]) -> bool:
     return automatic(state) or bool(state["merge_requests"])
 
 
-def is_active(state_dir: Path) -> bool:
-    return has_work(read(state_dir))
-
-
 def _current(path: Path) -> dict[str, Any]:
     """The state `update` starts from; a file it cannot read safely is `pilot_state_invalid`."""
     fix = "swfactory pilot mode copilot"

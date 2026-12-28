@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -34,6 +34,7 @@ from swfactory.app import models, trust
 from swfactory.app import planning as swplanning
 from swfactory.app import quick_records as swquick_records
 from swfactory.app import spawn as swspawn
+from swfactory.board import daemon as swdaemon
 from swfactory.cli.dispatch import main
 from swfactory.core import system
 from swfactory.domain import records as swrecords
@@ -102,6 +103,24 @@ def cheap_io() -> Iterator[None]:
         patch.setattr(os, "fsync", lambda fd: None)
         patch.setattr(argparse, "_", lambda message: message)
         yield
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_board(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A board runs until it is stopped: one a test started in the background and left is killed."""
+    started: list[subprocess.Popen[bytes]] = []
+
+    def popen(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        started.append(subprocess.Popen(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(swdaemon, "subprocess",
+                        SimpleNamespace(Popen=popen, DEVNULL=subprocess.DEVNULL, STDOUT=subprocess.STDOUT))
+    yield
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
 
 
 @pytest.fixture(autouse=True)
