@@ -67,6 +67,8 @@ where a command goes. What only a person or a screenshot can prove is `manual`.
   (`approval.json` with your literal message, and `tasks.yaml`). Before committing, swfactory
   fetches `origin` and brings the base branch up to date; after it, it pushes the base branch so
   task workspaces start from it. It never pushes your own unpushed commits: then it only warns.
+  Once approved, an idle designer is closed at once on a board or CLI approval (or a few minutes
+  after its turn ends when you approved in chat inside the designer).
 - **Reject** with `reject CHG-1` and a reason, or with **Reject** in the board's design viewer
   (it asks for the reason and stops a designer still working on it). A rejection is final: to take the idea up again,
   design a new change.

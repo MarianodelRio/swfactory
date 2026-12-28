@@ -23,6 +23,14 @@
         true
       ],
       "kwargs": {}
+    },
+    {
+      "fn": "planning.finish_approval",
+      "args": [
+        "<STATE>",
+        "CHG-0012"
+      ],
+      "kwargs": {}
     }
   ],
   "reject": [

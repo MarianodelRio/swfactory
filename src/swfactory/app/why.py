@@ -23,6 +23,7 @@ from swfactory.app import (
 )
 from swfactory.app.task_context import Context
 from swfactory.core.clock import now as clock_now
+from swfactory.core.clock import parse_time
 from swfactory.domain import design_model, limit_text, review_policy, task_states
 from swfactory.domain.why import RunFact, TaskFacts, Why
 from swfactory.domain.why import explain_task as domain_explain_task
@@ -41,7 +42,7 @@ def compact_why(why: Why) -> dict[str, Any]:
     return {k: v for k, v in why.items() if k not in ("msg", "next_msg") and v is not None}
 
 
-def _run_fact(run: runs.Run | None) -> RunFact | None:
+def _run_fact(run: runs.Run | None, *, at: str | None = None) -> RunFact | None:
     if run is None:
         return None
     state = activity.run_state(run)
@@ -54,7 +55,7 @@ def _run_fact(run: runs.Run | None) -> RunFact | None:
                   else (run.get("error") or run.get("last_message")))
     else:
         detail = run.get("last_message")
-    subagent_running = any(s.get("status") == "running" for s in (run.get("subagents") or []))
+    subagent_running = runs.has_open_subagent(run, parse_time(at))
     return RunFact(
         id=run["id"],
         role=run["role"],
@@ -78,6 +79,8 @@ def _task_runs(
     record: State | None,
     root: Path,
     run_index: dict[tuple[str, str], list[runs.Run]],
+    *,
+    at: str | None = None,
 ) -> tuple[RunFact | None, RunFact | None]:
     mine = run_index.get(("task", task_id), [])
     attempt = record["attempts"][-1]["id"] if record and record.get("attempts") else None
@@ -89,7 +92,7 @@ def _task_runs(
     reviewers = [r for r in mine if r["role"] == "reviewer"
                  and (r.get("attempt") == attempt or runs.liveness(r) == "alive")]
     reviewer = reviewers[-1] if reviewers else None
-    return _run_fact(lead), _run_fact(reviewer)
+    return _run_fact(lead, at=at), _run_fact(reviewer, at=at)
 
 
 def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[str, State | None]) -> str:
@@ -134,6 +137,7 @@ def build_task_facts(
     _visited: frozenset[str] = frozenset(),
     facts_cache: dict[str, TaskFacts] | None = None,
     task_extras: Mapping[str, Mapping[str, Any]] | None = None,
+    at: str | None = None,
 ) -> TaskFacts:
     task_id = str(task["id"])
     if facts_cache is not None and task_id in facts_cache:
@@ -187,12 +191,12 @@ def build_task_facts(
                         run_index=run_index, planning_doc=planning_doc,
                         verify_places=verify_places, landing=landing, accounts=accounts,
                         ask_ci=False, ask_base=ask_base, _visited=next_visited,
-                        facts_cache=facts_cache, task_extras=task_extras,
+                        facts_cache=facts_cache, task_extras=task_extras, at=at,
                     )
 
     entered_at = ctx.store.entered_at(task_id) if record is not None and state != "done" else None
     todo = set(planning_doc.get("todo") or [])
-    lead_run, reviewer_run = _task_runs(task_id, record, ctx.store.root, run_index)
+    lead_run, reviewer_run = _task_runs(task_id, record, ctx.store.root, run_index, at=at)
     if liveness is None and record is not None and state in task_states.WORKING:
         run_id = record["attempts"][-1].get("run") if record.get("attempts") else None
         liveness = runs.liveness_of(ctx.store.root, run_id)
@@ -396,6 +400,7 @@ def explain_task(
     if pilot_held is None:
         pilot_held = store_pilot.read(ctx.store.root).get("held") or {}
     task_id = str(task["id"])
+    now_at = at or clock_now()
     if facts_cache is not None and task_id in facts_cache:
         facts = facts_cache[task_id]
     else:
@@ -410,9 +415,9 @@ def explain_task(
             start_failed=start_failed, starting_since=starting_since,
             pilot_held=pilot_held, sensitive=sensitive, unpublished=unpublished,
             facts_cache=facts_cache if facts_cache is not None else {},
-            task_extras=task_extras,
+            task_extras=task_extras, at=now_at,
         )
-    return domain_explain_task(facts, at or clock_now())
+    return domain_explain_task(facts, now_at)
 
 
 def explain_changes(
@@ -454,9 +459,9 @@ def explain_changes(
                     if text and phase == "awaiting_approval" else None)
         critique_running = bool(critique and critique.get("status") == "running")
         blockers_count = len((critique or {}).get("blockers") or [])
-        designer_run = _run_fact(
-            next((r for r in reversed(run_index.get(("change", change_id), [])) if r["role"] == "designer"), None)
-        )
+        found = designers.get(change_id) if isinstance(designers, Mapping) else None
+        idea_id = found.get("idea") if isinstance(found, Mapping) and isinstance(found.get("idea"), str) else None
+        designer_run = _latest_designer(run_index, change_id, idea_id, at=now_at)
         revising = planning.revising(ctx.store.root, change_id, designers=designers) is not None
         task_whys = tuple((str(r["id"]), r["why"]) for r in own if "why" in r)
         facts = ChangeFacts(
@@ -477,11 +482,13 @@ def _latest_designer(
     run_index: Mapping[tuple[str, str], list[runs.Run]],
     change_id: str,
     idea_id: str | None = None,
+    *,
+    at: str | None = None,
 ) -> RunFact | None:
     entries = list(run_index.get(("change", change_id), []))
     if idea_id:
         entries = list(run_index.get(("idea", idea_id), [])) + entries
-    return _run_fact(next((r for r in reversed(entries) if r["role"] == "designer"), None))
+    return _run_fact(next((r for r in reversed(entries) if r["role"] == "designer"), None), at=at)
 
 
 def explain_change(
@@ -512,7 +519,7 @@ def explain_change(
         revising=bool(change.get("revising")),
         critique_running=bool(critique and critique.get("status") == "running"),
         blockers_count=len((critique or {}).get("blockers") or []),
-        designer=_latest_designer(run_index, change_id, idea_id),
+        designer=_latest_designer(run_index, change_id, idea_id, at=now_at),
         tasks=tuple((str(r["id"]), r["why"]) for r in own),
     )
     return domain_explain_change(facts, now_at)
@@ -530,7 +537,8 @@ def explain_idea(
     run_index = run_index if run_index is not None else runs.by_subject(ctx.store.root)
     idea_id = str(idea.get("id") or "")
     designer = _run_fact(
-        next((r for r in reversed(run_index.get(("idea", idea_id), [])) if r["role"] == "designer"), None)
+        next((r for r in reversed(run_index.get(("idea", idea_id), [])) if r["role"] == "designer"), None),
+        at=now_at,
     )
     facts = IdeaFacts(
         id=idea_id,

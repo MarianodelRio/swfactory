@@ -60,6 +60,14 @@ IDEA_CODES: frozenset[str] = frozenset({
 })
 
 
+def _designer_busy(designer: RunFact | None) -> bool:
+    return (
+        designer is not None
+        and designer.liveness == "alive"
+        and (designer.state in ("starting", "working") or designer.subagent_running)
+    )
+
+
 def _designer_why(
     designer: RunFact | None,
     *,
@@ -127,8 +135,11 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
         return make_why("change_rejected", "nobody", text_msg, say("Nothing."))
     if f.phase == "done" or (f.tasks and all(w["code"] in ("done", "merged_cleanup") for _, w in f.tasks)):
         return make_why("change_done", "nobody", say("All tasks merged."), say("Nothing."))
+    post_approval = f.phase in ("approved", "in_development") and not f.revising
+    # After approval only a permission prompt of its own is still the person's business.
+    waiting = f.designer is not None and f.designer.liveness == "alive" and f.designer.state == "waiting"
     if d_why := _designer_why(
-        f.designer,
+        None if post_approval and not waiting else f.designer,
         limit_name=f.designer_limit_name,
         limit_until=f.designer_limit_until,
         limit_resets_at=f.designer_limit_resets_at,
@@ -149,6 +160,24 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             say("The design is being reviewed."),
             say("You can approve after it."),
         )
+    if f.phase == "awaiting_approval" and _designer_busy(f.designer):
+        assert f.designer is not None
+        refs: list[WhyRef] = [{"type": "run", "id": f.designer.id}]
+        if f.reapproval:
+            return make_why(
+                "design_revising", "agent",
+                say("The designer is revising the design."),
+                say("Approve when it is done."),
+                since=f.designer.last_event_at,
+                refs=refs,
+            )
+        return make_why(
+            "designing", "agent",
+            say("The design is being written."),
+            say("Then you approve it."),
+            since=f.designer.created_at,
+            refs=refs,
+        )
     if f.phase == "awaiting_approval" and f.reapproval:
         return make_why(
             "design_changed", "person",
@@ -166,7 +195,7 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             command=f"swfactory design approve {f.id}",
         )
     if f.phase == "in_design" and f.designer is not None and f.designer.liveness == "alive":
-        if f.designer.state == "idle":
+        if f.designer.state == "idle" and not f.designer.subagent_running:
             return make_why(
                 "designer_idle", "person",
                 say("The designer waits for you."),
@@ -241,7 +270,7 @@ def explain_idea(f: IdeaFacts, at: str) -> Why:
     ):
         return d_why
     if f.designer is not None and f.designer.liveness == "alive":
-        if f.designer.state == "idle":
+        if f.designer.state == "idle" and not f.designer.subagent_running:
             return make_why(
                 "designer_idle", "person",
                 say("The designer waits for you."),

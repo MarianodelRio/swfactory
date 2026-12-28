@@ -203,5 +203,6 @@ def idea_agent(idea: Mapping[str, Any], run_index: dict[tuple[str, str], list[ru
 
 
 def shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:
-    keys = ("run", "role", "provider", "state", "status", "detail", "active", "last_activity", "can_reply", "event_at")
+    keys = ("run", "role", "provider", "state", "status", "detail", "active", "last_activity", "can_reply", "event_at",
+            "subagent_running")
     return {k: agent[k] for k in keys} if agent else None

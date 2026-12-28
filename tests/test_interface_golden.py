@@ -487,7 +487,8 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
                 "approve": ({}, []), "reject": ({}, []),
             }),
             (planning, "planning", {
-                "retire_idea": [], "refuse_if_revising": None, "set_group": ({}, []), "read": {"ideas": []},
+                "retire_idea": [], "refuse_if_revising": None, "finish_approval": [], "read": {"ideas": []},
+                "set_group": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),
                 "design_idea": ({}, []), "set_todo": ({}, []),
             }),

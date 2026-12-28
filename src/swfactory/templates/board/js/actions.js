@@ -131,6 +131,7 @@ function rejectDialog(change) {
 function approveControl(change, label, confirmLabel, cls) {
   if (change.revising) return button(tr("Designer is revising…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   if (reviewing(change)) return button(tr("Critical review running"), { key: "approve:" + change.id, cls, disabled: true, title: tr("You can approve after it.") });
+  if (designerBusy(change)) return button(tr("Designing…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   const lines = critiqueLines(change);
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
     : armedButton("approve:" + change.id, label, confirmLabel, () => approveRequest(change, false), cls);

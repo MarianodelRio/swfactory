@@ -23,9 +23,10 @@ def _approve(p: Params, ctx: Context) -> Result:
     change = p["change"]
     confirm = p["confirm"]
     planning.refuse_if_revising(ctx.store.root, change)  # its designer is still editing it
-    return design.approve(
+    data, warnings = design.approve(
         change, ctx.changes_dir, f"approve {change} (board)", "board", ctx.main_checkout, ctx.store, confirm,
     )
+    return data, warnings + planning.finish_approval(ctx.store.root, change)
 
 
 def _reject(p: Params, ctx: Context) -> Result:

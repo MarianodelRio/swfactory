@@ -31,16 +31,18 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 - **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
   *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
   is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
-  second click confirms). **Reject** (a quiet red button next to it) asks for a reason, then rejects
+  second click confirms) and closes an idle designer. **Reject** (a quiet red button next to it) asks for a reason, then rejects
   the design for good: it leaves the list, its files stay in `.factory/changes/`, no code is deleted
   and a designer still working on it is stopped (`rejection.json` records the method `board`; the
-  same as `swfactory design reject`). If its
-  critical review is still running, **Approve** is disabled until it answers; if it left open
+  same as `swfactory design reject`). While its designer is still working (including waiting for an
+  open subagent) or its critical review is still running, **Approve** is disabled and no
+  ready-to-approve alert is raised until it answers; if it left open
   blockers or saw another version of the design, the viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
   opens "Approve CHG-N anyway?": a warning you can accept, not a block.
 - **When a designer needs you.** When a designer asks you something, waits for a permission or ended its
-  turn without finishing, the idea or feature row lights up in amber, says in one line what it wants and
-  offers **Open terminal** to answer it there (the board has no conversation with agents). If an idea's
+  turn without finishing (and has no open subagent), the idea or feature row lights up in amber, says in one line what it wants and
+  offers **Open terminal** to answer it there (the board has no conversation with agents). Once a
+  design is approved, only a designer waiting for permission raises an alert (unless it is revising). If an idea's
   designer ended, the row shows *Designer ended* and offers **Start a new agent** alongside **Dismiss**.
 - **Requesting changes on a design.** While a design waits for approval, the design viewer has a **Request
   changes** button (opening a dialog with your pending requests and a box for what should change): your text
