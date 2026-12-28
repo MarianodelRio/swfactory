@@ -1,6 +1,6 @@
 """Shared fixtures: temporary Git repositories and the fake `orca` and `gh`.
 
-Speed: each test copies one repository built once per worker, and the fakes answer inside the test
+Speed: each test copies one repository built once per run, and the fakes answer inside the test
 process. Tests marked `real_fakes` (and any child `swfactory` process) run them as real executables."""
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 from collections.abc import Callable, Iterator
@@ -34,6 +35,7 @@ from swfactory.app import planning as swplanning
 from swfactory.app import quick_records as swquick_records
 from swfactory.app import spawn as swspawn
 from swfactory.cli.dispatch import main
+from swfactory.core import system
 from swfactory.domain import records as swrecords
 from swfactory.store import critiques as swcritiques
 from swfactory.store import runs as swruns
@@ -281,10 +283,19 @@ def build_repo(folder: Path) -> None:
         sample.unlink()
 
 
+def shared_folder(tmp_path_factory: pytest.TempPathFactory, worker_id: str, name: str) -> Path:
+    """A folder every xdist worker of this run sees: each has its own base folder inside the run's."""
+    if worker_id == "master":  # no xdist: the parent of the base folder outlives the run
+        return tmp_path_factory.mktemp(name)
+    folder = tmp_path_factory.getbasetemp().parent / f"shared-{name}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 @pytest.fixture(scope="session")
-def repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Where this worker keeps the repository every test copies; the first `repo` builds it."""
-    return tmp_path_factory.mktemp("repo-template")
+def repo_template(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    """Where the run keeps the repository every test copies; the first `repo` builds it."""
+    return shared_folder(tmp_path_factory, worker_id, "repo-template")
 
 
 def config_value(path: Path) -> str:
@@ -294,8 +305,10 @@ def config_value(path: Path) -> str:
 @pytest.fixture
 def repo(tmp_path: Path, repo_template: Path) -> Repo:
     if not (repo_template / "built").exists():
-        build_repo(repo_template)
-        (repo_template / "built").touch()
+        with system.exclusive_lock(repo_template / "lock"):
+            if not (repo_template / "built").exists():  # another worker may have built it meanwhile
+                build_repo(repo_template)
+                (repo_template / "built").touch()
     remote, root = tmp_path / "remote.git", tmp_path / "project"
     shutil.copytree(repo_template / "remote.git", remote)
     shutil.copytree(repo_template / "project", root)
@@ -308,10 +321,10 @@ def repo(tmp_path: Path, repo_template: Path) -> Repo:
 
 
 @pytest.fixture(scope="session")
-def snapshots(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Where this worker keeps the expensive states (a task ready to finish, a finished one) that
+def snapshots(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Path:
+    """Where the run keeps the expensive states (a task ready to finish, a finished one) that
     the first test needing one builds and the rest copy."""
-    return tmp_path_factory.mktemp("snapshots")
+    return shared_folder(tmp_path_factory, worker_id, "snapshots")
 
 
 def _spellings(path: Path) -> list[str]:
@@ -321,10 +334,12 @@ def _spellings(path: Path) -> list[str]:
 
 
 def save_snapshot(snapshots: Path, name: str, tmp_path: Path) -> None:
-    """Keep everything the test built under `tmp_path`, to restore it in another test."""
-    target = snapshots / name
-    shutil.copytree(tmp_path, target, ignore=shutil.ignore_patterns("gitconfig"))
+    """Keep everything the test built under `tmp_path`, to restore it in another test. The folder
+    appears under `name` only once it and its `.base` are whole."""
+    staging = Path(tempfile.mkdtemp(prefix=f"{name}.tmp.", dir=snapshots))
+    shutil.copytree(tmp_path, staging, ignore=shutil.ignore_patterns("gitconfig"), dirs_exist_ok=True)
     (snapshots / f"{name}.base").write_text(str(tmp_path), encoding="utf-8")
+    system.replace(staging, snapshots / name)
 
 
 def _writable_then_retry(function, path, _exc) -> None:  # type: ignore[no-untyped-def]
@@ -374,14 +389,16 @@ def _restamp_runs(tmp_path: Path) -> None:
 
 def build_once(snapshots: Path, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path,
                build: Callable[[], None]) -> None:
-    """Run `build` (in `root`) only for the first test of this worker that asks for `name`; the others
-    get a copy of what it left under `tmp_path`. The copy replaces the repository folder, so the
-    working directory moves out of it meanwhile."""
+    """Run `build` (in `root`) only for the first test of the run that asks for `name`; the others
+    wait for it and get a copy of what it left under `tmp_path`. The copy replaces the repository
+    folder, so the working directory moves out of it meanwhile."""
     monkeypatch.chdir(tmp_path)
     if not restore_snapshot(snapshots, name, tmp_path):
-        monkeypatch.chdir(root)
-        build()
-        save_snapshot(snapshots, name, tmp_path)
+        with system.exclusive_lock(snapshots / f"{name}.lock"):
+            if not restore_snapshot(snapshots, name, tmp_path):  # another worker may have built it
+                monkeypatch.chdir(root)
+                build()
+                save_snapshot(snapshots, name, tmp_path)
     monkeypatch.chdir(root)
 
 
