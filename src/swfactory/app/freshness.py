@@ -2,19 +2,17 @@
 of evidence (a verify run, the checks, a review) decides whether that evidence still speaks for the branch.
 
     only Factory records or documentation .. verify keep,   review keep
-    code that does not touch the task ....... verify repeat, review keep
-    code the task touches, dependencies,
-    configuration, migrations ............... verify repeat, review only of what came in
+    code in files the task did not change ... verify repeat, review keep
+    code in files the task changed .......... verify repeat, review only of what came in
 
 Pure: it runs no `git` itself; the files come through `git.incoming_files`. Verify, review, finish and
 (later) landing all ask `decide`; none classifies "docs vs code" on its own: `file_policy.behavioral` is the
 building block."""
 from __future__ import annotations
 
-import fnmatch
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Literal
 
 from swfactory.adapters import git
@@ -22,14 +20,6 @@ from swfactory.core import file_policy
 from swfactory.core.output import FactoryError
 
 Kind = Literal["none", "records", "code", "overlap"]
-
-# Dependency manifests and lockfiles, by file name.
-DEPENDENCY_FILES = ("pyproject.toml", "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock", "package*.json",
-                    "yarn.lock", "pnpm-lock.yaml", "requirements*.txt", "go.mod", "go.sum", "Cargo.*",
-                    "Gemfile", "Gemfile.lock", "composer.json", "composer.lock", "build.gradle*", "pom.xml")
-# Configuration files, by file name.
-CONFIG_FILES = ("*.ini", "*.toml", "*.yaml", "*.yml", "*.cfg", ".env", ".env.*", "*.env")
-
 
 @dataclass(frozen=True)
 class Decision:
@@ -57,55 +47,28 @@ class Decision:
             return f"only documentation or Factory records came in from the base ({files}): nothing is repeated"
         why = "; ".join(self.reasons[:5]) if self.reasons else "code came in"
         if self.review == "repeat_incoming":
-            return (f"code the task depends on came in from the base ({why}): verify again and review what came in "
-                    f"({files})")
+            return (f"code in files this task changed came in from the base ({why}): verify again and review what "
+                    f"came in ({files})")
         if self.verify == "keep":
             return f"code came in from the base ({files}): {why}; the review still holds"
         return f"code came in from the base ({files}): verify again; the review still holds"
 
 
-def _risk(path: str, cfg: dict[str, Any]) -> str | None:
-    """Why a changed file is risky for any task, or None."""
-    name = PurePosixPath(path).name
-    if any(fnmatch.fnmatchcase(name, p) for p in DEPENDENCY_FILES):
-        return "dependency manifest"
-    if "migrations" in PurePosixPath(path).parts[:-1]:
-        return "migration"
-    if path.startswith(".github/workflows/"):
-        return "CI workflow"
-    if any(fnmatch.fnmatchcase(name, p) for p in CONFIG_FILES):
-        return "configuration file"
-    for name_, category in cfg.get("approvals", {}).get("categories", {}).items():
-        if any(fnmatch.fnmatch(path, glob) for glob in category.get("paths", [])):
-            return f"sensitive category '{name_}'"
-    if any(fnmatch.fnmatch(path, glob) for glob in cfg.get("freshness", {}).get("extra_risky_paths", [])):
-        return "listed in [freshness] extra_risky_paths"
-    return None
-
-
-def classify(incoming: list[str], *, task_files: list[str], scope: list[str],
-             cfg: dict[str, Any]) -> tuple[Kind, list[str]]:
+def classify(incoming: list[str], *, task_files: list[str], cfg: dict[str, Any]) -> tuple[Kind, list[str]]:
     """The kind of what came in, and the reasons (a file and why) when it needs more than a new verify."""
-    code = [p for p in incoming if file_policy.behavioral(p, cfg)]
     if not incoming:
         return "none", []
+    code = [p for p in incoming if file_policy.behavioral(p, cfg)]
     if not code:
         return "records", []
-    reasons = []
-    for path in code:
-        if path in task_files:
-            reasons.append(f"{path}: also changed by this task")
-        elif any(fnmatch.fnmatch(path, glob) for glob in scope):
-            reasons.append(f"{path}: inside the task's scope")
-        elif (risk := _risk(path, cfg)) is not None:
-            reasons.append(f"{path}: {risk}")
+    reasons = [f"{p}: also changed by this task" for p in code if p in task_files]
     return ("overlap" if reasons else "code"), reasons
 
 
-def decide(since: str, head: str, *, base: str, task_files: list[str], scope: list[str], cfg: dict[str, Any],
+def decide(since: str, head: str, *, base: str, task_files: list[str], cfg: dict[str, Any],
            cwd: Path, ci: bool = False) -> Decision:
     """What the evidence taken at `since` needs now that the branch is at `head`. `base` is the base branch's
-    name; `task_files` the files the task changed and `scope` its path globs. With `ci=True`, a passed `ci = true`
+    name; `task_files` the files the task changed. With `ci=True`, a passed `ci = true`
     check stays valid across an unrelated `code` base move when `[verify] after_update = "ci"`."""
     if since == head:
         return Decision(since, head)
@@ -114,7 +77,7 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], scope: li
     except FactoryError:  # the evidence's commit cannot be placed: nothing can be said to still hold
         return Decision(since, head, [], "overlap", "repeat", "repeat_incoming",
                         [f"{since[:7]}: the commit of the evidence cannot be found"])
-    kind, reasons = classify(incoming, task_files=task_files, scope=scope, cfg=cfg)
+    kind, reasons = classify(incoming, task_files=task_files, cfg=cfg)
     if kind in ("none", "records"):
         return Decision(since, head, incoming, kind)
     if kind == "code":
@@ -125,7 +88,7 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], scope: li
     return Decision(since, head, incoming, kind, "repeat", "repeat_incoming", reasons)
 
 
-def judge(base: str, cwd: Path, cfg: dict[str, Any], scope: list[str]) -> Callable[..., Decision]:
+def judge(base: str, cwd: Path, cfg: dict[str, Any]) -> Callable[..., Decision]:
     """`decide` for a task's branch as it is now, remembered per `(since, ci)`: the evidence of a task is judged
     many times (every run, every check) against the same head."""
     head = git.run(["rev-parse", "HEAD"], cwd)
@@ -137,7 +100,7 @@ def judge(base: str, cwd: Path, cfg: dict[str, Any], scope: list[str]) -> Callab
         if key not in seen:
             if not files:
                 files.append(git.changed_files(base, cwd))
-            seen[key] = decide(since, head, base=base, task_files=files[0], scope=scope, cfg=cfg, cwd=cwd, ci=ci)
+            seen[key] = decide(since, head, base=base, task_files=files[0], cfg=cfg, cwd=cwd, ci=ci)
         return seen[key]
 
     return judged

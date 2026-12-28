@@ -389,8 +389,6 @@ root = "../wt"
 copy = []
 setup = "uv sync"
 archive = "echo bye"
-[freshness]
-extra_risky_paths = []
 [init]
 swfactory_version = "0.1.0"
 agent_settings = "applied"

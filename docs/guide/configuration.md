@@ -27,7 +27,6 @@ external tools.
 | `[workspace.env]` | a table of `NAME = "value"` with `{number}`, `{id}`, `{port}`, `{port+1}`..`{port+9}` | Variables given to everything that runs in a task workspace, never in the main checkout ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link), and waits or stops while the head commit has not been analysed yet (`pending`); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
 | `git.ci_fix` | `once` (default), `off` | Automatic CI fix on a failed GitHub Actions PR check: `once` allows one `swfactory task rework <task> --ci` attempt (and a **Fix CI** button on the board) until a person acts (`rework --feedback`); `off` disables `--ci` and points red CI straight to the person |
-| `freshness.extra_risky_paths` | `[]`, a list of path globs | Files that, when they come in from the base branch, make the task's review cover them (besides dependency manifests, configuration, migrations, CI workflows, `[approvals.categories]` paths and the files the task changed) ([what is repeated](build.md#keeping-a-task-up-to-date)) |
 | `git.cleanup` | `ask`, `always`, `never` | After a merge: offer, always do (closing ended agents' terminals first and retrying on sync or board refresh if kept), or never remove the workspace and local branch |
 | `agents.lead` | `""`, `claude`, `codex`, `antigravity` | Provider that implements by default; empty means it asks |
 | `agents.reviewer` | `""`, `claude`, `codex`, `antigravity` | Provider that reviews by default; empty means the lead's |
@@ -235,8 +234,7 @@ evidence and gives the path. swfactory never starts the environment itself.
 from the base branch. With `"local"` (the default), any incoming behavioral code invalidates them
 ([ADR 0002](https://github.com/swfactory/swfactory/blob/main/docs/decisions/0002-one-freshness-rule.md)).
 With `"ci"`, when the update
-brings only unrelated code (`kind = "code"` — nothing the task touches, and no dependencies,
-configuration, migrations, CI workflows, `[approvals.categories]` or `[freshness] extra_risky_paths`),
+brings only unrelated code (`kind = "code"` — no file the task changed),
 a passed `ci = true` check stays valid (`verify: keep`, reason `"the PR's CI confirms"`), while
 checks without `ci = true` and any `overlap` update still re-run locally. `task show --full`
 (`ci_owed`), `task finish`, the PR body and the merge still

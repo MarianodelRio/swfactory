@@ -65,42 +65,38 @@ def _moved_base(tmp_path: Path, incoming: dict[str, str], merge: bool = True) ->
     return root, since
 
 
-def _decide(root: Path, since: str, task_files=(), scope=(), **cfg):
+def _decide(root: Path, since: str, task_files=(), **cfg):
     config_ = config.load_config(root / ".factory/config.toml")
     config_.update(cfg)
     head = git("rev-parse", "HEAD", cwd=root)
-    return freshness.decide(since, head, base="main", task_files=list(task_files), scope=list(scope), cfg=config_,
-                            cwd=root)
+    return freshness.decide(since, head, base="main", task_files=list(task_files), cfg=config_, cwd=root)
 
 
+UNTOUCHED = "code the task does not touch"
 ROWS = [
-    # (what the base brought, task files, scope, extra config, kind, (verify, review), a reason it must give)
-    ({"docs/guide.md": "d\n"}, [], [], {}, "records", KEEP, None),
-    ({".factory/changes/CHG-0099/design.md": "d\n"}, [], [], {}, "records", KEEP, None),
-    ({".factory/state/tasks/x.json": "{}\n"}, [], [], {}, "records", KEEP, None),
-    ({"src/other.py": "o = 1\n"}, [], [], {}, "code", CODE, "src/other.py: code the task does not touch"),
-    ({"src/a.py": "a = 2\n"}, ["src/a.py"], [], {}, "overlap", OVERLAP, "src/a.py: also changed by this task"),
-    ({"lib/x/y.py": "y = 1\n"}, [], ["lib/x/*"], {}, "overlap", OVERLAP, "lib/x/y.py: inside the task's scope"),
-    ({"pyproject.toml": "[project]\n"}, [], [], {}, "overlap", OVERLAP, "pyproject.toml: dependency manifest"),
-    ({"web/package-lock.json": "{}\n"}, [], [], {}, "overlap", OVERLAP, "web/package-lock.json: dependency manifest"),
-    ({"config/app.yaml": "a: 1\n"}, [], [], {}, "overlap", OVERLAP, "config/app.yaml: configuration file"),
-    ({"runtime.ini": "[a]\n"}, [], [], {}, "overlap", OVERLAP, "runtime.ini: configuration file"),
-    ({"db/migrations/001_init.sql": "select 1;\n"}, [], [], {}, "overlap", OVERLAP,
-     "db/migrations/001_init.sql: migration"),
-    ({".github/workflows/ci.yml": "on: push\n"}, [], [], {}, "overlap", OVERLAP, "CI workflow"),
-    ({"src/auth/keys.py": "k = 1\n"}, [], [],
-     {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}}, "overlap", OVERLAP,
-     "src/auth/keys.py: sensitive category 'auth'"),
-    ({"src/gen/table.py": "t = 1\n"}, [], [], {"freshness": {"extra_risky_paths": ["src/gen/*"]}}, "overlap",
-     OVERLAP, "src/gen/table.py: listed in [freshness] extra_risky_paths"),
-    ({"src/other.py": "o = 1\n", "docs/guide.md": "d\n"}, [], [], {}, "code", CODE, "src/other.py"),
+    # (what the base brought, task files, extra config, kind, (verify, review), a reason it must give)
+    ({"docs/guide.md": "d\n"}, [], {}, "records", KEEP, None),
+    ({".factory/changes/CHG-0099/design.md": "d\n"}, [], {}, "records", KEEP, None),
+    ({".factory/state/tasks/x.json": "{}\n"}, [], {}, "records", KEEP, None),
+    ({"src/other.py": "o = 1\n"}, [], {}, "code", CODE, f"src/other.py: {UNTOUCHED}"),
+    ({"src/a.py": "a = 2\n"}, ["src/a.py"], {}, "overlap", OVERLAP, "src/a.py: also changed by this task"),
+    ({"pyproject.toml": "[project]\n"}, ["pyproject.toml"], {}, "overlap", OVERLAP,
+     "pyproject.toml: also changed by this task"),
+    # Dependencies, configuration, migrations, CI and sensitive paths the task did not change: verify only.
+    ({"pyproject.toml": "[project]\n"}, [], {}, "code", CODE, UNTOUCHED),
+    ({"config/app.yaml": "a: 1\n"}, [], {}, "code", CODE, UNTOUCHED),
+    ({"db/migrations/001_init.sql": "select 1;\n"}, [], {}, "code", CODE, UNTOUCHED),
+    ({".github/workflows/ci.yml": "on: push\n"}, [], {}, "code", CODE, UNTOUCHED),
+    ({"src/auth/keys.py": "k = 1\n"}, [], {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}},
+     "code", CODE, UNTOUCHED),
+    ({"src/other.py": "o = 1\n", "docs/guide.md": "d\n"}, [], {}, "code", CODE, "src/other.py"),
 ]
 
 
-@pytest.mark.parametrize("incoming,task_files,scope,cfg,kind,matrix,reason", ROWS)
-def test_the_matrix_on_a_real_branch(tmp_path, incoming, task_files, scope, cfg, kind, matrix, reason):
+@pytest.mark.parametrize("incoming,task_files,cfg,kind,matrix,reason", ROWS)
+def test_the_matrix_on_a_real_branch(tmp_path, incoming, task_files, cfg, kind, matrix, reason):
     root, since = _moved_base(tmp_path, incoming)
-    decision = _decide(root, since, task_files, scope, **cfg)
+    decision = _decide(root, since, task_files, **cfg)
     assert (decision.kind, (decision.verify, decision.review)) == (kind, matrix)
     assert sorted(decision.incoming) == sorted(incoming)
     if reason:
@@ -146,6 +142,24 @@ def test_the_branchs_own_change_after_a_merge_still_counts_as_its_own(tmp_path):
 # --- verify, checks and review asking the rule ---------------------------------------------------------
 
 
+def _shared(top: int = 1, bottom: int = 1) -> str:
+    """Comments far enough apart that a change at each end merges cleanly in any language."""
+    return f"# top {top}\n" + "#\n" * 8 + f"# bottom {bottom}\n"
+
+
+def _task_changes_too(working, cwd, path):
+    """The task changes `path`, which the base has: a later `_base_changes` of it overlaps."""
+    working.commit(path, _shared(), "shared file on the base")
+    _merge_main(cwd)
+    working.commit(path, _shared(top=2), "the task's change", cwd=cwd)
+    prove()
+
+
+def _base_changes(working, path):
+    working.commit(path, _shared(bottom=2), "a change on the base")
+
+
+
 def _proof(ctx, cwd):
     """(the checks are current, every AC evidence is current, the review gate): what is still proven."""
     task, record, cfg = task_catalog.catalog(ctx)[TASK], ctx.store.read_task(TASK), task_context.task_config(ctx)
@@ -177,13 +191,13 @@ def test_unrelated_code_from_the_base_repeats_verify_but_keeps_the_review(ctx, t
     assert _proof(ctx, cwd) == (True, True, "passed", "pass")
 
 
-@pytest.mark.parametrize("path,text", [("pyproject.toml", "[project]\nname = 'x'\n"), ("config/app.yaml", "a: 1\n"),
-                                       ("db/migrations/001_init.sql", "select 1;\n")])
-def test_dependencies_configuration_and_migrations_repeat_verify_and_review_what_came_in(
-        ctx, tmp_path, working, path, text):
-    cwd = _reviewed(ctx, tmp_path)
+@pytest.mark.parametrize("path", ["pyproject.toml", "config/app.yaml", "src/shared.py"])
+def test_a_file_the_task_changed_repeats_verify_and_reviews_what_came_in(ctx, tmp_path, working, path):
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
+    _task_changes_too(working, cwd, path)
+    _reviewed(ctx, tmp_path)
     first = ctx.store.read_task(TASK)["review_runs"][-1]
-    working.commit(path, text, "risky change on the base")
+    _base_changes(working, path)
     _merge_main(cwd)
     assert _proof(ctx, cwd) == (False, False, "stale", "stale")
     prove()
@@ -192,10 +206,20 @@ def test_dependencies_configuration_and_migrations_repeat_verify_and_review_what
     delta = started["run"]["delta"]
     assert delta == {"from_run": first["id"], "from_commit": first["commit"], "incoming": [path]}
     assert started["delta"] == delta
-    assert f"brought in files the task depends on: {path}" in started["prompt"]
+    assert f"brought in changes to files this task changed: {path}" in started["prompt"]
     assert f"git diff --stat {first['commit']}..{started['run']['commit']}" in started["prompt"]
     deliver(ctx, tmp_path, started)
     assert status(ctx) == {"review": "passed"}
+    assert _proof(ctx, cwd) == (True, True, "passed", "pass")
+
+
+@pytest.mark.parametrize("path", ["pyproject.toml", "db/migrations/001_init.sql"])
+def test_dependencies_and_migrations_the_task_did_not_change_keep_the_review(ctx, tmp_path, working, path):
+    cwd = _reviewed(ctx, tmp_path)
+    working.commit(path, "# from the base\n", "on the base")
+    _merge_main(cwd)
+    assert _proof(ctx, cwd) == (False, False, "passed", "stale")
+    prove()
     assert _proof(ctx, cwd) == (True, True, "passed", "pass")
 
 
@@ -209,15 +233,17 @@ def test_a_base_that_moved_with_unrelated_code_does_not_make_a_delta_over_the_ba
 
 
 def test_task_show_and_update_say_what_came_in_and_why(ctx, tmp_path, working, capsys):
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
+    _task_changes_too(working, cwd, "pyproject.toml")
     _reviewed(ctx, tmp_path)
-    working.commit("pyproject.toml", "[project]\n", "dependency on the base")
+    _base_changes(working, "pyproject.toml")
     code, out = cli(capsys, "task", "update", TASK)
     assert code == 0, out
     fresh = out["data"]["freshness"]
     assert set(fresh) >= {"since", "incoming", "kind", "verify", "review", "reasons"}
     assert (fresh["incoming"], fresh["kind"], fresh["verify"], fresh["review"]) == (
         ["pyproject.toml"], "overlap", "repeat", "repeat_incoming")
-    assert fresh["reasons"] == ["pyproject.toml: dependency manifest"]
+    assert fresh["reasons"] == ["pyproject.toml: also changed by this task"]
     assert any("pyproject.toml" in w for w in out["warnings"])
     full = cli(capsys, "task", "show", TASK)[1]["data"]
     assert full["freshness"]["review"] == "repeat_incoming"
@@ -233,13 +259,15 @@ def test_the_brief_task_show_has_freshness_too(ctx, tmp_path, working):
 
 
 def test_finish_names_what_came_in_when_the_review_must_be_repeated(ctx, tmp_path, working):
-    cwd = _reviewed(ctx, tmp_path)
-    working.commit("pyproject.toml", "[project]\n", "dependency on the base")
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
+    _task_changes_too(working, cwd, "pyproject.toml")
+    _reviewed(ctx, tmp_path)
+    _base_changes(working, "pyproject.toml")
     _merge_main(cwd)
     prove()
     with pytest.raises(Exception) as caught:
         task_finish.finish(TASK, "none", ctx)
-    assert any("what came in from the base (pyproject.toml: dependency manifest)" in d
+    assert any("what came in from the base (pyproject.toml: also changed by this task)" in d
                for d in caught.value.details)
 
 
@@ -285,11 +313,9 @@ def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_pat
     ({"src/other.py": "o = 1\n"}, [], {}, "ci", False, "repeat"),
     ({"src/other.py": "o = 1\n"}, [], {}, "ci", True, "keep"),
     ({"src/a.py": "a = 2\n"}, ["src/a.py"], {}, "ci", True, "repeat"),
-    ({"pyproject.toml": "[project]\n"}, [], {}, "ci", True, "repeat"),
-    ({"config/app.yaml": "a: 1\n"}, [], {}, "ci", True, "repeat"),
-    ({"db/migrations/001.sql": "select 1;\n"}, [], {}, "ci", True, "repeat"),
-    ({"src/auth/keys.py": "k = 1\n"}, [],
-     {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}}, "ci", True, "repeat"),
+    ({"pyproject.toml": "[project]\n"}, ["pyproject.toml"], {}, "ci", True, "repeat"),
+    ({"pyproject.toml": "[project]\n"}, [], {}, "local", True, "repeat"),
+    ({"pyproject.toml": "[project]\n"}, [], {}, "ci", True, "keep"),
 ])
 def test_after_update_ci_matrix(tmp_path, incoming, task_files, extra_cfg, after_update, ci,
                                 expected_verify):
@@ -298,7 +324,7 @@ def test_after_update_ci_matrix(tmp_path, incoming, task_files, extra_cfg, after
     cfg.update(extra_cfg)
     cfg["verify"]["after_update"] = after_update
     head = git("rev-parse", "HEAD", cwd=root)
-    decision = freshness.decide(since, head, base="main", task_files=task_files, scope=[], cfg=cfg, cwd=root, ci=ci)
+    decision = freshness.decide(since, head, base="main", task_files=task_files, cfg=cfg, cwd=root, ci=ci)
     assert decision.verify == expected_verify
     if expected_verify == "keep" and decision.kind == "code":
         assert decision.reasons == ["the PR's CI confirms"]
@@ -372,11 +398,12 @@ def test_after_update_ci_never_keeps_ci_check_on_overlap(ctx, tmp_path, working,
         'after_update = "ci"\n',
         encoding="utf-8",
     )
-    prove()
+    cwd = task_context.workspace_path(ctx.store.read_task(TASK))
+    _task_changes_too(working, cwd, "src/shared.py")
     _reviewed(ctx, tmp_path)
     assert counter.read_text() == "1"
 
-    working.commit("pyproject.toml", "[project]\n", "dependency on base")
+    _base_changes(working, "src/shared.py")
     assert cli(capsys, "task", "update", TASK)[0] == 0
     code, verified = cli(capsys, "task", "verify", TASK)
     assert code == 0, verified

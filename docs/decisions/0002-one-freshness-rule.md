@@ -58,3 +58,19 @@ with `already_merged: true`.
 - Path heuristics for "dependencies and configuration" can miss code that reads a file not on the list.
 - `last_code_commit` no longer reports merged-in base code as the task's change; anything that needs to know
   about incoming code must ask `freshness.decide`.
+
+## Amendment (2026-12-28, #477)
+
+In practice the incoming review was repeated mostly because of incoming files the task had not changed
+(they matched its `scope` or a built-in risky path), and it almost never found anything. So:
+
+- **Overlap** is now only an incoming behavioral file that the task changed (`git.changed_files`).
+- `scope` globs, the built-in risky paths, `[approvals.categories]` paths and `[freshness]
+  extra_risky_paths` no longer make anything overlap. The `[freshness]` setting is removed; a config that
+  still has it loads as before and it does nothing.
+- Incoming code elsewhere still repeats verify and keeps the review, and the pull request's CI checks the
+  merged result.
+
+This replaces the second and third rows of the table above, "Built-in risky paths" and the
+`extra_risky_paths` levers.
+

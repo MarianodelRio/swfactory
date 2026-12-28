@@ -300,9 +300,9 @@ def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str
                 files = ", ".join(decision.incoming[:5]) + (
                     f" and {len(decision.incoming) - 5} more" if len(decision.incoming) > 5 else "")
                 if started:
-                    return (f"code this task depends on came in from {base} since its review ({files}): "
+                    return (f"code in files this task changed came in from {base} since its review ({files}): "
                             "a review of only that has started; publish again when it passes")
-                return (f"code this task depends on came in from {base} since its review ({files}): "
+                return (f"code in files this task changed came in from {base} since its review ({files}): "
                         f"start a review of only that with swfactory task review {task_id}, then publish again")
         # Only a review of what came in stops the merge here; any other review state was settled by
         # finish and merges as before.

@@ -33,3 +33,11 @@ middle row):
 - Proof for that check on the merged commit moves from before review/finish to the PR's CI before
   merge, which is why `"local"` remains the default and `/factory-init` offers `"ci"` only when CI
   is required on pull requests.
+
+## Amendment (2026-12-28, #477)
+
+`kind = "code"` is now any incoming behavioral code in files the task did not change ([ADR
+0002](0002-one-freshness-rule.md), amendment): with `after_update = "ci"`, incoming dependency manifests,
+configuration, migrations, CI workflows and `[approvals.categories]` paths the task did not change also
+leave `ci = true` checks to the pull request's CI.
+
