@@ -230,6 +230,11 @@ def design_brief(idea: IdeaRecord) -> str:
     return f"/factory-design {summary} (board idea {idea['id']}: reserve the change with --idea {idea['id']})"
 
 
+def require_idea(state_dir: Path, idea_id: str) -> None:
+    """Raises `idea_not_found` unless there is such an idea."""
+    _find(read(state_dir), idea_id)
+
+
 def retire_idea_record(state_dir: Path, idea_id: str, change_id: str | None = None) -> QuickIdea:
     """Take `idea_id` off the ideas and return `{id, text}`. Raises `idea_not_found` if missing."""
 

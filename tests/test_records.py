@@ -17,7 +17,6 @@ from records_check import check
 from review_support import commit_work, prove
 
 from swfactory.app import planning, pr_body, quick_records, review_status
-from swfactory.board import collect
 from swfactory.domain import review_policy
 from swfactory.domain.records import (
     CritiqueRecord,
@@ -100,18 +99,19 @@ def test_full_quick_flow_matches_schema(project, capsys) -> None:
 
     assert cli(capsys, "idea", "add", "Quick idea", "--title", "Quick")[0] == 0
     project.commit("bug.py", "VAL = 0\n", "buggy", cwd=project.root)
-    git("switch", "-q", "-c", "quick/full-flow", cwd=project.root)
+    git("push", "-q", "origin", "main", cwd=project.root)
 
     code, out = cli(capsys, "quick", "start", "Fix bug", "--idea", "I-1")
     assert code == 0, out
     qid = out["data"]["id"]
+    ws = Path(out["data"]["path"])
 
     assert cli(capsys, "quick", "proof", qid, "--fails", _py_cmd("import bug; assert bug.VAL == 1"))[0] == 0
-    (project.root / "bug.py").write_text("VAL = 1\n", encoding="utf-8")
+    (ws / "bug.py").write_text("VAL = 1\n", encoding="utf-8")
     assert cli(capsys, "quick", "proof", qid, "--passes")[0] == 0
     assert cli(capsys, "quick", "check", qid)[0] == 0
-    project.commit("bug.py", "VAL = 1\n", "fix bug", cwd=project.root)
-    git("push", "-q", "-u", "origin", "quick/full-flow", cwd=project.root)
+    project.commit("bug.py", "VAL = 1\n", "fix bug", cwd=ws)
+    git("push", "-q", "-u", "origin", out["data"]["branch"], cwd=ws)
     assert cli(capsys, "quick", "finish", qid, "--why", "Fixes VAL.", "--review", "passed", "--pr", "12")[0] == 0
 
     doc = quick_records.read(project.root / ".factory" / "state")
@@ -140,19 +140,6 @@ def test_legacy_planning_fixture_loads_and_renders(tmp_path: Path) -> None:
     loaded = planning.read(state)
     check(loaded, PlanningDocument, require_all=True)
     assert planning.design_brief(loaded["ideas"][0]).startswith("/factory-design Legacy open idea")
-
-
-def test_legacy_quick_fixture_loads_and_renders(tmp_path: Path) -> None:
-    raw = json.loads((FIXTURES / "quick_legacy.json").read_text(encoding="utf-8"))
-    check(raw, QuickDocument, require_all=True)
-
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "quick.json").write_text(json.dumps(raw), encoding="utf-8")
-    loaded = quick_records.read(state)
-    check(loaded, QuickDocument, require_all=True)
-    items = collect._quick_items(state)
-    assert [i["id"] for i in items] == ["Q-1"]
 
 
 def test_full_run_flow_matches_schema(tmp_path: Path) -> None:

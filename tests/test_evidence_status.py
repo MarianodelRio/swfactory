@@ -1,6 +1,7 @@
 """The commit status swfactory sets on what it publishes."""
 
 import json
+from pathlib import Path
 
 from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
@@ -57,13 +58,19 @@ def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  
 def test_a_quick_change_is_marked_only_when_its_checks_hold(project, fake_gh, capsys, monkeypatch):
     monkeypatch.setattr("swfactory.app.task_execution.run_checks", lambda cwd, ctx: (
         {"passed": True, "checks": {"test": {"status": "passed"}}, "skipped": []}, []))
-    git("switch", "-q", "-c", "quick/a", cwd=project.root)
-    cli(capsys, "quick", "start", "A")
-    sha = project.commit("a.txt", "1\n", "a", cwd=project.root)
-    git("push", "-q", "-u", "origin", "quick/a", cwd=project.root)
-    cli(capsys, "quick", "finish", "1", "--why", "Because.", "--pr", "7")
+
+    def quick_change(number, name, checked):
+        _, out = cli(capsys, "quick", "start", name)
+        ws = Path(out["data"]["path"])
+        sha = project.commit(f"{name}.txt", "1\n", name, cwd=ws)
+        git("push", "-q", "-u", "origin", out["data"]["branch"], cwd=ws)
+        if checked:
+            cli(capsys, "quick", "check", number)
+        cli(capsys, "quick", "finish", number, "--why", "Because.", "--pr", "7", "--review", "passed")
+        return sha
+
+    quick_change("1", "a", checked=False)
     assert statuses(fake_gh) == []  # never checked
-    cli(capsys, "quick", "check", "1")
-    cli(capsys, "quick", "finish", "1", "--why", "Because.", "--pr", "7", "--review", "passed")
+    sha = quick_change("2", "b", checked=True)
     [mark] = statuses(fake_gh)
     assert (mark["sha"], mark["description"]) == (sha, "checks passed, reviewed")

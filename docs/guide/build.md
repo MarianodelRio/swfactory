@@ -350,15 +350,18 @@ record to show once on its board card. If you remove a worktree by hand
 ## Quick changes: `/factory-quick`
 
 For a fix, a rename or a small tweak that needs no design: `/factory-quick <what>` ("quick fix …",
-or in Spanish "cambio rápido …"). The agent works in your session, on a new branch `quick/<slug>`
-(or on the base branch if you ask), records the change (`swfactory quick start`, with `--idea I-N`
-when it comes from a board idea so the idea is retired and its text is kept if `quick drop` drops
-it; `quick proof` for bug fixes; `quick check` which also suggests a review when a sensitive
-category or many files are touched). If you ask for or accept a review, a read-only reviewer
-checks the uncommitted changes (`git diff <base>` plus untracked files) before committing. Then
-it commits, pushes, opens a pull request and records `quick finish` (before any merge). The mode
-decides who merges it, as for tasks ([Copilot and Autopilot](pilot.md)): in Copilot you do (or ask the
-agent to), in Autopilot the agent does.
+or in Spanish "cambio rápido …"). `swfactory quick start` creates a worktree (`<repo>-worktrees/q-N-<slug>`,
+or under `[workspace] root`) on a new branch `quick/<slug>` from the base branch — never switching the
+main checkout's branch — runs the `[workspace] setup` hook there (a failure removes the worktree and fails
+the start) and returns its `path` (`--idea I-N` retires a board idea and keeps its text if `quick drop`
+drops it). The agent works in that worktree (`quick proof` for bug fixes; `quick check` which also suggests
+a review when a sensitive category or many files are touched). If you ask for or accept a review, a
+read-only reviewer checks the uncommitted changes (`git diff <base>` plus untracked files) before
+committing. Then it commits, pushes, opens a pull request and records `quick finish` (before any merge);
+`quick finish` and `quick drop` remove the worktree and local branch (refusing if the worktree has
+uncommitted changes), so changes asked for later are a new quick change. The mode decides who merges it,
+as for tasks ([Copilot and Autopilot](pilot.md)): in Copilot you do (or ask the agent to), in Autopilot the
+agent does.
 Open, published and the last 5 merged quick changes appear on the board's **Development** tab.
 If the change turns out not to be small, it proposes `/factory-design`.
 

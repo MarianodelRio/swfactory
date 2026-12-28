@@ -34,8 +34,6 @@ from swfactory.store.state import State, empty_state, now
 # What `rework` carries to the new attempt, so reviews keep them until a new launch chooses again.
 AGENT_CHOICES = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
 
-SETUP_TIMEOUT = 30 * 60  # seconds, for `task setup`
-
 
 def setup_status(task_id: str, record: State, ctx: Context) -> str | None:
     """`done`, `pending` or `failed` for the setup hook of the task's workspace; None without a hook."""
@@ -70,7 +68,7 @@ def setup(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     assert ws is not None
     env = workspaces.hook_env(ctx.main_checkout, path, str(ws["branch"]), task_context.task_config(ctx), task_id)
     with system.exclusive_lock(workspaces.setup_lock(path)):  # not while a launcher runs it too
-        done = workspaces.run_hook(command, path, env, SETUP_TIMEOUT)
+        done = workspaces.run_hook(command, path, env, workspaces.SETUP_TIMEOUT)
     code = 124 if done.exit_code is None else done.exit_code
 
     def apply(state: State) -> State:

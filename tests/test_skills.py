@@ -256,13 +256,16 @@ def test_design_skill_and_roles_record_the_critique():
     assert "design critique start" in roles.joinpath("designer.md").read_text(encoding="utf-8")
 
 
-def test_quick_branches_from_base_reviews_working_tree_and_force_deletes_on_merge():
+def test_quick_works_in_its_own_worktree_reviews_working_tree_and_cleans_up():
     quick = flat_file("factory-quick")
-    assert "git switch -c quick/<slug> <base>" in quick
+    assert "git switch -c quick/<slug> <base>" not in quick
+    assert "quick/<slug>" in quick and "never in the main checkout" in quick
     assert "git diff <base>...HEAD" not in quick
     assert "git diff <base>" in quick and "untracked" in quick
+    assert "removes the worktree" in quick
     merge = flat_file("factory-quick", "references/merge.md")
-    assert "git branch -D <branch>" in merge
+    assert "git switch <base>" not in merge
+    assert "removes the worktree" in merge
     assert "already" in merge or "still exists" in merge
 
 

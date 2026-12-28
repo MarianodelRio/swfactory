@@ -39,6 +39,7 @@ from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.store import paths, workspace_numbers
 
 ARCHIVE_TIMEOUT = 120  # seconds, as Orca gives its archive hook
+SETUP_TIMEOUT = 30 * 60  # seconds, for a setup hook swfactory waits for
 OUTPUT_CHARS = 3000
 
 
@@ -71,9 +72,10 @@ def root(main: Path, cfg: dict[str, Any]) -> Path:
     return main.parent / f"{main.name}-worktrees"
 
 
-def create(name: str, start_ref: str, main: Path, cfg: dict[str, Any]) -> dict[str, str]:
-    """A new workspace: a worktree on a new branch `name` from `start_ref`, with the `[workspace] copy`
-    files in it. `{"path", "branch"}`."""
+def create(name: str, start_ref: str, main: Path, cfg: dict[str, Any], branch: str | None = None) -> dict[str, str]:
+    """A new workspace: a worktree on a new branch `branch or name` from `start_ref`, with the
+    `[workspace] copy` files in it. `{"path", "branch"}`."""
+    branch_name = branch or name
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or ".." in name:
         raise FactoryError("workspace_name_invalid", f"{name!r} is not a safe workspace name", EXIT_PRECONDITION)
     folder = root(main, cfg)
@@ -84,17 +86,26 @@ def create(name: str, start_ref: str, main: Path, cfg: dict[str, Any]) -> dict[s
     if path.exists():
         raise FactoryError("workspace_exists", f"{path} already exists", EXIT_PRECONDITION,
                            next="remove that folder (or `git worktree remove` it) and claim again")
-    git.worktree_add(path, name, start_ref, main)
+    git.worktree_add(path, branch_name, start_ref, main)
     try:
         copy_files(main, path, cfg["workspace"]["copy"])
     except BaseException:  # the worktree was made for nothing
         with contextlib.suppress(FactoryError):
             git.worktree_remove(path, main, True)
         with contextlib.suppress(FactoryError):
-            if git.ref_exists(f"refs/heads/{name}", main):
-                git.delete_branch(name, main)
+            if git.ref_exists(f"refs/heads/{branch_name}", main):
+                git.delete_branch(branch_name, main)
         raise
-    return {"path": str(path), "branch": name}
+    return {"path": str(path), "branch": branch_name}
+
+
+def run_archive(main: Path, path: Path, branch: str, cfg: Mapping[str, Any],
+                task_id: str) -> HookResult | None:
+    """Run the `archive` hook in the workspace about to be removed; None when there is no hook."""
+    command = hook(main, dict(cfg), "archive")
+    if not command:
+        return None
+    return run_hook(command, path, hook_env(main, path, branch, cfg, task_id), ARCHIVE_TIMEOUT)
 
 
 def remove(path: Path, main: Path, force: bool = False) -> None:
