@@ -111,6 +111,7 @@ def test_full_quick_flow_matches_schema(project, capsys) -> None:
     assert cli(capsys, "quick", "proof", qid, "--passes")[0] == 0
     assert cli(capsys, "quick", "check", qid)[0] == 0
     project.commit("bug.py", "VAL = 1\n", "fix bug", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/full-flow", cwd=project.root)
     assert cli(capsys, "quick", "finish", qid, "--why", "Fixes VAL.", "--review", "passed", "--pr", "12")[0] == 0
 
     doc = quick_records.read(project.root / ".factory" / "state")

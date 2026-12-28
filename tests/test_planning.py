@@ -315,3 +315,13 @@ def test_idea_title_reaches_design_brief_and_retired_designer(project, state, fa
     change = out["data"]["change"]
     assert planning_file(state)["designers"][change]["title"] == "Calendar sync"
 
+
+def test_antigravity_designer_receives_sandbox_note(project, state, fake_orca, capsys):
+    cli(capsys, "idea", "add", "Design with Antigravity")
+    code, out = cli(capsys, "idea", "design", "1", "--agent", "antigravity")
+    assert code == 0, out
+    run = runs.read(state, out["data"]["run"])
+    assert run is not None
+    assert "BypassSandbox: true" in run["prompt"]
+    assert run["prompt"].startswith("/factory-design")
+

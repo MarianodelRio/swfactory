@@ -94,6 +94,7 @@ def doctor(root: Path, main_checkout: Path) -> dict[str, Any]:
     warnings += init_warnings.board_language_warning(configured)
     warnings += init_warnings.agents_mcp_warning(configured)
     warnings += init_warnings.effort_warnings(configured)
+    warnings += init_warnings.deploy_command_warnings(configured)
     warnings += init_warnings.permission_warnings(root)
     warnings += init_warnings.stale_references(root)
     warnings += init_warnings.shared_test_environment_warning(root)

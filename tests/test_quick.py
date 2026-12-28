@@ -194,6 +194,7 @@ def test_finish_states_and_warnings(configured, capsys):
     configured.commit("a.txt", "1\n", "work", cwd=configured.root)
 
     # Finish without check on this commit and without proof --passes -> warns, does not refuse
+    git("push", "-q", "-u", "origin", "quick/pub", cwd=configured.root)
     code, out = cli(capsys, "quick", "finish", qid, "--why", "Needed for tests.", "--review", "passed", "--pr", "42")
     assert code == 0, out
     assert len(out["warnings"]) == 2
@@ -201,7 +202,7 @@ def test_finish_states_and_warnings(configured, capsys):
     assert out["data"]["review"] == "passed"
     assert out["data"]["pull_request"]["number"] == 42
 
-    # Finish on main -> merged
+    # Finish on main -> merged (after pushing)
     git("switch", "-q", "main", cwd=configured.root)
     _, out2 = cli(capsys, "quick", "start", "Direct on main")
     qid2 = out2["data"]["id"]
@@ -211,6 +212,7 @@ def test_finish_states_and_warnings(configured, capsys):
     cli(capsys, "quick", "check", qid2)  # before the commit, as the skill does
     git("add", "typo.txt", cwd=configured.root)
     git("commit", "-q", "-m", "typo", cwd=configured.root)
+    git("push", "-q", "origin", "main", cwd=configured.root)
     code, out = cli(capsys, "quick", "finish", qid2, "--why", "Tiny typo.")
     assert code == 0, out
     assert out["warnings"] == []
@@ -221,11 +223,13 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
     git("switch", "-q", "-c", "quick/pr-closed", cwd=project.root)
     _, out1 = cli(capsys, "quick", "start", "Closed PR")
     project.commit("c.txt", "1\n", "commit", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/pr-closed", cwd=project.root)
     cli(capsys, "quick", "finish", out1["data"]["id"], "--why", "Test.", "--pr", "10")
 
     git("switch", "-q", "-c", "quick/pr-merged", cwd=project.root)
     _, out2 = cli(capsys, "quick", "start", "Merged PR")
     project.commit("d.txt", "1\n", "commit 2", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/pr-merged", cwd=project.root)
     cli(capsys, "quick", "finish", out2["data"]["id"], "--why", "Test 2.", "--pr", "11")
 
     # Already dropped entry should never query gh
@@ -262,6 +266,7 @@ def test_record_merges_closed_pr_and_no_gh(project, state, capsys, monkeypatch):
     git("switch", "-q", "-c", "quick/no-gh", cwd=project.root)
     _, out4 = cli(capsys, "quick", "start", "No gh")
     project.commit("e.txt", "1\n", "commit 3", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/no-gh", cwd=project.root)
     cli(capsys, "quick", "finish", out4["data"]["id"], "--why", "Test 4.", "--pr", "12")
 
     def missing_gh(number, cwd):
@@ -317,6 +322,7 @@ def test_finish_warns_when_the_code_changed_after_the_checks(configured, capsys)
     (configured.root / "a.txt").write_text("checked\n", encoding="utf-8")
     cli(capsys, "quick", "check", "1")
     configured.commit("a.txt", "edited later\n", "work", cwd=configured.root)
+    git("push", "-q", "-u", "origin", "quick/late", cwd=configured.root)
     _, out = cli(capsys, "quick", "finish", "1", "--why", "Because.")
     assert any("checks did not pass" in w for w in out["warnings"])
 
@@ -343,6 +349,7 @@ def test_the_base_merged_into_the_branch_is_not_part_of_the_change(configured, c
         configured.commit(f"theirs{i}.txt", "1\n", "theirs", cwd=configured.root)
     git("switch", "-q", "quick/behind", cwd=configured.root)
     git("merge", "-q", "--no-edit", "main", cwd=configured.root)
+    git("push", "-q", "-u", "origin", "quick/behind", cwd=configured.root)
     assert cli(capsys, "quick", "check", "1")[1]["data"]["suggest_review"] == []
     assert cli(capsys, "quick", "finish", "1", "--why", "Because.")[1]["warnings"] == []
 
@@ -402,3 +409,42 @@ def test_quick_records_monkeypatch_reaches_callers(project, state, monkeypatch):
     listed, _ = quick.list_entries(state)
     assert [e["id"] for e in listed["quick"]] == ["Q-9"]
     assert [e["id"] for e in collect._quick_items(state)] == ["Q-9"]
+
+
+def test_finish_refuses_unpushed_commits_on_base_and_branch(configured, state, capsys):
+    # Commit on local main without pushing -> must not record merged
+    _, out1 = cli(capsys, "quick", "start", "Unpushed on main")
+    qid1 = out1["data"]["id"]
+    configured.commit("local_main.txt", "1\n", "unpushed main", cwd=configured.root)
+    code, err1 = cli(capsys, "quick", "finish", qid1, "--why", "Local only.")
+    assert code == 3 and err1["error"]["code"] == "not_pushed"
+    assert quick_records.read(state)["entries"][0]["state"] == "open"
+
+    # Commit on quick branch without pushing -> must not record published
+    git("switch", "-q", "-c", "quick/unpushed", cwd=configured.root)
+    _, out2 = cli(capsys, "quick", "start", "Unpushed on branch")
+    qid2 = out2["data"]["id"]
+    configured.commit("local_branch.txt", "1\n", "unpushed branch", cwd=configured.root)
+    code, err2 = cli(capsys, "quick", "finish", qid2, "--why", "Local branch.")
+    assert code == 3 and err2["error"]["code"] == "not_pushed"
+    assert quick_records.read(state)["entries"][1]["state"] == "open"
+
+
+def test_record_merges_ignores_local_only_merge_when_origin_exists(project, state, capsys):
+    git("switch", "-q", "-c", "quick/local-merge", cwd=project.root)
+    _, out = cli(capsys, "quick", "start", "Merged locally only")
+    project.commit("m.txt", "1\n", "work", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/local-merge", cwd=project.root)
+    code, finished = cli(capsys, "quick", "finish", out["data"]["id"], "--why", "Ready.")
+    assert code == 0, finished
+    assert finished["data"]["state"] == "published"
+
+    git("switch", "-q", "main", cwd=project.root)
+    git("merge", "-q", "--no-ff", "-m", "local merge", "quick/local-merge", cwd=project.root)
+    ctx = task_context.Context(project.root, TaskStore(state))
+    task_merges.record_merges(ctx)
+    assert quick_records.read(state)["entries"][-1]["state"] == "published"
+
+    git("push", "-q", "origin", "main", cwd=project.root)
+    task_merges.record_merges(ctx)
+    assert quick_records.read(state)["entries"][-1]["state"] == "merged"

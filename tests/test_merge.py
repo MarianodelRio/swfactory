@@ -52,12 +52,24 @@ def test_a_closed_pull_request_needs_the_person(finished, fake_gh, capsys):  # n
 
 def test_the_person_can_say_it_is_merged(finished, capsys):  # noqa: F811
     code, out = cli(capsys, "task", "merged", TASK)
+    assert (code, out["error"]["code"]) == (3, "not_merged")
+    assert finished["store"].read_task(TASK)["state"] == "to_merge"
+
+    code, out = cli(capsys, "task", "merged", TASK, "--confirm")
     assert code == 0, out
     assert finished["store"].read_task(TASK)["state"] == "done"
 
 
+def test_task_merged_refuses_open_pull_request_without_confirm(finished, fake_gh, capsys):  # noqa: F811
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    code, out = cli(capsys, "task", "merged", TASK)
+    assert (code, out["error"]["code"]) == (3, "not_merged")
+    assert "PR #1 is open" in out["error"]["message"]
+    assert finished["store"].read_task(TASK)["state"] == "to_merge"
+
+
 def test_only_a_finished_task_is_published(finished, capsys):  # noqa: F811
-    assert cli(capsys, "task", "merged", TASK)[0] == 0
+    assert cli(capsys, "task", "merged", TASK, "--confirm")[0] == 0
     code, out = cli(capsys, "task", "publish", TASK)
     assert (code, out["error"]["code"]) == (3, "invalid_transition")
 

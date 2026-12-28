@@ -335,13 +335,9 @@ def _validate_environments(environments: Any) -> None:
         for flag in ("isolated_from_production", "agent_may_act_freely"):
             if flag in env:
                 _bool(f"environments[{name}].{flag}", env[flag])
-        for command in ("deploy_check", "deploy_command", "start_command", "stop_command", "reset_command"):
+        for command in ("deploy_check", "start_command", "stop_command", "reset_command"):
             if command in env:
                 _str(f"environments[{name}].{command}", env[command], "a string command")
-        for placeholder in _PLACEHOLDER.findall(env.get("deploy_command", "")):
-            if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
-                raise _invalid(f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
-                               f"allowed: {', '.join(DEPLOY_COMMAND_PLACEHOLDERS)}")
 
 
 def _validate_models(models: dict[str, Any]) -> None:
@@ -406,6 +402,24 @@ def _positive(key: str, value: Any) -> int:
     if type(value) is not int or value < 1:
         raise _invalid(f"{key} must be a positive integer, got {value!r}")
     return value
+
+
+def deploy_command_error(name: str, value: Any) -> str | None:
+    """Validation error for one `[[environments]]` `deploy_command`, or None when valid."""
+    if not isinstance(value, str):
+        return f"environments[{name}].deploy_command must be a string command, got {value!r}"
+    for placeholder in _PLACEHOLDER.findall(value):
+        if placeholder not in DEPLOY_COMMAND_PLACEHOLDERS:
+            return (f"environments[{name}].deploy_command has an unknown placeholder {placeholder}; "
+                    f"allowed: {', '.join(DEPLOY_COMMAND_PLACEHOLDERS)}")
+    return None
+
+
+def validate_deploy_commands(environments: list[dict[str, Any]]) -> None:
+    """Raise `config_invalid` if any declared environment has an invalid `deploy_command`."""
+    for env in environments:
+        if "deploy_command" in env and (err := deploy_command_error(env["name"], env["deploy_command"])):
+            raise _invalid(err)
 
 
 def fill_deploy_command(command: str, sha: str | None, ref: str | None) -> str:

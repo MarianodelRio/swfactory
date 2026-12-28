@@ -236,14 +236,37 @@ def check(quick_id: str, cwd: Path, ctx: Context) -> tuple[dict[str, Any], list[
     return quick_records.update(ctx.store.root, apply), warnings
 
 
-def _in_base(commit: str | None, ctx: Context) -> bool:
+def _finish_state(commit: str | None, pr_number: int | None, branch: str, quick_id: str,
+                  ctx: Context) -> QuickState:
     if not commit:
-        return False
+        raise FactoryError("nothing_committed", f"{quick_id} has no commit yet", EXIT_PRECONDITION,
+                           next="commit the change, then finish it")
     base = ctx.base()
-    if not base:
-        return False
-    targets = [ref for ref in (f"origin/{base}", base) if git.ref_exists(ref, ctx.main_checkout)]
-    return any(git.is_ancestor(commit, ref, ctx.main_checkout) for ref in targets)
+    if not git.has_remote("origin", ctx.main_checkout):
+        if base and git.ref_exists(base, ctx.main_checkout) and git.is_ancestor(commit, base, ctx.main_checkout):
+            return "merged"
+        return "published"
+    if base and git.ref_exists(f"origin/{base}", ctx.main_checkout) and git.is_ancestor(
+        commit, f"origin/{base}", ctx.main_checkout
+    ):
+        return "merged"
+    remote_branch = f"refs/remotes/origin/{branch}"
+    if git.ref_exists(remote_branch, ctx.main_checkout) and git.is_ancestor(
+        commit, remote_branch, ctx.main_checkout
+    ):
+        return "published"
+    for line in git.ref_tips(["refs/remotes/origin"], ctx.main_checkout).splitlines():
+        ref = line.split(" ", 1)[0]
+        if ref and git.is_ancestor(commit, ref, ctx.main_checkout):
+            return "published"
+    if pr_number is not None:
+        try:
+            if git.pr_state(pr_number, ctx.main_checkout).get("state") == "MERGED":
+                return "merged"
+        except FactoryError:
+            pass
+    raise FactoryError("not_pushed", f"{quick_id} commit {commit[:7]} is not pushed to origin", EXIT_PRECONDITION,
+                       next=f"push {branch} to origin, then run swfactory quick finish {quick_id}")
 
 
 def _pr_url(branch: str, number: int, cwd: Path) -> str | None:
@@ -267,7 +290,7 @@ def finish(quick_id: str, why: str, review_passed: bool, pr_number: int | None,
         raise FactoryError("nothing_committed", f"{current['id']} has no commit yet", EXIT_PRECONDITION,
                            next="commit the change, then finish it")
     content = _content(_start(current, cwd, ctx), cwd)
-    state: QuickState = "merged" if _in_base(commit, ctx) else "published"
+    state = _finish_state(commit, pr_number, current["branch"], current["id"], ctx)
 
     def apply(doc: QuickDocument) -> tuple[QuickEntry, list[str]]:
         entry = _find(doc, quick_id)

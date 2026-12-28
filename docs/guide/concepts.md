@@ -130,7 +130,8 @@ A task moves from `to_merge` to `done` by itself: `/factory-status`, `swfactory 
 task and the board (once a minute) fetch `origin` and look. A pull request merged on GitHub counts,
 also when it was squashed or rebased; without a pull request, the branch's commits must be in the
 base branch. If swfactory cannot see it (a squash without `gh`, for example), say "CHG-12.1 is
-merged" (Spanish: "CHG-12.1 ya está mergeada"; `swfactory task merged <task>`). A pull request
+merged" (Spanish: "CHG-12.1 ya está mergeada"; `swfactory task merged <task> --confirm`, after
+checking it really was merged). A pull request
 closed without merging puts the task in *Needs you*. Tasks finished with an older version (`done`
 before it was merged) are checked once: merged ones stay `done`, the others go back to `to_merge`.
 

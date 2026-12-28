@@ -159,17 +159,37 @@ def _after_merge(task_id: str, record: State, ctx: Context) -> list[str]:
     return warnings
 
 
-def mark_merged(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
-    """The person says a `to_merge` task is merged (for example squashed without `gh`). On a task
-    already `done` it changes nothing."""
+def mark_merged(task_id: str, ctx: Context, confirm: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """Mark a `to_merge` task as `done` when git or GitHub confirms the merge, or with `confirm`
+    when the Factory cannot see it (for example squashed without `gh`). On a task already `done`
+    it changes nothing."""
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "done":
         return {"task": task_id, "state": "done", "already": True}, []
     if record["state"] != "to_merge":
         raise FactoryError("not_merged", f"{task_id} is {record['state']}, not waiting to be merged",
                            EXIT_PRECONDITION)
-    when = (_pull_request_state(record, ctx) or {}).get("mergedAt")
+    pr_state = _pull_request_state(record, ctx)
+    pr_merged = (pr_state.get("mergedAt") or now()) if pr_state and pr_state.get("state") == "MERGED" else None
+    base = ctx.base()
+    git_merged = _merged(record, base, ctx.main_checkout) if base else None
+    when = pr_merged or git_merged
     if not when:
-        base = ctx.base()
-        when = (_merged(record, base, ctx.main_checkout) if base else None) or now()
+        if not confirm:
+            pr = record.get("pull_request")
+            if pr_state and pr_state.get("state") in ("OPEN", "CLOSED"):
+                detail = f"PR #{pr['number']} is {str(pr_state['state']).lower()}" if pr else "its PR is not merged"
+            elif pr:
+                detail = f"PR #{pr['number']} could not be checked"
+            else:
+                detail = "no merged PR was found"
+            where = f"and the branch is not in {base}" if base else "and the base branch is unknown"
+            raise FactoryError(
+                "not_merged",
+                f"{task_id} is not shown as merged ({detail} {where})",
+                EXIT_PRECONDITION,
+                next=f"merge it first, or run swfactory task merged {task_id} --confirm only if it was "
+                     "squashed or rebased outside GitHub",
+            )
+        when = now()
     return {"task": task_id, "state": "done"}, apply_merge(task_id, "to_merge", True, when, False, ctx)

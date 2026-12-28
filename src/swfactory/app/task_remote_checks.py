@@ -182,6 +182,7 @@ def check_deploy(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]
         raise FactoryError("not_merged", f"{task_id} is {record['state']}: only a merged (done) task is deployed",
                            EXIT_PRECONDITION)
     declared = task_context.task_config(ctx)["environments"]
+    config.validate_deploy_commands(declared)
     environments = [env for env in declared if env.get("deploy_check")]
     checked: list[str] = []
     warnings: list[str] = []
