@@ -25,7 +25,9 @@ def play(state, run_id, folder, steps, wrapper=None):
                 raise AssertionError(f"wrapper exited with {proc.returncode} while waiting for hook {name}")
             return False
 
-        wait_for(ready, what=f"hook {event}")
+        # A hook starts a shell and Python: a cold PowerShell on a busy Windows runner takes long. Longer
+        # than the fake agent's own limit for a hook, so a hung one is reported as the wrapper's exit.
+        wait_for(ready, timeout=150, what=f"hook {event}")
         yield runs.read(state, run_id)
 
 

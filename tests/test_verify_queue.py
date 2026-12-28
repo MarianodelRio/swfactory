@@ -65,10 +65,17 @@ def test_waiters_take_the_lock_in_the_order_they_asked(tmp_path, capsys):
     order = []
     holder = Waiter(tmp_path, TASK, order)
     until(lambda: order == [TASK])
-    waiters = []
+    waiters, said = [], []
+
+    def printed(text):
+        said.append(capsys.readouterr().err)
+        return text in "".join(said)
+
     for count, task in enumerate((A, B, C), start=1):
         waiters.append(Waiter(tmp_path, task, order))
         until(lambda count=count: len(waiting(tmp_path)) == count)
+        # it says its place at its first look, after joining: before anyone ahead may leave
+        until(lambda count=count: printed(f"position {count} in the queue"))
     assert waiting(tmp_path) == [A, B, C]
     places = locks.verify_places(tmp_path)
     assert places[TASK]["state"] == "running" and places[TASK]["since"]
@@ -80,7 +87,6 @@ def test_waiters_take_the_lock_in_the_order_they_asked(tmp_path, capsys):
     assert order == [TASK, A, B, C]
     assert locks.verify_queue(tmp_path) == {"holder": None, "holders": [], "waiting": []}
     assert not list((tmp_path / "locks" / "verify-queue").iterdir())
-    assert "position 3 in the queue" in capsys.readouterr().err
 
 
 def test_a_later_one_does_not_take_a_free_lock_before_an_older_waiter(tmp_path, monkeypatch, capsys):
