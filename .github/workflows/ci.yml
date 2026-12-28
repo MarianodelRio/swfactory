@@ -22,9 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       # macOS and Windows runners are slow and costly: pull requests run Linux only (fast merge
-      # gate), while `main` and releases run the full suite on all three OSes.
+      # gate), while `main` and releases run the full suite on all three OSes (Windows is sharded
+      # in `test-windows` below).
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         # Real breakage here has been OS-specific, not Python-version-specific; one Python
         # version across all three OS catches that cheaply. `pyproject.toml` still requires
         # >=3.11; bump this if a version-specific bug ever shows up.
@@ -38,6 +39,25 @@ jobs:
       - run: uv run ruff check .
       - run: uv run mypy src
       - run: uv run pytest -q --durations=30
+
+  test-windows:
+    name: test (windows-latest, Python ${{ matrix.python }}, shard ${{ matrix.shard }}/3)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13"]
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - if: matrix.shard == 1
+        run: uv run mypy src
+      - run: uv run pytest -q --durations=30 --splits 3 --group ${{ matrix.shard }}
         env:
           # The tests themselves write files without naming an encoding; the code under test
           # always names UTF-8, so this only affects the test fixtures on Windows.
