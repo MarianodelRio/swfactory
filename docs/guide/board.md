@@ -105,15 +105,22 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 ![Development kanban board in light theme](../assets/board-development.png)
 
 **Development** is a kanban of the tasks you sent:
-- **Alerts are on the card**, in its column, not in a list on top. A card is **amber** (soft fill, clear border) when it needs you:
-  an agent that **asks you** something (its question is on the card, with **Open terminal**), a permission request (the agent
-  waits in its terminal: answer it there, the board has no Allow or Deny), a usage limit, an account error (with
-  **Continue with another agent** to open Recover on another installed agent), a changed design, or a blocked or paused task. It is **red**
-  for a problem (interrupted, its lead's terminal closed, workspace deleted, PR closed without merging, CI failed;
-  with **Resume** when its session can continue and **Recover** for a stopped one) and teal when ready to merge. The lead's state shows on the card too:
-  *Asks you* or *Needs you* (asking, waiting for a permission, or its turn ended without finishing), *Waiting for the review* (it waits in the background
-  for its reviewer) or working. Tasks whose CI is still running show `Waiting for CI` without raising an alert; a card whose CI failed offers **Fix CI** once (`[git] ci_fix = "once"`) when no agent is running, and an unpublished task shows **Not published** with **Publish**. A ready-to-merge task whose PR adds new code scanning alerts (`[git] code_scanning`) keeps its teal card with an amber line and a tag with `warn`, and turns red with `Auto-merge stopped` with `block`; its panel lists up to five alerts (severity, rule, `path:line`, link) and `View all N on GitHub` (and shows `Code scanning: pending` until CodeQL has analysed the head commit).
-  Only warnings that belong to no card go above the columns. Cards slide smoothly to their new position when they move (unless reduced motion is enabled in the browser).
+- **Each card says one state**: *Working*, *Verifying*, *Reviewing*, *Waiting for CI*, *Merging*,
+  *Waits for X* (a task, a change or a usage limit), *Category approval*, *Ready to merge*, *Stopped* or
+  *Done* (a task in To do says *To do*; a design *Designing* or *Design ready*; an idea *Idea*), with one
+  line of cause when it helps. It has **at most one button**, only when the board can do it: **Design**,
+  **Approve**, **Start**, **Approve category** and **Merge** (the last three in Copilot, except category
+  approval, which both modes ask). A **Stopped** card has none: look at its terminal, or open the card for
+  its ways out (**Resume**, **Recover**, **Unblock**, **Fix CI**, **Publish**, **Request changes**). A merge
+  that was tried and failed (a conflict, GitHub refused it) leaves the card *Stopped* with the reason;
+  ask to merge again (**Merge** in its panel, or `swfactory task merge <task>`) when it is fixed.
+- **Notices** (the tab title's counter and, with **Alerts** on, browser notifications) come when a button
+  for you appears (a design ready, a category approval, a task ready to merge in Copilot) and when a card
+  is *Stopped* for something its terminal does not show (a start that failed, CI failed, a closed PR, an
+  account error, a usage limit that is over, a failed merge…). In Autopilot, which goes on by itself,
+  every *Stopped* card gives one. Each change of state gives one notice, never repeated.
+  Only warnings that belong to no card go above the columns. Cards slide smoothly to their new position
+  when they move (unless reduced motion is enabled in the browser).
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   The card moves to *In progress* as **Starting…** at once, in every tab, while the workspace is created; a second
@@ -121,8 +128,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   until you press **Start** again or **Dismiss** it.
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
-- **In review**: first **Ready to merge** (teal: finished, checks and reviews passed, PR open), then
-  **Reviewing** (blue). On a finished task, **Request changes** takes your feedback in words: the task goes
+- **In review**: first **Ready to merge** (finished, checks and reviews passed), then everything else
+  **In review**. On a finished task, **Request changes** (in the card's panel) takes your feedback in words: the task goes
   back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
   commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
 - **Done**: merged this week, the most recent first, with a button for older ones.
@@ -130,22 +137,20 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
 - **When an agent needs you.** You answer agents in their terminal: the board has no chat, reply boxes or
-  notes. When an agent asks a question (*Asks you: …*), waits for a permission (*Waiting for you in its
-  terminal*), stops at a turn without finishing (*Stopped without finishing: see its terminal*, or *The
-  designer is waiting for you*) or is blocked/paused with a live agent, its card lights up in **amber** with
-  that one line and **Open terminal**. A blocked card also shows the agent's suggestion (*Continue*, *Set it
-  aside*, or *Change the design*), and a design-change block offers **View design** (or **Review design**) to
-  jump straight to Planning. When the agent is gone, it offers **Resume** / **Recover** or **Start
-  a new agent** (and for a usage limit or account error, **Resume** / **Relaunch** or **Continue with another
-  agent**). On a phone, where **Open terminal** is hidden, the card says "Answer it in its terminal on your
-  computer". To reply or leave a note from a terminal, `swfactory agent reply` and `swfactory task note` work
-  as before (see [status](status.md)).
+  notes. When an agent asks a question, waits for a permission, ends its turn without finishing, or is
+  blocked or paused, its card says *Stopped* with that one line, in **amber** (red for a problem). Its panel
+  has **Open terminal**, the agent's suggestion for a blocked task (*Continue*, *Set it aside* or *Change
+  the design*), **View design** / **Review design** for a design change, and **Resume**, **Recover**,
+  **Start a new agent**, **Relaunch** or **Continue with another agent** when the agent is gone, hit a usage
+  limit or cannot use its account. On a phone, where **Open terminal** is hidden, the panel says "Answer it
+  in its terminal on your computer". To reply or leave a note from a terminal, `swfactory agent reply` and
+  `swfactory task note` work as before (see [status](status.md)).
 - **Local checks on the card.** While a task's verify runs or waits its turn, and after it failed, the card's
   line says so before anything about the review, CI or the last checkpoint: *Local checks: waiting, 2nd after
   7.1, starts in ~12 min*, *Local checks: running test, 8 of ~20 min* or *Local checks failed: test*
   (until a newer run passes). The usual time is that of the task's earlier run of the same check, else of other
   tasks'; without history no estimate is shown.
-  A card that needs you (a question, a block) still says that first.
+  A card that is Stopped (a question, a block) still says why first.
 - **Each card** shows the feature, the agent building it (and reviewing it, with why when it was not taken from `[agents] reviewer`) with its logo, its last
   step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
   models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
@@ -182,8 +187,8 @@ choice for that tab. The text can look a little soft there, since the phone show
 
 The board refreshes itself while it is visible (showing **Live** in the header with the last-updated time in its tooltip): every 2 seconds while Autopilot is on (and not paused), an agent works, a review
 runs, a task waits for its merge on GitHub, an idea is being designed or a usage analysis runs, every 15 seconds otherwise, and at once after your actions or when you come back to it. The `/api/board` endpoint sends gzip-compressed JSON with an `ETag` (`304 Not Modified` when nothing changed), and the page skips re-rendering when only clocks tick. **Analyze** in the header (desktop only; `swfactory improve start`) opens `/factory-improve` in the main checkout for a chosen period (since the last analysis, last 7 or 30 days, since a date, or all sessions), switches to **Analyzing…** while it runs (with **Open terminal** and **Stop**), and to **Analysis needs you** when it asks a question (clicking opens its terminal). Open sections, folded groups, and filters are remembered per repository. The
-tab's title always shows how many tasks need you; turning on **Alerts** in the header (the browser asks for permission) notifies you
-once when a task starts to need you (clicking opens it) and keeps polling every 15 seconds while the
+tab's title always shows how many cards give a notice; turning on **Alerts** in the header (the browser asks for permission) notifies you
+once when a card starts to need you (clicking opens it) and keeps polling every 15 seconds while the
 tab is hidden. It is light or dark like your
 system until you choose with the **Light** / **Dark** button at the top right.
 

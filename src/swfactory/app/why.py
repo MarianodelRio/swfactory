@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from swfactory.app.task_context import Context
 from swfactory.core.clock import now as clock_now
 from swfactory.core.clock import parse_time
 from swfactory.domain import design_model, limit_text, review_policy, task_states
+from swfactory.domain.card import Card
 from swfactory.domain.why import RunFact, TaskFacts, Why
 from swfactory.domain.why import explain_task as domain_explain_task
 from swfactory.domain.why_planning import ChangeFacts, IdeaFacts
@@ -40,6 +42,11 @@ _UNSET: Any = object()
 def compact_why(why: Why) -> dict[str, Any]:
     """`Why` for compact `--json`: drops `msg`, `next_msg`, and `None` fields."""
     return {k: v for k, v in why.items() if k not in ("msg", "next_msg") and v is not None}
+
+
+def compact_card(card: Card) -> dict[str, Any]:
+    """`Card` for compact `--json`: drops the translation keys and `None` fields."""
+    return {k: v for k, v in card.items() if k not in ("state_msg", "cause_msg") and v is not None}
 
 
 def _run_fact(run: runs.Run | None, *, at: str | None = None) -> RunFact | None:
@@ -105,6 +112,13 @@ def _task_state(task: Mapping[str, Any], record: State | None, records: Mapping[
         if dep_rec is None or dep_rec["state"] != "done":
             return "pending"
     return "ready"
+
+
+def _merge_failed(record: State | None) -> Mapping[str, Any] | None:
+    """Why the last merge of the finished work the task has now failed, if it did."""
+    failed = record.get("merge_failed") if record else None
+    commits = (record.get("commits") if record else None) or []
+    return failed if failed and failed.get("commit") == (commits[-1] if commits else None) else None
 
 
 def build_task_facts(
@@ -244,6 +258,9 @@ def build_task_facts(
     if statuses is None and record is not None and state in (*task_states.WORKING, "to_merge"):
         statuses = review_status.gates(dict(task), record, cfg, ctx)
     rev_state = (statuses or {}).get(review_policy.REVIEW)
+    # A lead that ended its turn while its review runs waits for the review: it neither finished nor asks.
+    if rev_state in task_states.UNFINISHED_RUNS and lead_run is not None and lead_run.state in ("idle", "asking"):
+        lead_run = replace(lead_run, state="waiting_review")
     rev_runs = review_status.review_runs_of(record) if record else []
     last_rev = rev_runs[-1] if rev_runs else None
 
@@ -349,6 +366,7 @@ def build_task_facts(
         scanning_pending=scanning_pending,
         merge_wait_error=merge_wait_error,
         merge_wait_checked_at=merge_wait_checked_at,
+        merge_failed=_merge_failed(record),
     )
     if facts_cache is not None and not cycle_hit:
         facts_cache[task_id] = facts

@@ -32,9 +32,9 @@ from swfactory.app import (
     task_remote_checks,
     task_resume,
 )
-from swfactory.board import attention, daemon, details, timeline, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
+from swfactory.board import daemon, details, timeline, usage, watch
 from swfactory.board import merges as board_merges
 from swfactory.board import page as board_page
 from swfactory.board import server as board_server
@@ -90,13 +90,13 @@ def test_board_shows_columns_and_agents(working, home):
     data = collect(working, home)
     task = task_in(data)
     assert (task["state"], task["column"], task["liveness"]) == ("in_progress", "in_progress", "alive")
-    assert (task["attention"], task["todo"]) == (None, False)
+    assert (task["card"]["state"], task["todo"]) == ("Working", False)
     assert task_in(data, "CHG-0012-02")["column"] == "planning"  # not sent to To do yet
     assert task["last_checkpoint"]["next"] == "implement"
     assert [c["id"] for c in task["criteria"]] == ["AC-01", "AC-02"]
     [lead] = task["runs"]
     assert (lead["kind"], lead["role"], lead["state"], lead["provider"]) == ("agent", "lead", "starting", "claude")
-    assert task["needs_you"] is False
+    assert task["card"]["notify"] is False
     assert task["lead_run"] and task["started_at"]
     [change] = data["changes"]
     assert (change["id"], change["phase"], change["group"]) == ("CHG-0012", "in_development", None)
@@ -129,7 +129,7 @@ def test_board_only_reads(working, home, fake_orca):
     data = collect(working, home)
     task = task_in(data)
     assert (task["state"], task["liveness"], task["column"]) == ("in_progress", "finished", "in_progress")
-    assert task["attention"]["kind"] == "lead_closed" and "/factory-status" not in task["attention"]["text"]
+    assert task["why"]["code"] == "agent_closed" and "/factory-status" not in task["card"]["cause"]
     assert data["counts"]["development"] == 1
     assert state_files(working) == before  # not marked interrupted: /factory-status does that
     assert len(orca_calls(fake_orca, "worktree set")) == cards
@@ -138,14 +138,14 @@ def test_board_only_reads(working, home, fake_orca):
 def test_a_terminal_list_cut_short_does_not_change_liveness(working, home, fake_orca):
     fake_orca.respond("terminal list", {"id": "x", "ok": True, "result": {"terminals": [], "truncated": True}})
     task = task_in(collect(working, home))
-    assert (task["liveness"], task["column"], task["attention"]) == ("alive", "in_progress", None)
+    assert (task["liveness"], task["column"], task["card"]["state"]) == ("alive", "in_progress", "Working")
 
 
 def test_a_task_from_before_runs_shows_unknown_liveness(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: s["attempts"][-1].update(run=None, terminal="term_old") or s, "old")
     task = task_in(collect(working, home))
-    assert (task["liveness"], task["column"], task["attention"]) == ("unknown", "in_progress", None)
+    assert (task["liveness"], task["column"], task["card"]["notify"]) == ("unknown", "in_progress", False)
 
 
 def test_a_task_whose_design_changed_needs_you(working, home):
@@ -154,10 +154,10 @@ def test_a_task_whose_design_changed_needs_you(working, home):
     data = collect(working, home)
     task = task_in(data)
     assert (task["state"], task["design_changed"], task["column"]) == ("in_progress", True, "in_progress")
-    assert task["attention"]["kind"] == "design_changed"
+    assert (task["card"]["state"], task["card"]["button"]) == ("Design ready", None)
     [change] = data["changes"]
     assert (change["phase"], change["reapproval"]) == ("awaiting_approval", True)
-    assert data["counts"] == {"planning": 1, "development": 1}
+    assert data["counts"] == {"planning": 1, "development": 0}  # the change's card asks
 
 
 def test_cards_are_ordered(working, home):
@@ -202,7 +202,7 @@ def test_a_change_being_designed_and_one_awaiting_approval(working, home):
     assert (change["phase"], change["reapproval"], change["tasks"]) == ("awaiting_approval", False, [])
     assert [p["id"] for p in change["proposed"]] == ["CHG-0013-01", "CHG-0013-02"]  # not approved: only proposed
     assert data["counts"]["planning"] == 1
-    assert change["attention"]["kind"] == "design_ready"  # signalled, so the tab title and notifications count it
+    assert change["card"]["button"] == "approve" and change["card"]["notify"]  # the tab and notifications count it
 
 
 def test_groups_and_ideas_come_from_the_planning_file(working, home, capsys):
@@ -237,25 +237,23 @@ def hook(working, event, **payload):
 def test_a_waiting_agent_marks_the_task_as_needing_you(working, home, capsys):
     hook(working, "UserPromptSubmit")
     task = task_in(collect(working, home))
-    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]) == ("working", False, None)
+    assert (task["runs"][0]["state"], task["card"]["state"]) == ("working", "Working")
     hook(working, "Notification", notification_type="permission_prompt", message="Claude needs your permission")
     data = collect(working, home)
     task = task_in(data)
-    assert (task["runs"][0]["state"], task["needs_you"]) == ("waiting", True)
-    assert task["attention"]["kind"] == "needs_you" and data["counts"]["development"] == 1
+    assert (task["runs"][0]["state"], task["card"]["state"]) == ("waiting", "Stopped")
+    assert data["counts"]["development"] == 0  # Copilot: its terminal says it
     assert task["runs"][0]["detail"] == "Claude needs your permission"
     _, shown = cli(capsys, "status")
-    assert any(f"{TASK} is waiting for you" in line for line in shown["data"]["attention"])
+    assert task_in(shown["data"])["card"]["state"] == "Stopped"
     hook(working, "PostToolUse")  # the person answered
-    assert task_in(collect(working, home))["needs_you"] is False
-    _, shown = cli(capsys, "status")
-    assert not any("waiting for you" in line for line in shown["data"]["attention"])
+    assert task_in(collect(working, home))["card"]["state"] == "Working"
 
 
 def test_a_usage_limit_in_a_run_needs_you_too(working, home):
     hook(working, "StopFailure", error="rate_limit")
     task = task_in(collect(working, home))
-    assert (task["runs"][0]["state"], task["needs_you"]) == ("limited", True)
+    assert (task["runs"][0]["state"], task["why"]["code"]) == ("limited", "usage_limit")
 
 
 def test_a_missing_workspace_folder_is_a_broken_link(working, home):
@@ -263,7 +261,7 @@ def test_a_missing_workspace_folder_is_a_broken_link(working, home):
 
     shutil.rmtree(task_context.workspace_path(TaskStore(working.root / ".factory" / "state").read_task(TASK)))
     task = task_in(collect(working, home))
-    assert task["broken_link"] is True and task["attention"]["kind"] == "workspace_missing"
+    assert task["broken_link"] is True and task["why"]["code"] == "workspace_missing"
 
 
 # The folders the board looks for under the home folder, one per agent source it reports.
@@ -531,10 +529,10 @@ def test_finished_tasks_wait_in_review_to_be_merged_and_a_closed_pr_needs_you(wo
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "to_merge", "pull_request": {"number": 7, "url": "u"}}, "x")
     task = task_in(collect(working, home))
-    assert (task["column"], task["attention"]["kind"]) == ("in_review", "ready_to_merge")
+    assert (task["column"], task["card"]["button"]) == ("in_review", "merge")
     store.update_task(TASK, lambda s: {**s, "pull_request": {**s["pull_request"], "closed": True}}, "x")
     task = task_in(collect(working, home))
-    assert (task["column"], task["attention"]["kind"]) == ("in_review", "pr_closed")
+    assert (task["column"], task["why"]["code"], task["card"]["state"]) == ("in_review", "pr_closed", "Stopped")
 
 
 MERGED = {"state": "MERGED", "mergedAt": "2026-10-02T09:00:00Z"}
@@ -635,7 +633,7 @@ def test_unpublished_task_shows_not_published_and_publish_button_works(working, 
     store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
     task = task_in(collect(working, home))
     assert task["unpublished"] is True
-    assert task["attention"] == {"kind": "unpublished", "text": "Not published", "msg": {"key": "Not published"}}
+    assert (task["card"]["state"], task["card"]["button"]) == ("Ready to merge", "merge")
     page = board_page.page(token="t")
     assert board_server.PUBLISH_TASK in board_server.ACTIONS and "api/tasks/publish" in page
 
@@ -916,11 +914,11 @@ def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live,
     first = board_task(url)
     assert (first["column"], first["starting"]) == ("todo", None)
     assert first["start_failed"]["reason"] == "no space left on /tmp"
-    assert first["attention"] == {"kind": "start_failed", "text": "Did not start: no space left on /tmp",
-        "msg": first["attention"]["msg"]}
+    assert (first["card"]["state"], first["card"]["notify"]) == ("Stopped", True)
+    assert "no space left on /tmp" in first["card"]["cause"]
     assert board_task(url)["start_failed"] == first["start_failed"]  # a second tab sees the same
     assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
-    assert (board_task(url)["start_failed"], board_task(url)["attention"]) == (None, None)
+    assert (board_task(url)["start_failed"], board_task(url)["card"]["notify"]) == (None, False)
     monkeypatch.setattr(task_claim, "claim", lambda task_id, ctx: (_ for _ in ()).throw(
         FactoryError("workspace_failed", "again", EXIT_UNAVAILABLE)))
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 503
@@ -971,7 +969,7 @@ def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa
     project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
     [found] = fresh(project, home)["sensitive"]
     assert (found["category"], found["files"], found["state"]) == ("bookings", ["src/rules.py"], "needed")
-    assert fresh(project, home)["attention"] is None  # the agent works: a quiet tag, no amber card
+    assert fresh(project, home)["card"]["notify"] is False  # a quiet tag, no amber card
     status, answer = post(url + "api/tasks/approve-category",
                           {"task": TASK, "category": "bookings", "note": "rules reviewed with ops"}, token)
     assert status == 200, answer
@@ -985,8 +983,7 @@ def test_approve_a_category_from_the_board(live, project, home, capsys):  # noqa
     project.commit("src/rules.py", "A = 2\n", "Change them", cwd=workspace)
     row = fresh(project, home)
     assert row["sensitive"][0]["state"] == "outdated"
-    assert {k: v for k, v in row["attention"].items() if k != "msg"} == {
-        "kind": "approval_expired", "text": "Approval expired: src/rules.py changed"}
+    assert (row["why"]["code"], row["card"]["button"]) == ("approval_expired", "approve_category")
     data = json.loads(get(url + "api/board")[1])
     assert data["approval_categories"] == [{"name": "bookings", "description": "booking rules"}]
 
@@ -997,11 +994,11 @@ def test_the_card_asks_for_a_needed_approval_only_while_the_lead_waits_for_it(li
     cli(capsys, "task", "launch", TASK, "--agent", "claude")
     workspace = Path(TaskStore(state).read_task(TASK)["workspace"]["path"])
     project.commit("src/rules.py", "A = 1\n", "Add rules", cwd=workspace)
-    assert fresh(project, home)["attention"] is None
+    assert fresh(project, home)["card"]["notify"] is False
     until = iso(time.time() + 600)
     TaskStore(state).update_task(TASK, lambda s: {**s, "approval_wait": {"until": until}}, "approval_wait")
-    attention = fresh(project, home)["attention"]
-    assert attention["kind"] == "category_approval" and "src/rules.py" in attention["text"]
+    card = fresh(project, home)["card"]
+    assert (card["state"], card["button"], card["notify"]) == ("Category approval", "approve_category", True)
 
 
 def test_the_page_offers_only_the_categories_that_apply():
@@ -1236,8 +1233,7 @@ def test_usage_and_limits_on_the_board(working, home, fake_orca):
     assert (usage["provider"], usage["source"], usage["session"]["used_percent"]) == ("claude", "orca", 100)
     assert usage["weekly"]["used_percent"] == 10
     task = task_in(data)
-    assert (task["state"], task["column"], task["attention"]["kind"]) == ("blocked", "in_progress", "usage_limit")
-    assert task["attention"]["text"].startswith("⏸ Claude limit until ")
+    assert (task["state"], task["column"], task["why"]["code"]) == ("blocked", "in_progress", "usage_limit")
     assert task["limit"]["resets_at"] == resets.strftime("%Y-%m-%dT%H:%M:%SZ")
     assert (task["can_resume"], task["can_relaunch"]) == (False, False)
     accounts(fake_orca, active="acc-2", used=5)  # another account: only a fresh lead can use it
@@ -1421,20 +1417,6 @@ def test_a_non_ascii_token_is_refused_and_responses_carry_protective_headers(liv
         assert reply.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
 
 
-def test_attention_wording_follows_the_state(working, home, capsys):
-    hook(working, "Notification", notification_type="permission_prompt", message="m")
-    assert "waiting for you" in task_in(collect(working, home))["attention"]["text"]
-    hook(working, "StopFailure", error="server_error")
-    task = task_in(collect(working, home))
-    assert task["attention"]["text"] == "An agent failed: server_error"
-    _, shown = cli(capsys, "status")
-    assert f"{TASK}: its agent failed: server_error" in shown["data"]["attention"]
-    hook(working, "StopFailure", error="rate_limit", last_assistant_message="API Error: Rate limit reached")
-    assert task_in(collect(working, home))["attention"]["text"] == "An agent stopped at a usage limit"
-    _, shown = cli(capsys, "status")
-    assert f"{TASK}: its agent stopped at a usage limit" in shown["data"]["attention"]
-
-
 def test_board_and_status_read_the_run_records_once(working, home, capsys, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("one list_runs call per task")
@@ -1454,7 +1436,7 @@ def test_a_finished_task_is_never_marked_as_needing_you(working, home):
     hook(working, "Notification", notification_type="permission_prompt", message="m")
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: s.update(state="done") or s, "test")
-    assert task_in(collect(working, home))["needs_you"] is False
+    assert task_in(collect(working, home))["card"]["state"] == "Done"
 
 
 def test_a_failed_setup_shows_how_to_retry_on_the_board_and_in_status(working, home, capsys):
@@ -1465,10 +1447,10 @@ def test_a_failed_setup_shows_how_to_retry_on_the_board_and_in_status(working, h
     data = collect(working, home)
     task = task_in(data)
     assert task["runs"][0]["state"] == "setup_failed" and task["runs"][0]["active"] is False
-    assert task["needs_you"] is True and task["attention"]["kind"] == "needs_you"
-    assert f"swfactory task setup {TASK}" in task["attention"]["text"]
+    assert (task["why"]["code"], task["card"]["state"], task["card"]["notify"]) == ("setup_failed", "Stopped", True)
+    assert task["why"]["command"] == f"swfactory task setup {TASK}"
     _, shown = cli(capsys, "status")
-    assert any(f"swfactory task setup {TASK}" in line for line in shown["data"]["attention"])
+    assert task_in(shown["data"])["why"]["command"] == f"swfactory task setup {TASK}"
 
 
 def test_tokens_route_requires_token_and_a_known_task(live, tmp_path, capsys):
@@ -1587,7 +1569,7 @@ def test_page_agent_controls_and_notifications(tmp_path):
         subprocess.run(["node", "--check", str(js)], check=True)
 
     # Needs you, Agents section, Notifications and tab title
-    assert "why_needs_you" in page and "whyText(task)" in page
+    assert "cardText" in page and "whyText(task)" in page
     assert "api/runs/stop" in page and "api/runs/open" in page and "api/tasks/resume" in page
     assert "X-Swfactory-Token" in page
     assert "Terminals" not in page
@@ -1617,11 +1599,12 @@ def test_open_terminal_takes_the_run_whose_terminal_it_is(live, monkeypatch):
 
 def test_a_run_the_person_must_start_needs_them(working, home):
     state = working.root / ".factory" / "state"
+    hook(working, "UserPromptSubmit")  # its lead works
     review = runs.create(state, {"kind": "task", "id": TASK}, "reviewer", "claude", "p", ".", "t", attempt=1)
-    assert task_in(collect(working, home))["attention"] is None  # its terminal is opening
+    assert task_in(collect(working, home))["why"]["code"] != "agent_unstarted"  # its terminal is opening
     runs.update(state, review["id"], lambda r: r.update(terminal={"opener": "manual", "ref": None}))
     row = task_in(collect(working, home))
-    assert row["attention"]["kind"] == "needs_you" and f"agent open {review['id']}" in row["attention"]["text"]
+    assert row["why"]["code"] == "agent_unstarted" and f"agent open {review['id']}" in row["why"]["command"]
 
 
 def test_board_collects_quick_changes_and_page_renders_them(working, home, capsys):
@@ -1667,26 +1650,28 @@ def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypa
     task = task_in(data)
     assert task["column"] == "in_review"
     assert task["ci"] == ci_reply
-    assert task["attention"] is None
+    assert task["card"]["state"] == "Waiting for CI"
     assert data["counts"]["development"] == 0
 
     ci_reply = {"status": "failed", "failed": ["test"], "pending": []}
     watch.ci_cache.clear()
     data = collect(working, home)
     task = task_in(data)
-    assert task["attention"]["kind"] == "ci_failed"
+    assert task["why"]["code"] == "ci_failed"
     assert data["counts"]["development"] == 1
 
     ci_reply = {"status": "passed", "failed": [], "pending": []}
     watch.ci_cache.clear()
     data = collect(working, home)
     task = task_in(data)
-    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["card"]["button"] == "merge"
     assert data["counts"]["development"] == 1
 
 
 # A minimal DOM, to run the page's script in Node.
 PAGE_DOM = """
+const mkCard = (state, button = null, notify = false) =>
+  ({ state, state_msg: null, cause: null, cause_msg: null, button, notify });
 class Node {}
 class Element extends Node {
   constructor(tag) { super(); this.tag = tag.toUpperCase(); this.attrs = {}; this.style = {}; this.children = []; }
@@ -1883,9 +1868,11 @@ if (opened !== 2 || prevented !== 2) throw new Error("the card does not open wit
 def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
     run_page(tmp_path, """
 const task = { id: "CHG-1.1", title: "Login", change: "CHG-1", state: "done", column: "done", runs: [],
+               card: mkCard("Done"),
                merged_at: new Date().toISOString(), acceptance: { verified: 1, total: 1 } };
 data = { repo: "r", tasks: [task],
-         changes: [{ id: "CHG-1", title: "Accounts", phase: "done", group: null, tasks: ["CHG-1.1"] }],
+         changes: [{ id: "CHG-1", title: "Accounts", phase: "done", group: null, tasks: ["CHG-1.1"],
+                    card: mkCard("Done") }],
          groups: [], ideas: [], quick: [], providers: { installed: [] } };
 tasksById = new Map([[task.id, task]]); changesById = new Map([["CHG-1", data.changes[0]]]);
 ui.group = "Phase 1";  // remembered, and the group is gone
@@ -1912,8 +1899,10 @@ def test_page_idea_title_in_form_and_card(tmp_path):
     run_page(tmp_path, """
 const now = new Date().toISOString();
 data = { repo: "r", changes: [], groups: [], tasks: [], quick: [], providers: { installed: [] },
-         ideas: [{ id: "I-1", title: "Short title", text: "Long description", state: "open", created_at: now },
-                 { id: "I-2", title: null, text: "Untitled idea text", state: "open", created_at: now }] };
+         ideas: [{ id: "I-1", title: "Short title", text: "Long description", state: "open", created_at: now,
+                   card: mkCard("Idea", "design") },
+                 { id: "I-2", title: null, text: "Untitled idea text", state: "open", created_at: now,
+                   card: mkCard("Idea", "design") }] };
 const view = planningView();
 const text = view.textContent;
 if (!text.includes("Short title")) throw new Error("titled idea should show its title");
@@ -1934,28 +1923,23 @@ def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_i
     hook(working, "UserPromptSubmit")
     hook(working, "Stop", last_assistant_message="Tests pass and the parser is done.")
     task = task_in(collect(working, home))
-    assert (task["runs"][0]["state"], task["needs_you"], task["attention"]["kind"], task["attention"]["text"]) == (
-        "idle", False, "agent_stopped", "Stopped without finishing: see its terminal")
+    assert (task["runs"][0]["state"], task["why"]["code"], task["card"]["state"]) == ("idle", "agent_idle", "Stopped")
     hook(working, "UserPromptSubmit")
     hook(working, "Stop", last_assistant_message="I stopped half way.\n\nShould the cache be per user or global?")
     data = collect(working, home)
     task = task_in(data)
-    assert (task["runs"][0]["state"], task["needs_you"]) == ("asking", True)
-    assert {k: v for k, v in task["attention"].items() if k != "msg"} == {
-        "kind": "needs_you", "text": "An agent asks you: Should the cache be per user or global?"}
-    assert data["counts"]["development"] == 1
+    assert (task["runs"][0]["state"], task["why"]["code"]) == ("asking", "agent_asks")
+    assert "Should the cache be per user or global?" in task["card"]["cause"]
     _, shown = cli(capsys, "status")
-    assert any(f"{TASK} asks you: Should the cache be per user or global?" in line
-               for line in shown["data"]["attention"])
+    assert "Should the cache be per user or global?" in task_in(shown["data"])["card"]["cause"]
     hook(working, "UserPromptSubmit")  # the person answered
-    assert task_in(collect(working, home))["needs_you"] is False
+    assert task_in(collect(working, home))["card"]["state"] == "Working"
 
 
 def test_a_permission_request_says_the_agent_waits_in_its_terminal(working, home):
     hook(working, "PermissionRequest", tool_name="Bash", tool_input={"command": "rm x"})
     task = task_in(collect(working, home))
-    assert (task["runs"][0]["state"], task["needs_you"]) == ("waiting", True)
-    assert "waiting for you in its terminal" in task["attention"]["text"]
+    assert (task["runs"][0]["state"], task["why"]["code"]) == ("waiting", "agent_permission")
 
 
 def test_a_lead_that_waits_in_the_background_for_its_review_neither_asks_nor_finished(working, home, monkeypatch):
@@ -1964,8 +1948,8 @@ def test_a_lead_that_waits_in_the_background_for_its_review_neither_asks_nor_fin
     monkeypatch.setattr(review_status, "gates", lambda *args, **kwargs: {"review": "running"})
     hook(working, "Stop", last_assistant_message="Waiting for the review. Shall I look at it later?")
     task = task_in(collect(working, home))
-    assert (task["state"], task["runs"][0]["state"], task["needs_you"]) == ("in_review", "waiting_review", False)
-    assert task["attention"] is None
+    assert (task["state"], task["runs"][0]["state"]) == ("in_review", "waiting_review")
+    assert task["card"]["state"] == "Reviewing"
 
 
 def design_with_designer(working, capsys, slug="room-capacity"):
@@ -1982,16 +1966,15 @@ def test_a_designer_that_asks_is_flagged_on_its_idea_and_on_its_change(working, 
     runs.record_event(state, run, "Stop", {"last_assistant_message": "Who is the audience for this feature?"})
     data = collect(working, home)
     [idea] = data["ideas"]
-    assert {k: v for k, v in idea["attention"].items() if k != "msg"} == {
-        "kind": "needs_you", "text": "The designer asks you: Who is the audience for this feature?"}
+    assert idea["why"]["code"] == "designer_asks" and "Who is the audience" in idea["card"]["cause"]
     assert (idea["agent"]["state"], idea["agent"]["active"], idea["agent"]["run"]) == ("asking", True, run)
-    assert data["counts"]["planning"] == 1
+    assert data["counts"]["planning"] == 0  # Copilot: its terminal says it
     change = cli(capsys, "design", "register", "--slug", "room-capacity", "--idea", "I-1")[1]["data"]["change"]
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
-    assert found["phase"] == "in_design" and found["attention"]["text"].startswith("The designer asks you")
+    assert found["phase"] == "in_design" and found["why"]["code"] == "designer_asks"
     runs.record_event(state, run, "UserPromptSubmit", {})  # answered
     found = next(c for c in collect(working, home)["changes"] if c["id"] == change)
-    assert found["attention"] is None
+    assert found["card"]["state"] == "Designing"
 
 
 def test_a_designer_that_ended_is_not_shown_as_running(working, home, capsys):
@@ -1999,15 +1982,15 @@ def test_a_designer_that_ended_is_not_shown_as_running(working, home, capsys):
     runs.update(state, run, lambda r: r.update(status="finished", ended_at=runs.now(), end_reason="terminal_closed",
                                                agent_state="ended"))
     [idea] = collect(working, home)["ideas"]
-    assert (idea["state"], idea["agent"]["active"], idea["agent"]["state"], idea["attention"]) == (
-        "designing", False, "ended", None)
+    assert (idea["state"], idea["agent"]["active"], idea["agent"]["state"], idea["card"]["button"]) == (
+        "designing", False, "ended", "design")
 
 
 def test_the_page_shows_alerts_on_the_cards_and_no_task_in_the_top_block():
     page = board_page.page()
     assert "attentionBlock" not in page and "attn:" not in page  # no entry per task above the columns
     assert ".card.amber { background: var(--amber-bg);" in page
-    assert "Asks you" in page and "Waiting for the review" in page and "Designer needs you" in page
+    assert "stateBadge" in page and "Ready to merge" in page
     assert "(data.changes || [])" in page and "(data.ideas || [])" in page  # the title and alerts count designs too
 
 
@@ -2184,7 +2167,7 @@ def test_a_running_critique_shows_on_the_change_row(working, home):
     critiques.start(working.root / ".factory" / "state", "CHG-0013", design_model.digest(valid))
     change = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0013")
     assert change["critique"]["status"] == "running"
-    assert change["attention"] is None  # not ready: nothing for the person to do yet
+    assert change["card"]["button"] is None  # not ready: nothing for the person to do yet
     assert change["why"]["code"] == "critique_running"
 
 
@@ -2263,6 +2246,7 @@ def _to_merge(working, home, monkeypatch, view):
         **s, "state": "to_merge", "published_at": "2026-10-01T10:00:00Z",
         "pull_request": {"number": 7, "url": "https://example.test/pr/7"}}, "x")
     calls = []
+    monkeypatch.setattr(review_status, "gates", lambda *args, **kwargs: {"review": "passed"})
     monkeypatch.setattr(task_remote_checks, "ci_status",
                         lambda record, ctx: {"status": "passed", "failed": [], "pending": []})
     monkeypatch.setattr(task_remote_checks, "code_scanning_status", lambda record, ctx: calls.append(1) or view)
@@ -2274,15 +2258,15 @@ def _to_merge(working, home, monkeypatch, view):
 def test_warn_keeps_the_card_ready_to_merge_and_carries_the_alerts(working, home, monkeypatch):
     _to_merge(working, home, monkeypatch, _scanning_view("warn", 2))
     task = task_in(collect(working, home))
-    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["card"]["button"] == "merge"
     assert task["code_scanning"]["count"] == 2 and task["code_scanning"]["new"][0]["rule"] == "py/xss"
 
 
 def test_block_makes_the_card_say_auto_merge_stopped(working, home, monkeypatch):
     _to_merge(working, home, monkeypatch, _scanning_view("block", 3))
     task = task_in(collect(working, home))
-    assert task["attention"]["kind"] == "code_scanning_blocked"
-    assert task["attention"]["text"] == "Auto-merge stopped: 3 new code scanning alerts on PR #7"
+    assert (task["why"]["code"], task["card"]["state"]) == ("scanning_blocked", "Stopped")
+    assert task["card"]["cause"] == "3 new code scanning alerts on PR #7."
 
 
 def test_a_failed_ci_comes_before_blocked_scanning(working, home, monkeypatch):
@@ -2290,14 +2274,14 @@ def test_a_failed_ci_comes_before_blocked_scanning(working, home, monkeypatch):
     failed = {"status": "failed", "failed": ["t"], "pending": []}
     monkeypatch.setattr(task_remote_checks, "ci_status", lambda record, ctx: failed)
     watch.ci_cache.clear()
-    assert task_in(collect(working, home))["attention"]["kind"] == "ci_failed"
+    assert task_in(collect(working, home))["why"]["code"] == "ci_failed"
 
 
 def test_unreadable_or_off_scanning_adds_nothing_to_the_card(working, home, monkeypatch):
     view = {"mode": "block", "status": "unavailable", "why": "no_permission", "count": 0, "new": [], "blocked": False}
     _to_merge(working, home, monkeypatch, view)
     task = task_in(collect(working, home))
-    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["card"]["button"] == "merge"
     _to_merge(working, home, monkeypatch, None)
     watch.scan_cache.clear()
     assert task_in(collect(working, home))["code_scanning"] is None
@@ -2317,11 +2301,11 @@ def test_the_page_shows_the_alerts_and_the_stop():
     assert "new code scanning alert" in page and ".innerHTML" not in page
 
 
-def test_pending_scanning_keeps_card_ready_and_carries_pending_status(working, home, monkeypatch):
+def test_pending_scanning_waits_for_it_and_carries_pending_status(working, home, monkeypatch):
     view = {"mode": "block", "status": "pending", "count": 0, "new": [], "blocked": False}
     _to_merge(working, home, monkeypatch, view)
     task = task_in(collect(working, home))
-    assert task["attention"]["kind"] == "ready_to_merge"
+    assert task["card"]["state"] == "Waiting for CI"
     assert task["code_scanning"]["status"] == "pending"
 
 
@@ -2481,13 +2465,13 @@ def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, pro
     # the resumed agent starts working: revising shows, and approve is refused until its turn ends
     runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
     row = change_row(url)
-    assert row["revising"] is True and row["attention"] is None  # not the person's turn: the row is not amber
+    assert row["revising"] is True and row["card"]["state"] == "Designing"  # not the person's turn
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
     assert (status, answer["error"]["code"]) == (409, "design_revising")
     runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="stop",
                                                last_event_at="2999-01-01T00:00:00Z"))
     row = change_row(url)
-    assert row["revising"] is False and row["attention"] is not None  # the person's turn again
+    assert row["revising"] is False and row["card"]["button"] == "approve"  # the person's turn again
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
     assert status == 200, answer
 
@@ -2619,17 +2603,11 @@ def test_board_rows_name_the_failed_local_checks_until_they_pass(working, home):
     assert runs_of("passed") == []
 
 
-def test_no_finished_words_for_a_published_task_while_it_verifies():
-    row = {"state": "to_merge", "reason": "", "pull_request": None, "broken_link": False, "liveness": None,
-           "design_changed": False, "needs_you": False, "next_step": "publish it"}
-    assert attention.attention(row)["text"].startswith("Finished")
-    assert attention.attention({**row, "verify_lock": {"state": "running"}}) is None
-
-
 def test_page_shows_one_local_checks_line_and_never_finished_meanwhile(tmp_path):
     run_page(tmp_path, """
 const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
   agent: "claude", last_checkpoint: { done: ["wrote tests"], at: "2026-10-01T10:00:00Z" }, checks_failed: [],
+  card: mkCard("Working"),
   runs: [{ run: "r", role: "lead", state: "idle", active: true, provider: "claude" }], acceptance: {} };
 const mkWhy = (code, text) => ({ code, text, msg: { key: text } });
 const expect = (task, text) => {
@@ -2675,7 +2653,7 @@ def test_board_row_and_page_show_reviewer_and_why(working, tmp_path, capsys):
 
     run_page(tmp_path, """
 const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_review", column: "in_review",
-  agent: "antigravity", reviewer: "claude", checks_failed: [], runs: [], acceptance: {} };
+  agent: "antigravity", reviewer: "claude", checks_failed: [], runs: [], acceptance: {}, card: mkCard("Reviewing") };
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
 const chosen = card({ ...base, review_agent: { agent: "claude", source: "chosen", config: "antigravity",
   why: "chosen at launch; config says Antigravity" } }).textContent;
@@ -2690,15 +2668,12 @@ if (!fromCfg.includes("Reviewed by Antigravity") || fromCfg.includes("configured
 def test_account_error_shows_agent_account_attention_and_continue_with_another_agent(working, home, tmp_path):
     hook(working, "StopFailure", error="oauth_org_not_allowed", last_assistant_message="Org not allowed")
     task = task_in(collect(working, home))
-    assert task["needs_you"] is True
-    assert {k: v for k, v in task["attention"].items() if k != "msg"} == {
-        "kind": "agent_account",
-        "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent"}
+    assert (task["why"]["code"], task["card"]["cause"]) == ("account_error", "Claude cannot use your account.")
 
     run_page(tmp_path, """
 data = { providers: { installed: ["claude", "codex"], configured: {} }, changes: [], tasks: [] };
 const t = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
-  agent: "claude", why_needs_you: true, checks_failed: [], acceptance: {},
+  agent: "claude", card: mkCard("Stopped", null, true), checks_failed: [], acceptance: {},
   why: { code: "account_error",
     text: "Claude cannot use your account.",
     msg: { key: "{name} cannot use your account.", params: { name: "Claude" } },
@@ -2719,7 +2694,8 @@ const el = card(t);
 if (!el.className.includes("red")) throw new Error("expected red card: " + el.className);
 const findButtons = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
-const btns = findButtons(el);
+if (findButtons(el).length) throw new Error("a stopped card has no button");
+const btns = findButtons(taskDrawer(t));
 if (!btns.some((b) => b.textContent === "Continue with another agent")) {
   throw new Error("missing button: " + btns.map((b) => b.textContent).join(", "));
 }
@@ -2763,19 +2739,16 @@ def test_blocked_card_shows_stopped_suggestion_and_single_action(working, home, 
                                        "blocked_from": "in_progress", "blocked_suggestion": "continue"}, "block")
     task = task_in(collect(working, home))
     dep = "missing dependency CHG-0006"
-    assert task["attention"] == {"kind": "blocked", "text": f"Stopped: {dep}", "suggestion": "continue",
-        "msg": {"key": "Stopped: {reason}", "params": {"reason": dep}}}
+    assert (task["card"]["state"], task["card"]["cause"]) == ("Stopped", f"Stopped: {dep}")
 
     store.update_task(TASK, lambda s: {**{k: v for k, v in s.items() if k != "blocked_suggestion"},
                                        "blocked_reason": "needs API key"}, "block")
-    assert task_in(collect(working, home))["attention"] == {"kind": "blocked", "text": "Stopped: needs API key",
-        "msg": {"key": "Stopped: {reason}", "params": {"reason": "needs API key"}}}
+    assert task_in(collect(working, home))["card"]["cause"] == "Stopped: needs API key"
 
     store.update_task(TASK, lambda s: {**s, "blocked_reason": "design_change_requested",
                                        "blocked_detail": "Clarify timeout"}, "block")
     req = task_in(collect(working, home))
-    w = "Waiting for the design change"
-    assert req["attention"] == {"kind": "design_change_requested", "text": w, "msg": {"key": w}}
+    assert req["why"]["code"] == "design_change_requested"
     assert req["blocked_detail"] == "Clarify timeout"
 
     run_page(tmp_path, """
@@ -2791,104 +2764,70 @@ Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on 
 const findButtons = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
 
-// The other attention kinds keep their own single action.
+// A card has at most the one button of its `card`; the drawer keeps each code's own action.
 const mkWhy = (code, text = code) => ({
   code, text, msg: { key: text }, who: "person", next: "", next_msg: { key: "" }, command: null, since: null,
 });
-const kindButtons = (why, extra) => findButtons(card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [],
-  acceptance: {}, why, ...extra,
-})).map((b) => b.textContent);
+const stopped = mkCard("Stopped", null, true);
+const task = (why, extra) => ({
+  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress", agent: "claude",
+  liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [], acceptance: {}, why,
+  card: stopped, ...extra,
+});
 const expected = [["design_changed", "Review design"], ["paused", "Open terminal"], ["review_stuck", "Open terminal"]];
 for (const [code, want] of expected) {
-  const got = JSON.stringify(kindButtons(mkWhy(code)));
-  if (got !== JSON.stringify([want])) throw new Error(code + ": expected " + want + ", got " + got);
+  const got = attentionAction(task(mkWhy(code))).textContent;
+  if (got !== want) throw new Error(code + ": expected " + want + ", got " + got);
 }
-const approval = attentionAction({
-  id: "CHG-0007-01",
-  why: mkWhy("category_approval", "Approve"),
-  sensitive: [{ category: "deps", state: "needed" }],
-});
-if (!approval || !/approve/i.test(approval.textContent)) throw new Error("category_approval lost its button");
+const approving = task(mkWhy("category_approval", "Approve"), {
+  sensitive: [{ category: "deps", state: "needed", files: [] }],
+  card: mkCard("Category approval", "approve_category", true) });
+const approval = findButtons(card(approving));
+if (approval.length !== 1 || approval[0].textContent !== "Approve category") {
+  throw new Error("category_approval card: " + approval.map((b) => b.textContent));
+}
 
-const aliveCard = card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  agent: "claude", liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [], acceptance: {},
-  blocked_suggestion: "continue", why_needs_you: true,
-  why: mkWhy("blocked", "Stopped: missing dependency"),
-});
+const aliveCard = card(task(mkWhy("blocked", "Stopped: missing dependency"), { blocked_suggestion: "continue" }));
 if (!aliveCard.className.includes("amber")) throw new Error("expected amber card: " + aliveCard.className);
 if (!aliveCard.textContent.includes("Stopped: missing dependency · Suggests: Continue")) {
   throw new Error("unexpected text: " + aliveCard.textContent);
 }
-const aliveBtns = findButtons(aliveCard).map((b) => b.textContent);
-if (JSON.stringify(aliveBtns) !== JSON.stringify(["Open terminal"])) {
-  throw new Error("expected only Open terminal, got: " + JSON.stringify(aliveBtns));
-}
+if (findButtons(aliveCard).length) throw new Error("a stopped card has no button");
 
-const setAside = card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  agent: "claude", liveness: "dead", lead_run: null, can_continue: true, checks_failed: [], runs: [], acceptance: {},
-  blocked_suggestion: "set_aside", why_needs_you: true, why: mkWhy("blocked", "Stopped: flaky test"),
-});
-if (!setAside.textContent.includes("Stopped: flaky test · Suggests: Set it aside")) {
-  throw new Error("unexpected set_aside text: " + setAside.textContent);
+const setAside = task(mkWhy("blocked", "Stopped: flaky test"),
+  { liveness: "dead", lead_run: null, blocked_suggestion: "set_aside" });
+if (!card(setAside).textContent.includes("Stopped: flaky test · Suggests: Set it aside")) {
+  throw new Error("unexpected set_aside text: " + card(setAside).textContent);
 }
-const deadBtns = findButtons(setAside);
-if (JSON.stringify(deadBtns.map((b) => b.textContent)) !== JSON.stringify(["Start a new agent"])) {
-  throw new Error("expected only Start a new agent, got: " + JSON.stringify(deadBtns.map((b) => b.textContent)));
-}
+const fresh = attentionAction(setAside);
+if (fresh.textContent !== "Start a new agent") throw new Error("expected Start a new agent: " + fresh.textContent);
 let posted = null;
 postAction = (route, body) => { posted = { route, body }; return Promise.resolve({ data: { steps: ["s"] } }); };
-deadBtns[0]._on.click({ stopPropagation() {} });
+fresh._on.click({ stopPropagation() {} });
 if (!posted || posted.route !== "api/tasks/recover") {
   throw new Error("expected Start a new agent to open recover dialog: " + JSON.stringify(posted));
 }
 
-const changeDesign = card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  checks_failed: [], runs: [], acceptance: {}, blocked_suggestion: "change_design", why_needs_you: true,
-  why: mkWhy("blocked", "Stopped: scope mismatch"),
-});
-if (!changeDesign.textContent.includes("Suggests: Change the design")) {
-  throw new Error("unexpected change_design text: " + changeDesign.textContent);
-}
+if (!card(task(mkWhy("blocked", "Stopped: scope mismatch"), { blocked_suggestion: "change_design" }))
+    .textContent.includes("Suggests: Change the design")) throw new Error("unexpected change_design text");
 
-const reqCard = card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  checks_failed: [], runs: [], acceptance: {}, why_needs_you: true,
-  why: mkWhy("design_change_requested", "Waiting for the design change"),
-});
-if (!reqCard.className.includes("amber")) throw new Error("expected amber card for design_change_requested");
-if (!reqCard.textContent.includes("Waiting for the design change")) throw new Error(reqCard.textContent);
+const requested = task(mkWhy("design_change_requested", "Waiting for the design change"));
+if (!card(requested).textContent.includes("Waiting for the design change")) throw new Error("lost the cause");
 let openedChange = null;
 switchView = () => {};
 openChange = (id) => { openedChange = id; };
-const reqBtns = findButtons(reqCard);
-if (!reqBtns.some((b) => b.textContent === "View design")) {
-  throw new Error("expected View design button, got: " + JSON.stringify(reqBtns.map((b) => b.textContent)));
-}
-reqBtns.find((b) => b.textContent === "View design")._on.click({ stopPropagation() {} });
+const view = attentionAction(requested);
+if (view.textContent !== "View design") throw new Error("expected View design: " + view.textContent);
+view._on.click({ stopPropagation() {} });
 if (openedChange !== "CHG-0007") throw new Error("expected openChange(CHG-0007), got: " + openedChange);
 
-const limitCard = card({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  agent: "claude", checks_failed: [], runs: [], acceptance: {}, why_needs_you: true,
-  why: mkWhy("usage_limit", "Usage limit"),
-});
-const limitBtns = findButtons(limitCard).map((b) => b.textContent);
-if (!limitBtns.includes("Resume")) throw new Error("usage_limit card should keep Resume: " + limitBtns);
+const limitBtns = findButtons(taskDrawer(task(mkWhy("usage_limit", "Usage limit")))).map((b) => b.textContent);
+if (!limitBtns.includes("Resume")) throw new Error("usage_limit should keep Resume: " + limitBtns);
 
-const drawerEl = taskDrawer({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress",
-  can_continue: true, checks_failed: [], runs: [], acceptance: { verified: 0, total: 1 },
-  blocked_suggestion: "continue", why_needs_you: true,
-  why: mkWhy("blocked", "Stopped: missing dependency"),
-});
-const drawerBtns = findButtons(drawerEl).map((b) => b.textContent);
-for (const expected of ["Unblock", "Recover", "Resume"]) {
-  if (!drawerBtns.includes(expected)) throw new Error("drawer missing " + expected + ": " + drawerBtns);
+const drawerBtns = findButtons(taskDrawer(task(mkWhy("blocked", "Stopped: missing dependency"),
+  { blocked_suggestion: "continue" }))).map((b) => b.textContent);
+for (const expectedButton of ["Unblock", "Recover", "Resume"]) {
+  if (!drawerBtns.includes(expectedButton)) throw new Error("drawer missing " + expectedButton + ": " + drawerBtns);
 }
 """, token="tok")
 
@@ -2914,8 +2853,9 @@ Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on 
 const findButtons = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
 const block = ideasBlock([
-  { id: "I-1", text: "Cache invalidation", state: "open", origin: { task: "CHG-7.3", file: "cache.py:88" } },
-  { id: "I-2", text: "Plain idea", state: "open" }
+  { id: "I-1", text: "Cache invalidation", state: "open", origin: { task: "CHG-7.3", file: "cache.py:88" },
+    card: mkCard("Idea", "design") },
+  { id: "I-2", text: "Plain idea", state: "open", card: mkCard("Idea", "design") }
 ]);
 if (!block.textContent.includes("from CHG-7.3 · cache.py:88")) {
   throw new Error("missing origin tag in: " + block.textContent);
@@ -2953,49 +2893,42 @@ def test_board_has_no_conversation_routes_or_ui(live):
         assert banned not in page, f"banned string still in board page: {banned}"
 
 
-def test_collect_needs_you_and_agent_stopped(working, home):
+def test_each_agent_state_has_its_why_and_card(working, home):
     state = working.root / ".factory" / "state"
     store = TaskStore(state)
     # Lead asking -> needs_you
     r_lead = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "go", str(working.root), "t")
     store.update_task(TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "run": r_lead["id"]}]}, "lead")
+    set_liveness(state, r_lead["id"], "alive")
     runs.update(state, r_lead["id"], lambda r: r.update(agent_state="asking", question="Which DB?"))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"]["kind"] == "needs_you"
+    assert row["why"]["code"] == "agent_asks"
 
     # Lead waiting -> needs_you
     runs.update(state, r_lead["id"],
                 lambda r: r.update(agent_state="waiting", question=None, notification="Allow bash?"))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"]["kind"] == "needs_you"
+    assert row["why"]["code"] == "agent_permission"
 
     # Lead idle -> agent_stopped
     runs.update(state, r_lead["id"], lambda r: r.update(agent_state="idle", notification=None, last_message="Done"))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert {k: v for k, v in row["attention"].items() if k != "msg"} == {
-        "kind": "agent_stopped", "text": "Stopped without finishing: see its terminal"}
-
-    # Lead idle during verify -> no attention
-    assert attention.attention({**row, "verify_lock": {"state": "running"}}) is None
+    assert (row["why"]["code"], row["card"]["state"]) == ("agent_idle", "Stopped")
 
     # Lead idle while reviewer working -> no attention
     r_rev = runs.create(state, {"kind": "task", "id": TASK}, "reviewer", "claude", "rev", str(working.root), "t")
     runs.update(state, r_rev["id"], lambda r: r.update(agent_state="working", attempt=1))
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"] is None
+    assert row["card"]["notify"] is False
     runs.update(state, r_rev["id"], lambda r: r.update(status="finished", end_reason="stopped"))
-
-    # Lead idle while waiting_review -> no attention
-    assert attention.attention({**row, "state": "in_review",
-                             "runs": [{**row["runs"][0], "state": "waiting_review"}]}) is None
 
     # Blocked & paused
     store.update_task(TASK, lambda s: {**s, "state": "blocked", "blocked_reason": task_states.PAUSED}, "pause")
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"]["kind"] == "paused"
+    assert row["why"]["code"] == "paused"
     store.update_task(TASK, lambda s: {**s, "state": "blocked", "blocked_reason": "missing dep"}, "blk")
     row = next(t for t in collect(working, home)["tasks"] if t["id"] == TASK)
-    assert row["attention"]["kind"] == "blocked"
+    assert row["why"]["code"] == "blocked"
 
     # Designer on idea: asking and idle
     planning_path = state / "planning.json"
@@ -3003,6 +2936,7 @@ def test_collect_needs_you_and_agent_stopped(working, home):
                      if planning_path.exists() else {"ideas": [], "groups": {}, "todo": []})
     r_idea = runs.create(state, {"kind": "idea", "id": "I-1"}, "designer", "claude", "design",
                          str(working.root), "I-1")
+    set_liveness(state, r_idea["id"], "alive")
     runs.update(state, r_idea["id"], lambda r: r.update(agent_state="idle"))
     planning_data["ideas"] = [{"id": "I-1", "title": "Idea", "text": "Idea text",
                                "created_at": "2026-12-23T10:00:00Z", "state": "designing",
@@ -3010,19 +2944,19 @@ def test_collect_needs_you_and_agent_stopped(working, home):
                                              "started_at": "2026-12-23T10:00:00Z"}}]
     planning_path.write_text(json.dumps(planning_data), encoding="utf-8")
     idea = collect(working, home)["ideas"][0]
-    assert {k: v for k, v in idea["attention"].items() if k != "msg"} == {
-        "kind": "agent_stopped", "text": "The designer is waiting for you"}
+    assert idea["why"]["code"] == "designer_idle"
     runs.update(state, r_idea["id"], lambda r: r.update(agent_state="asking", question="Which scope?"))
     idea = collect(working, home)["ideas"][0]
-    assert idea["attention"]["kind"] == "needs_you"
+    assert idea["why"]["code"] == "designer_asks"
 
     # Approved change being redesigned via change-subject run: waiting raises needs_you; asking requires reapproval
     chg_id = TASK.rsplit("-", 1)[0]
     r_chg = runs.create(state, {"kind": "change", "id": chg_id}, "designer", "claude", "revise",
                         str(working.root), chg_id)
+    set_liveness(state, r_chg["id"], "alive")
     runs.update(state, r_chg["id"], lambda r: r.update(agent_state="waiting", notification="Allow edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
-    assert chg["attention"]["kind"] == "needs_you" and "waiting for you" in chg["attention"]["text"]
+    assert chg["why"]["code"] == "designer_permission"
 
 
 def test_page_created_designer_paused_tone_and_resume_primary(tmp_path):

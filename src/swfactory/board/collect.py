@@ -32,14 +32,16 @@ from swfactory.app import (
     why as app_why,
 )
 from swfactory.app.task_context import Context
-from swfactory.board import attention, usage, watch
 from swfactory.board import changes as board_changes
 from swfactory.board import merges as board_merges
 from swfactory.board import starts as board_starts
+from swfactory.board import usage, watch
 from swfactory.core.languages import say
 from swfactory.core.output import FactoryError, mask_secrets
+from swfactory.domain import card as domain_card
+from swfactory.domain import pilot as domain_pilot
 from swfactory.domain import task_states, verification
-from swfactory.domain.why import TaskFacts, is_needs_you
+from swfactory.domain.why import TaskFacts
 from swfactory.store import config, locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, empty_state, iso, now, prune_entered_at
@@ -99,6 +101,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
     landing = locks.landing_holder(ctx.store.root)
     pilot_state = store_pilot.read(ctx.store.root)
     pilot_held = pilot_state.get("held") or {}
+    mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"  # paused: nothing acts by itself
     now_at = now()
     task_extras: dict[str, dict[str, Any]] = {}
     for task in catalog.values():
@@ -122,13 +125,6 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         if ((row["review_status"] or {}).get("review") in ("running", "pending")
                 and row["state"] in ("in_review", "to_merge")):
             activity.wait_for_review(row["runs"])  # a lead that waits in the background for its review
-        needing = activity.needing(row["runs"]) if active else None
-        needs_say = activity.needs_say(needing) if needing else None
-        row["needs_you"] = needing is not None
-        row["needs_text"] = needs_say["text"] if needs_say else None
-        account_error_say = (_exited_account_error(task["id"], run_index)
-                             if active and not needing else None)
-        row["account_error"] = account_error_say["text"] if account_error_say else None
         row["todo"] = row["state"] in ("pending", "ready") and task["id"] in todo
         board_starts.mark_start(row, ctx.store.root)
         row["column"] = _column(row)
@@ -138,13 +134,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
                               and bool(record.get("workspace")) and task_context.workspace_path(record).is_dir())
         row["can_continue"] = _can_continue(task, record, missing, run_index)
         row["sensitive"] = _sensitive(task["id"], record, cfg, ctx, (stamp, *shared), heads) if active else []
-        row["approval_waiting"] = _approval_waiting(record)
         row["ci_fix"] = record.get("ci_fix") if record else None
         row["ci_fix_mode"] = cfg["git"]["ci_fix"]
-        row["attention"] = attention.attention(
-            row, needs=needs_say, account_error=account_error_say,
-            published=bool(record and record.get("published_at")),
-        )
         row["lead_run"] = (task_cards.last_attempt(record).get("run") or task_cards.last_attempt(record).get("terminal")
                                 if record and record["state"] in task_views.ACTIVE else None)
         row["updated_at"] = iso(stamp[0] / 1e9) if record and stamp else None
@@ -181,9 +172,9 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
             landing=landing, accounts=accounts, ask_ci=False, ask_base=False,
             facts_cache=facts_cache, task_extras=task_extras, **extra,
         )
-        row["why_needs_you"] = is_needs_you(row["why"])
-        if row["why"]["code"] == "pilot_held":  # counted, in the title and notified like any task that waits
-            row["attention"] = {"kind": "pilot_held", "text": row["why"]["text"], "msg": row["why"]["msg"]}
+        row["card"] = domain_card.card(
+            row["why"], mode, "task", merge_requested=row["merge_requested"],
+            engine_fixes_ci=row["ci_fix_mode"] != "off" and not row["ci_fix"])
     rows.sort(key=_order)
 
     rows_by_change: dict[str, list[dict[str, Any]]] = {}
@@ -201,11 +192,10 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         agent = activity.designer(run_index, found.get("idea") if isinstance(found, dict) else None, change["id"])
         change["agent"] = board_changes.shown_agent(agent)
         change["revising"] = planning.revising(ctx.store.root, change["id"], designers) is not None
-        change["attention"] = attention.change_attention(change, agent)
         change["why"] = app_why.explain_change(
             change, rows_by_change.get(change["id"], ()), ctx, at=now_at, run_index=run_index, planning_doc=plan
         )
-        change["why_needs_you"] = is_needs_you(change["why"])
+        change["card"] = domain_card.card(change["why"], mode, "change")
     ideas = []
     for idea in plan.get("ideas") or []:
         if not isinstance(idea, dict):
@@ -213,7 +203,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         item = {**{k: idea.get(k) for k in ("id", "title", "text", "created_at", "state", "designing", "origin")},
                 **board_changes.idea_agent(idea, run_index)}
         item["why"] = app_why.explain_idea(item, ctx, at=now_at, run_index=run_index)
-        item["why_needs_you"] = is_needs_you(item["why"])
+        item["card"] = domain_card.card(item["why"], mode, "idea")
         ideas.append(item)
     usage_list = usage.usage_entries(accounts, local_usage, orca_stamp)
     return {
@@ -224,8 +214,8 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         "sources": {p.name: "ok" if p.has_sessions(home, accounts) else "unavailable"
                     for p in agent_providers.PROVIDERS},
         "usage": usage_list,
-        "counts": {"planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
-                   "development": sum(1 for r in rows if r["attention"])},
+        "counts": {"planning": sum(1 for item in (*changes, *ideas) if item["card"]["notify"]),
+                   "development": sum(1 for r in rows if r["card"]["notify"])},
         "ideas": ideas,
         "quick": _quick_items(ctx.store.root),
         "planning_error": plan_error,
@@ -248,7 +238,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
 
 _rows: dict[tuple[str, str], tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
 _sensitive_cache: dict[tuple[str, str], tuple[tuple[Any, ...], tuple[str, ...], float, list[dict[str, Any]]]] = {}
-UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on", "account_error"}
+UNREAD_ROW = {"review_runs", "memory_policy", "workspace", "reviews", "finding_status", "depends_on"}
 UNREAD_RUN = {"started"}
 
 
@@ -360,16 +350,6 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
                 (checkpoint.get("at") if checkpoint else None) or attempt.get("started_at"))}
 
 
-def _approval_waiting(record: State | None) -> bool:
-    """Whether the lead is inside `task wait --approval` (the record carries when that wait ends)."""
-    wait = record.get("approval_wait") if record else None
-    until = wait.get("until") if wait else None
-    try:
-        return isinstance(until, str) and parse_stamp(until).timestamp() > time.time()
-    except (ValueError, TypeError):
-        return False
-
-
 def _index_path(cwd: Path) -> Path | None:
     """The git index file for `cwd` (checkout or worktree), without spawning git."""
     resolved = cwd.resolve()
@@ -470,27 +450,6 @@ def _column(row: dict[str, Any]) -> str:
     if state in ("in_review", "to_merge"):
         return "in_review"
     return "done" if state == "done" else "planning"
-
-
-def _exited_account_error(
-    task_id: str, run_index: dict[tuple[str, str], list[runs.Run]],
-) -> dict[str, Any] | None:
-    """`needs_say` dict when the latest lead run ended with an account error (not stopped by user)."""
-    leads = [r for r in run_index.get(("task", task_id), []) if r.get("role") == "lead"]
-    if not leads:
-        return None
-    lead = leads[-1]
-    if (lead.get("end_reason") != "stopped"
-            and lead.get("agent_state") == "error"
-            and lead.get("error_kind") == "account"):
-        agent = {
-            "state": "error",
-            "error_kind": "account",
-            "provider": lead.get("provider"),
-            "detail": lead.get("last_message") or lead.get("error"),
-        }
-        return activity.needs_say(agent)
-    return None
 
 
 def _details(task: dict[str, Any], record: State | None) -> dict[str, Any]:

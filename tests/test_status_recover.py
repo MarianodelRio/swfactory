@@ -63,7 +63,7 @@ def test_finished_session_without_submit_is_interrupted(working, store, fake_orc
     data = status(capsys)
     assert task_in(data)["state"] == "interrupted"
     assert store.read_task(TASK)["state"] == "interrupted"
-    assert any(TASK in a and "interrupted" in a for a in data["attention"])
+    assert task_in(data)["card"]["state"] == "Stopped"
     card = orca_calls(fake_orca, "worktree set")[-1]
     assert card[card.index("--comment") + 1] == "Interrupted: use /factory-status"
 
@@ -84,24 +84,20 @@ def test_unknown_liveness_is_never_dead(working, store, fake_orca, capsys):
     assert store.read_task(TASK)["state"] == "in_progress"
 
 
-def test_ten_minutes_without_checkpoint_is_only_a_warning(working, store, capsys):
+def test_a_long_time_without_checkpoint_is_still_working(working, store, capsys):
     store.update_task(TASK, lambda s: {**s, "last_checkpoint": {"at": "2020-01-01T00:00:00Z", "done": ["x"],
                                                                 "next": "y"}}, "old")
     data = status(capsys)
     assert task_in(data)["state"] == "in_progress"
-    assert any("no checkpoint" in a and TASK in a for a in data["attention"])
-
-
-def test_recent_checkpoint_gives_no_warning(working, capsys):
-    cli(capsys, "task", "checkpoint", TASK, "--done", "a", "--next", "b")
-    assert not any("no checkpoint" in a for a in status(capsys)["attention"])
+    assert task_in(data)["card"]["state"] == "Working"
 
 
 def test_deleted_workspace_is_a_broken_link(working, store, fake_orca, capsys):
     shutil.rmtree(Path(store.read_task(TASK)["workspace"]["path"]), ignore_errors=True)
     data = status(capsys)
     assert task_in(data)["broken_link"] is True
-    assert any("broken link" in a for a in data["attention"])
+    assert task_in(data)["why"]["code"] == "workspace_missing"
+    assert task_in(data)["card"]["state"] == "Stopped"
 
 
 def test_status_without_orca_is_still_viewable(working, fake_orca, capsys, monkeypatch):
@@ -111,15 +107,16 @@ def test_status_without_orca_is_still_viewable(working, fake_orca, capsys, monke
     assert task_in(data)["state"] == "in_progress"
 
 
-def test_awaiting_approval_and_blocked_in_attention(working, capsys):
+def test_awaiting_approval_and_blocked_have_their_cards(working, capsys):
     cli(capsys, "task", "block", TASK, "--reason", "needs a decision")
     folder = working.root / ".factory/changes/CHG-0013"
     folder.mkdir()
     (folder / "design.md").write_text("# CHG-0013 — Next\n")
     data = status(capsys)
     assert data["summary"]["awaiting_approval"] == ["CHG-0013"]
-    assert any("CHG-0013" in a for a in data["attention"])
-    assert any(TASK in a and "needs a decision" in a for a in data["attention"])
+    assert next(c for c in data["changes"] if c["id"] == "CHG-0013")["card"]["state"] == "Design ready"
+    assert task_in(data)["card"]["state"] == "Stopped"
+    assert "needs a decision" in task_in(data)["card"]["cause"]
 
 
 def test_recover_inspects_without_changing_anything(working, store, fake_orca, capsys):

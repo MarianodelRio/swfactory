@@ -38,6 +38,7 @@ Shared primitives; imports only the standard library (and sideways within `core/
 
 Pure business rules and state models; may import `core/` and sideways within `domain/`.
 
+- `domain/card.py` — one table from a `why` code and the mode to a card's state word, cause, button and notice.
 - `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and approval state.
 - `domain/language.py` — texts swfactory writes in `[language] artifacts` (commits, PR body): English and Spanish.
 - `domain/limit_text.py` — usage-limit reset times parsed, shown, and described.
@@ -101,7 +102,7 @@ Local HTTP board server and snapshot assembly; may import `core/` through `super
 
 - `board/server.py` — standard-library HTTP server (`127.0.0.1`, polls `/api/board`, `/api/design`, `/api/tokens`, `/api/timeline`, action routes).
 - `board/daemon.py` — detached board server lifecycle (`start`, `stop`, `status`, `running`, `open_board`, `TOKEN_HEADER`).
-- `board/collect.py`, `board/cache.py`, `board/attention.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag and gzip caching, attention items, token/timeline views, usage and CI polling, and the Pilot engine thread.
+- `board/collect.py`, `board/cache.py`, `board/changes.py`, `board/details.py`, `board/timeline.py`, `board/usage.py`, `board/watch.py`, `board/starts.py`, `board/merges.py`, `board/audit.py`, `board/pilot.py` — snapshot collection, ETag and gzip caching, token/timeline views, usage and CI polling, and the Pilot engine thread.
 - `board/actions/` — declarative POST board action specs (`spec.py`), area modules (`design.py`, `task.py`, `run.py`, `idea.py`, `improve.py`, `pilot.py`), and registry/dispatcher (`registry.py`).
 - `board/page.py` and `board/template.py` — renders the HTML page and offline snapshot from `templates/board/` (`page.html` skeleton with `/*__PART ...__*/` markers, `styles.css`, `js/*.js` ordered by `PARTS` in `board/template.py`, and `i18n/*.json`).
 

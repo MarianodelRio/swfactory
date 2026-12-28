@@ -1,8 +1,4 @@
 {
-  "Auto-merge stopped: {count} new code scanning alert on PR #{number}": {
-    "one": "Auto-merge stopped: {count} new code scanning alert on PR #{number}",
-    "other": "Auto-merge stopped: {count} new code scanning alerts on PR #{number}"
-  },
   "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).": {
     "one": "Automatic merge is stopped because this pull request introduces {count} new code scanning alert (policy: block).",
     "other": "Automatic merge is stopped because this pull request introduces {count} new code scanning alerts (policy: block)."
@@ -50,10 +46,6 @@
   "The critical review of {id} left {count} blocker open": {
     "one": "The critical review of {id} left {count} blocker open",
     "other": "The critical review of {id} left {count} blockers open"
-  },
-  "The design is ready, but its review found {count} blocker": {
-    "one": "The design is ready, but its review found {count} blocker",
-    "other": "The design is ready, but its review found {count} blockers"
   },
   "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blocker": {
     "one": "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blocker",

@@ -334,6 +334,12 @@ def request_merge(ctx: Context, task_id: str, *, changed_by: str = "cli") -> tup
         branch = workspace["branch"]
         raise FactoryError("no_remote", f"there is no `origin` remote, so there is no pull request: merge {branch} "
                            "into the base branch yourself", EXIT_PRECONDITION)
+    if record.get("merge_failed"):  # asking again tries again
+        def forget(state: State) -> State:
+            state.pop("merge_failed", None)
+            return state
+
+        record = ctx.store.update_task(task_id, forget, "merge_retry")
     held = {tid: entry for tid, entry in (store_pilot.read(ctx.store.root).get("held") or {}).items()
             if tid != task_id}
     found = app_why.explain_task(task, record, ctx, ask_ci=True, pilot_held=held)

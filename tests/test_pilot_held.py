@@ -77,11 +77,12 @@ Element.prototype.cloneNode = function () { return new Element(this.tag); };
 data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
 const btns = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n.textContent] : []).concat(...n.children.map(btns));
-const held = (under, over) => card({ id: "CHG-1.1", change: "CHG-1", title: "T", state: "blocked",
-  column: "in_progress", agent: "claude", checks_failed: [], acceptance: {}, runs: [], why_needs_you: true,
+const held = (under, over) => ({ id: "CHG-1.1", change: "CHG-1", title: "T", state: "blocked",
+  column: "in_progress", agent: "claude", checks_failed: [], acceptance: {}, runs: [],
+  card: mkCard("Stopped", null, true),
   why: { code: "pilot_held", who: "person", text: "x", next: "", refs: [{ type: "why_code", id: under }] }, ...over });
 const want = (node, names) => {
-  const got = btns(node);
+  const got = btns(nextBox(node));
   for (const name of names) {
     if (got.filter((b) => b === name).length !== 1) throw new Error(name + " in " + JSON.stringify(got));
   }
@@ -95,7 +96,8 @@ want(held("ready_to_merge", { state: "to_merge", column: "in_review",
   ["Request changes", "Retry"]);
 const todo = held("ready_to_start", { state: "ready", column: "todo" });
 want(todo, ["Start", "Retry"]);
-if (!JSON.stringify(todo.children.map((c) => c.children.map((s) => s.attrs && s.attrs.style))).includes("--red")) {
+const styles = card(todo).children.map((c) => c.children.map((s) => s.attrs && s.attrs.style));
+if (!JSON.stringify(styles).includes("--red")) {
   throw new Error("a held To do task must show its error in red");
 }
 const next = { text: "en", msg: { key: "es" } };
@@ -117,7 +119,7 @@ def test_a_held_task_is_counted_and_alerted(working, home) -> None:  # noqa: F81
     board = collect(working, home)
     row = next(r for r in board["tasks"] if r["id"] == tid)
     assert row["why"]["code"] == "pilot_held"
-    assert row["attention"]["kind"] == "pilot_held"
+    assert (row["card"]["state"], row["card"]["notify"]) == ("Stopped", True)
     assert board["counts"]["development"] >= 1
 
 
@@ -147,6 +149,6 @@ def test_switching_autopilot_to_copilot_keeps_held_tasks_visible(working, home) 
     board = collect(working, home)
     row = next(r for r in board["tasks"] if r["id"] == tid)
     assert row["why"]["code"] == "pilot_held"
-    assert row["attention"]["kind"] == "pilot_held"
+    assert (row["card"]["state"], row["card"]["notify"]) == ("Stopped", True)
     assert board["counts"]["development"] >= 1
 

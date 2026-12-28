@@ -145,6 +145,9 @@ TASK_CASES: list[tuple[str, dict[str, Any], str, str, str]] = [
      "scanning_blocked", "person", "2 new code scanning alerts on PR #7."),
     ("scanning_pending", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "scanning_pending": True},
      "scanning_pending", "ci", "Code scanning has not finished."),
+    ("merge_failed", {"state": "to_merge", "pr_number": 7, "ci_checked": True, "merge_failed": {
+        "text": "GitHub refused the merge.", "msg": {"key": "GitHub refused the merge."}, "at": AT}},
+     "merge_failed", "person", "GitHub refused the merge."),
     ("not_published", {"state": "to_merge", "unpublished": True},
      "not_published", "person", "Finished, not published."),
     ("pushed_no_pr", {"state": "to_merge", "published_at": AT, "base_branch": "main"},

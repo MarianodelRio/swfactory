@@ -13,6 +13,7 @@
     "/api/runs/stop",
     "/api/runs/open",
     "/api/tasks/check-merge",
+    "/api/tasks/merge",
     "/api/tasks/publish",
     "/api/ideas/add",
     "/api/ideas/edit",

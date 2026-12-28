@@ -1,12 +1,10 @@
-"""Task status, attention notes, and next-step projections."""
+"""Task status, cards and next-step projections."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from swfactory.adapters import names
 from swfactory.app import (
-    activity,
     limits,
     planning,
     review_status,
@@ -30,18 +28,18 @@ from swfactory.app import (
 from swfactory.app.task_context import Context
 from swfactory.core import file_policy
 from swfactory.core.clock import now as clock_now
-from swfactory.domain import design_model, limit_text, review_policy, task_states
+from swfactory.domain import card as domain_card
+from swfactory.domain import design_model, review_policy, task_states
+from swfactory.domain import pilot as domain_pilot
 from swfactory.store import locks, runs
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 _review_status = review_status
 
-STALE_MINUTES = 10
-
 
 def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]:
-    """Summary, every task and what needs attention, with liveness from Orca. Fetches and looks
+    """Summary, every task and change with its card, with liveness from Orca. Fetches and looks
     for merges, deploys and usage limits first, at most once a minute (`full`: looks always)."""
     synced = sync.refresh(ctx.main_checkout, ctx.store.root, ctx.base(), force=False)
     observe = sync.observation_due(ctx.store.root) or full
@@ -50,18 +48,17 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     all_tasks = task_catalog.catalog(ctx)
     cfg = task_context.task_config(ctx)
     rows: list[dict[str, Any]] = []
-    attention: list[str] = []
     run_index = runs.by_subject(ctx.store.root)
     planning_doc = planning.read(ctx.store.root)
     landing = locks.landing_holder(ctx.store.root)
     awaiting = awaiting_approval(ctx)
-    attention += [f"{change} is awaiting approval" for change in awaiting]
 
     places = locks.verify_places(ctx.store.root)
     records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
     accounts = ctx.accounts()
     now_at = clock_now()
-    merge_requests = store_pilot.read(ctx.store.root)["merge_requests"]
+    pilot_state = store_pilot.read(ctx.store.root)
+    mode = "autopilot" if domain_pilot.automatic(pilot_state) else "copilot"
     for task in all_tasks.values():
         liveness, record = task_views.liveness_and_interrupt(task, ctx)
         if observe:
@@ -69,10 +66,6 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         records[task["id"]] = record
         broken = task_views.broken_link(record)
         row = task_row(task, record, liveness, broken, cfg, ctx)
-        reviewing = record is not None and row["state"] in ("in_review", "to_merge") and (
-            row["review_status"].get("review") in ("running", "pending"))
-        needing = (activity.task_needing(task["id"], record, ctx.store.root, run_index, reviewing)
-                   if record and record["state"] in task_views.ACTIVE else None)
         ci = None
         scanning = None
         if record and row["state"] == "to_merge" and record.get("published_at"):
@@ -83,23 +76,10 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
                     row["ci"] = ci
             if scanning := task_remote_checks.code_scanning_status(record, ctx):
                 row["code_scanning"] = scanning
-                if scanning["count"]:
-                    assert pr is not None
-                    line = task_remote_checks.scanning_line(scanning, pr["number"])
-                    attention.append(f"{task['id']}: {line}")
         if ci is not None and row["state"] == "to_merge" and record is not None:
             row["next_step"] = next_step(row, record, task, cfg, ctx, statuses=row["review_status"], ci=ci)
         if place := places.get(task["id"]):
             row["verify_lock"] = place
-        row["needs_you"] = needing is not None
-        row["needs_note"] = needing and (
-            f"{task['id']} is waiting for you: answer its agent in its terminal" if needing["state"] == "waiting"
-            else f"{task['id']} asks you: {needing.get('detail') or 'answer its agent in its terminal'}"
-            if needing["state"] == "asking"
-            else f"{task['id']}: its agent stopped at a usage limit" if needing["state"] == "limited"
-            else f"{task['id']}: its setup hook failed: fix the cause and run swfactory task setup {task['id']}"
-            if needing["state"] == "setup_failed"
-            else f"{task['id']}: its agent failed: {needing.get('detail') or 'unknown error'}")
         row["why"] = app_why.explain_task(
             task, record, ctx,
             cfg=cfg, at=now_at, all_tasks=all_tasks, records=records,
@@ -107,22 +87,19 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             landing=landing, accounts=accounts, ask_ci=observe, liveness=liveness, broken=broken,
             statuses=row["review_status"], ci=ci, scanning=scanning,
         )
-        row["merge_requested"] = task["id"] in merge_requests
+        row["merge_requested"] = task["id"] in pilot_state["merge_requests"]
+        row["card"] = domain_card.card(
+            row["why"], mode, "task", merge_requested=row["merge_requested"],
+            engine_fixes_ci=cfg["git"]["ci_fix"] != "off" and not (record and record.get("ci_fix")))
         rows.append(row)
-        attention += _attention(row)
 
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["state"]] = counts.get(row["state"], 0) + 1
     summary = {"awaiting_approval": awaiting, "tasks": counts}
     lingering = _lingering_agents(rows, run_index)
-    if lingering:
-        done = ", ".join(dict.fromkeys(agent["task"] for agent in lingering))
-        attention.append(f"1 agent of finished tasks is still open ({done}): close its terminal when you no longer "
-                         "need it" if len(lingering) == 1 else
-                         f"{len(lingering)} agents of finished tasks are still open ({done}): close their terminals "
-                         "when you no longer need them")
     changes = app_why.explain_changes(rows, ctx, at=now_at, run_index=run_index, planning_doc=planning_doc)
+    changes = [{**change, "card": domain_card.card(change["why"], mode, "change")} for change in changes]
     pilot_summary = app_pilot.status_summary(
         ctx, rows, cfg, planning_doc,
         catalog=all_tasks, records=records, run_index=run_index,
@@ -132,7 +109,6 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
         "summary": summary,
         "tasks": rows,
         "changes": changes,
-        "attention": attention,
         "lingering_agents": lingering,
         **({"pilot": pilot_summary} if pilot_summary is not None else {}),
     }, synced
@@ -190,29 +166,6 @@ def awaiting_approval(ctx: Context) -> list[str]:
         if not design_model.is_current(folder):
             waiting.append(change_id)
     return waiting
-
-
-def _attention(row: dict[str, Any]) -> list[str]:
-    task, state, reason = row["id"], row["state"], row["reason"]
-    notes = []
-    if state == "blocked" and reason == task_states.REASON:
-        summary = limit_text.describe(row.get("limit"), labels=names.NAMES)
-        notes.append(f"{task}: {summary}; resume it with swfactory task resume {task}")
-    elif state == "blocked":
-        notes.append(f"{task} is blocked: {reason}")
-    if state == "interrupted" and not row.get("needs_you"):
-        notes.append(f"{task} is interrupted: recover it with /factory-status")
-    if row.get("needs_you") and not (state == "blocked" and reason == task_states.REASON):  # that one says it already
-        notes.append(row["needs_note"])
-    if state == "pending" and reason and "merged into" in reason:
-        notes.append(f"{task} is pending: {reason}")
-    if state == "to_merge" and (row.get("pull_request") or {}).get("closed"):
-        notes.append(f"{task}: its PR was closed without merging")
-    if state == "in_progress" and (row["minutes_since_checkpoint"] or 0) > STALE_MINUTES:
-        notes.append(f"{task}: no checkpoint for {row['minutes_since_checkpoint']} minutes (only a warning)")
-    if row["broken_link"]:
-        notes.append(f"{task} has a broken link: its workspace no longer exists")
-    return notes
 
 
 def next_step(

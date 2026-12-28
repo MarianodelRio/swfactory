@@ -240,8 +240,6 @@ def test_status_lists_agents_alive_whose_task_is_done(ctx, working):
     set_liveness(ctx.store.root, lead_id, "alive")
     data, _ = task_status.status(ctx)
     assert [a["run"] for a in data["lingering_agents"]] == [lead_id]
-    assert [n for n in data["attention"] if "still open" in n] == [
-        f"1 agent of finished tasks is still open ({TASK}): close its terminal when you no longer need it"]
 
 
 # ---- Antigravity's sandbox

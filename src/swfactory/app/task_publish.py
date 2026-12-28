@@ -29,11 +29,16 @@ from swfactory.app import (
 )
 from swfactory.app.task_context import Context
 from swfactory.core import clock, system
+from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
 from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, now
+
+# A merge that stops for one of these has not failed: it is waited for, or `why` already has its own code.
+_NOT_FAILED = frozenset({"turn_busy", "base_moved", "fetch_failed", "incoming_review", "ci_pending", "ci_failed",
+                         "scanning_pending", "scanning_alerts"})
 
 
 def publish(task_id: str, ctx: Context, wait_ci: int = 0, merge: bool = False) -> tuple[dict[str, Any], list[str]]:
@@ -172,6 +177,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = cast(PullRequest, pull_request) if pull_request else state.get("pull_request")
         state["published_at"] = state.get("published_at") or now()  # the first time: merge order
+        state.pop("merge_failed", None)  # this attempt decides again
         if pull_request and head:  # when this commit and this PR were first published: its CI starts then
             seen = state.get("ci_since")
             if not seen or seen.get("head") != head or seen.get("pr") != pull_request["number"]:
@@ -235,6 +241,8 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     elif merge:
         reason = "no_pull_request"
         warnings.append(f"PR could not be opened without gh, so {branch} cannot be merged into {base} automatically")
+    if reason and not merged and reason not in _NOT_FAILED:
+        _record_merge_failed(task_id, reason, conflicts, ctx)
     if merged:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
@@ -261,6 +269,32 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     if conflicts:
         data["conflicts"] = conflicts
     return data, warnings
+
+
+def _merge_failed_words(reason: str, conflicts: list[str]) -> dict[str, Any]:
+    if conflicts:
+        files = ", ".join(conflicts[:5]) + (f" (+{len(conflicts) - 5})" if len(conflicts) > 5 else "")
+        return say("The merge failed: conflicts in {files}.", files=files)
+    words = {
+        "merge_refused": say("GitHub refused the merge."),
+        "commits_added": say("Commits were added after the task was finished."),
+        "verify_needed": say("The base was merged by hand and nothing verified the result."),
+        "verify_failed": say("The verify of the result did not pass."),
+        "checks_failed": say("The checks failed on the updated branch."),
+        "no_pull_request": say("The pull request could not be opened."),
+    }
+    return words.get(reason) or say("The merge failed: {reason}.", reason=reason.replace("_", " "))
+
+
+def _record_merge_failed(task_id: str, reason: str, conflicts: list[str], ctx: Context) -> None:
+    """Keep why the merge of the finished work failed: the card shows it until the work or the PR changes."""
+    def apply(state: State) -> State:
+        commits = state.get("commits") or []
+        state["merge_failed"] = {**_merge_failed_words(reason, conflicts), "at": now(),
+                                 "commit": commits[-1] if commits else None}
+        return state
+
+    ctx.store.update_task(task_id, apply, "merge_failed")
 
 
 def _published_ago(record: State) -> float | None:

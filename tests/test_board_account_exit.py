@@ -59,14 +59,9 @@ def test_account_error_stays_visible_after_process_exits(working, home):
     task = collect_task(working, home)
     assert task["liveness"] == "finished"
     assert task["runs"][0]["state"] == "ended"
-    assert task["attention"] == {
-        "kind": "agent_account",
-        "text": "Claude cannot use your account: Org not allowed. Fix the account, or continue with another agent",
-        "msg": {
-            "key": "{name} cannot use your account: {detail}. Fix the account, or continue with another agent",
-            "params": {"name": "Claude", "detail": "Org not allowed"},
-        },
-    }
+    assert task["why"]["code"] == "account_error"
+    assert (task["card"]["state"], task["card"]["cause"], task["card"]["notify"]) == (
+        "Stopped", "Claude cannot use your account.", True)
 
 
 def test_normal_exit_without_account_error_shows_lead_closed(working, home):
@@ -77,10 +72,10 @@ def test_normal_exit_without_account_error_shows_lead_closed(working, home):
     task = collect_task(working, home)
     assert task["liveness"] == "finished"
     assert task["runs"][0]["state"] == "ended"
-    assert task["attention"]["kind"] == "lead_closed"
+    assert task["why"]["code"] == "agent_closed"
 
 
-def test_account_error_stopped_by_user_shows_lead_closed(working, home):
+def test_account_error_stopped_by_user_still_names_the_account(working, home):
     state_dir = working.root / ".factory" / "state"
     runs.record_event(state_dir, lead_run(working), "StopFailure", {
         "error": "oauth_org_not_allowed",
@@ -90,7 +85,7 @@ def test_account_error_stopped_by_user_shows_lead_closed(working, home):
 
     task = collect_task(working, home)
     assert task["liveness"] == "finished"
-    assert task["attention"]["kind"] == "lead_closed"
+    assert task["why"]["code"] == "account_error"
 
 
 def test_account_error_exited_beats_interrupted_state(working, home):
@@ -109,4 +104,4 @@ def test_account_error_exited_beats_interrupted_state(working, home):
 
     task = collect_task(working, home)
     assert task["state"] == "interrupted"
-    assert task["attention"]["kind"] == "agent_account"
+    assert task["why"]["code"] == "account_error"

@@ -6,7 +6,6 @@ import subprocess
 import pytest
 from test_board import PAGE_DOM, run_page
 
-from swfactory.board import attention as board_attention
 from swfactory.board import page as board_page
 
 
@@ -23,6 +22,7 @@ const base = {
   state: "in_review",
   review_status: { review: "failed" },
   updated_at: "2026-12-24T10:00:00Z",
+  card: mkCard("Working"),
 };
 
 const mkWhy = (code, text, who = "agent") => ({
@@ -30,7 +30,7 @@ const mkWhy = (code, text, who = "agent") => ({
 });
 
 // fixing_findings -> blue
-const working = { ...base, why: mkWhy("fixing_findings", "Fixing review findings.", "agent"), why_needs_you: false };
+const working = { ...base, why: mkWhy("fixing_findings", "Fixing review findings.", "agent") };
 assertEq(phaseOf(working).text, "Fixing review findings.", "working phase text");
 assertEq(phaseOf(working).tone, "blue", "working phase tone");
 
@@ -38,7 +38,6 @@ assertEq(phaseOf(working).tone, "blue", "working phase tone");
 const idle = {
   ...base,
   why: mkWhy("findings_unattended", "The review found problems and no agent is working on them.", "person"),
-  why_needs_you: true,
 };
 assertEq(phaseOf(idle).text, "The review found problems and no agent is working on them.", "idle phase text");
 assertEq(phaseOf(idle).tone, "amber", "idle phase tone");
@@ -53,7 +52,6 @@ if (!workingLine || String(workingLine.attrs.style || "").includes("--amber")) t
 const ended = {
   ...base,
   why: mkWhy("reviewer_ended", "The reviewer ended without a result.", "person"),
-  why_needs_you: true,
 };
 assertEq(phaseOf(ended).text, "The reviewer ended without a result.", "reviewer_ended phase text");
 assertEq(phaseOf(ended).tone, "amber", "reviewer_ended phase tone");
@@ -63,7 +61,6 @@ const incomingRunning = {
   ...base,
   state: "to_merge",
   why: mkWhy("incoming_review_running", "Reviewing the code that came in.", "agent"),
-  why_needs_you: false,
 };
 assertEq(phaseOf(incomingRunning).text, "Reviewing the code that came in.", "incomingRunning phase text");
 assertEq(phaseOf(incomingRunning).tone, "blue", "incomingRunning phase tone");
@@ -73,7 +70,6 @@ const incomingFailed = {
   ...base,
   state: "to_merge",
   why: mkWhy("incoming_findings", "The review of what came in found problems.", "person"),
-  why_needs_you: true,
 };
 assertEq(phaseOf(incomingFailed).text, "The review of what came in found problems.", "incomingFailed phase text");
 assertEq(phaseOf(incomingFailed).tone, "amber", "incomingFailed phase tone");
@@ -198,6 +194,7 @@ const pendingTask = {{
   state: "to_merge",
   column: "in_review",
   pull_request: {{ number: 7, url: "https://github.com/o/r/pull/7" }},
+  card: mkCard("Waiting for CI"),
   ci: {{ status: "pending", failed: [], pending: ["test"] }},
   merge_wait: {{ checked_at: "2026-12-27T10:00:00Z", error: null }},
   why: {{
@@ -210,7 +207,6 @@ const pendingTask = {{
     command: null,
     since: null,
   }},
-  why_needs_you: false,
   runs: [],
   acceptance: {{ verified: 1, total: 1 }},
 }};
@@ -239,6 +235,7 @@ if (pendingNext.textContent.includes("Waiting for the merge")
 const greenMergeTask = {{
   ...pendingTask,
   ci: {{ status: "passed", failed: [], pending: [] }},
+  card: mkCard("Ready to merge", "merge", true),
   why: {{
     code: "ready_to_merge",
     text: "Ready to merge: PR #7.",
@@ -249,7 +246,6 @@ const greenMergeTask = {{
     command: null,
     since: null,
   }},
-  why_needs_you: true,
 }};
 const greenCard = card(greenMergeTask);
 if (!greenCard.textContent.includes({green_text!r})) {{
@@ -264,20 +260,3 @@ if (!greenNext || !greenNext.textContent.includes({green_text!r})) {{
         file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
         done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert done.returncode == 0, done.stderr
-
-
-def test_attention_ci_pending_and_merge_green() -> None:
-    base_row = {
-        "id": "CHG-0001-01",
-        "state": "to_merge",
-        "liveness": None,
-        "broken_link": False,
-        "design_changed": False,
-        "pull_request": {"number": 7, "url": "https://github.com/o/r/pull/7"},
-        "ci": {"status": "pending", "failed": [], "pending": ["test"]},
-    }
-    assert board_attention.attention(base_row) is None
-
-    green = {**base_row, "ci": {"status": "passed", "failed": [], "pending": []}}
-    att = board_attention.attention(green)
-    assert att is not None and att["kind"] == "ready_to_merge"

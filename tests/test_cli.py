@@ -148,13 +148,14 @@ def test_design_register_refuses_slug_with_a_change(capsys):
     assert "--slug only goes with reserving" in err
 
 
-def test_compact_status_keeps_alerts_that_are_not_about_one_task():
+def test_compact_status_keeps_each_card_and_the_open_agents():
     from swfactory.cli.repo import _status
 
-    data = {"summary": {}, "tasks": [{"id": "CHG-1.1", "state": "ready", "next_step": "launch"}],
-            "attention": ["CHG-1.1: needs you", "1 agent of finished tasks is still open (CHG-1.2)"]}
+    card = {"state": "Stopped", "state_msg": {"key": "Stopped"}, "cause": None, "cause_msg": None, "button": None,
+            "notify": True}
+    data = {"summary": {}, "tasks": [{"id": "CHG-1.1", "state": "ready", "next_step": "launch", "card": card}],
+            "lingering_agents": [{"task": "CHG-1.2", "run": "r", "role": "lead"}]}
     out = _status(data)
-    assert out["tasks"][0]["attention"] == ["CHG-1.1: needs you"]
-    assert out["attention"] == ["1 agent of finished tasks is still open (CHG-1.2)"]
-    assert "attention" not in _status({**data, "attention": ["CHG-1.1: needs you"]})
-    assert _status({"summary": {}, "tasks": [], "attention": ["a"]})["attention"] == ["a"]
+    assert out["tasks"][0]["card"] == {"state": "Stopped", "notify": True}
+    assert out["lingering_agents"] == data["lingering_agents"]
+    assert "lingering_agents" not in _status({**data, "lingering_agents": []})

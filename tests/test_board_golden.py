@@ -138,6 +138,7 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("stop-run: unknown run", server.STOP_RUN, {"run": "missing-run"}),
     ("open-run: missing run", server.OPEN_RUN, {}),
     ("check-merge: missing task", server.CHECK_MERGE, {}),
+    ("merge: missing task", server.MERGE_TASK, {}),
     ("publish: missing task", server.PUBLISH_TASK, {}),
     ("add-idea: missing text", server.ADD_IDEA, {}),
     ("add-idea: bad title", server.ADD_IDEA, {"text": "idea", "title": 123}),
@@ -228,6 +229,7 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("stop-run", server.STOP_RUN, {"run": "r1"}),
     ("open-run", server.OPEN_RUN, {"run": "r1"}),
     ("check-merge", server.CHECK_MERGE, {"task": "chg-0012-01"}),
+    ("merge", server.MERGE_TASK, {"task": "chg-0012-01"}),
     ("publish", server.PUBLISH_TASK, {"task": "chg-0012-01"}),
     ("add-idea", server.ADD_IDEA, {"text": "new idea", "title": "t"}),
     ("edit-idea", server.EDIT_IDEA, {"idea": "I-1", "title": "t", "text": "x"}),
@@ -288,7 +290,8 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
             (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
             (improve_run, "improve_run", {"start": ({}, [])}),
-            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
+            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, []),
+                              "request_merge": ({}, [])}),
             (planning, "planning", {
                 "refuse_if_revising": None, "finish_approval": [], "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),

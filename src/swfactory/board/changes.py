@@ -11,7 +11,6 @@ from typing import Any
 
 from swfactory.app import activity, design
 from swfactory.app.task_context import Context
-from swfactory.board import attention
 from swfactory.core.output import FactoryError, mask_secrets
 from swfactory.domain import design_model
 from swfactory.store import runs
@@ -195,11 +194,10 @@ def _summary(text: str) -> str | None:
 
 
 def idea_agent(idea: Mapping[str, Any], run_index: dict[tuple[str, str], list[runs.Run]]) -> dict[str, Any]:
-    """The agent designing an idea: its state (`agent`) and what it needs from the person (`attention`).
-    A designer that ended is not shown as running: its `agent.active` is false."""
+    """The agent designing an idea and its state. A designer that ended is not shown as running: its
+    `agent.active` is false."""
     agent = activity.designer(run_index, idea.get("id")) if idea.get("state") == "designing" else None
-    return {"agent": shown_agent(agent),
-            "attention": attention.designer_asks(agent) or attention.designer_stopped(agent)}
+    return {"agent": shown_agent(agent)}
 
 
 def shown_agent(agent: dict[str, Any] | None) -> dict[str, Any] | None:

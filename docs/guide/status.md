@@ -12,9 +12,9 @@ You get:
 - **A summary**: changes awaiting approval and tasks by state.
 - **Each task**: state and reason, agents, workspace and branch, last checkpoint and its age,
   criteria verified, reviews, PR and **next step**.
-- **What needs you**: approvals, blocked or interrupted tasks, reviews that don't converge, agents
-  waiting for you ("<task> is waiting for you") or asking you something ("<task> asks you: <question>"), tasks waiting for a merge, and agents with no checkpoint for more than 10 minutes. That last one is
-  only a warning, never treated as a crash.
+- **Each card**: its state word (*Working*, *Reviewing*, *Ready to merge*, *Stopped*…), the cause when
+  there is one, the button the board would offer and whether it gives a notice, the same as on the
+  [board](board.md). Agents still open for finished tasks are listed at the end.
 
 ## Command output: compact by default, `--full` for everything
 
@@ -24,7 +24,7 @@ step. `--full` (next to `--json`, on every command) returns everything.
 | Command | Compact output |
 |---|---|
 | `task show` | id, title, state, reason, branch, workspace path, next step, `why`, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, `unpublished`, `ci_fix`, and for a claimed, unfinished task its models, `sensitive`, `behind` (base commits the branch lacks), `freshness`, `verify_lock`, an open rework, the usage limit that blocks it |
-| `status` | summary counts; each task's id, state, next step, `why` (for unfinished tasks), `verify_lock`, `unpublished`, `merge_requested` and, when there is something, attention; `changes` (`why` per open change); `pilot` (with `merge_requests`) in Autopilot, while a merge is requested, or with an error (`--full` adds `lingering_agents`: agents still running for a done task) |
+| `status` | summary counts; each task's id, state, next step, `why` (for unfinished tasks), `verify_lock`, `unpublished`, `merge_requested`, `code_scanning` (when there are new alerts) and, for unfinished tasks, `card` (`state`, `cause`, `button`, `notify`); `changes` (`why` and `card` per change); `lingering_agents`; `pilot` (with `merge_requests`) in Autopilot, while a merge is requested, or with an error |
 | `pilot status` | mode, pause state, pending `merge_requests`, `max_running`, `quota_threshold`, engine liveness, `next`, `held`, and last 20 `recent` decisions (`--full` returns all `recent` entries) |
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |

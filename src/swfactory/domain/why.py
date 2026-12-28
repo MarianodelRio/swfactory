@@ -5,7 +5,7 @@ No files, no clock, no git: `at` is passed as a parameter so equal facts yield i
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
@@ -121,6 +121,7 @@ class TaskFacts:
     scanning_pending: bool = False
     merge_wait_error: str | None = None
     merge_wait_checked_at: str | None = None
+    merge_failed: Mapping[str, Any] | None = None  # why the last merge of this work failed: text, msg, at
 
 
 CODES: frozenset[str] = frozenset({
@@ -135,19 +136,10 @@ CODES: frozenset[str] = frozenset({
     "agent_idle", "checks_failed", "changes_requested", "agent_starting",
     "working_quiet", "working", "agent_unknown",
     "incoming_review_running", "incoming_findings", "incoming_review_needed",
-    "merging", "ci_failed", "ci_running", "scanning_blocked", "scanning_pending",
+    "merging", "ci_failed", "ci_running", "scanning_blocked", "scanning_pending", "merge_failed",
     "not_published", "pushed_no_pr", "merge_unchecked", "ready_to_merge", "finished",
     "unknown",
 })
-
-NOT_NEEDS_YOU: frozenset[str] = frozenset({"ready_to_start", "not_queued", "merged_cleanup", "waiting_dependency"})
-NEEDS_YOU: frozenset[str] = CODES - NOT_NEEDS_YOU
-
-
-def is_needs_you(why: Why) -> bool:
-    """True when the person must act and the code is not one of the passive ready/cleanup ones."""
-    return why["who"] == "person" and why["code"] not in NOT_NEEDS_YOU
-
 
 def clean_param(value: Any, limit: int = PARAM_MAX_CHARS) -> str:
     masked = mask_secrets(str(value or ""))
@@ -241,7 +233,7 @@ def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool
             since=run.last_event_at or run.ended_at,
             refs=refs,
         )
-    if run.liveness != "alive":
+    if run.liveness != "alive" and run.state != "unstarted":  # no terminal was opened: nothing runs yet
         return None
     if run.state == "asking":
         q = _clean_param(run.question or run.detail or "…")
@@ -268,6 +260,7 @@ def _run_attention(run: RunFact | None, task_id: str, *, allow_ended_error: bool
             (say("The reviewer waits for you to start it.") if run.role == "reviewer"
              else say("The agent waits for you to start it.")),
             say("Run its command in a terminal."),
+            command=f"swfactory agent open {run.id}",
             since=run.created_at,
             refs=refs,
         )
@@ -578,6 +571,11 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
             say("Code scanning has not finished."),
             say("Wait, then publish again."),
             since=f.published_at,
+        )
+    if f.merge_failed is not None:
+        return _make(
+            "merge_failed", "person", dict(f.merge_failed), say("Fix what it says, then ask to merge again."),
+            command=f"swfactory task merge {f.id}", since=f.merge_failed.get("at"),
         )
     if f.unpublished:
         return _make(

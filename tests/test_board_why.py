@@ -6,26 +6,19 @@ from swfactory.app import planning
 from swfactory.domain import why as domain_why
 
 
-def test_collect_attaches_why_and_why_needs_you_to_tasks_changes_and_ideas(working, home) -> None:  # noqa: F811
+def test_collect_attaches_why_and_card_to_tasks_changes_and_ideas(working, home) -> None:  # noqa: F811
     planning.add_idea(working.root / ".factory" / "state", "Add dark mode", title="Dark mode")
     data = collect(working, home)
 
+    assert data["tasks"] and data["changes"]
+    for item in (*data["tasks"], *data["changes"]):
+        assert isinstance(item["why"], dict) and item["card"]["state"]
     for task in data["tasks"]:
-        assert isinstance(task["why"], dict)
         assert task["why"]["code"] in domain_why.CODES
-        assert isinstance(task["why_needs_you"], bool)
-        assert task["why_needs_you"] == domain_why.is_needs_you(task["why"])
 
-    assert data["changes"]
-    for change in data["changes"]:
-        assert isinstance(change["why"], dict)
-        assert isinstance(change["why_needs_you"], bool)
-
-    assert len(data["ideas"]) == 1
-    idea = data["ideas"][0]
-    assert idea["why"]["code"] == "idea_new"
-    assert idea["why"]["who"] == "person"
-    assert idea["why_needs_you"] is True
+    [idea] = data["ideas"]
+    assert (idea["why"]["code"], idea["why"]["who"]) == ("idea_new", "person")
+    assert (idea["card"]["state"], idea["card"]["button"], idea["card"]["notify"]) == ("Idea", "design", False)
 
 
 def test_why_ui_covers_all_domain_codes(tmp_path) -> None:
@@ -85,7 +78,7 @@ const base = {
   checks_failed: [],
   runs: [{ run: "r-1", role: "lead", provider: "claude", active: true, state: "working" }],
   acceptance: { verified: 1, total: 2 },
-  why_needs_you: false,
+  card: mkCard("Working"),
 };
 
 // 1. working keeps checkpoint text on card, why.text + next + since in tooltip
@@ -114,7 +107,6 @@ if (!tipTitle.includes("Next: run tests") || !tipTitle.includes("since ")) {
 const personTask = {
   ...base,
   state: "blocked",
-  why_needs_you: true,
   why: mkWhy("paused", "Paused by you.", "person", {
     next: "Continue in its terminal, or unblock.",
     command: "swfactory task unblock CHG-0001-01",
@@ -152,7 +144,6 @@ const cases = [
     why: mkWhy("ready_to_merge", "Ready: PR #5.", "person", { next: "Review and merge." }),
     ci: { status: "passed" },
     pull_request: { number: 5, url: "https://github.com/o/r/pull/5" },
-    why_needs_you: true,
   }, "teal", "Request changes"],
   [{
     ...base,
@@ -160,20 +151,17 @@ const cases = [
     why: mkWhy("ci_failed", "PR #5: CI failed.", "person", { next: "Request changes." }),
     ci_fix_mode: "auto",
     pull_request: { number: 5, url: "https://github.com/o/r/pull/5" },
-    why_needs_you: true,
   }, "red", "Fix CI"],
   [{
     ...base,
     state: "interrupted",
     why: mkWhy("agent_closed", "Its agent stopped before finishing.", "person", { next: "Resume it." }),
-    why_needs_you: true,
   }, "red", "Resume"],
   [{
     ...base,
     state: "blocked",
     why: mkWhy("blocked", "Stopped: missing dep", "person", { next: "Suggested: Continue." }),
     blocked_suggestion: "continue",
-    why_needs_you: true,
   }, "amber", "Open terminal"],
 ];
 for (const [task, wantTone, wantBtn] of cases) {
@@ -181,7 +169,7 @@ for (const [task, wantTone, wantBtn] of cases) {
   if (!c.className.includes(wantTone)) {
     throw new Error(`${task.why.code}: expected ${wantTone}, got ${c.className}`);
   }
-  const btns = findAll(c, (n) => n.tag === "BUTTON").map((b) => b.textContent);
+  const btns = findAll(nextBox(task), (n) => n.tag === "BUTTON").map((b) => b.textContent);
   if (!btns.includes(wantBtn)) {
     throw new Error(`${task.why.code}: expected button ${wantBtn}, got ${JSON.stringify(btns)}`);
   }
@@ -198,7 +186,6 @@ const mustNotBeLostCard = card({
   ci: { status: "passed" },
   rework: [{ at: "2026-12-27T13:00:00Z", feedback: "fix edge case" }],
   sensitive: [{ category: "auth", state: "needed", files: ["auth.py"] }],
-  why_needs_you: true,
 });
 const lostItems = [
   "Waiting for the merge on GitHub",
@@ -247,28 +234,22 @@ const taskBase = { id: "CHG-7.1", change: "CHG-7", title: "T", state: "in_progre
 const mkWhy = (code, text) => ({
   code, text, msg: { key: text }, who: "person", next: "", next_msg: { key: "" },
 });
-const askCard = card({ ...taskBase, why_needs_you: true, why: mkWhy("agent_asks", "The agent asks: Which DB?"),
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "asking", active: true, detail: "Q" }] });
+const stopped = mkCard("Stopped", null, true);
+const asking = { ...taskBase, card: stopped, why: mkWhy("agent_asks", "The agent asks: Which DB?"),
+  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "asking", active: true, detail: "Q" }] };
+const askCard = card(asking);
 if (!askCard.className.includes("amber") || !askCard.textContent.includes("The agent asks: Which DB?")) {
   throw new Error("askCard");
 }
-if (primaries(askCard).length !== 1 || primaries(askCard)[0].textContent !== "Open terminal") {
-  throw new Error("askBtn: " + primaries(askCard).map((b) => b.textContent));
+if (btns(askCard).length) throw new Error("a stopped card has no button");
+const idle = { ...taskBase, card: stopped, why: mkWhy("agent_idle", "The agent stopped without finishing."),
+  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "idle", active: true }] };
+for (const task of [asking, idle]) {
+  const offered = btns(nextBox(task)).map((b) => b.textContent);
+  if (!offered.includes("Open terminal")) throw new Error("drawer: " + offered);
 }
-const stopCard = card({ ...taskBase, why_needs_you: true,
-  why: mkWhy("agent_idle", "The agent stopped without finishing."),
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "idle", active: true }] });
-if (!stopCard.className.includes("amber") || !stopCard.textContent.includes("The agent stopped without finishing.")) {
-  throw new Error("stopCard");
-}
-if (primaries(stopCard).length !== 1 || primaries(stopCard)[0].textContent !== "Open terminal") {
-  throw new Error("stopBtn");
-}
-const createdCard = card({ ...taskBase, why_needs_you: true,
-  why: mkWhy("agent_idle", "The agent stopped without finishing."),
-  runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude",
-           state: "idle", active: true, status: "created" }] });
-if (btns(createdCard).some((b) => b.textContent === "Open terminal")) {
+const created = { ...idle, runs: [{ ...idle.runs[0], status: "created" }] };
+if (btns(nextBox(created)).some((b) => b.textContent === "Open terminal")) {
   throw new Error("created run must not offer Open terminal");
 }
 """
@@ -279,7 +260,7 @@ data = { providers: { installed: ["claude"], configured: {} }, changes: [], task
 const btns = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(btns));
 const c = card({ id: "CHG-7.1", change: "CHG-7", title: "T", state: "in_progress", column: "in_progress",
-  agent: "claude", checks_failed: [], acceptance: {}, liveness: "alive", why_needs_you: true,
+  agent: "claude", checks_failed: [], acceptance: {}, liveness: "alive", card: mkCard("Stopped", null, true),
   why: { code: "agent_idle", text: "The agent stopped without finishing.",
          msg: { key: "The agent stopped without finishing." }, who: "person", next: "", next_msg: { key: "" } },
   runs: [{ kind: "agent", run: "r1", role: "lead", provider: "claude", state: "idle", active: true }] });
@@ -315,7 +296,7 @@ const task = {
   acceptance: {},
   runs: [],
   pull_request: { number: 7, url: "https://github.com/o/r/pull/7", closed: true },
-  why_needs_you: true,
+  card: mkCard("Stopped", null, true),
   why: {
     code: "pr_closed",
     text: "PR #7 was closed without merging.",
@@ -328,7 +309,6 @@ const task = {
 for (const [name, got] of [
   ["attentionAction", labels(attentionAction(task))],
   ["nextBox", labels(nextBox(task))],
-  ["card", labels(card(task))],
 ]) {
   for (const want of ["Publish", "Request changes"]) {
     if (!got.includes(want)) throw new Error(name + " missing " + want + ": " + JSON.stringify(got));

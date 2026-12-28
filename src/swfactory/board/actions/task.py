@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from swfactory.app import (
+    pilot as app_pilot,
+)
+from swfactory.app import (
     planning,
     reviewers,
     task_approvals,
@@ -91,6 +94,10 @@ def _approve_category(p: Params, ctx: Context) -> Result:
 
 def _check_merge(p: Params, ctx: Context) -> Result:
     return board_merges.check_merge(ctx, p["task"])
+
+
+def _merge(p: Params, ctx: Context) -> Result:
+    return app_pilot.request_merge(ctx, p["task"], changed_by="board")
 
 
 def _publish(p: Params, ctx: Context) -> Result:
@@ -197,6 +204,14 @@ CHECK_MERGE = Action(
     examples=({"task": TASK_ID},),
 )
 
+MERGE_TASK = Action(
+    route="/api/tasks/merge",
+    fields=(task_id("task"),),
+    handler=_merge,
+    locked=False,  # only asks: the engine merges it
+    examples=({"task": TASK_ID},),
+)
+
 PUBLISH_TASK = Action(
     route="/api/tasks/publish",
     fields=(task_id("task"),),
@@ -246,6 +261,7 @@ ACTIONS: tuple[Action, ...] = (
     RESUME_TASK,
     APPROVE_CATEGORY,
     CHECK_MERGE,
+    MERGE_TASK,
     PUBLISH_TASK,
     DISMISS_START,
     DISMISS_MERGE_WARNINGS,

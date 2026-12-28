@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from importlib import resources
@@ -8,12 +9,15 @@ from pathlib import Path
 import swfactory
 from swfactory.adapters import names
 from swfactory.app import activity
-from swfactory.board import attention, timeline
 from swfactory.board import page as board_page_mod
 from swfactory.board import template as board_page
+from swfactory.board import timeline
 from swfactory.cli.dispatch import main
 from swfactory.core import languages
+from swfactory.core.languages import say
+from swfactory.domain import card as domain_card
 from swfactory.domain import limit_text
+from swfactory.domain.why import make_why
 
 # Every board JS file is converted: keep this empty so the lint covers all of them.
 UNCONVERTED_JS_FILES: set[str] = set()
@@ -207,7 +211,7 @@ def test_doctor_warns_when_board_has_no_translation(repo, fake_orca, fake_gh, mo
     assert not any("translation; it shows in English" in w for w in warnings)
 
 
-def test_attention_items_carry_msg_matching_english_text() -> None:
+def test_card_and_limit_messages_match_english_text() -> None:
     en_catalog = json.loads((_i18n_dir() / "en.json").read_text(encoding="utf-8"))
 
     def render_en(msg: dict) -> str:
@@ -222,76 +226,30 @@ def test_attention_items_carry_msg_matching_english_text() -> None:
             template = key
         return template.format(**params)
 
-    base = {
-        "state": "in_progress", "reason": None, "pull_request": {}, "broken_link": False,
-        "liveness": "alive", "design_changed": False, "sensitive": [], "approval_waiting": False,
-        "runs": [],
-    }
-    cases = [
-        {**base, "start_failed": {"reason": "disk full"}},
-        {**base, "broken_link": True},
-        {**base, "state": "blocked", "reason": "usage_limit", "limit": {"provider": "claude"}},
-        {**base, "state": "blocked", "reason": "design_changed"},
-        {**base, "state": "blocked", "reason": "design_change_requested"},
-        {**base, "state": "blocked", "reason": "paused"},
-        {**base, "state": "blocked", "reason": "review_not_converging"},
-        {**base, "state": "blocked", "reason": "custom reason"},
-        {**base, "state": "interrupted"},
-        {**base, "liveness": "finished"},
-        {**base, "design_changed": True},
-        {**base, "sensitive": [{"state": "outdated", "changed": ["a.py"], "files": ["a.py"]}]},
-        {**base, "approval_waiting": True, "sensitive": [{"state": "needed", "category": "sql", "files": ["a.sql"]}]},
-        {**base, "state": "in_progress", "runs": [{"kind": "agent", "role": "lead", "active": True, "state": "idle"}]},
-        {**base, "state": "to_merge", "pull_request": {"closed": True, "number": 12}},
-        {**base, "state": "to_merge", "pull_request": {"number": 12}, "ci": {"status": "failed"}},
-        {**base, "state": "to_merge", "pull_request": {"number": 12}, "code_scanning": {"blocked": True, "count": 1}},
-        {**base, "state": "to_merge", "pull_request": {"number": 12}, "code_scanning": {"blocked": True, "count": 3}},
-        {**base, "state": "to_merge", "pull_request": {"number": 12}},
-        {**base, "state": "to_merge", "unpublished": True},
-        {**base, "state": "to_merge"},
-        {**base, "state": "to_merge", "published_at": "2026-12-27T10:00:00Z"},
-    ]
-    for row in cases:
-        att = attention.attention(row)
-        assert att is not None and "msg" in att, f"Missing msg in {att!r}"
-        assert render_en(att["msg"]) == att["text"]
-
-    # Designer and change attention
-    asking = {"kind": "agent", "state": "asking", "detail": "Which port?", "active": True}
-    att = attention.designer_asks(asking)
-    assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
-    stopped = {"kind": "agent", "state": "idle", "active": True}
-    att = attention.designer_stopped(stopped)
-    assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
-    for chg in [
-        {"phase": "awaiting_approval", "reapproval": True},
-        {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1"]}},
-        {"phase": "awaiting_approval", "reapproval": False, "critique": {"blockers": ["b1", "b2"]}},
-        {"phase": "awaiting_approval", "reapproval": False},
-    ]:
-        att = attention.change_attention(chg, None)
-        assert att is not None and "msg" in att and render_en(att["msg"]) == att["text"]
+    for code, mode in itertools.product(domain_card.TABLE, ("copilot", "autopilot")):
+        why = make_why(code, "person", say("Because."), say("Next."), refs=[{"type": "task", "id": "CHG-1-1"}])
+        card = domain_card.card(why, mode, "task")
+        assert render_en(card["state_msg"]) == card["state"]
+        assert card["cause_msg"] is None or render_en(card["cause_msg"]) == card["cause"]
 
     # limit_text.describe_say and activity.needs_say
     described = limit_text.describe_say({"provider": "claude"}, labels=names.NAMES)
     assert render_en(described["msg"]) == described["text"] == limit_text.describe(
         {"provider": "claude"}, labels=names.NAMES
     )
-    for who in ("An agent", "The designer", "The analyst"):
-        for ag in (
-            {"state": "unstarted", "run": "r1"},
-            {"state": "waiting"},
-            {"state": "asking", "detail": "Continue?"},
-            {"state": "asking"},
-            {"state": "limited"},
-            {"state": "error", "error_kind": "account", "provider": "claude", "detail": "expired"},
-            {"state": "error", "error_kind": "account", "provider": "claude"},
-            {"state": "setup_failed", "task": "CHG-0001-01"},
-            {"state": "error", "detail": "boom"},
-            {"state": "error"},
-        ):
-            said = activity.needs_say(ag, who)
-            assert render_en(said["msg"]) == said["text"] == activity.needs_words(ag, who)
+    for agent in (
+        {"state": "unstarted", "run": "r1"},
+        {"state": "waiting"},
+        {"state": "asking", "detail": "Continue?"},
+        {"state": "asking"},
+        {"state": "limited"},
+        {"state": "error", "error_kind": "account", "provider": "claude", "detail": "expired"},
+        {"state": "error", "error_kind": "account", "provider": "claude"},
+        {"state": "error", "detail": "boom"},
+        {"state": "error"},
+    ):
+        said = activity.needs_say(agent)
+        assert render_en(said["msg"]) == said["text"]
 
 
 def test_timeline_items_carry_msg_matching_english_text(tmp_path: Path) -> None:
@@ -407,15 +365,7 @@ def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, 
     )
     assert nxt["msg"]["params"]["reason"]["msg"] == {"key": "PR #{n}: CI failed.", "params": {"n": 1}}
 
-    # 2. attention.attention does not interpolate raw English next_step
-    att = attention.attention({
-        "state": "to_merge", "reason": None, "pull_request": {}, "broken_link": False,
-        "liveness": None, "design_changed": False, "sensitive": [], "approval_waiting": False,
-        "runs": [], "next_step": "branch is pushed: open its PR",
-    })
-    assert att is not None and "branch is pushed" not in att["text"]
-
-    # 3. critique_warnings_say produces translatable messages matching English critique_warnings
+    # 2. critique_warnings_say produces translatable messages matching English critique_warnings
     critique = {"status": "reviewed", "blockers": ["missing rollback"], "too_fast": True, "elapsed_seconds": 3}
     msgs = design.critique_warnings_say("CHG-1", critique)
     assert [m["text"] for m in msgs] == design.critique_warnings("CHG-1", critique)
@@ -487,7 +437,7 @@ if (!mwNode.textContent.includes("GitHub CLI (gh) no está disponible")
 
 const doneCard = card({
   id: "CHG-1.1", change: "CHG-1", title: "Done task", state: "done", column: "done",
-  merged_at: "2026-12-27T10:00:00Z",
+  merged_at: "2026-12-27T10:00:00Z", card: mkCard("Done"),
   merge_warnings: ["the workspace of CHG-1.1 was kept: still running"],
   merge_warnings_msg: [{ text: "the workspace of CHG-1.1 was kept: still running",
     msg: { key: "The workspace of {task} was kept: {reason}", params: { task: "CHG-1.1", reason: "still running" } } }],

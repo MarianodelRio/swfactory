@@ -22,7 +22,7 @@ function clearSearchButton() {
 function planningView() {
   const changes = (data.changes || []).filter((c) => c.phase !== "rejected")
     .filter((c) => matches(c.id, c.title, c.group, ...(c.tasks || []).map((id) => (taskOf(id) || {}).title)));
-  const awaiting = changes.filter((c) => c.phase === "awaiting_approval" && !reviewing(c) && !c.revising && !designerBusy(c)).length;
+  const awaiting = changes.filter((c) => c.card.state === "Design ready").length;
   const ideas = (data.ideas || []).filter((i) => matches(i.title, i.text));
   const sub = [trn("{count} feature", changes.length),
     awaiting ? tr("{count} awaiting approval", { count: awaiting }) : null,
@@ -76,10 +76,6 @@ function rejectedBlock() {
         r.reason ? h("div", { class: "rej-reason clamp-2", title: r.reason }, r.reason) : null),
       h("span", { class: "faint", style: "font-size:12px" }, when(r.rejected_at))))) : null);
 }
-const designerWords = (item) => item.why ? msgText(item.why) : msgText(item.attention);
-const designerTerminal = (item, key, primary) => canAct() && item.attention && ["needs_you", "agent_stopped"].includes(item.attention.kind) && item.agent && item.agent.active && item.agent.status !== "created"
-  ? [button(tr("Open terminal"), { cls: primary ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key, onclick: () => focusTerminal({ run: item.agent.run }, key) }),
-     h("span", { class: "mob-only" }, tr("Answer it in its terminal on your computer"))] : null;
 function ideaOriginTag(origin) {
   if (!origin || (!origin.task && !origin.file)) return null;
   return h("span", { class: "tag", style: "margin-top:4px" },
@@ -95,29 +91,21 @@ function ideasBlock(ideas) {
   const rows = ideas.map((idea) => {
     const designing = idea.state === "designing";
     const ended = designing && (!idea.agent || !idea.agent.active);  // its designer's terminal is closed: it does not run
-    const w = idea.why;
-    const needsYou = w ? Boolean(idea.why_needs_you && w.code !== "idea_new") : Boolean(idea.attention);
-    return h("div", { class: "row" + (needsYou ? " amber" : "") },
-      ring(needsYou ? "waiting" : designing ? "design" : "rejected"),
+    const lit = cardLit(idea.card);
+    const cause = causeText(idea);
+    return h("div", { class: "row" + (lit ? " amber" : "") },
+      ring(lit ? "waiting" : designing ? "design" : "rejected"),
       h("div", { class: "grow" }, h("div", { class: "clamp-2", title: idea.text }, idea.title || idea.text),
         ideaOriginTag(idea.origin),
-        needsYou ? h("div", { class: "alert-line ell", title: w ? whyTooltip(w) : designerWords(idea) }, designerWords(idea)) : null),
-      ended ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent), tr("Designer ended"))
-      : needsYou ? h("span", { class: "st amber" }, avatar(idea.designing && idea.designing.agent), tr("Needs you"))
-      : designing ? h("span", { class: "st grey" }, avatar(idea.designing && idea.designing.agent),
-        tr("Designing"), " · ", when(idea.designing && idea.designing.started_at)) : h("span", { class: "faint", style: "font-size:12px" }, when(idea.created_at)),
-      canAct() ? (designing
-        ? (ended
-          ? [button(tr("Start a new agent"), { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
-             armedButton("drop:" + idea.id, tr("Dismiss"), tr("Dismiss idea?"), () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]
-          : [idea.designing && (idea.designing.run || idea.designing.terminal) && idea.agent.status !== "created"
-               ? button(tr("Open terminal"), { cls: idea.attention ? "sm primary desk" : "sm desk", icon: ICON.terminal(), key: "term:" + idea.id,
-                   onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
-             idea.attention ? h("span", { class: "mob-only" }, tr("Answer it in its terminal on your computer")) : null,
-             armedButton("drop:" + idea.id, tr("Dismiss"), tr("Dismiss idea?"), () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)])
-        : [button(tr("Edit"), { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
-           button(tr("Design"), { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }),
-           armedButton("drop:" + idea.id, tr("Dismiss"), tr("Dismiss idea?"), () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)]) : null);
+        cause ? h("div", { class: "alert-line ell", title: whyTooltip(idea.why) }, cause) : null),
+      h("span", { class: "st " + cardTone(idea.card) }, designing ? avatar(idea.designing && idea.designing.agent) : null, cardText(idea)),
+      h("span", { class: "faint", style: "font-size:12px" }, when(designing ? idea.designing && idea.designing.started_at : idea.created_at)),
+      canAct() ? [
+        designing ? null : button(tr("Edit"), { cls: "sm ghost", key: "edit:" + idea.id, onclick: () => editIdeaDialog(idea) }),
+        idea.card.button === "design" ? button(tr("Design"), { cls: "sm", key: "idea:" + idea.id, onclick: () => designDialog(idea) }) : null,
+        designing && !ended && idea.designing && (idea.designing.run || idea.designing.terminal) && idea.agent.status !== "created"
+          ? button(tr("Open terminal"), { cls: "sm desk", icon: ICON.terminal(), key: "term:" + idea.id, onclick: () => focusTerminal({ idea: idea.id }, "term:" + idea.id) }) : null,
+        armedButton("drop:" + idea.id, tr("Dismiss"), tr("Dismiss idea?"), () => act("drop:" + idea.id, "api/ideas/drop", { idea: idea.id }), "sm ghost", true)] : null);
   });
   const add = canAct() ? h("form", { class: "row add", onsubmit: (e) => { e.preventDefault();
       const text = ($("idea-input").value || "").trim(); if (!text) return;
@@ -170,7 +158,7 @@ const numId = (id) => Number((String(id).match(/\d+/) || [0])[0]);
 function progress(tasks) {
   if (!tasks.length) return null;
   const color = (t) => {
-    const tone = whyUi(t.why).tone;
+    const tone = toneOf(t);
     return tone === "grey" ? null : toneColor(tone);
   };
   return h("span", { class: "progress", title: tasks.map((t) => `${shortId(t.id)} ${phaseOf(t).text}`).join("\n") },
@@ -184,7 +172,7 @@ function featureRow(change) {
   const sendable = tasks.filter((t) => !t.todo && t.state === "ready");
   let actions = null;
   const blockers = change.critique && change.critique.status === "reviewed" ? change.critique.blockers.length : 0;
-  if (canAct() && change.phase === "awaiting_approval") {
+  if (canAct() && change.card.button === "approve") {
     actions = [button(tr("Read design"), { cls: "sm", onclick: () => openChange(change.id) }),
       approveControl(change, tr("Approve"), tr("Approve {id}?", { id: change.id }), "sm")];
   } else if (canAct() && sendable.length) {
@@ -192,28 +180,21 @@ function featureRow(change) {
       onclick: () => sendable.length === 1 ? sendToDo(sendable[0]) : runBatch(sendable, (t) => "todo:" + t.id, "api/tasks/todo",
         (t) => ({ task: t.id, remove: false }), (n) => trn("Sent {count} task to To do", n)) });
   }
-  const w = change.why;
-  const needsYou = w ? Boolean(change.why_needs_you && !["tasks_waiting", "tasks_need_you"].includes(w.code)) : Boolean(change.attention);
-  const designerNeeds = w
-    ? ["designer_asks", "designer_permission", "designer_unstarted", "designer_error", "designer_limit", "designer_idle"].includes(w.code)
-    : Boolean(change.attention && ["needs_you", "agent_stopped"].includes(change.attention.kind));
+  const lit = cardLit(change.card);
+  const cause = causeText(change);
   const header = h("div", { class: "feat-row", "data-key": "feat:" + change.id, role: "button", tabindex: "0", "aria-expanded": String(open),
       onclick: () => { toggleSet(ui.open, change.id); render(); },
       onkeydown: pressed((e) => e.currentTarget.click()) },
-    ring(needsYou ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
+    ring(lit ? "waiting" : phase.ring), h("span", { class: "mono id" }, change.id),
     h("span", { class: "titlebox" }, h("span", { class: "ell title" }, change.title,
       blockers ? [" ", h("span", { class: "tag warn", title: tr("The critical review left open blockers") }, trn("{count} blocker", blockers))] : null),
-      needsYou ? h("span", { class: "ell alert-line", title: w ? whyTooltip(w) : designerWords(change) }, designerWords(change)) : null),
-    h("span", { class: `st ${needsYou ? "amber" : phase.tone} who` }, designerNeeds ? tr("Designer needs you")
-      : reviewing(change) ? tr("Critical review running")
-      : change.revising ? tr("Designer is revising")
-      : designerBusy(change) ? tr("Designing")
-      : change.reapproval && change.phase === "awaiting_approval" ? tr("Changed, awaiting approval") : phase.label,
+      cause ? h("span", { class: "ell alert-line", title: whyTooltip(change.why) }, cause) : null),
+    h("span", { class: `st ${cardTone(change.card)} who` }, cardText(change),
       change.phase === "in_design" && change.designer ? avatar(change.designer) : null),
     progress(tasks) || h("span", { class: "progress" }), h("span", { class: "mono faint num n", style: "text-align:right" }, tasks.length ? `${merged}/${tasks.length}` : ""),
-    h("span", { class: "acts" }, designerTerminal(change, "term:" + change.id, !actions), actions),
+    h("span", { class: "acts" }, actions),
     h("span", { class: "fold", "aria-hidden": "true", "aria-expanded": String(open) }, ICON.chevron()));
-  return h("div", { class: "feat" + (needsYou ? " amber" : "") + (change.phase === "done" ? " done" : "") },
+  return h("div", { class: "feat" + (lit ? " amber" : "") + (change.phase === "done" ? " done" : "") },
     header, open ? featureBody(change, tasks) : null);
 }
 function featureBody(change, tasks) {

@@ -175,7 +175,8 @@ def test_ci_check_board_shows_the_pr_ci(project, tmp_path, capsys, fake_gh, monk
     monkeypatch.setattr(watch, "ci_cache", {})
     row = next(r for r in collect.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
     assert row["ci"]["status"] == "failed"
-    assert "CI failed" in row["attention"]["text"]
+    assert (row["card"]["state"], row["card"]["notify"]) == ("Stopped", True)
+    assert "CI failed" in row["card"]["cause"]
 
 
 def test_check_skips_ci_checks(project, counter, capsys):

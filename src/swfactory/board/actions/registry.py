@@ -23,6 +23,7 @@ _ORDERED: tuple[Action, ...] = (
     run.STOP_RUN,
     run.OPEN_RUN,
     task.CHECK_MERGE,
+    task.MERGE_TASK,
     task.PUBLISH_TASK,
     idea.ADD_IDEA,
     idea.EDIT_IDEA,

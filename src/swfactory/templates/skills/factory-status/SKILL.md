@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@18 -->
+<!-- factory-template: skills/factory-status@19 -->
 
 # /factory-status
 
@@ -26,7 +26,8 @@ request.
 `swfactory status --json` (mention its warnings), then answer what was asked; `--full` only when
 the question needs more (agent, workspace, checkpoint, AC, reviews, PR). Summarize status and
 failures in plain words with the decision needed; omit JSON or branch jargon unless asked. Name what
-needs the person: each task's `attention` and the summary's `awaiting_approval`. A session with
+needs the person: each task's and change's `card` with `notify` (its `state` and `cause`) and the summary's
+`awaiting_approval`. A session with
 liveness `unknown` is unknown, never dead; a missing checkpoint is a warning, not a crash.
 
 ## What the person asks
@@ -45,7 +46,7 @@ liveness `unknown` is unknown, never dead; a missing checkpoint is a warning, no
 - **Already merged** but not seen: `swfactory task merged <task> --json` (pass `--confirm` only
   when the person confirms it was squashed or rebased and merged outside GitHub). Merges are
   otherwise detected by themselves.
-- **Cleanup**, when `attention` offers it: ask, then `swfactory task cleanup <task> --json`, or
+- **Cleanup**, when `next_step` says `merged: cleanup pending`: ask, then `swfactory task cleanup <task> --json`, or
   `--keep` to stop offering.
 - **Memory** ("how is the memory?"): `swfactory memory check --json`, add your own reading
   (contradictions, outdated documents, `AGENTS.md` size) and propose a diff; they commit it.
