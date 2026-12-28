@@ -948,6 +948,11 @@ def test_merge_failure_reason_code_is_not_a_wait() -> None:
     assert board_pilot._merge_wait_reason({"reason": "ci_failed", "next_step": "CI is still running"}) is None
 
 
+def test_a_failed_verify_before_the_merge_is_a_failure_and_a_running_one_a_wait() -> None:
+    assert board_pilot._merge_wait_reason({"reason": "verify_failed", "next_step": "run task rework"}) is None
+    assert "verify_running" in board_pilot._WAIT_CODES
+
+
 def test_autopilot_retries_a_task_pushed_without_a_pull_request() -> None:
     task = SimpleNamespace(id=TASK, why_code="pushed_no_pr", published_at=None)
     facts = SimpleNamespace(landing_task=None, tasks=(task,))

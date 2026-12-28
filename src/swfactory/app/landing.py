@@ -51,7 +51,7 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
          state_root: Path, task_id: str | None = None, deferred: str = "",
          proven: str | None = None, checks: Callable[[Path], dict[str, Any]] | None = None,
          code_scanning: str = "off", gate: Callable[[str], str | None] | None = None,
-         pushed_ago: float | None = None) -> Result:
+         pushed_ago: float | None = None, on_update: Callable[[str], None] | None = None) -> Result:
     """Merge pull request `number` of `branch` into `base`. `minutes` is the most it waits in total
     (the turn and the CI together; 0 waits for nothing). `worktree` is where the branch is checked
     out. `deferred` names what the task left to CI. A pull request without CI is merged as it is only
@@ -62,7 +62,8 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
     (one that cannot be read does not stop it), `warn` reports them in the result, `off` asks nothing.
     `gate(tip)` is called with the final commit right before merging; if it returns a reason, the merge
     stops with it. `pushed_ago` is how many seconds ago the caller published the branch's last commit,
-    or None when its CI has had all the time it needs to register its checks."""
+    or None when its CI has had all the time it needs to register its checks. `on_update(commit)` is told
+    each commit made here by merging the base in."""
     started = time.monotonic()
     deadline = started + minutes * 60
     pushed = None if pushed_ago is None else started - pushed_ago
@@ -87,7 +88,7 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
         with locks.landing_turn(state_root, who) as (held, holder):
             if held:
                 return _land(branch, worktree, number, base, main_checkout, state_root, task_id, deferred,
-                             proven, checks, pushed, deadline, code_scanning, gate)
+                             proven, checks, pushed, deadline, code_scanning, gate, on_update)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             by = f"{holder.get('task', 'another task')} (since {holder.get('started_at', 'unknown')})"
@@ -100,7 +101,8 @@ def land(*, branch: str, worktree: Path | None, number: int, minutes: int, base:
 def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path, state_root: Path,
           task_id: str | None, deferred: str, proven: str | None,
           checks: Callable[[Path], dict[str, Any]] | None, pushed: float | None, deadline: float,
-          code_scanning: str = "off", gate: Callable[[str], str | None] | None = None) -> Result:
+          code_scanning: str = "off", gate: Callable[[str], str | None] | None = None,
+          on_update: Callable[[str], None] | None = None) -> Result:
     upstream = f"origin/{base}"
     updated: str | None = None
     while True:
@@ -114,7 +116,7 @@ def _land(branch: str, worktree: Path | None, number: int, base: str, main: Path
             return Result(False, f"PR #{number} was not merged: the branch {branch} or {upstream} is not here",
                           updated=updated, code="branch_missing")
         if not git.is_ancestor(upstream, tip, main):
-            outcome = _update(branch, worktree, number, upstream, task_id, state_root)
+            outcome = _update(branch, worktree, number, upstream, task_id, state_root, on_update)
             if isinstance(outcome, Result):
                 outcome.updated = updated
                 outcome.code = outcome.code or "update_failed"
@@ -183,7 +185,7 @@ def _verify_lock(state_root: Path, task_id: str | None) -> AbstractContextManage
 
 
 def _update(branch: str, worktree: Path | None, number: int, upstream: str, task_id: str | None,
-            state_root: Path) -> str | Result:
+            state_root: Path, on_update: Callable[[str], None] | None = None) -> str | Result:
     """Merge `upstream` into the branch in its worktree and push it: the new head, or why not."""
     stop = f"PR #{number} was not merged: {upstream} has commits the branch lacks, and "
     if worktree is None or not worktree.is_dir():
@@ -209,8 +211,11 @@ def _update(branch: str, worktree: Path | None, number: int, upstream: str, task
                 verify = f", run swfactory task verify {task_id}" if task_id else ""
                 return Result(False, stop + f"merging them conflicts in {', '.join(conflicts)}: run {update}, "
                               f"resolve the conflicts{verify} and publish again", conflicts=conflicts, code="conflicts")
+            merged = git.run(["rev-parse", "HEAD"], worktree)
+            if on_update is not None:  # before the push: the commit exists even if that fails
+                on_update(merged)
             git.push_branch(branch, worktree)
-            return git.run(["rev-parse", "HEAD"], worktree)
+            return merged
     except FactoryError as exc:
         return Result(False, stop + f"{exc.message}; fix that and publish again")
 

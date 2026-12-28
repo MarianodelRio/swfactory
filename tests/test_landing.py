@@ -2,6 +2,7 @@
 repositories (a clone of a bare remote) and the fake `gh`; the clock is fake, sleeping only moves it."""
 
 import contextlib
+import re
 
 import pytest
 from conftest import TASK, cli, git
@@ -11,6 +12,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as swgit
 from swfactory.app import landing
+from swfactory.core.output import FactoryError
 from swfactory.store import locks
 
 GREEN = [{"name": "test", "bucket": "pass"}]
@@ -361,7 +363,7 @@ def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(
     (work / shared).write_text("both\n", encoding="utf-8")
     git("commit", "-qam", "Merge main", cwd=work)
     code, out = publish_merge()
-    assert code == 0 and out["data"]["review_of_incoming"]["started"] is True
+    assert code == 0 and out["data"]["review_of_incoming"]["started"] is True, out
     _complete_incoming_review(finished, tmp_path, out["data"]["review_of_incoming"]["run"], verdict="pass")
     code, out = publish_merge()
     assert code == 0 and out["data"]["merged"], out
@@ -376,6 +378,125 @@ def test_a_commit_added_after_the_review_is_not_merged_automatically(finished, f
     assert code == 0, out
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert "1 commit(s) were added after" in out["data"]["next_step"] and "task rework" in out["data"]["next_step"]
+
+
+def _published_for_merge(finished, fake_gh, capsys, checks):  # noqa: F811
+    assert cli(capsys, "task", "publish", TASK)[0] == 0
+    fake_gh.set_pr(1, checks=checks)
+
+
+def _base_moves(repo, path):
+    repo.commit(path, "X = 1\n", f"base: {path}")
+    git("push", "-q", "origin", "main", cwd=repo.root)
+
+
+def _merge_base_by_hand(work):
+    git("fetch", "-q", "origin", cwd=work)
+    git("merge", "-q", "--no-edit", "origin/main", cwd=work)
+
+
+def _checks_commit(finished):  # noqa: F811
+    return finished["store"].read_task(TASK)["checks"]["commit"]
+
+
+def _merges(fake_gh):
+    return [c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]]
+
+
+@pytest.mark.parametrize("after_update", ["local", "ci"])
+def test_publish_verifies_a_base_merged_by_hand_unless_ci_confirms_it(
+    finished, fake_gh, capsys, clock, after_update  # noqa: F811
+):
+    repo, work = finished["repo"], finished["workspace"]
+    _published_for_merge(finished, fake_gh, capsys, GREEN)
+    config = repo.root / ".factory" / "config.toml"
+    config.write_text(config.read_text() + f'\n[verify]\nafter_update = "{after_update}"\n')
+    store = finished["store"]  # `after_update` is about `ci = true` checks
+    runs = [{**run, "ci": True} for run in store.read_task(TASK)["verification_runs"]]
+    store.update_task(TASK, lambda state: {**state, "verification_runs": runs}, "x")
+    before = _checks_commit(finished)
+    _base_moves(repo, "src/unrelated.py")
+    _merge_base_by_hand(work)
+    head = git("rev-parse", "HEAD", cwd=work)
+    code, out = publish_merge()
+    assert code == 0 and out["data"]["merged"] is True, out
+    assert _checks_commit(finished) == (head if after_update == "local" else before)
+
+
+def test_a_failed_verify_of_a_base_merged_by_hand_stops_the_merge(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, work = finished["repo"], finished["workspace"]
+    _published_for_merge(finished, fake_gh, capsys, GREEN)
+    _base_moves(repo, "src/broken.py")
+    _merge_base_by_hand(work)
+    config = repo.root / ".factory" / "config.toml"
+    text = config.read_text()
+    fails = """'python -c "import os, sys; sys.exit(os.path.exists(\\"src/broken.py\\"))"'"""
+    broken = re.sub(r"(?ms)^\[checks\]\n.*?(?=^\[|\Z)", lambda _: f"[checks]\ntest = {fails}\n\n", text)
+    assert broken != text
+    config.write_text(broken)
+    for _ in range(2):  # and the next try says the same, it is not left unable to verify
+        code, out = publish_merge()
+        assert code == 0 and (out["data"]["merged"], out["data"]["reason"]) == (False, "verify_failed"), out
+        assert f"swfactory task rework {TASK}" in out["data"]["next_step"]
+    assert _merges(fake_gh) == []
+    config.write_text(text)  # once it passes, `task verify` and publish merge it
+    assert cli(capsys, "task", "verify", TASK)[0] == 0
+    code, out = publish_merge()
+    assert code == 0 and out["data"]["merged"] is True, out
+
+
+def test_publish_does_not_verify_a_worktree_with_uncommitted_changes(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, work = finished["repo"], finished["workspace"]
+    _published_for_merge(finished, fake_gh, capsys, GREEN)
+    _base_moves(repo, "src/unrelated.py")
+    _merge_base_by_hand(work)
+    (work / "src" / "unrelated.py").write_text("X = 2\n", encoding="utf-8")
+    code, out = publish_merge()
+    assert code == 0 and (out["data"]["merged"], out["data"]["reason"]) == (False, "verify_needed"), out
+    assert _merges(fake_gh) == []
+
+
+def test_publish_waits_for_a_verify_that_is_already_running(finished, fake_gh, capsys, clock):  # noqa: F811
+    repo, work = finished["repo"], finished["workspace"]
+    _published_for_merge(finished, fake_gh, capsys, GREEN)
+    _base_moves(repo, "src/unrelated.py")
+    _merge_base_by_hand(work)
+    with locks.task_verify(finished["store"].root, TASK), pytest.raises(FactoryError) as raised:
+        publish_merge()
+    assert raised.value.code == "verify_running"
+    assert _merges(fake_gh) == []
+
+
+def test_a_base_merged_by_hand_while_publishing_is_not_merged(
+    finished, fake_gh, capsys, clock, monkeypatch  # noqa: F811
+):
+    repo, work = finished["repo"], finished["workspace"]
+    _published_for_merge(finished, fake_gh, capsys, GREEN)
+    wait, waited = landing._wait_for_ci, []
+
+    def meanwhile(*args):
+        answer = wait(*args)
+        if not waited:
+            _base_moves(repo, "src/unrelated.py")
+            _merge_base_by_hand(work)
+            git("push", "-q", cwd=work)
+        waited.append(1)
+        return answer
+
+    monkeypatch.setattr(landing, "_wait_for_ci", meanwhile)
+    code, out = publish_merge()
+    assert code == 0 and (out["data"]["merged"], out["data"]["reason"]) == (False, "verify_needed"), out
+    assert [c for c in fake_gh.calls() if c[:2] == ["pr", "merge"]] == []
+
+
+def test_the_base_merged_by_publish_itself_is_left_to_the_ci(finished, fake_gh, capsys, clock):  # noqa: F811
+    _published_for_merge(finished, fake_gh, capsys, RUNNING)
+    _base_moves(finished["repo"], "src/unrelated.py")
+    code, out = publish_merge()  # merges the base in; its CI is still running
+    assert code == 0 and out["data"]["reason"] == "ci_pending", out
+    fake_gh.set_pr(1, checks=GREEN)
+    code, out = publish_merge()
+    assert code == 0 and out["data"]["merged"] is True, out
 
 
 def test_gate_stops_merge_with_tip_after_update_and_ci(env):

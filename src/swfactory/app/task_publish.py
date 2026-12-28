@@ -25,6 +25,7 @@ from swfactory.app import (
     task_execution,
     task_merges,
     task_remote_checks,
+    task_verify,
 )
 from swfactory.app.task_context import Context
 from swfactory.core import clock, system
@@ -185,12 +186,14 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
         finished_at = commits[-1] if commits else None
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
-        added = _added_after(finished_at, branch, base, ctx) if merge else 0
-        if added:
-            blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
-                       f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
-                       "--feedback \"<what changed>\", or merge the PR yourself")
-            reason = "commits_added"
+        uncovered = (_uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx)
+                     if merge else None)
+        if uncovered and uncovered[0] == "verify_needed":
+            uncovered = _verify_head(task_id, task, str(finished_at), branch, base, pull_request["number"], ctx,
+                                     warnings)
+            record = ctx.store.read_task(task_id) or record
+        if uncovered:
+            reason, blocker = uncovered
             warnings.append(blocker)
         elif merge:
             left_checks, left_acceptance = task_evidence.deferred_to_ci(
@@ -202,10 +205,14 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 minutes=wait_ci, base=base, main_checkout=ctx.main_checkout, state_root=ctx.store.root,
                 task_id=task_id, deferred=deferred, proven=finished_at,
                 checks=lambda folder: task_execution.run_checks(folder, ctx)[0], code_scanning=scan_mode,
-                gate=_incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
+                gate=_merge_gate(
+                    lambda: _uncovered(task_id, task, finished_at, branch, base, pull_request["number"], ctx),
+                    _incoming_gate(task_id, task, pull_request["number"], base, cfg, ctx, warnings, gate_out),
+                    gate_out),
+                on_update=lambda commit: _record_base_merge(task_id, commit, ctx),
                 pushed_ago=_published_ago(record))
             merged, ci, blocker, conflicts = landed.merged, landed.ci, landed.reason, landed.conflicts
-            reason = landed.code
+            reason = gate_out.get("uncovered") or landed.code
             if reason == "review_gate" and gate_out.get("review_of_incoming", {}).get("started"):
                 reason = "incoming_review"
             scan = landed.code_scanning
@@ -332,13 +339,97 @@ def _incoming_gate(task_id: str, task: dict[str, Any], pr_number: int, base: str
 
 
 def _added_after(finished_at: str | None, branch: str, base: str, ctx: Context) -> int:
-    """Commits of the branch made after the task was finished, other than the base merged in (with its
-    conflicts resolved, which the CI or the checks of `landing` test)."""
+    """Commits of the branch made after the task was finished, other than merges (`_hand_merged` looks at
+    those)."""
     if not finished_at:
         return 0
+    return len(_since_finish(finished_at, branch, base, "--no-merges", ctx))
+
+
+def _since_finish(finished_at: str, branch: str, base: str, which: str, ctx: Context) -> list[str]:
+    """The `which` (`--merges`, `--no-merges`) commits of the branch made after `finished_at`, the base's
+    own ones aside."""
     cwd, upstream = ctx.main_checkout, f"origin/{base}"
     skip = [f"^{upstream}"] if git.ref_exists(upstream, cwd) else []
-    return len(git.run(["rev-list", "--no-merges", f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split())
+    return git.run(["rev-list", which, f"refs/heads/{branch}", f"^{finished_at}", *skip], cwd).split()
+
+
+def _uncovered(task_id: str, task: dict[str, Any], finished_at: str | None, branch: str, base: str,
+               number: int, ctx: Context) -> tuple[str, str] | None:
+    """Why the branch holds something nothing has verified, as a code and the next step, or None."""
+    stop = f"PR #{number} was not merged: "
+    if added := _added_after(finished_at, branch, base, ctx):
+        return "commits_added", (
+            f"{stop}{added} commit(s) were added after the task was finished, so its checks and review do not "
+            f"cover them; run swfactory task rework {task_id} --feedback \"<what changed>\", or merge the PR "
+            "yourself")
+    if finished_at and _hand_merged(task_id, task, finished_at, branch, base, ctx):
+        return "verify_needed", (
+            f"{stop}{base} was merged into {branch} after the task was finished and no passed verify covers the "
+            f"result; run swfactory task verify {task_id}, then publish again")
+    return None
+
+
+def _hand_merged(task_id: str, task: dict[str, Any], finished_at: str, branch: str, base: str,
+                 ctx: Context) -> bool:
+    """Whether a merge made after the finish, not by publish itself (its CI proves those), is not covered
+    by the last passed verify. `[verify] after_update` and docs-only rules apply as for any base update."""
+    record = ctx.store.read_task(task_id)
+    assert record is not None
+    ours = record.get("base_merges") or []
+    merges = [c for c in _since_finish(finished_at, branch, base, "--merges", ctx) if c not in ours]
+    if not merges:
+        return False
+    if not task_evidence.last_verify_passed(record):
+        return True
+    checks = record["checks"]
+    assert checks is not None
+    if all(git.is_ancestor(c, checks["commit"], ctx.main_checkout) for c in merges):
+        return False
+    judge = task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx)
+    return judge is None or task_evidence.stale_checks_reason(record, judge) is not None
+
+
+def _verify_head(task_id: str, task: dict[str, Any], finished_at: str, branch: str, base: str, number: int,
+                 ctx: Context, warnings: list[str]) -> tuple[str, str] | None:
+    """Run the task's verify on the head about to be merged, which nothing covers: None once it passes."""
+    stop = f"PR #{number} was not merged: {base} was merged into {branch} after the task was finished, and "
+    record = ctx.store.read_task(task_id)
+    assert record is not None
+    cwd = task_context.workspace_path(record)
+    if (not cwd.is_dir() or git.head(cwd) != git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
+            or git.uncommitted(cwd)[0]):
+        return "verify_needed", (
+            f"{stop}it cannot be verified: its worktree is missing, on another commit or has uncommitted changes; "
+            f"leave it at the last commit of {branch} and publish again")
+    data, more = task_verify.verify(task_id, ctx)
+    warnings.extend(more)
+    if data["status"] == "pass" and not _hand_merged(task_id, task, finished_at, branch, base, ctx):
+        return None
+    failed = ", ".join(item["id"] for item in data["failed"]) or "the worktree changed while it ran"
+    return "verify_failed", (
+        f"{stop}the verify of the result did not pass ({failed}); run swfactory task rework {task_id} "
+        "--feedback \"<what to fix>\"")
+
+
+def _record_base_merge(task_id: str, commit: str, ctx: Context) -> None:
+    def apply(state: State) -> State:
+        state["base_merges"] = [*(state.get("base_merges") or []), commit]
+        return state
+
+    ctx.store.update_task(task_id, apply, "base_merge")
+
+
+def _merge_gate(uncovered: Callable[[], tuple[str, str] | None], then: Callable[[str], str | None] | None,
+                out: dict[str, Any]) -> Callable[[str], str | None]:
+    """The last look before merging: the branch may have changed while publish waited."""
+    def gate(tip: str) -> str | None:
+        if found := uncovered():
+            out["uncovered"], why = found
+            return why
+        return then(tip) if then else None
+
+    return gate
 
 
 def mark_proven(commit: str, words: str, ctx: Context) -> list[str]:

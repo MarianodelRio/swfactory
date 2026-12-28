@@ -35,7 +35,7 @@ _SKIP_CODES = frozenset({
     "ci_fix_used",
     "ci_not_failed",
 })
-_WAIT_CODES = frozenset({"publish_running", "agent_limited", "start_running", "ci_pending"})
+_WAIT_CODES = frozenset({"publish_running", "verify_running", "agent_limited", "start_running", "ci_pending"})
 # Trying again cannot help: the person is asked at once.
 _HOLD_CODES = frozenset({"ci_cancelled", "ci_log_unavailable", "lead_not_started"})
 _MERGE_WAITS = {

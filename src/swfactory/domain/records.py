@@ -622,6 +622,7 @@ class TaskRecord(TypedDict):
     rework: NotRequired[list[ReworkEntry]]
     ci_fix: NotRequired[CiFixRecord]
     ci_since: NotRequired[dict[str, Any]]  # `head`, `pr` and when they were first published (`at`)
+    base_merges: NotRequired[list[str]]  # commits `task publish` made by merging the base into the branch
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
     approval_wait: NotRequired[ApprovalWait | None]
