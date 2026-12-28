@@ -204,11 +204,10 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
         chosen, warnings = reviewers.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
-        mcp = task_context.task_config(ctx)["agents"]["mcp"]
+        cfg = task_context.task_config(ctx)
+        mcp = cfg["agents"]["mcp"]
         warnings += agents.warnings(lead, mcp, ctx.main_checkout)
-        prompt = design_brief(idea)
-        if provider_note := agents.prompt_note(lead, "designer"):
-            prompt += f"\n{provider_note}"
+        prompt = spawn.launch_prompt(design_brief(idea), lead, "designer", cfg)
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
                                prompt, str(ctx.main_checkout), f"{idea['id']} · design",
                                chosen["model"], chosen["effort"], where, mcp=mcp)
@@ -389,9 +388,10 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
                            EXIT_PRECONDITION, next=f"tell its designer in its own terminal, or run /factory-design "
                                                    f"to revise {change}")
     if fresh and not run.get("session_id"):
-        brief = f"/factory-design revise {change}: the person asks for changes before approving: {text}"
-        if provider_note := agents.prompt_note(run["provider"], "designer"):
-            brief += f"\n{provider_note}"
+        brief = spawn.launch_prompt(
+            f"/factory-design revise {change}: the person asks for changes before approving: {text}",
+            run["provider"], "designer", task_context.task_config(ctx),
+        )
         terminal = run.get("terminal")
         where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
         started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
@@ -440,11 +440,13 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
     chosen, warnings = reviewers.launch_choices(None, None, ctx)
     lead = chosen["agent"]
     assert lead is not None
-    mcp = task_context.task_config(ctx)["agents"]["mcp"]
+    cfg = task_context.task_config(ctx)
+    mcp = cfg["agents"]["mcp"]
     warnings += agents.warnings(lead, mcp, ctx.main_checkout)
-    brief = f"/factory-design revise {change}: requested by {task_id}: {text}"
-    if provider_note := agents.prompt_note(lead, "designer"):
-        brief += f"\n{provider_note}"
+    brief = spawn.launch_prompt(
+        f"/factory-design revise {change}: requested by {task_id}: {text}",
+        lead, "designer", cfg,
+    )
     started = spawn.start(root, {"kind": "change", "id": change}, "designer", lead, brief,
                           str(ctx.main_checkout), f"{change} · design",
                           chosen["model"], chosen["effort"], where, mcp=mcp)

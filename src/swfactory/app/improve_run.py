@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from swfactory.adapters.agents import commands as agents
 from swfactory.app import activity, improve, reviewers, spawn, task_context
 from swfactory.app.task_context import Context
 from swfactory.core import languages, system
@@ -38,11 +37,13 @@ def start(since: str | None, all_sessions: bool, agent: str | None,
         chosen, warnings = reviewers.launch_choices(agent, None, ctx)
         lead = chosen["agent"]
         assert lead is not None  # launch_choices refuses a missing lead
-        mcp = task_context.task_config(ctx)["agents"]["mcp"]
+        cfg = task_context.task_config(ctx)
+        mcp = cfg["agents"]["mcp"]
         scope = "all" if all_sessions else str(since)
-        prompt = "/factory-improve --all" if all_sessions else f"/factory-improve --since {since}"
-        if provider_note := agents.prompt_note(lead, ROLE):
-            prompt += f"\n{provider_note}"
+        prompt = spawn.launch_prompt(
+            "/factory-improve --all" if all_sessions else f"/factory-improve --since {since}",
+            lead, ROLE, cfg,
+        )
         launched = spawn.start(ctx.store.root, SUBJECT.copy(), ROLE, lead, prompt, str(ctx.main_checkout), TITLE,
                                chosen["model"], chosen["effort"], where, mcp=mcp)
         shown = {"agent": lead, "model": chosen["model"], "run": launched["id"], "scope": scope,

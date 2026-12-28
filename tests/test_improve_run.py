@@ -41,7 +41,8 @@ def test_improve_start_launches_in_main_checkout_and_refuses_concurrent(project,
 
     run = runs.read(store.root, out["data"]["run"])
     assert run is not None
-    assert run["prompt"] == "/factory-improve --since 2026-12-01"
+    assert run["prompt"].splitlines()[0] == "/factory-improve --since 2026-12-01"
+    assert "Write to the person in English" in run["prompt"]
     assert (run["provider"], run["role"], run["subject"], run["cwd"]) == (
         "claude", "analyst", {"kind": "improve", "id": "repo"}, str(project.root),
     )
@@ -60,7 +61,8 @@ def test_improve_start_launches_in_main_checkout_and_refuses_concurrent(project,
     assert out3["data"]["run"] != run["id"]
     run3 = runs.read(store.root, out3["data"]["run"])
     assert run3 is not None
-    assert run3["prompt"] == "/factory-improve --all"
+    assert run3["prompt"].splitlines()[0] == "/factory-improve --all"
+    assert "Write to the person in English" in run3["prompt"]
     assert run3["provider"] == "codex"
 
 

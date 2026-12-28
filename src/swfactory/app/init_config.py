@@ -156,7 +156,9 @@ def add_missing_keys(body: str) -> tuple[str, list[dict[str, Any]], list[str]]:
         data = tomllib.loads(body)
         present = data.get(table, {})
         old_review = table == "review" and any(key in present for key in config.OLD_REVIEW_KEYS)
-        missing = {key: value for key, value in config.DEFAULTS[table].items()
+        missing = {key: (present["artifacts"] if table == "language" and key == "person"
+                         and isinstance(present.get("artifacts"), str) else value)
+                   for key, value in config.DEFAULTS[table].items()
                    if key not in present and (table, key) not in UNWRITTEN_KEYS
                    and not (old_review and key == "mode")
                    and not (key == "max_failed_rounds" and "max_rounds" in present)}

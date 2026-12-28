@@ -10,14 +10,18 @@ Contents: 1 Language · 2 Checks · 3 What CI proves · 4 Environment and worktr
 
 ## 1. Language
 
-- Evidence: the language of recent commits, PRs and docs.
-- Recommend: the one the team already writes, offering the languages from the plan's `languages`
-  list (`code`, `name`, `native`) and writing the chosen code (e.g. `es`) to `[language] artifacts`.
-- Alternatives: another catalog language. A language outside the catalog only if the person asks
-  for it.
-- Changes: `[language] artifacts` and the language named in `AGENTS.md`. This one setting sets both
-  what agents write and the board's language; a language outside the catalog is still allowed for
-  what agents write, and the board then shows its default language, English.
+- Evidence: the language of recent commits, PRs and docs, and the language the person writes in.
+- Recommend: for `[language] artifacts`, the one the team already writes, offering the languages
+  from the plan's `languages` list (`code`, `name`, `native`) and writing the chosen code (e.g.
+  `es`); for `[language] person`, default to that same artifacts language, or ask if the person
+  speaks a different language to agents (for example, English artifacts with Spanish replies).
+- Alternatives: another catalog language, or a language outside the catalog only if the person
+  asks for it.
+- Changes: `[language] artifacts`, `[language] person` (every launched agent writes to the person
+  in this language and in plain functional words), and the language named in `AGENTS.md`.
+  `artifacts` sets both what agents write in the repository and the board's language; a language
+  outside the catalog is still allowed for what agents write, and the board then shows its default
+  language, English.
 
 ## 2. Checks
 

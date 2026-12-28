@@ -4,8 +4,12 @@ statuses, headings of files other tools read and code stay as they are, and noth
 
 from __future__ import annotations
 
-# `[language] artifacts` values that mean Spanish: a code (`es`, `es-ES`, `es_MX`) or the name.
+# `[language] artifacts` / `person` values that mean Spanish: a code (`es`, `es-ES`, `es_MX`) or the name.
 SPANISH = ("es", "spanish", "español", "espanol", "castellano")
+# Language codes written out by name; any other value is used as written.
+LANGUAGE_NAMES = {"ca": "Catalan", "de": "German", "en": "English", "es": "Spanish", "fr": "French",
+                  "it": "Italian", "ja": "Japanese", "ko": "Korean", "nl": "Dutch", "pl": "Polish",
+                  "pt": "Portuguese", "ru": "Russian", "zh": "Chinese"}
 
 # English template -> Spanish template, with the same `{fields}`.
 ES = {
@@ -45,6 +49,15 @@ ES = {
 
 def is_spanish(language: str) -> bool:
     return language.strip().lower().replace("_", "-").split("-")[0] in SPANISH
+
+
+def display_name(language: str) -> str:
+    """Human-readable name for a `[language]` setting; unknown codes or names are returned as written."""
+    clean = language.strip()
+    primary = clean.replace("_", "-").split("-", 1)[0].lower()
+    if primary in SPANISH:
+        return "Spanish"
+    return LANGUAGE_NAMES.get(primary, clean)
 
 
 def text(language: str, english: str, **fields: object) -> str:
