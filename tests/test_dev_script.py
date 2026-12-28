@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -776,3 +777,106 @@ def test_launch_brief_rotates_previous_assignment(dev_env: DevEnv, tmp_path: Pat
     res_missing = dev_env.run("launch", str(wt), "--brief", str(tmp_path / "missing.md"))
     assert res_missing.returncode == 1
     assert (wt / ".dev" / "assignment.md").read_text(encoding="utf-8") == "Followup brief\n"
+
+
+def _load_dev_module() -> Any:
+    spec = importlib.util.spec_from_file_location("swfactory_dev_script", DEV_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize(
+    ("jobs", "expected_macos", "expected_windows"),
+    [
+        # shard 1 failure + shard 2 success -> failure
+        (
+            [
+                {"name": "test (windows-latest, shard 1)", "conclusion": "failure"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "success"},
+                {"name": "test (macos-latest, shard 1)", "conclusion": "failure"},
+                {"name": "test (macos-latest, shard 2)", "conclusion": "success"},
+            ],
+            "failure",
+            "failure",
+        ),
+        # shard 1 success + shard 2 failure -> failure
+        (
+            [
+                {"name": "test (windows-latest, shard 1)", "conclusion": "success"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "failure"},
+            ],
+            "pending",
+            "failure",
+        ),
+        # shard 1 cancelled + shard 2 success -> cancelled
+        (
+            [
+                {"name": "test (windows-latest, shard 1)", "conclusion": "cancelled"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "success"},
+            ],
+            "pending",
+            "cancelled",
+        ),
+        # shard 1 pending (None) + shard 2 success -> pending
+        (
+            [
+                {"name": "test (windows-latest, shard 1)", "conclusion": None},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "success"},
+            ],
+            "pending",
+            "pending",
+        ),
+        # all shards success -> success
+        (
+            [
+                {"name": "test (macos-latest, shard 1)", "conclusion": "success"},
+                {"name": "test (macos-latest, shard 2)", "conclusion": "success"},
+                {"name": "test (windows-latest, shard 1)", "conclusion": "success"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "success"},
+            ],
+            "success",
+            "success",
+        ),
+        # failure-like conclusions beat cancelled/pending/success
+        (
+            [
+                {"name": "test (windows-latest, shard 1)", "conclusion": "cancelled"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "timed_out"},
+                {"name": "test (windows-latest, shard 3)", "conclusion": None},
+            ],
+            "pending",
+            "timed_out",
+        ),
+        # skipped + success -> success; all skipped -> skipped
+        (
+            [
+                {"name": "test (macos-latest, shard 1)", "conclusion": "skipped"},
+                {"name": "test (macos-latest, shard 2)", "conclusion": "skipped"},
+                {"name": "test (windows-latest, shard 1)", "conclusion": "skipped"},
+                {"name": "test (windows-latest, shard 2)", "conclusion": "success"},
+            ],
+            "skipped",
+            "success",
+        ),
+    ],
+)
+def test_os_ci_summary_aggregates_shards(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    jobs: list[dict[str, Any]],
+    expected_macos: str,
+    expected_windows: str,
+) -> None:
+    dev = _load_dev_module()
+
+    def fake_gh(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ("run", "list"):
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps([{"databaseId": 42}]), stderr="")
+        if args[:2] == ("run", "view"):
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"jobs": jobs}), stderr="")
+        raise AssertionError(f"unexpected _gh call: {args}")
+
+    monkeypatch.setattr(dev, "_gh", fake_gh)
+    assert dev._os_ci_summary("abc123", tmp_path) == (expected_macos, expected_windows)
