@@ -14,7 +14,8 @@
     "/api/ideas/design",
     "/api/improve/start",
     "/api/pilot/mode",
-    "/api/pilot/pause"
+    "/api/pilot/pause",
+    "/api/config"
   ],
   "get": [
     "/health",

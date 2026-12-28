@@ -100,56 +100,50 @@ function renderNow() {
     $("pilot").hidden = !(data && data.pilot);
     if ($("pilot").hidden && pilotOpen) setPilotOpen(false);
   }
-  $("usage").hidden = !visibleUsage().length;
-  if ($("usage").hidden && usageOpen) setUsageOpen(false);
-  $("base").hidden = !data.base; $("base").textContent = data.base || "";
-  for (const view of ["planning", "development"]) {
-    $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
-    const n = (data.counts || {})[view] || 0;
-    $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
-    $("count-" + view).className = "count attn";
+  if ($("quick")) {
+    const hasQuick = Boolean(data && data.quick && data.quick.length);
+    $("quick").hidden = !hasQuick;
+    if (!hasQuick && quickOpen) setQuickOpen(false);
   }
+  if ($("activity")) {
+    $("activity").hidden = !(data && data.pilot);
+    if ($("activity").hidden && activityOpen) setActivityOpen(false);
+  }
+  for (const view of ["planning", "development"]) {
+    if ($("tab-" + view)) $("tab-" + view).setAttribute("aria-selected", String(ui.view === view));
+    if ($("count-" + view)) {
+      const n = (data.counts || {})[view] || 0;
+      $("count-" + view).hidden = !n; $("count-" + view).textContent = n;
+      $("count-" + view).className = "count attn";
+    }
+  }
+  if (ui.drawer && configOpen) setConfigOpen(false);
   updateTitle();
-  renderAnalyze();
+  syncSearchBar();
   const sameView = ui.view === renderedView;
   const nextDevOrder = ui.view === "development" ? devOrderKey() : "";
   const shouldFlip = sameView && (ui.view !== "development" || nextDevOrder !== renderedDevOrder);
   renderedView = ui.view;
   renderedDevOrder = nextDevOrder;
   flipCards($("main"), shouldFlip, () =>
-    keepingFocus($("main"), () => $("main").replaceChildren(ui.view === "planning" ? planningView() : developmentView())));
+    keepingFocus($("main"), () => $("main").replaceChildren(
+      ui.view === "planning" ? planningView() : developmentView())));
   if (ui.drawer) renderDrawer();
+  if (configOpen) renderConfig();
   tick();
 }
-function renderAnalyze() {
-  const btn = $("analyze");
-  if (!btn) return;
-  if (!canAct()) { btn.hidden = true; return; }
-  btn.hidden = false;
-  const a = data && data.analysis;
-  const active = Boolean(a && a.agent && a.agent.active);
-  const attn = a && a.attention;
-  if (active && attn) {
-    btn.className = "btn sm desk analyze-attn";
-    btn.title = msgText(attn) || tr("Analysis needs you");
-    btn.replaceChildren(h("i", { class: "dot amber" }), " ", tr("Analysis needs you"));
-    btn.onclick = () => focusTerminal({ run: a.agent.run }, "term:" + a.agent.run);
-  } else if (active) {
-    btn.className = "btn sm ghost desk";
-    btn.title = tr("Usage analysis is running");
-    btn.replaceChildren(h("i", { class: "dot blue" }), " ", tr("Analyzing…"));
-    btn.onclick = () => analyzeStatusDialog(a);
-  } else {
-    btn.className = "btn sm ghost desk";
-    btn.title = a && a.last_at ? tr("Analyze past sessions (last: {at})", { at: a.last_at }) : tr("Analyze past sessions (/factory-improve)");
-    btn.replaceChildren(tr("Analyze"));
-    btn.onclick = () => analyzeDialog();
-  }
+function syncSearchBar() {
+  const bar = $("search-bar"), input = $("search");
+  if (!bar || !input) return;
+  const active = Boolean(ui.query.trim()) || document.activeElement === input;
+  bar.hidden = !active;
+  syncSearchIcons();
 }
 let pilotKey = "", pilotOpen = false;
 function setPilotOpen(open) {
   pilotOpen = open;
-  if (open && usageOpen) setUsageOpen(false);
+  if (open && quickOpen) setQuickOpen(false);
+  if (open && activityOpen) setActivityOpen(false);
   $("pilot-btn").setAttribute("aria-expanded", String(open));
   $("pilot-panel").hidden = !open;
   if (open) { pilotKey = ""; renderPilot(); }
@@ -157,32 +151,14 @@ function setPilotOpen(open) {
 function renderPilot() {
   if (!data || !data.pilot || !$("pilot-btn")) return;
   pilotButton($("pilot-btn"));
+  pauseButton($("pause-btn"));
   if (!pilotOpen) return;
   const eng = data.pilot.engine || {};
-  const busy = [ui.pending["pilot:mode"], ui.pending["pilot:pause"], ui.pending["pilot:max"], ui.pending["pilot:quota"]].join(",");
-  const key = JSON.stringify([data.pilot, busy, Boolean(ui.armed["pilot:autopilot"]), eng.last_tick_at ? ago(eng.last_tick_at) : ""]);
-  const typing = document.activeElement && document.activeElement.tagName === "INPUT"
-    && $("pilot-panel").contains(document.activeElement);  // never rebuild a field the person is typing in
-  if (key !== pilotKey && !typing) {
+  const busy = Boolean(ui.pending["pilot:mode"]);
+  const key = JSON.stringify([data.pilot.mode, data.pilot.paused, eng.running, eng.error, busy]);
+  if (key !== pilotKey) {
     pilotKey = key;
     $("pilot-panel").replaceChildren(...pilotPanel());
-  }
-}
-let usageKey = "", usageOpen = false;
-function setUsageOpen(open) {
-  usageOpen = open;
-  if (open && pilotOpen) setPilotOpen(false);
-  $("usage-btn").setAttribute("aria-expanded", String(open));
-  $("usage-panel").hidden = !open;
-  if (open) { usageKey = ""; renderUsage(); }
-}
-function renderUsage() {
-  if (!data) return;
-  const key = usageStateKey();
-  if (key !== usageKey) {
-    usageKey = key;
-    usageButton($("usage-btn"));
-    if (usageOpen) $("usage-panel").replaceChildren(...usagePanel());
   }
 }
 let lastAtTick = 0;
@@ -196,35 +172,20 @@ function tick() {
         if (node.textContent !== text) node.textContent = text;
       }
     }
-    renderUsage();  // a window that resets empties without new data
     renderPilot();
+    renderQuick();
+    renderActivity();
+    configButton($("config-btn"));
+    if (configOpen) renderConfig();
   }
-  const live = $("live");
-  if (EMBEDDED) {
-    if (!data) return;
-    live.className = "live snapshot"; live.title = "";
-    $("updated").textContent = tr("Snapshot · {at}", { at: fmtDateTime(data.generated_at) });
-    return;
-  }
-  if (!data && !failing) return;
-  live.className = "live" + (failing ? " stale" : "");
-  $("updated").textContent = failing ? tr("Board unreachable") : tr("Live");
-  live.title = failing ? tr("Board unreachable") : tr("Updated {ago}", { ago: ago(new Date(fetchedAt).toISOString()) });
 }
-// The button names the theme it switches to. Until the person chooses, the page follows the system.
+// The theme follows the system until the person chooses in Config.
 let theme = document.documentElement.dataset.theme;
 function setTheme(wanted) {
   theme = wanted;
   document.documentElement.dataset.theme = theme;
-  const other = theme === "dark" ? tr("Light") : tr("Dark");
-  $("theme").title = theme === "dark" ? tr("Switch to light") : tr("Switch to dark");
-  $("theme").replaceChildren(theme === "dark" ? ICON.sun() : ICON.moon(), h("span", {}, other));
 }
-function toggleTheme() {
-  setTheme(theme === "dark" ? "light" : "dark");
-  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable: until the page closes */ }
-}
-SYSTEM_DARK.addEventListener("change", () => { if (!savedTheme()) setTheme(SYSTEM_DARK.matches ? "dark" : "light"); });
+SYSTEM_DARK.addEventListener("change", () => { if (!savedTheme()) { setTheme(SYSTEM_DARK.matches ? "dark" : "light"); if (configOpen) renderConfig(); } });
 const NOTIFY_KEY = "swfactory.notify";
 let notifyOn = false;
 try { notifyOn = localStorage.getItem(NOTIFY_KEY) === "1"; } catch (e) { notifyOn = false; }
@@ -233,25 +194,7 @@ const notifyActive = () => notifySupported() && notifyOn && Notification.permiss
 function saveNotify(on) {
   notifyOn = on;
   try { localStorage.setItem(NOTIFY_KEY, on ? "1" : "0"); } catch (e) { /* storage unavailable */ }
-  renderNotify();
-}
-function renderNotify() {
-  const btn = $("notify");
-  if (!btn) return;
-  if (!notifySupported()) { btn.hidden = true; return; }
-  btn.hidden = false;
-  if (Notification.permission === "denied") {
-    btn.disabled = true;
-    btn.removeAttribute("aria-pressed");
-    btn.title = tr("Notifications are blocked in browser settings");
-    btn.replaceChildren(ICON.bell(), h("span", {}, tr("Alerts blocked")));
-    return;
-  }
-  const active = notifyActive();
-  btn.disabled = false;
-  btn.setAttribute("aria-pressed", String(active));
-  btn.title = active ? tr("Turn off notifications for tasks that need you") : tr("Notify when a task starts to need you");
-  btn.replaceChildren(ICON.bell(), h("span", {}, active ? tr("Alerts on") : tr("Alerts")));
+  if (configOpen) renderConfig();
 }
 function toggleNotify() {
   if (!notifySupported() || Notification.permission === "denied") return;
@@ -379,48 +322,65 @@ function route() {
   else if ((data.ideas || []).some((i) => i.id === wanted)) { ui.view = "planning"; openIdea(wanted); }
 }
 
+function openSearch() {
+  if ($("search-bar")) $("search-bar").hidden = false;
+  if ($("search")) $("search").focus();
+}
+
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));
-$("scrim").addEventListener("click", closeDrawer);
+$("scrim").addEventListener("click", () => { if (configOpen) setConfigOpen(false); if (ui.drawer) closeDrawer(); });
 let searching = 0;
 function syncSearchIcons() {
-  const has = Boolean($("search").value);
-  if ($("search-kbd")) $("search-kbd").hidden = has;
+  const has = Boolean($("search") && $("search").value);
   if ($("search-clear")) $("search-clear").hidden = !has;
 }
 $("search").addEventListener("input", (e) => { ui.query = e.target.value; syncSearchIcons(); clearTimeout(searching); searching = setTimeout(render, 100); });
+$("search").addEventListener("blur", () => { if (!ui.query.trim() && $("search-bar")) $("search-bar").hidden = true; });
 if ($("search-clear")) $("search-clear").addEventListener("click", (e) => {
   e.preventDefault(); ui.query = ""; $("search").value = ""; syncSearchIcons(); $("search").focus(); render();
 });
 if ($("pilot-btn")) $("pilot-btn").addEventListener("click", (e) => { e.stopPropagation(); setPilotOpen(!pilotOpen); });
-$("usage-btn").addEventListener("click", (e) => { e.stopPropagation(); setUsageOpen(!usageOpen); });
+if ($("quick-btn")) $("quick-btn").addEventListener("click", (e) => { e.stopPropagation(); setQuickOpen(!quickOpen); });
+if ($("activity-btn")) $("activity-btn").addEventListener("click", (e) => { e.stopPropagation(); setActivityOpen(!activityOpen); });
+if ($("config-btn")) $("config-btn").addEventListener("click", () => setConfigOpen(!configOpen));
 document.addEventListener("click", (e) => {
-  if (usageOpen && !$("usage").contains(e.target)) setUsageOpen(false);
-  if (pilotOpen && $("pilot") && !$("pilot").contains(e.target)) setPilotOpen(false);
+  const inside = (id) => e.composedPath ? e.composedPath().includes($(id)) : $(id).contains(e.target);
+  if (quickOpen && $("quick") && !inside("quick")) setQuickOpen(false);
+  if (activityOpen && $("activity") && !inside("activity")) setActivityOpen(false);
+  if (pilotOpen && $("pilot") && !inside("pilot")) setPilotOpen(false);
 });
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !phone) {
-    event.preventDefault(); $("search").focus(); return;
+    event.preventDefault(); openSearch(); return;
   }
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
   if (event.key === "Escape") {
     if ($("dialog").open) return;
     if (pilotOpen) { setPilotOpen(false); $("pilot-btn").focus(); return; }
-    if (usageOpen) { setUsageOpen(false); $("usage-btn").focus(); return; }
-    if (typing) document.activeElement.blur(); else closeDrawer();
+    if (quickOpen) { setQuickOpen(false); $("quick-btn").focus(); return; }
+    if (activityOpen) { setActivityOpen(false); $("activity-btn").focus(); return; }
+    if (typing) {
+      if (document.activeElement === $("search") && !ui.query.trim() && $("search-bar")) $("search-bar").hidden = true;
+      document.activeElement.blur();
+    } else {
+      if (configOpen) setConfigOpen(false);
+      if (ui.drawer) closeDrawer();
+    }
     return;
   }
   if (phone || typing || event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.key === "/") { event.preventDefault(); $("search").focus(); }
+  if (event.key === "/") { event.preventDefault(); openSearch(); }
   else if (event.key === "1") switchView("planning");
   else if (event.key === "2") switchView("development");
 });
 window.addEventListener("hashchange", () => {  // the hash was edited by hand; setHash() uses replaceState, which never fires this
   if (!data) return;
+  if (configOpen) setConfigOpen(false);
   ui.drawer = null; drawerKey = ""; document.body.classList.remove("drawer-open");
   route(); render();
 });
 // Crossing 600 px (rotating, resizing) switches the layout and rebuilds the open sheet.
-function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; if (data) render(); }
+function setPhone() { phone = phoneQuery.matches; document.body.classList.toggle("phone", phone); drawerKey = ""; configKey = ""; if (data) render(); }
 phoneQuery.addEventListener("change", setPhone);
 document.body.classList.toggle("phone", phone);
 function applyStaticI18n() {
@@ -431,9 +391,6 @@ function applyStaticI18n() {
 }
 applyStaticI18n();
 setTheme(theme);
-$("theme").addEventListener("click", toggleTheme);
-$("notify").addEventListener("click", toggleNotify);
-renderNotify();
 if (EMBEDDED) { use(EMBEDDED); route(); render(); setInterval(tick, 1000); }
 else {
   poll(true).then(() => { route(); render(); });

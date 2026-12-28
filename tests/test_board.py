@@ -323,7 +323,7 @@ def test_page_is_self_contained_and_snapshot_embeds_the_data(working, home, tmp_
     assert "const EMBEDDED = null;" in page
     assert "http://" not in page.replace('"http://www.w3.org/2000/svg"', "") and "https://" not in page
     assert all(link.split('href="')[1].startswith("data:") for link in page.split("<link")[1:])
-    assert "Activity" not in page
+    assert 'id="activity-btn"' in page
     out = tmp_path / "board.html"
     code, result = cli(capsys, "board", "snapshot", str(out))
     assert code == 0, result
@@ -1461,7 +1461,8 @@ def test_page_agent_controls_and_notifications(tmp_path):
 def test_page_switches_between_light_and_dark():
     page = board_page.page()
     head, body = page.split("</head>")
-    assert 'id="theme"' in body and "swfactory.theme" in head  # chosen before anything is painted
+    assert 'id="config-drawer"' in body and "chooseTheme(" in body
+    assert "swfactory.theme" in head  # chosen before anything is painted
     assert ':root[data-theme="dark"] {' in head and "@media (prefers-color-scheme" not in head
     assert 'savedTheme() || (SYSTEM_DARK.matches ? "dark" : "light")' in head  # the system's, until one is chosen
 
@@ -1516,7 +1517,7 @@ def test_board_collects_quick_changes_and_page_renders_them(working, home, capsy
 
     page = board_page.page()
     assert ".innerHTML" not in page
-    assert "Quick changes" in page and "quickBlock" in page
+    assert "Quick changes" in page and "quickButton" in page and "quickBlock" not in page
 
 
 def test_ci_pending_is_not_attention_but_keeps_ci_status(working, home, monkeypatch):
@@ -1639,10 +1640,9 @@ if (second.tag !== "OL" || second.attrs.start !== "2") throw new Error("the list
 
 def test_page_usage_button_and_panel(tmp_path):
     html = board_page.page()
-    assert 'id="usage-btn"' in html
-    assert 'aria-expanded="false"' in html
-    assert 'id="usage-panel"' in html
-    assert 'role="dialog"' in html
+    assert 'id="config-btn"' in html
+    assert 'id="config-drawer"' in html
+    assert 'id="usage-btn"' not in html
     run_page(tmp_path, """
 data = {
   providers: { installed: ["claude", "codex"] },
@@ -1658,13 +1658,12 @@ data = {
   ]
 };
 const btn = new Element("button");
-usageButton(btn);
-if (!btn.textContent.includes("Usage")) throw new Error("missing Usage label: " + btn.textContent);
-if (!btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot")
+configButton(btn);
+if (!btn.children.some((c) => c instanceof Element && c.className.includes("btn-dot")
     && c.className.includes("amber"))) {
   throw new Error("expected amber dot at 92%");
 }
-if (btn.title !== "Claude 5 h at 92 %") throw new Error("wrong title: " + btn.title);
+if (!btn.title.includes("Claude 5 h at 92 %")) throw new Error("wrong title: " + btn.title);
 
 const blocks = usagePanel();
 if (blocks.length !== 2) throw new Error("expected 2 blocks: " + blocks.length);
@@ -1678,15 +1677,15 @@ if (!blocks[0].textContent.includes("5 h") || !blocks[0].textContent.includes("9
 }
 
 data.usage[0].session.used_percent = 100;
-usageButton(btn);
-if (!btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot")
+configButton(btn);
+if (!btn.children.some((c) => c instanceof Element && c.className.includes("btn-dot")
     && c.className.includes("red"))) {
   throw new Error("expected red dot at 100%");
 }
 
 data.usage[0].session.used_percent = 79;
-usageButton(btn);
-if (btn.children.some((c) => c instanceof Element && c.className.includes("usage-dot"))) {
+configButton(btn);
+if (btn.children.some((c) => c instanceof Element && c.className.includes("btn-dot"))) {
   throw new Error("expected no dot below 80%");
 }
 """)

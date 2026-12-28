@@ -10,70 +10,44 @@ function developmentView() {
   const working = visible.filter((t) => ["in_progress", "in_review"].includes(t.state)).length;
   const agents = visible.filter((t) => ["in_progress", "in_review"].includes(t.state) && t.liveness === "alive").length;
   const recentDone = visible.filter((t) => t.column === "done" && withinDays(t.merged_at, DONE_DAYS)).length;
-  const quickItems = (data.quick || []).filter((q) => matches(q.id, q.what, q.branch, q.why));
-  const activeQuick = quickItems.filter((q) => q.state === "open" || q.state === "published").length;
   const subParts = [trn("{count} active task", working),
     agents ? trn("{count} agent running", agents) : null,
     recentDone ? trn("{count} merged this week", recentDone) : null].filter(Boolean);
-  const emptySearch = ui.query.trim() && !visible.length && !quickItems.length;
+  const emptySearch = ui.query.trim() && !visible.length;
+  const p = data && data.pilot;
+  const pauseBar = p && p.mode === "autopilot" && p.paused
+    ? h("div", { class: "pause-bar" },
+        ICON.pause(),
+        h("span", {}, tr("Autopilot is paused: running agents stay alive, but no new tasks will start or merge.")),
+        h("span", { class: "spacer" }),
+        canAct() ? button(tr("Resume"), { cls: "sm", key: "pilot:pause", onclick: () => act("pilot:pause", "api/pilot/pause", { paused: false }) }) : null)
+    : null;
   return h("div", { class: "page" },
     h("div", { class: "head" }, h("div", {}, h("h1", {}, tr("Development")),
-      h("div", { class: "sub" }, subParts.join(" · "),
-        activeQuick ? [" · ", h("button", { class: "link", onclick: () => {
-          const el = $("quick-changes"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-        } }, trn("{count} quick change", activeQuick))] : null)),
+      h("div", { class: "sub" }, subParts.join(" · "))),
       h("div", { class: "spacer" }),
       groups.length ? h("div", { class: "seg", role: "group", "aria-label": tr("Filter by group") },
         [["", tr("All")], ...groups.map((g) => [g, g])].map(([value, label]) => h("button", { "aria-pressed": String(ui.group === value), "data-key": "filter:" + value,
           onclick: () => { ui.group = value; saveUiState(); render(); } }, label))) : null),
+    pauseBar,
     emptySearch ? h("div", { class: "panel" }, h("div", { class: "empty" },
         h("div", {}, tr("Nothing matches your search.")),
         h("div", { style: "margin-top:10px" }, clearSearchButton())))
-      : h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))),
-    quickBlock(quickItems));
+      : h("div", { class: "columns" }, COLUMNS.map(([key, label, color]) => column(key, label, color, visible))));
 }
-function quickRow(q) {
-  const stateLabel = { open: tr("Open"), published: tr("Waiting to merge"), merged: tr("Merged|quick") }[q.state] || q.state;
-  const ringKind = q.state === "merged" ? "done" : q.state === "published" ? "waiting" : "working";
-  const marks = [];
-  if (q.checks && q.checks.status) {
-    const ok = q.checks.status === "passed";
-    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "bad") }, ok ? tr("checks passed") : tr("checks {status}", { status: trEnum(q.checks.status, "checks") })));
+function colModeBadge() {
+  const p = data && data.pilot;
+  if (!p) return null;
+  if (pilotStopped(p)) {
+    return h("span", { class: "col-mode red", title: tr("Engine stopped") }, ICON.autopilot(), h("span", {}, tr("Engine stopped")));
   }
-  if (q.proof && (q.proof.before || q.proof.after)) {
-    const ok = Boolean(q.proof.after && q.proof.after.status === "passed");
-    marks.push(h("span", { class: "qmark " + (ok ? "ok" : "") }, ok ? tr("fix proven") : tr("fix not proven yet")));
+  if (p.mode === "copilot") {
+    return h("span", { class: "col-mode blue", title: tr("Copilot: you start tasks and ask to merge") }, ICON.copilot(), h("span", {}, tr("Copilot")));
   }
-  if (q.review === "passed") marks.push(h("span", { class: "qmark ok" }, tr("reviewed")));
-  const pr = q.pull_request && q.pull_request.number ? (safeUrl(q.pull_request.url)
-    ? h("a", { class: "tag", href: safeUrl(q.pull_request.url), target: "_blank", rel: "noopener noreferrer" },
-        tr("PR #{number}", { number: q.pull_request.number }), ICON.arrow())
-    : h("span", { class: "tag" }, tr("PR #{number}", { number: q.pull_request.number }))) : null;
-  return h("div", { class: "qrow" },
-    ring(ringKind),
-    h("div", { class: "grow ell", title: q.why ? `${q.what} — ${q.why}` : q.what }, q.what),
-    marks.length ? h("span", { class: "qmarks" }, marks) : null,
-    h("span", { class: "faint", style: "font-size:12px" }, stateLabel),
-    h("span", { class: "faint", style: "font-size:12px" }, when(q.finished_at || q.started_at)),
-    pr);
-}
-function quickBlock(items) {
-  if (!items.length) return null;
-  const active = items.filter((q) => q.state !== "merged");
-  const merged = items.filter((q) => q.state === "merged");
-  const showMerged = Boolean(ui.quickMerged);
-  return h("section", { class: "block", id: "quick-changes" },
-    h("div", { class: "block-h" },
-      h("span", { class: "label" }, tr("Quick changes")),
-      h("span", { class: "count" }, items.length)),
-    h("div", { class: "panel" },
-      active.map(quickRow),
-      merged.length ? h("div", { class: "qfold" },
-        h("button", { class: "fold", "aria-expanded": String(showMerged), "data-key": "fold:quick-merged",
-          onclick: () => { ui.quickMerged = !showMerged; saveUiState(); render(); } },
-          ICON.chevron(), h("span", { class: "faint", style: "font-size:12px" },
-            trn("{count} merged", merged.length)))) : null,
-      showMerged ? merged.map(quickRow) : null));
+  if (p.paused) {
+    return h("span", { class: "col-mode amber", title: tr("Paused") }, ICON.pause(), h("span", {}, tr("Paused")));
+  }
+  return h("span", { class: "col-mode green", title: tr("Autopilot: also merges when CI and reviews pass") }, ICON.autopilot(), h("span", {}, tr("Autopilot")));
 }
 const withinDays = (iso, days) => iso && Date.now() - Date.parse(iso) < days * 86400000;
 const mergeTask = (task) => act("merge:" + task.id, "api/tasks/merge", { task: task.id }, (d) =>
@@ -116,6 +90,7 @@ function column(key, label, color, tasks) {
     done: tr("Nothing merged this week.") }[key];
   const col = h("div", { class: "col", "data-col": key },
     h("div", { class: "col-h" }, h("i", { class: "dot", style: `background:${color}` }), label, h("span", { class: "count" }, list.length),
+      key === "in_review" ? colModeBadge() : null,
       canAct() && startable.length > 1 ? button(tr("Start all {count}", { count: startable.length }), { cls: "sm ghost desk", onclick: () => startAll(startable) }) : null),
     key === "in_progress" ? h("div", { class: "drop-hint" }, tr("Drop here to start")) : null,
     list.length ? body : h("div", { class: "empty panel", style: "border-style:dashed" }, empty), extra);

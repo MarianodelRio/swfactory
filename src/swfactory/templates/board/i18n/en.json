@@ -99,10 +99,6 @@
     "one": "{count} problem in the design",
     "other": "{count} problems in the design"
   },
-  "{count} quick change": {
-    "one": "{count} quick change",
-    "other": "{count} quick changes"
-  },
   "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.": {
     "one": "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.",
     "other": "{count} tasks in this period — under ~8 tasks it is hard to tell a pattern from one bad task."

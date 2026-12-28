@@ -30,7 +30,7 @@ function usageStateKey() {
     return `${u.provider}:${u.plan || ""}:${wins.join(",")}`;
   }).join("|");
 }
-function usageButton(btn) {
+function usageDotInfo() {
   let best = null;
   for (const u of visibleUsage()) {
     if (u.usage_status === "not_available" || (!u.session && !u.weekly)) continue;
@@ -41,9 +41,8 @@ function usageButton(btn) {
     }
   }
   const level = best ? levelOf(best.pct) : "";
-  btn.title = best ? tr("{agent} {window} at {percent} %", { agent: agentName(best.provider), window: best.label, percent: best.pct }) : tr("Usage");
-  btn.replaceChildren(...(level ? [h("i", { class: "usage-dot " + level, "aria-hidden": "true" })] : []),
-    ICON.usage(), h("span", { class: "usage-label" }, tr("Usage")));  // on a phone: the icon and the dot only  // never a null child: the DOM writes it as "null"
+  const title = best ? tr("{agent} {window} at {percent} %", { agent: agentName(best.provider), window: best.label, percent: best.pct }) : "";
+  return { level, title };
 }
 function usagePanel() {
   return visibleUsage().map((u) => {

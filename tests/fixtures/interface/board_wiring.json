@@ -284,5 +284,16 @@
         "changed_by": "board"
       }
     }
+  ],
+  "config": [
+    {
+      "fn": "config.set_git_cleanup",
+      "args": [
+        "<MAIN>",
+        "<STATE>",
+        false
+      ],
+      "kwargs": {}
+    }
   ]
 }

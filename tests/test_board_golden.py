@@ -42,6 +42,7 @@ from swfactory.app.task_context import Context
 from swfactory.board import daemon, server
 from swfactory.board import template as board_page
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
+from swfactory.store import config as store_config
 from swfactory.store import runs
 from swfactory.store.state import TaskStore
 
@@ -106,6 +107,8 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("pilot-mode: bad quota_threshold", server.PILOT_MODE, {"mode": "copilot", "quota_threshold": True}),
     ("pilot-pause: missing paused", server.PILOT_PAUSE, {}),
     ("pilot-pause: bad paused", server.PILOT_PAUSE, {"paused": "yes"}),
+    ("config: missing git_cleanup", server.SET_CONFIG, {}),
+    ("config: bad git_cleanup", server.SET_CONFIG, {"git_cleanup": "yes"}),
 ]
 
 
@@ -163,6 +166,7 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("improve-start", server.IMPROVE_START, {"all": True, "agent": "claude"}),
     ("pilot-mode", server.PILOT_MODE, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
     ("pilot-pause", server.PILOT_PAUSE, {"paused": True}),
+    ("config", server.SET_CONFIG, {"git_cleanup": False}),
 ]
 
 
@@ -229,6 +233,7 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (run_control, "run_control", {"stop": True}),
             (runs, "runs", {"read": run_record, "terminal_ref": "term-1"}),
             (spawn, "spawn", {"focus": (True, "focused")}),
+            (store_config, "config", {"set_git_cleanup": ({"git": {"cleanup": False}}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():

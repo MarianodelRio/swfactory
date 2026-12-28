@@ -144,7 +144,7 @@ let tasksById = new Map(), changesById = new Map();
 const phoneQuery = window.matchMedia("(max-width: 600px)");
 let phone = phoneQuery.matches;
 const ui = { view: "planning", drawer: null, open: new Set(), folded: new Set(), showOldDone: false,
-             quickMerged: false, group: "", query: "", pending: {}, armed: {}, design: {}, tokens: {}, timelines: {} };
+             quickMerged: false, activitySeen: "", group: "", query: "", pending: {}, armed: {}, design: {}, tokens: {}, timelines: {} };
 let uiLoadedRepo = "", lastTriggerKey = "";
 const uiKey = (repo) => `swfactory.ui.${repo}`;
 function loadUiState(repo) {
@@ -158,6 +158,7 @@ function loadUiState(repo) {
     if (typeof saved.group === "string") ui.group = saved.group;
     if (typeof saved.showOldDone === "boolean") ui.showOldDone = saved.showOldDone;
     if (typeof saved.quickMerged === "boolean") ui.quickMerged = saved.quickMerged;
+    if (typeof saved.activitySeen === "string") ui.activitySeen = saved.activitySeen;
   } catch (e) { /* storage unavailable */ }
 }
 function saveUiState() {
@@ -165,7 +166,7 @@ function saveUiState() {
   try {
     localStorage.setItem(uiKey(data.repo), JSON.stringify({
       open: [...ui.open], folded: [...ui.folded], group: ui.group,
-      showOldDone: ui.showOldDone, quickMerged: ui.quickMerged,
+      showOldDone: ui.showOldDone, quickMerged: ui.quickMerged, activitySeen: ui.activitySeen,
     }));
   } catch (e) { /* storage unavailable */ }
 }
@@ -220,6 +221,19 @@ const ICON = {
   sun: () => svg("0 0 16 16", ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z", "M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"], { stroke: true, size: 14 }),
   usage: () => svg("0 0 16 16", ["M3 13V9", "M8 13V5", "M13 13V3"], { stroke: true, size: 14 }),
   pilot: () => svg("0 0 16 16", ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Z", "M8 8l3-3"], { stroke: true, size: 14 }),
+  gear: () => svg("0 0 16 16", [
+    "M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z",
+    "m13.2 8-.9-.5.1-1 .6-.9-1.1-1.1-.9.6-1 .1-.5-.9h-1.5l-.5.9-1-.1-.9-.6-1.1 1.1.6.9.1 1-.9.5v1.5l.9.5-.1 1-.6.9 1.1 1.1.9-.6 1-.1.5.9h1.5l.5-.9 1 .1.9.6 1.1-1.1-.6-.9-.1-1 .9-.5V8Z",
+  ], { stroke: true, width: 1.3, size: 16 }),
+  clock: () => svg("0 0 16 16", ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Z", "M8 4.8V8l2.2 1.5"], { stroke: true, width: 1.3, size: 16 }),
+  pause: () => svg("0 0 16 16", "M5.5 3.5v9M10.5 3.5v9", { stroke: true, width: 1.8, size: 13 }),
+  play: () => svg("0 0 16 16", "m5 3.5 7 4.5-7 4.5V3.5Z", { size: 13 }),
+  quick: () => svg("0 0 16 16", "M9.2 2 4.5 8.5H8L6.8 14l4.7-6.5H8L9.2 2Z", { stroke: true, width: 1.35, size: 14 }),
+  copilot: () => svg("0 0 16 16", [
+    "M8 2.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z",
+    "M3.8 13.2c0-2.1 1.9-3.6 4.2-3.6s4.2 1.5 4.2 3.6",
+  ], { stroke: true, width: 1.4, size: 13 }),
+  autopilot: () => svg("0 0 16 16", ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Z", "M8 8l3-3"], { stroke: true, width: 1.4, size: 13 }),
 };
 // A status ring: empty (to do), half (working), full with a check (done), dashed (being designed).
 function ring(kind) {

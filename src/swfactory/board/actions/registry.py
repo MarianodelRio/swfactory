@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from swfactory.app.task_context import Context
-from swfactory.board.actions import design, idea, improve, pilot, run, task
+from swfactory.board.actions import config, design, idea, improve, pilot, run, task
 from swfactory.board.actions.spec import Action, Params, Result
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
@@ -25,6 +25,7 @@ _ORDERED: tuple[Action, ...] = (
     improve.IMPROVE_START,
     pilot.PILOT_MODE,
     pilot.PILOT_PAUSE,
+    config.CONFIG_SET,
 )
 
 

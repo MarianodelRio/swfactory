@@ -6,7 +6,7 @@ from typing import Any
 
 from swfactory.app import pilot as app_pilot
 from swfactory.app.task_context import Context
-from swfactory.board.actions.spec import Action, Field, Params, Result, flag, text
+from swfactory.board.actions.spec import Action, Field, Params, Result, flag, required_flag, text
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
 
@@ -17,16 +17,6 @@ def _optional_int(name: str) -> Field:
             return None
         if isinstance(value, bool) or not isinstance(value, int):
             raise FactoryError("usage_error", f"'{name}' must be an integer", EXIT_USAGE)
-        return value
-
-    return Field(name, _read)
-
-
-def _required_flag(name: str) -> Field:
-    def _read(body: dict[str, Any]) -> bool:
-        value = body.get(name)
-        if not isinstance(value, bool):
-            raise FactoryError("usage_error", f"'{name}' must be true or false", EXIT_USAGE)
         return value
 
     return Field(name, _read)
@@ -57,7 +47,7 @@ PILOT_MODE = Action(
 
 PILOT_PAUSE = Action(
     route="/api/pilot/pause",
-    fields=(_required_flag("paused"),),
+    fields=(required_flag("paused"),),
     handler=_set_paused,
     locked=False,
     examples=({"paused": True}, {"paused": False}),
