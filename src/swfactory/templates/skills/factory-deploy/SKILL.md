@@ -2,7 +2,7 @@
 name: factory-deploy
 description: Check whether merged work is ready to deploy to one of the repository's declared environments — merged to the base branch, CI green for that exact commit, its tasks done, and what is shipping since the last deploy — and, only when GitHub itself guarantees a human must approve it, queue the deploy workflow for that review; otherwise hand the person the exact command. Never deploys, approves or touches production. Use for "/factory-deploy", "deploy to production" / "despliega a producción", "deploy to staging", "is CHG-14 ready to deploy?" / "¿está listo para desplegar CHG-14?" or "prepare the deploy" / "prepara el deploy".
 ---
-<!-- factory-template: skills/factory-deploy@5 -->
+<!-- factory-template: skills/factory-deploy@6 -->
 
 # /factory-deploy
 
@@ -41,7 +41,10 @@ Any failure: say what blocks and stop. "Is it ready?" ends here.
 
 ## 3. Deploy
 
-- With `deploy_command`: give it to the person, with `{sha}` replaced by the target and `{ref}` by
-  the base branch, nothing else changed (say if it has no `{sha}`: it does not pin the commit).
-  **Never run it**, and queue no workflow. Stop.
+- With `deploy_command`: give it to the person, with `{sha}` replaced by the target commit,
+  `{ref}` by the base branch and `{tag}` by the first version tag that contains the target commit
+  (`git tag --contains <sha> --sort=version:refname`, skipping non-version tags), nothing else
+  changed. If it uses `{tag}` and no version tag contains the target commit yet, tell them to tag a
+  release first instead of printing a command with a hole, and stop. (Say if it has neither `{sha}`
+  nor `{tag}`: it does not pin the commit.) **Never run it**, and queue no workflow. Stop.
 - Without it: read `references/workflow.md`.

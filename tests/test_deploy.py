@@ -172,7 +172,7 @@ def test_a_shell_only_deploy_check_is_a_gap_not_run_with_literal_arguments(merge
 
 
 @pytest.mark.parametrize("bad_line, expected", [
-    ('deploy_command = "make deploy {tag}"\n', "{tag}"),
+    ('deploy_command = "make deploy {unknown}"\n', "{unknown}"),
     ('deploy_command = ["make"]\n', "string command"),
 ])
 def test_bad_deploy_command_only_fails_deploy_and_warns_in_doctor(
@@ -209,9 +209,43 @@ def test_bad_deploy_command_only_fails_deploy_and_warns_in_doctor(
 
 def test_merge_succeeds_with_bad_deploy_command(finished, capsys):  # noqa: F811
     repo, store = finished["repo"], finished["store"]
-    declare(repo, '\n[[environments]]\nname = "production"\ndeploy_command = "make deploy {tag}"\n')
+    declare(repo, '\n[[environments]]\nname = "production"\ndeploy_command = "make deploy {unknown}"\n')
     branch = store.read_task(TASK)["workspace"]["branch"]
     git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=repo.root)
     code, out = cli(capsys, "status", "--full")
     assert code == 0, out
     assert store.read_task(TASK)["state"] == "done"
+
+
+def test_deploy_command_tag_asks_to_tag_a_release_until_a_version_tag_contains_the_commit(
+    merged, capsys
+):
+    repo = merged["repo"]
+    head = git("rev-parse", "main", cwd=repo.root)
+    git("tag", "v1.3.0", f"{head}~1", cwd=repo.root)  # older tag before this commit
+    git("tag", "nightly", head, cwd=repo.root)  # non-version tag on this commit
+    declare(repo, '\n[[environments]]\nname = "production"\ndeploy_command = "make deploy TAG={tag} SHA={sha}"\n')
+
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert "deploy_commands" not in out["data"]
+    assert any("tag a release first" in w and "production" in w for w in out["warnings"])
+
+    declare(repo, '\n[[environments]]\nname = "staging"\ndeploy_command = "make deploy-staging SHA={sha}"\n')
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["deploy_commands"] == {"staging": f"make deploy-staging SHA={head}"}
+    assert any("tag a release first" in w and "production" in w for w in out["warnings"])
+
+    release = repo.commit("RELEASE", "1.4.0\n", "release 1.4.0")
+    git("tag", "-a", "v1.4.0", "-m", "1.4.0", release, cwd=repo.root)
+    later = repo.commit("RELEASE", "1.10.0\n", "release 1.10.0")
+    git("tag", "v1.10.0", later, cwd=repo.root)
+
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert code == 0, out
+    assert out["data"]["deploy_commands"] == {
+        "production": f"make deploy TAG=v1.4.0 SHA={head}",
+        "staging": f"make deploy-staging SHA={head}",
+    }
+    assert not any("tag a release first" in w for w in out["warnings"])

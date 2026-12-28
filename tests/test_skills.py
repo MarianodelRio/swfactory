@@ -296,6 +296,22 @@ def test_portable_ac_commands_deploy_check_placeholders_and_design_markers():
     assert "What the CLI parses in a design (`verified by:`" not in design
 
 
+def test_deploy_command_placeholders_match_docs_and_skills():
+    from pathlib import Path
+
+    from swfactory.store.config import DEPLOY_COMMAND_PLACEHOLDERS
+
+    deploy = flat_file("factory-deploy")
+    decisions = flat_file("factory-init", "references/decisions.md")
+    config_doc = (Path(__file__).parent.parent / "docs/guide/configuration.md").read_text(encoding="utf-8")
+    for placeholder in DEPLOY_COMMAND_PLACEHOLDERS:
+        assert placeholder in deploy
+        assert placeholder in decisions
+        assert placeholder in config_doc
+    assert "tag a release first" in deploy
+    assert "tag a release first" in config_doc
+
+
 def test_skills_say_who_merges_by_the_mode():
     quick = flat_file("factory-quick")
     for needle in ("swfactory pilot status --json", "`autopilot`", "`copilot`"):
