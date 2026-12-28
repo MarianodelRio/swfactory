@@ -319,9 +319,15 @@ class Antigravity(AgentProvider):
         return ["--conversation", session_id, *self._options(model, effort, settings), "--prompt-interactive", prompt]
 
     def prompt_note(self, role: str) -> str | None:
-        if role == "lead":
+        if role in ("lead", "designer"):
             return (
-                "In Antigravity, run `swfactory`, `git commit` and `gh` outside the sandbox "
+                "In Antigravity, run `swfactory`, `git` writes (such as `switch`, `commit`, `push`) and `gh` "
+                "outside the sandbox (BypassSandbox: true) from the start: inside it they cannot write to git "
+                "or see the project's state."
+            )
+        if role == "analyst":
+            return (
+                "In Antigravity, run `swfactory` and `gh` outside the sandbox "
                 "(BypassSandbox: true) from the start: inside it they cannot see the project's state."
             )
         if role == "reviewer":

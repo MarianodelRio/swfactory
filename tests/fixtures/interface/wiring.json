@@ -566,7 +566,9 @@
           "store_root": "<STATE>"
         }
       ],
-      "kwargs": {}
+      "kwargs": {
+        "confirm": false
+      }
     }
   ],
   "task publish": [

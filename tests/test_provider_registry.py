@@ -107,9 +107,14 @@ def test_provider_launch_flags_notes_and_warnings(tmp_path: Path) -> None:
     assert "BypassSandbox: true" in (agy.prompt_note("lead") or "")
     assert agy.prompt_note("reviewer") is not None
     assert "BypassSandbox: true" in (agy.prompt_note("reviewer") or "")
-    assert agy.prompt_note("designer") is None
+    assert agy.prompt_note("designer") is not None
+    assert "BypassSandbox: true" in (agy.prompt_note("designer") or "")
+    assert agy.prompt_note("analyst") is not None
+    assert "BypassSandbox: true" in (agy.prompt_note("analyst") or "")
     assert claude.prompt_note("lead") is None
+    assert claude.prompt_note("designer") is None
     assert codex.prompt_note("reviewer") is None
+    assert codex.prompt_note("analyst") is None
 
     assert agents.prompt_note("antigravity", "lead") == agy.prompt_note("lead")
     assert agents.warnings("claude", ["missing"], tmp_path) == [

@@ -2898,6 +2898,21 @@
               "required": true,
               "help": null,
               "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--confirm"
+              ],
+              "dest": "confirm",
+              "nargs": 0,
+              "const": true,
+              "default": false,
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "confirm it is merged when neither git nor GitHub shows it",
+              "metavar": null
             }
           ],
           "mutually_exclusive_groups": [],

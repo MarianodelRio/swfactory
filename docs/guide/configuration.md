@@ -129,7 +129,8 @@ deploy_command = "make deploy SHA={sha}"
 After the readiness checks, `/factory-deploy` gives you that command to run yourself, instead of
 building a `gh workflow run` line or queuing a workflow. Nothing in swfactory ever runs it.
 `{sha}` (the commit) and `{ref}` (the base branch) are the only placeholders; any other `{name}`
-makes the config invalid, while shell variables such as `${NAME}` are left as written.
+makes `swfactory task check-deploy` fail (and `swfactory doctor` warn), while shell variables such
+as `${NAME}` are left as written.
 `swfactory task check-deploy <task>` also reports it, filled in, under `deploy_commands`.
 
 ## Checks

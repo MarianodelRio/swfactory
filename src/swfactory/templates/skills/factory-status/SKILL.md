@@ -2,7 +2,7 @@
 name: factory-status
 description: Track the Software Factory — how changes and tasks are going, what is blocked or interrupted, notes and pauses for a running agent, recovering a task or handing it to another agent, syncing with the remote, merged tasks and their cleanup, and memory maintenance. Use for "/factory-status", "how is everything going?" / "¿cómo va todo?", "what is blocked?" / "¿qué está bloqueado?", "how is CHG-12.1 going?", "leave a note on 12.1", "pause 12.1", "recover 12.1" / "recupera 12.1", "relaunch 12.1 with claude" / "relanza 12.1 con claude", "sync" / "sincroniza", "12.1 is already merged" / "12.1 ya está mergeada", "clean up 12.1" / "limpia 12.1", or "how is the memory?".
 ---
-<!-- factory-template: skills/factory-status@16 -->
+<!-- factory-template: skills/factory-status@17 -->
 
 # /factory-status
 
@@ -40,8 +40,9 @@ liveness `unknown` is unknown, never dead; a missing checkpoint is a warning, no
   `swfactory task unblock <task> --json`. Talking to the agent in its terminal is more direct.
   A note that changes requirements or architecture needs the design adjusted and approved again
   (`/factory-design`).
-- **Already merged** but not seen: `swfactory task merged <task> --json`. Merges are otherwise
-  detected by themselves.
+- **Already merged** but not seen: `swfactory task merged <task> --json` (pass `--confirm` only
+  when the person confirms it was squashed or rebased and merged outside GitHub). Merges are
+  otherwise detected by themselves.
 - **Cleanup**, when `attention` offers it: ask, then `swfactory task cleanup <task> --json`, or
   `--keep` to stop offering.
 - **Memory** ("how is the memory?"): `swfactory memory check --json`, add your own reading

@@ -99,7 +99,7 @@ def test_task_merged_takes_merged_at_from_git(finished, fake_gh, at, capsys, gh_
 
 def test_task_merged_again_changes_nothing(finished, capsys):  # noqa: F811
     store = finished["store"]
-    assert cli(capsys, "task", "merged", TASK)[0] == 0
+    assert cli(capsys, "task", "merged", TASK, "--confirm")[0] == 0
     before = store.read_task(TASK)
     code, out = cli(capsys, "task", "merged", TASK)
     assert code == 0, out

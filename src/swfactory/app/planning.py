@@ -204,8 +204,11 @@ def design_idea(idea_id: str, agent: str | None, ctx: Context) -> tuple[dict[str
         assert lead is not None  # launch_choices refuses a missing lead
         mcp = task_context.task_config(ctx)["agents"]["mcp"]
         warnings += agents.warnings(lead, mcp, ctx.main_checkout)
+        prompt = design_brief(idea)
+        if provider_note := agents.prompt_note(lead, "designer"):
+            prompt += f"\n{provider_note}"
         launched = spawn.start(ctx.store.root, {"kind": "idea", "id": idea["id"]}, "designer", lead,
-                               design_brief(idea), str(ctx.main_checkout), f"{idea['id']} · design",
+                               prompt, str(ctx.main_checkout), f"{idea['id']} · design",
                                chosen["model"], chosen["effort"], where, mcp=mcp)
         idea["state"] = "designing"
         idea["designing"] = {"agent": lead, "model": chosen["model"], "run": launched["id"],
@@ -329,6 +332,8 @@ def request_changes(change_id: str, text: str, fresh: bool, ctx: Context,
                                                    f"to revise {change}")
     if fresh and not run.get("session_id"):
         brief = f"/factory-design revise {change}: the person asks for changes before approving: {text}"
+        if provider_note := agents.prompt_note(run["provider"], "designer"):
+            brief += f"\n{provider_note}"
         terminal = run.get("terminal")
         where = task_context.opener(ctx, terminal.get("opener") if terminal else None)
         started = spawn.start(root, run["subject"], "designer", run["provider"], brief, run["cwd"], run["title"],
@@ -380,6 +385,8 @@ def request_redesign(change_id: str, task_id: str, text: str, ctx: Context) -> t
     mcp = task_context.task_config(ctx)["agents"]["mcp"]
     warnings += agents.warnings(lead, mcp, ctx.main_checkout)
     brief = f"/factory-design revise {change}: requested by {task_id}: {text}"
+    if provider_note := agents.prompt_note(lead, "designer"):
+        brief += f"\n{provider_note}"
     started = spawn.start(root, {"kind": "change", "id": change}, "designer", lead, brief,
                           str(ctx.main_checkout), f"{change} · design",
                           chosen["model"], chosen["effort"], where, mcp=mcp)

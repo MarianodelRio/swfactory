@@ -62,3 +62,12 @@ def test_improve_start_launches_in_main_checkout_and_refuses_concurrent(project,
     assert run3 is not None
     assert run3["prompt"] == "/factory-improve --all"
     assert run3["provider"] == "codex"
+
+
+def test_antigravity_analyst_receives_sandbox_note(project, store, fake_orca, capsys):
+    code, out = cli(capsys, "improve", "start", "--all", "--agent", "antigravity")
+    assert code == 0, out
+    run = runs.read(store.root, out["data"]["run"])
+    assert run is not None
+    assert "BypassSandbox: true" in run["prompt"]
+    assert run["prompt"].startswith("/factory-improve --all")

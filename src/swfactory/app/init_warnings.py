@@ -85,6 +85,16 @@ def effort_warnings(configured: dict[str, Any] | None) -> list[str]:
     return warnings
 
 
+def deploy_command_warnings(configured: dict[str, Any] | None) -> list[str]:
+    """Warnings for `[[environments]]` `deploy_command` values that fail `task check-deploy`."""
+    if configured is None:
+        return []
+    return [
+        err for env in configured.get("environments", [])
+        if "deploy_command" in env and (err := config.deploy_command_error(env["name"], env["deploy_command"]))
+    ]
+
+
 def stale_references(root: Path) -> list[str]:
     """Instructions and docs that still name a renamed skill or command. Decisions are history
     and are not checked."""

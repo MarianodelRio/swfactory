@@ -226,8 +226,12 @@ TASK = Group(
         Command(
             name="task merged",
             help="mark a finished task as merged (when the Factory cannot see it)",
-            args=(TASK_ARG,),
-            handler=lambda a: task_merges.mark_merged(a.task, task_context()),
+            args=(
+                TASK_ARG,
+                arg("--confirm", action="store_true",
+                    help="confirm it is merged when neither git nor GitHub shows it"),
+            ),
+            handler=lambda a: task_merges.mark_merged(a.task, task_context(), confirm=bool(a.confirm)),
             examples=((TASK_ID,),),
         ),
         Command(

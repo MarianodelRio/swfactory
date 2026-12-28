@@ -61,6 +61,7 @@ def test_a_quick_change_is_marked_only_when_its_checks_hold(project, fake_gh, ca
     git("switch", "-q", "-c", "quick/a", cwd=project.root)
     cli(capsys, "quick", "start", "A")
     sha = project.commit("a.txt", "1\n", "a", cwd=project.root)
+    git("push", "-q", "-u", "origin", "quick/a", cwd=project.root)
     cli(capsys, "quick", "finish", "1", "--why", "Because.", "--pr", "7")
     assert statuses(fake_gh) == []  # never checked
     cli(capsys, "quick", "check", "1")

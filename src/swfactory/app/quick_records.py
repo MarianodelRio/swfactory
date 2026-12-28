@@ -73,9 +73,11 @@ def update(state_dir: Path, change: Callable[[QuickDocument], _T]) -> _T:
 def _outcome(entry: QuickEntry, ctx: _Context) -> tuple[Literal["merged", "dropped"], str] | None:
     """(`merged` or `dropped`, when) for a published change, or None while it waits."""
     commit, base = entry.get("commit"), ctx.base()
-    for ref in (f"origin/{base}", base) if commit and base else ():
-        if git.ref_exists(ref, ctx.main_checkout) and git.is_ancestor(str(commit), ref, ctx.main_checkout):
-            return "merged", git.merged_at(str(commit), ref, ctx.main_checkout) or now()
+    if commit and base:
+        targets = (f"origin/{base}",) if git.has_remote("origin", ctx.main_checkout) else (base,)
+        for ref in targets:
+            if git.ref_exists(ref, ctx.main_checkout) and git.is_ancestor(str(commit), ref, ctx.main_checkout):
+                return "merged", git.merged_at(str(commit), ref, ctx.main_checkout) or now()
     pull_request = entry.get("pull_request")
     if not isinstance(pull_request, dict) or not pull_request.get("number"):
         return None

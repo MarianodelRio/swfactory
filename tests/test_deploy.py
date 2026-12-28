@@ -1,6 +1,7 @@
 """Deploys are observed facts: each environment's `deploy_check` reports, swfactory never deploys."""
 
 import json
+import socket
 import sys
 
 import pytest
@@ -40,7 +41,7 @@ def calls(log):
 
 @pytest.fixture
 def merged(finished, capsys):  # noqa: F811
-    assert main(["task", "merged", TASK]) == 0
+    assert main(["task", "merged", TASK, "--confirm"]) == 0
     capsys.readouterr()
     return finished
 
@@ -168,3 +169,49 @@ def test_a_shell_only_deploy_check_is_a_gap_not_run_with_literal_arguments(merge
     code, out = cli(capsys, "task", "check-deploy", TASK)
     assert code == 0, out
     assert out["data"]["checked"] == [] and calls(log) == []
+
+
+@pytest.mark.parametrize("bad_line, expected", [
+    ('deploy_command = "make deploy {tag}"\n', "{tag}"),
+    ('deploy_command = ["make"]\n', "string command"),
+])
+def test_bad_deploy_command_only_fails_deploy_and_warns_in_doctor(
+    merged, capsys, bad_line, expected
+):
+    repo, store = merged["repo"], merged["store"]
+    declare(repo, f'\n[[environments]]\nname = "production"\n{bad_line}')
+
+    # status, pilot status/pause/mode, board start, merges, and doctor all keep working
+    assert cli(capsys, "status")[0] == 0
+    assert cli(capsys, "pilot", "status")[0] == 0
+    assert cli(capsys, "pilot", "pause")[0] == 0
+    assert cli(capsys, "pilot", "mode", "copilot")[0] == 0
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    assert cli(capsys, "board", "start", "--port", str(port))[0] == 0
+    try:
+        assert cli(capsys, "board", "status")[1]["data"]["running"] is True
+    finally:
+        assert cli(capsys, "board", "stop")[0] == 0
+
+    code, doc = cli(capsys, "doctor")
+    assert code == 0, doc
+    assert any("environments[production].deploy_command" in w and expected in w for w in doc["data"]["warnings"])
+
+    # task check-deploy is where deploy uses deploy_command, so it fails and explains why
+    code, out = cli(capsys, "task", "check-deploy", TASK)
+    assert (code, out["error"]["code"]) == (3, "config_invalid")
+    assert "environments[production].deploy_command" in out["error"]["message"]
+    assert expected in out["error"]["message"]
+    assert store.read_task(TASK)["state"] == "done"
+
+
+def test_merge_succeeds_with_bad_deploy_command(finished, capsys):  # noqa: F811
+    repo, store = finished["repo"], finished["store"]
+    declare(repo, '\n[[environments]]\nname = "production"\ndeploy_command = "make deploy {tag}"\n')
+    branch = store.read_task(TASK)["workspace"]["branch"]
+    git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=repo.root)
+    code, out = cli(capsys, "status", "--full")
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "done"

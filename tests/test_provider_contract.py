@@ -104,7 +104,7 @@ def test_provider_launch_hooks_and_events_contract(
     assert isinstance(resumed, list) and all(isinstance(arg, str) for arg in resumed)
     assert "continue prompt" in resumed
 
-    for role in ("lead", "reviewer", "designer"):
+    for role in ("lead", "reviewer", "designer", "analyst"):
         note = provider.prompt_note(role)
         assert note is None or isinstance(note, str)
 

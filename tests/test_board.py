@@ -1627,15 +1627,17 @@ def test_a_run_the_person_must_start_needs_them(working, home):
 
 def test_board_collects_quick_changes_and_page_renders_them(working, home, capsys):
     assert collect(working, home)["quick"] == []
+    from swfactory.adapters import git as swgit
     for i in range(6):
         _, out = cli(capsys, "quick", "start", f"Merged quick {i}")
         working.commit(f"m{i}.txt", "x\n", "merged work", cwd=working.root)
+        swgit.run(["push", "-q", "origin", "main"], working.root)
         cli(capsys, "quick", "finish", out["data"]["id"], "--why", "Small fix.")
     _, pub = cli(capsys, "quick", "start", "Published quick")
-    from swfactory.adapters import git as swgit
     working.commit("q.txt", "x\n", "quick work", cwd=working.root)
     swgit.run(["switch", "-q", "-c", "quick/pub-board"], working.root)
     working.commit("q2.txt", "y\n", "quick branch work", cwd=working.root)
+    swgit.run(["push", "-q", "-u", "origin", "quick/pub-board"], working.root)
     cli(capsys, "quick", "finish", pub["data"]["id"], "--why", "Published.", "--pr", "99")
     cli(capsys, "quick", "start", "Open quick")
     _, dropped = cli(capsys, "quick", "start", "Dropped quick")

@@ -317,14 +317,23 @@ def test_environment_deploy_command_accepts_sha_and_ref(tmp_path, command):
 
 
 def test_environment_deploy_command_must_be_a_string(tmp_path):
-    message = invalid(write(tmp_path, '[[environments]]\nname = "x"\ndeploy_command = ["make"]\n'))
-    assert "environments[x].deploy_command" in message
+    from swfactory.store.config import validate_deploy_commands
+
+    cfg = load_config(write(tmp_path, '[[environments]]\nname = "x"\ndeploy_command = ["make"]\n'))
+    with pytest.raises(FactoryError) as exc:
+        validate_deploy_commands(cfg["environments"])
+    assert "environments[x].deploy_command" in exc.value.message
 
 
 @pytest.mark.parametrize("placeholder", ["{shaa}", "{environment}", "{SHA}", "{ sha }", "{short-sha}"])
 def test_environment_deploy_command_rejects_unknown_placeholders(tmp_path, placeholder):
+    from swfactory.store.config import validate_deploy_commands
+
     text = f'[[environments]]\nname = "x"\ndeploy_command = "make deploy {placeholder}"\n'
-    message = invalid(write(tmp_path, text))
+    cfg = load_config(write(tmp_path, text))
+    with pytest.raises(FactoryError) as exc:
+        validate_deploy_commands(cfg["environments"])
+    message = exc.value.message
     assert "environments[x].deploy_command" in message
     assert placeholder in message and "{sha}" in message and "{ref}" in message
 
