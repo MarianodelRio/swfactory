@@ -4,7 +4,8 @@
 
 <h1 align="center">swfactory</h1>
 
-**A local software factory for your coding agents**
+**The local software factory for coding agents.**<br>
+They run on their own; you see the proof before anything merges.
 
 [![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=claude&logoColor=white)](https://claude.com/claude-code)
 [![Codex](https://img.shields.io/badge/Codex-FFFFFF?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjIgMiAxMiAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMjEyMDFDIiBzdHJva2Utd2lkdGg9IjEuOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNNC41IDUuNSA3IDhsLTIuNSAyLjVNOC41IDEwLjVoMyIvPjwvc3ZnPg%3D%3D)](https://developers.openai.com/codex)
@@ -19,14 +20,19 @@
 
 </div>
 
-You approve the design; the agents build it task by task, test it and review it; and you merge.
+Agents say *done*. swfactory makes them show it. You approve each design; the agents build it task
+by task in their own branches, test it, review each other's work and open a pull request with the
+evidence for every acceptance criterion.
 
-Nothing is approved without you, and nothing is merged without you unless you turn on automatic
-merging, for one task or for the repository.
+- **Autonomy you choose.** Steer every step, or switch to **Pilot** and the factory starts tasks,
+  resumes them after a usage limit and opens the pull requests on its own. **Autopilot** merges too.
+- **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
+  Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot
+  or automatic merging.
+- **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex or
+  Antigravity), in any terminal or in Orca, followed from a live board.
 
 ![A feature from idea to merge on the swfactory board: write an idea, design it, approve, start, review, merge](https://raw.githubusercontent.com/MarianodelRio/swfactory/main/docs/assets/board-tour.gif)
-
-See [the life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) for the full flow.
 
 ## Getting started
 
@@ -43,21 +49,9 @@ at least one agent: [Claude Code](https://claude.com/claude-code),
 
 2. **Prepare the repository.** In a session of your agent at its root, run `/factory-init`.
    It shows one plan and applies it after you confirm.
-3. **Open the board** with `/factory-board`.
-4. **Write an idea** in Planning and press **Design**; pick the agent. It turns the idea into a
-   design with acceptance criteria, split into tasks. If it needs you, the row lights up, says
-   what it wants, and gives you a button to open its terminal.
-5. **Read the design's summary and press Approve.** Not right? **Request changes**, item by
-   item, or **Reject** it.
-6. **Send a task to To do and press Start** in Development. Choose who implements and who
-   reviews. Each task gets its own branch and workspace, and each agent opens in a terminal: in
-   [Orca](https://github.com/stablyai/orca) if you use it, else in your system's. If the lead
-   needs you, its card lights up with what it wants and a button to open its terminal.
-7. The task moves through In progress and In review, where another agent reviews it, then is
-   **Ready to merge** with its pull request and its evidence. Merge the PR and the card moves
-   to Done.
-
-Switch **Execution mode** to **Pilot** to start, resume and open PRs for To do tasks on its own, or **Autopilot** to merge them too.
+3. **Open the board** with `/factory-board`, write an idea in Planning and press **Design**.
+   Approve the design, press **Start** on a task, and merge its pull request when it is
+   **Ready to merge**. [The life of a change](https://github.com/MarianodelRio/swfactory/blob/main/docs/guide/concepts.md#the-life-of-a-change) walks through every step.
 
 The board runs only on your machine (`127.0.0.1`). You can also do every step in the terminal with
 the skills.
