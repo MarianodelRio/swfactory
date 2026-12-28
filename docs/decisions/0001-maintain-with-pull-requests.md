@@ -13,8 +13,8 @@ repository harder to read for people and agents.
 
 ## Decision
 
-- Every change, the maintainer's included, is a branch and a pull request to `main`, gated by CI on
-  Linux, macOS and Windows and squash-merged by the maintainer.
+- Every change, the maintainer's included, is a branch and a pull request to `main`, gated by CI (Linux on
+  pull requests; macOS and Windows on `main` and releases) and squash-merged by the maintainer.
 - The repository does not install or run swfactory on itself. swfactory is dogfooded in other
   repositories; here it is ordinary source code.
 - The public repository holds the rules (`AGENTS.md` § Workflow, `CONTRIBUTING.md`, the pull

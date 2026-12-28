@@ -41,7 +41,7 @@ jobs:
       - run: uv run pytest -q --durations=30
 
   test-windows:
-    name: test (windows-latest, Python ${{ matrix.python }}, shard ${{ matrix.shard }}/3)
+    name: test (windows-latest)
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     strategy:

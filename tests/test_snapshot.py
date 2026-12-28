@@ -82,5 +82,7 @@ def test_racing_workers_build_a_snapshot_once_and_all_get_it_whole(tmp_path):
     assert results == [[str(tmp_path / f"worker{number}")] * 20 for number in range(workers)]
 
 
-def test_the_approved_project_is_built_once_per_run(project, snapshots):
+def test_the_approved_project_is_built_once_per_run(project, snapshots, worker_id, tmp_path_factory):
     assert (snapshots / "project" / "project" / ".factory" / "state").is_dir()
+    if worker_id != "master":  # xdist workers share one folder, not one each
+        assert snapshots == tmp_path_factory.getbasetemp().parent / "shared-snapshots"
