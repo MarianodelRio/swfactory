@@ -469,3 +469,21 @@ def test_failed_or_running_ci_wins_over_an_unreviewed_update(review_status: str,
     facts = base_facts(state="to_merge", pr_number=7, ci_checked=True, ci_state=ci_state,
                        review_status=review_status, lead_run=None, liveness=None)
     assert explain_task(facts, AT)["code"] == code
+
+
+@pytest.mark.parametrize("phase", ("approved", "in_development"))
+def test_idle_designer_after_approval_does_not_claim_designer_needs_you(phase: str) -> None:
+    task_why = explain_task(base_facts(state="ready", in_todo=False), AT)
+    got = explain_change(
+        ChangeFacts(
+            id="CHG-1",
+            phase=phase,
+            designer=_run("idle", role="designer"),
+            tasks=(("CHG-1.1", task_why),),
+        ),
+        AT,
+    )
+    assert got["code"] != "designer_idle"
+    assert got["code"] == "tasks_waiting"
+
+

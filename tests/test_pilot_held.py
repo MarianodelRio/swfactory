@@ -125,3 +125,28 @@ def test_a_merge_hold_stays_on_the_card_when_the_merge_label_changes() -> None:
     held = facts(state="to_merge", in_todo=False, pr_number=7, review_status="stale",
                  pilot_held_action="merge", pilot_held_code="ready_to_merge")
     assert domain_why.explain_task(held, AT)["code"] == "pilot_held"
+
+
+def test_switching_pilot_to_copilot_keeps_held_tasks_visible(working, home) -> None:  # noqa: F811
+    from swfactory.app import task_context
+    from swfactory.store.state import TaskStore
+
+    state_dir = working.root / ".factory" / "state"
+    ctx = task_context.Context(working.root, TaskStore(state_dir))
+    tid = collect(working, home)["tasks"][0]["id"]
+
+    def apply(state: dict) -> dict:
+        state["mode"] = "pilot"
+        state["held"] = {tid: {"action": "start", "error": "boom", "at": AT}}
+        return state
+
+    store_pilot.update(state_dir, apply)
+    app_pilot.set_mode(ctx, "copilot", changed_by="board")
+
+    assert tid in store_pilot.read(state_dir)["held"]
+    board = collect(working, home)
+    row = next(r for r in board["tasks"] if r["id"] == tid)
+    assert row["why"]["code"] == "pilot_held"
+    assert row["attention"]["kind"] == "pilot_held"
+    assert board["counts"]["development"] >= 1
+

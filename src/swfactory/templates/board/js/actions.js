@@ -95,10 +95,13 @@ function openDialog(build) {
 const approveRequest = (change, confirm) => act("approve:" + change.id, "api/changes/approve",
   confirm ? { change: change.id, confirm: true } : { change: change.id }, () => toast(tr("{id} approved", { id: change.id })),
   (error) => { if (error.code !== "critique_unconfirmed") return false; critiqueDialog(change, error.details); return true; });
+const lineText = (line) => (line && typeof line === "object" ? msgText(line) : String(line || ""));
+const critiqueLines = (change, fallback) => (change.critique_warnings_msg && change.critique_warnings_msg.length
+  ? change.critique_warnings_msg : (fallback && fallback.length ? fallback : change.critique_warnings || []));
 function critiqueWarning(lines) {
   const [head, ...blockers] = lines;
-  return h("div", { class: "critique-warn", role: "status" }, h("b", {}, head),
-    blockers.length ? h("ul", {}, blockers.map((b) => h("li", {}, b.replace(/^blocker: /, "")))) : null);
+  return h("div", { class: "critique-warn", role: "status" }, h("b", {}, lineText(head)),
+    blockers.length ? h("ul", {}, blockers.map((b) => h("li", {}, lineText(b).replace(/^blocker: /, "")))) : null);
 }
 function critiqueDialog(change, lines) {
   const otherVersion = change.critique && change.critique.status === "other_version";
@@ -108,7 +111,7 @@ function critiqueDialog(change, lines) {
   openDialog((close) => h("form", { class: "dlg", method: "dialog", onsubmit: (e) => { e.preventDefault(); close();
       approveRequest(change, true); } },
     h("h2", {}, tr("Approve {id} anyway?", { id: change.id })),
-    critiqueWarning(lines),
+    critiqueWarning(critiqueLines(change, lines)),
     h("div", { class: "dim", style: "font-size:13px" }, note),
     h("div", { class: "actions" }, cancelButton(close), h("button", { class: "btn primary", type: "submit" }, tr("Approve anyway")))));
 }
@@ -128,7 +131,7 @@ function rejectDialog(change) {
 function approveControl(change, label, confirmLabel, cls) {
   if (change.revising) return button(tr("Designer is revising…"), { key: "approve:" + change.id, cls, disabled: true, title: tr("Approve it when the designer has finished") });
   if (reviewing(change)) return button(tr("Critical review running"), { key: "approve:" + change.id, cls, disabled: true, title: tr("You can approve after it.") });
-  const lines = change.critique_warnings || [];
+  const lines = critiqueLines(change);
   return lines.length ? button(label, { key: "approve:" + change.id, cls, onclick: () => critiqueDialog(change, lines) })
     : armedButton("approve:" + change.id, label, confirmLabel, () => approveRequest(change, false), cls);
 }

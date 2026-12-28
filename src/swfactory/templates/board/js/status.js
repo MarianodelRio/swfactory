@@ -126,8 +126,9 @@ const waitsForMerge = (task) => task.state === "to_merge" && Boolean(task.merge_
 function mergeWaitLine(task) {
   if (!waitsForMerge(task)) return null;
   const failed = task.merge_wait.error;
-  return h("div", { class: "merge-wait" + (failed ? " bad" : ""), title: failed || "" },
-    failed ? tr("Cannot check GitHub for the merge: {error}", { error: failed }) : tr("Waiting for the merge on GitHub…"), prTag(task));
+  const errText = failed && task.merge_wait.error_code ? trErr(task.merge_wait.error_code, failed) : failed;
+  return h("div", { class: "merge-wait" + (failed ? " bad" : ""), title: errText || "" },
+    failed ? tr("Cannot check GitHub for the merge: {error}", { error: errText }) : tr("Waiting for the merge on GitHub…"), prTag(task));
 }
 const checkMerge = (task) => act("check:" + task.id, "api/tasks/check-merge", { task: task.id }, (d) =>
   toast(d.merged ? tr("{id} was merged: it is Done", { id: shortId(task.id) })

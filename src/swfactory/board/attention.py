@@ -40,6 +40,7 @@ def attention(
     *,
     needs: dict[str, Any] | None = None,
     account_error: dict[str, Any] | None = None,
+    published: bool = False,
 ) -> dict[str, Any] | None:
     """What the person has to do for this task, if anything: its kind and the words to show."""
     state, reason = row["state"], str(row.get("reason") or "")
@@ -133,8 +134,8 @@ def attention(
             return None
         if row.get("unpublished"):
             return {"kind": "unpublished", **say("Not published")}
-        if next_step := row.get("next_step"):
-            return {"kind": "ready_to_merge", **say("Finished: {next}", next=next_step)}
+        if published or row.get("published_at"):
+            return {"kind": "ready_to_merge", **say("Branch pushed, no pull request.")}
         return {"kind": "ready_to_merge", **say("Finished: publish it")}
     return None
 

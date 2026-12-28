@@ -47,9 +47,17 @@
     "one": "Started {count} task",
     "other": "Started {count} tasks"
   },
+  "The critical review of {id} left {count} blocker open": {
+    "one": "The critical review of {id} left {count} blocker open",
+    "other": "The critical review of {id} left {count} blockers open"
+  },
   "The design is ready, but its review found {count} blocker": {
     "one": "The design is ready, but its review found {count} blocker",
     "other": "The design is ready, but its review found {count} blockers"
+  },
+  "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blocker": {
+    "one": "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blocker",
+    "other": "The design of {id} changed after its critical review: the reviewed version was another, and it had {count} blockers"
   },
   "The design waits for your approval. {count} blocker(s) open.": {
     "one": "The design waits for your approval. {count} blocker open.",

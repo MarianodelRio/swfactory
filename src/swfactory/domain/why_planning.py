@@ -165,7 +165,7 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             say("Approve, request changes or reject."),
             command=f"swfactory design approve {f.id}",
         )
-    if f.designer is not None and f.designer.liveness == "alive":
+    if f.phase == "in_design" and f.designer is not None and f.designer.liveness == "alive":
         if f.designer.state == "idle":
             return make_why(
                 "designer_idle", "person",
@@ -174,14 +174,13 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
                 since=f.designer.last_event_at,
                 refs=[{"type": "run", "id": f.designer.id}],
             )
-        if f.phase == "in_design":
-            return make_why(
-                "designing", "agent",
-                say("The design is being written."),
-                say("Then you approve it."),
-                since=f.designer.created_at,
-                refs=[{"type": "run", "id": f.designer.id}],
-            )
+        return make_why(
+            "designing", "agent",
+            say("The design is being written."),
+            say("Then you approve it."),
+            since=f.designer.created_at,
+            refs=[{"type": "run", "id": f.designer.id}],
+        )
     if f.phase == "in_design":
         return make_why(
             "designer_closed", "person",

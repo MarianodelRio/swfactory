@@ -288,7 +288,7 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
     for code in ("usage_limit", "ci_failed"):
         for t in facts.tasks:
             if t.why_code == code:
-                return _next_info(t.id, code, say("{task} — {reason}", task=t.id, reason=why.clean_param(t.why_text)))
+                return _next_info(t.id, code, say("{task} — {reason}", task=t.id, reason=_reason(t)))
     for t in facts.tasks:
         if t.state == "to_merge" and t.why_code in _WAITING_MERGE_CODES:
             return _next_info(

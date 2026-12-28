@@ -249,7 +249,7 @@ def test_attention_items_carry_msg_matching_english_text() -> None:
         {**base, "state": "to_merge", "pull_request": {"number": 12}},
         {**base, "state": "to_merge", "unpublished": True},
         {**base, "state": "to_merge"},
-        {**base, "state": "to_merge", "next_step": "merge it"},
+        {**base, "state": "to_merge", "published_at": "2026-12-27T10:00:00Z"},
     ]
     for row in cases:
         att = attention.attention(row)
@@ -384,3 +384,120 @@ def test_board_js_translates_roles_and_enums() -> None:
     for name, text in (("drawer.js", drawer_js), ("development.js", development_js), ("actions.js", actions_js)):
         assert 'replaceAll("_", " ")' not in text, f"Raw enum replaceAll in {name}"
         assert '.replace(/_/g, " ")' not in text, f"Raw enum replace in {name}"
+
+
+def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, monkeypatch) -> None:
+    import shutil
+    import subprocess
+
+    from test_board import PAGE_DOM  # noqa: F401
+
+    from swfactory.app import design
+    from swfactory.board import collect as board_collect
+    from swfactory.board import merges as board_merges
+    from swfactory.domain import pilot as domain_pilot
+
+    # 1. Pilot next preserves msg on usage_limit / ci_failed
+    t_ci = domain_pilot.TaskPilotFact(
+        id="A-01", state="to_merge", why_code="ci_failed",
+        why_text="PR #1: CI failed.", why_msg={"key": "PR #{n}: CI failed.", "params": {"n": 1}},
+    )
+    nxt = domain_pilot._compute_next(
+        domain_pilot.PilotFacts(tasks=(t_ci,)), {"mode": "pilot"}, "2026-12-27T12:00:00Z",
+    )
+    assert nxt["msg"]["params"]["reason"]["msg"] == {"key": "PR #{n}: CI failed.", "params": {"n": 1}}
+
+    # 2. attention.attention does not interpolate raw English next_step
+    att = attention.attention({
+        "state": "to_merge", "reason": None, "pull_request": {}, "broken_link": False,
+        "liveness": None, "design_changed": False, "sensitive": [], "approval_waiting": False,
+        "runs": [], "next_step": "branch is pushed: open its PR",
+    })
+    assert att is not None and "branch is pushed" not in att["text"]
+
+    # 3. critique_warnings_say produces translatable messages matching English critique_warnings
+    critique = {"status": "reviewed", "blockers": ["missing rollback"], "too_fast": True, "elapsed_seconds": 3}
+    msgs = design.critique_warnings_say("CHG-1", critique)
+    assert [m["text"] for m in msgs] == design.critique_warnings("CHG-1", critique)
+    assert msgs[0]["msg"]["key"] == "The critical review of {id} left {count} blocker open"
+    assert msgs[-1]["msg"]["key"].startswith("the critique of {id} was recorded")
+
+    # 3b. _merge_warning_msg maps merge warnings to translatable say messages
+    mw_msg = board_collect._merge_warning_msg("the workspace of CHG-1.1 was kept: still running")
+    assert mw_msg["msg"]["key"] == "The workspace of {task} was kept: {reason}"
+    assert mw_msg["msg"]["params"] == {"task": "CHG-1.1", "reason": "still running"}
+
+    # 4. merge_wait records error_code when check_pull_request fails
+    board_merges._merge_checks.clear()
+    with monkeypatch.context() as mp:
+        from swfactory.app import task_merges
+        from swfactory.app.task_context import Context
+        from swfactory.core.output import EXIT_UNAVAILABLE, FactoryError
+        from swfactory.store.state import TaskStore
+
+        ctx = Context(tmp_path, TaskStore(tmp_path / ".factory" / "state"))
+
+        def boom(_tid: str, _ctx: Context):
+            raise FactoryError("gh_unavailable", "gh is not installed", EXIT_UNAVAILABLE)
+
+        mp.setattr(task_merges, "check_pull_request", boom)
+        try:
+            board_merges.check_merge(ctx, "T-1")
+        except FactoryError:
+            pass
+        mw = board_merges.merge_wait(ctx, "T-1", {"state": "to_merge", "pull_request": {"number": 4}})
+        assert mw is not None and mw.get("error_code") == "gh_unavailable"
+
+    # 5. Spanish JS: trErr keeps details, critiqueWarning & merge_warnings & mergeWaitLine translate
+    if not shutil.which("node"):
+        return
+    script = board_page_mod.page(token="tok", lang="es").split("<script>")[2].split("</script>")[0]
+    checks = """(() => {
+Element.prototype.cloneNode = function () { return new Element(this.tag); };
+data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
+
+const detail = trErr("not_on_base_branch", "this session is on 'quick/fix', not on 'main'");
+if (!detail.includes("El repositorio no está en la rama base") || !detail.includes("quick/fix")) {
+  throw new Error("trErr dropped Spanish or detail: " + detail);
+}
+
+const designJs = """ + json.dumps((_board_dir() / "js" / "design.js").read_text(encoding="utf-8")) + """;
+if (designJs.includes("trErr(error.code")) {
+  throw new Error("design.js should not re-apply trErr to an already-translated postAction error");
+}
+
+const cw = critiqueWarning([
+  { text: "The critical review of CHG-1 left 1 blocker open",
+    msg: { key: "The critical review of {id} left {count} blocker open", count: 1, params: { id: "CHG-1" } } },
+  { text: "blocker: missing rollback" },
+]);
+if (!cw.textContent.includes("revisión crítica") || !cw.textContent.includes("missing rollback")) {
+  throw new Error("critiqueWarning not translated: " + cw.textContent);
+}
+
+const mwNode = mergeWaitLine({
+  state: "to_merge",
+  pull_request: { number: 4, url: "https://github.com/o/r/pull/4" },
+  merge_wait: { checked_at: "2026-12-27T10:00:00Z", error: "gh is not installed", error_code: "gh_unavailable" },
+});
+if (!mwNode.textContent.includes("GitHub CLI (gh) no está disponible")
+    || !mwNode.textContent.includes("gh is not installed")) {
+  throw new Error("mergeWaitLine lost error_code translation or detail: " + mwNode.textContent);
+}
+
+const doneCard = card({
+  id: "CHG-1.1", change: "CHG-1", title: "Done task", state: "done", column: "done",
+  merged_at: "2026-12-27T10:00:00Z",
+  merge_warnings: ["the workspace of CHG-1.1 was kept: still running"],
+  merge_warnings_msg: [{ text: "the workspace of CHG-1.1 was kept: still running",
+    msg: { key: "The workspace of {task} was kept: {reason}", params: { task: "CHG-1.1", reason: "still running" } } }],
+});
+if (!doneCard.textContent.includes("espacio de trabajo")) {
+  throw new Error("merge_warnings not translated on card: " + doneCard.textContent);
+}
+})();"""
+    file = tmp_path / "es_checks.js"
+    file.write_text(PAGE_DOM + script + checks, encoding="utf-8")
+    done = subprocess.run(["node", str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+

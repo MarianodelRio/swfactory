@@ -147,6 +147,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
                       "rejection": meta["rejection"] if phase == "rejected" else None,
                       "critique": critique,
                       "critique_warnings": design.critique_warnings(change_id, critique) if critique else [],
+                      "critique_warnings_msg": design.critique_warnings_say(change_id, critique) if critique else [],
                       "path": f".factory/changes/{folder.name}/design.md"})
     return found
 
