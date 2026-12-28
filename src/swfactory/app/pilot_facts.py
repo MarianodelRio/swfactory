@@ -13,7 +13,6 @@ from swfactory.app import (
     task_cards,
     task_catalog,
     task_context,
-    task_views,
 )
 from swfactory.app import (
     why as app_why,
@@ -216,12 +215,9 @@ def collect_facts(
         else:
             why_dict = {"code": "unknown", "who": "nobody", "text": "", "next": ""}
 
-        integrate = (
-            str(row["integrate"])
-            if row is not None and row.get("integrate")
-            else (task_views.integrate_mode(dict(task_def), dict(cfg))
-                  if task_def is not None else str(cfg["git"]["integrate"]))
-        )
+        request = (pilot_state.get("merge_requests") or {}).get(tid)
+        commits = (record.get("commits") if record else None) or []
+        merge_requested = isinstance(request, Mapping) and request.get("commit") == (commits[-1] if commits else None)
         attempt = task_cards.last_attempt(record)
         lead_provider = (
             str(row["agent"])
@@ -259,7 +255,7 @@ def collect_facts(
             why_msg=why_dict.get("msg"),
             in_todo=in_todo,
             todo_index=todo_order.get(tid),
-            integrate=integrate,
+            merge_requested=merge_requested,
             lead_provider=lead_provider,
             lead_alive=_lead_alive(tid, record, row, run_index),
             can_resume=can_resume,

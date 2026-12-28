@@ -107,7 +107,7 @@ def show_task(task_id: str, ctx: Context) -> dict[str, Any]:
                             "summary": task_evidence.named_deferred(owed_checks, owed_acceptance)}}
                if owed_checks or owed_acceptance else {}),
             "sensitive": task_approvals.sensitive_shown(task_id, record, ctx),
-            "unpublished": task_views.unpublished(task, record, cfg),
+            "unpublished": task_views.unpublished(record),
             "why": why_data,
             **({"ci_fix": record["ci_fix"]} if record and record.get("ci_fix") else {}),
             **({"ci": ci} if record and record.get("published_at") else {}),
@@ -148,7 +148,7 @@ def brief_task(task_id: str, ctx: Context) -> dict[str, Any]:
         "last_checkpoint": stored.get("last_checkpoint"),
         **_brief_parts(task),
     }
-    if task_views.unpublished(task, record, cfg):
+    if task_views.unpublished(record):
         data["unpublished"] = True
     if record and unfinished:
         data["sensitive"] = task_approvals.sensitive_shown(task_id, record, ctx)

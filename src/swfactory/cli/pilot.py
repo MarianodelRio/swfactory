@@ -18,8 +18,10 @@ def _status_markdown(data: dict[str, Any]) -> str:
     source = data.get("max_running_source", "config")
     running = data.get("running", 0)
     engine = data.get("engine") or {}
-    if mode == "copilot":
-        off = "Pilot is off (Copilot: you start and merge). Turn it on: swfactory pilot mode pilot"
+    merges = data.get("merge_requests") or []
+    if mode == "copilot" and not merges:
+        off = ("Autopilot is off (Copilot: you start tasks and ask to merge). "
+               "Turn it on: swfactory pilot mode autopilot --confirm")
         return f"{off}\nError: {engine['error']}" if engine.get("error") else off
     if engine.get("running"):
         eng_text = f"running, checked {engine.get('last_tick_at') or '-'}"
@@ -35,6 +37,8 @@ def _status_markdown(data: dict[str, Any]) -> str:
         f"Engine: {eng_text}",
         f"Next: {nxt}",
     ]
+    if merges:
+        lines.append(f"Merge requested: {', '.join(merges)}")
     held = data.get("held") or []
     if held:
         lines.append("Held:")
@@ -63,12 +67,8 @@ def pilot_mode(args: argparse.Namespace) -> Result:
         board = daemon.start(paths.main_checkout(), ctx.store.root, None)
         data = {**data, "board": board,
                 "message": "Autopilot is on: it starts, resumes, fixes CI and merges tasks while the board runs."}
-    elif args.mode == "pilot":
-        board = daemon.start(paths.main_checkout(), ctx.store.root, None)
-        data = {**data, "board": board,
-                "message": "Pilot is on: it starts To do tasks by itself while the board runs."}
     else:
-        data = {**data, "message": "Copilot: you start and merge."}
+        data = {**data, "message": "Copilot: you start tasks and ask to merge."}
     return data, warnings
 
 
@@ -108,11 +108,11 @@ def _retry_message(data: dict[str, Any]) -> str:
 
 PILOT = Group(
     name="pilot",
-    help="Pilot mode: start, resume and publish tasks by themselves",
+    help="the mode: who starts tasks and who merges them",
     commands=(
         Command(
             name="pilot status",
-            help="show Pilot mode, engine liveness, next action, and recent decisions",
+            help="show the mode, engine liveness, next action, and recent decisions",
             handler=pilot_status,
             compact=Compact(payload=("recent", "held")),
             markdown=_status_markdown,
@@ -121,16 +121,16 @@ PILOT = Group(
         ),
         Command(
             name="pilot mode",
-            help="switch between copilot, pilot and autopilot (starts the board daemon without a browser)",
+            help="switch between copilot and autopilot (autopilot starts the board daemon without a browser)",
             args=(
-                arg("mode", choices=("copilot", "pilot", "autopilot"),
-                    help="copilot (manual), pilot (starts, fixes CI, PRs), or autopilot (also merges)"),
+                arg("mode", choices=("copilot", "autopilot"),
+                    help="copilot (you start and ask to merge) or autopilot (starts, fixes CI and merges)"),
                 arg("--max", type=int, metavar="N", help="override [pilot] max_running (1..10)"),
                 arg("--confirm", action="store_true", help="confirm turning on autopilot (merges on its own)"),
             ),
             handler=pilot_mode,
             markdown=_message,
-            examples=(("copilot",), ("pilot", "--max", "2")),
+            examples=(("copilot",), ("autopilot", "--confirm", "--max", "2")),
         ),
         Command(
             name="pilot pause",

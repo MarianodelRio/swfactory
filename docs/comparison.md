@@ -25,7 +25,7 @@ own documentation, which changes fast, and open an issue if something here is wr
   (OpenAI): an orchestrator gives each ticket on a project board to an agent that works it to the
   end in its own workspace, aiming to run unattended. swfactory is a software factory too, but it
   keeps you at the approval (and the merge by default), and you steer it from its own live board
-  (with optional Pilot and Autopilot modes).
+  (with an optional Autopilot mode).
 
 ## What swfactory adds
 

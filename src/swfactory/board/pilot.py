@@ -72,8 +72,6 @@ def _said(entry: dict[str, Any], said: dict[str, Any]) -> dict[str, Any]:
 def _done_msg(action: str, task: str) -> dict[str, Any]:
     if action == "resume":
         return say("Resumed {task}.", task=task)
-    if action == "publish":
-        return say("Published {task}.", task=task)
     if action == "merge":
         return say("Merged {task}.", task=task)
     if action == "ci_fix":
@@ -84,8 +82,6 @@ def _done_msg(action: str, task: str) -> dict[str, Any]:
 def _failed_msg(action: str, task: str, error: str) -> dict[str, Any]:
     if action == "resume":
         return say("Could not resume {task}: {error}", task=task, error=error)
-    if action == "publish":
-        return say("Could not publish {task}: {error}", task=task, error=error)
     if action == "merge":
         return say("Could not merge {task}: {error}", task=task, error=error)
     if action == "ci_fix":
@@ -142,7 +138,7 @@ class PilotEngine:
             return self._active_action
 
     def keeps_board_alive(self) -> bool:
-        """True while Pilot/Autopilot is active and not paused."""
+        """True while Autopilot runs (not paused) or a requested merge waits."""
         return store_pilot.is_active(self.state_dir)
 
     def start(self) -> threading.Thread:
@@ -223,8 +219,9 @@ class PilotEngine:
             thread.join()
 
     def _log_engine(self, said: dict[str, Any], *, error: str | None = None) -> None:
-        mode = store_pilot.read(self.state_dir)["mode"]
-        if mode == "copilot" and error is None:
+        state = store_pilot.read(self.state_dir)
+        mode = state["mode"]
+        if mode == "copilot" and not state["merge_requests"] and error is None:
             return  # the pilot is off: its thread starting with the board is not news
         store_pilot.append_log(self.state_dir, _said({
             "at": clock.iso(_epoch_now()),
@@ -239,7 +236,8 @@ class PilotEngine:
     def _apply_stale_cleanup(self, decision: domain_pilot.Decision) -> None:
         stale_held = decision["stale_held"]
         stale_tries = decision["stale_tries"]
-        if not stale_held and not stale_tries:
+        stale_requests = decision["stale_requests"]
+        if not stale_held and not stale_tries and not stale_requests:
             return
 
         def clean(state: dict[str, Any]) -> dict[str, Any]:
@@ -247,12 +245,14 @@ class PilotEngine:
                 state["held"].pop(tid, None)
             for key in stale_tries:
                 state["tries"].pop(key, None)
+            for tid in stale_requests:
+                state["merge_requests"].pop(tid, None)
             return state
 
         store_pilot.update(self.state_dir, clean)
 
     def _maybe_log_waiting(self, pilot_state: dict[str, Any], decision: domain_pilot.Decision) -> None:
-        if pilot_state["mode"] == "copilot":
+        if not store_pilot.has_work(pilot_state):
             self._last_wait_key = None
             return
         nxt = decision["next"]
@@ -281,13 +281,20 @@ class PilotEngine:
             return
         store_pilot.append_log(self.state_dir, entry)
 
-    def _clear_tries(self, key: str) -> None:
-        def apply(state: dict[str, Any]) -> dict[str, Any]:
-            state["tries"].pop(key, None)
-            return state
+    def _settle(self, action: str, task_id: str) -> None:
+        """Forget what is left of an action that ended well: its failed tries and, of a merge, the request."""
+        key = f"{task_id} {action}"
+        state = store_pilot.read(self.state_dir)
+        if key not in state["tries"] and not (action == "merge" and task_id in state["merge_requests"]):
+            return
 
-        if key in store_pilot.read(self.state_dir).get("tries", {}):
-            store_pilot.update(self.state_dir, apply)
+        def apply(current: dict[str, Any]) -> dict[str, Any]:
+            current["tries"].pop(key, None)
+            if action == "merge":
+                current["merge_requests"].pop(task_id, None)
+            return current
+
+        store_pilot.update(self.state_dir, apply)
 
     def _hold_task(self, task_id: str, action: str, error: str, why_code: str | None, at: str,
                    revision: int) -> bool:
@@ -300,6 +307,8 @@ class PilotEngine:
                 return state
             state["tries"].pop(f"{task_id} {action}", None)
             state["held"][task_id] = {"action": action, "error": clean_err, "at": at, "code": why_code}
+            if action == "merge":
+                state["merge_requests"].pop(task_id, None)  # the person asks again once it is fixed
             held = True
             return state
 
@@ -324,6 +333,8 @@ class PilotEngine:
             if count > len(domain_pilot.BACKOFF_SECONDS):
                 state["tries"].pop(key, None)
                 state["held"][task_id] = {"action": action, "error": clean_err, "at": at, "code": why_code}
+                if action == "merge":
+                    state["merge_requests"].pop(task_id, None)
                 outcome = "held"
             else:
                 state["tries"][key] = {"count": count, "at": at, "error": clean_err, "code": why_code}
@@ -339,7 +350,9 @@ class PilotEngine:
     def _still_allowed(self, started: Mapping[str, Any], action: str, task_id: str, ctx: Context) -> bool:
         """Read `pilot.json` and count the places again: the decision may be minutes old."""
         state, warning = store_pilot.load(self.state_dir)
-        if warning or state["paused"] or state["mode"] != started["mode"] or state["revision"] != started["revision"]:
+        if warning or state["mode"] != started["mode"] or state["revision"] != started["revision"]:
+            return False
+        if not (domain_pilot.automatic(state) or (action == "merge" and task_id in state["merge_requests"])):
             return False
         if action not in ("start", "ci_fix"):
             return True
@@ -396,7 +409,7 @@ class PilotEngine:
                 self.snapshot_cache.invalidate()
                 if action == "merge" and (record := ctx.store.read_task(task_id)) and record["state"] == "done":
                     # What failed came after the merge (tidying up): the task was merged.
-                    self._clear_tries(f"{task_id} {action}")
+                    self._settle(action, task_id)
                     store_pilot.append_log(self.state_dir, _said({
                         "at": at, "mode": mode, "action": action, "task": task_id,
                         "outcome": "done", "code": why_code, "error": exc.message,
@@ -468,14 +481,14 @@ class PilotEngine:
                 return
 
             if action == "merge" and data.get("already_merged"):
-                self._clear_tries(f"{task_id} {action}")
+                self._settle(action, task_id)
                 store_pilot.append_log(self.state_dir, _said({
                     "at": at, "mode": mode, "action": action, "task": task_id,
                     "outcome": "skipped", "code": why_code, "error": None,
                 }, say("{task} was already merged.", task=task_id)))
                 return
 
-            self._clear_tries(f"{task_id} {action}")
+            self._settle(action, task_id)
             store_pilot.append_log(self.state_dir, _said({
                 "at": at, "mode": mode, "action": action, "task": task_id,
                 "outcome": "done", "code": why_code, "error": None,
@@ -498,7 +511,7 @@ class PilotEngine:
                 self._record_tick(error=warning)
                 return
 
-            if pilot_state["mode"] == "copilot" or pilot_state["paused"]:
+            if not store_pilot.has_work(pilot_state):
                 if pilot_state["mode"] == "copilot":
                     self._last_wait_key = None
                 self._last_error_logged = None

@@ -29,7 +29,7 @@ def task(
     why_next: str = "Start it.",
     in_todo: bool = True,
     todo_index: int | None = 0,
-    integrate: str = "pr",
+    merge_requested: bool = False,
     lead_provider: str | None = None,
     lead_alive: bool = False,
     can_resume: bool = False,
@@ -48,7 +48,7 @@ def task(
         why_next=why_next,
         in_todo=in_todo,
         todo_index=todo_index,
-        integrate=integrate,
+        merge_requested=merge_requested,
         lead_provider=lead_provider,
         lead_alive=lead_alive,
         can_resume=can_resume,
@@ -89,11 +89,12 @@ def facts(
 
 
 def state(
-    mode: str = "pilot",
+    mode: str = "autopilot",
     *,
     paused: bool = False,
     tries: dict[str, Any] | None = None,
     held: dict[str, Any] | None = None,
+    merge_requests: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -101,39 +102,19 @@ def state(
         "paused": paused,
         "tries": tries or {},
         "held": held or {},
+        "merge_requests": merge_requests or {},
     }
 
 
-def test_action_table_has_the_five_actions() -> None:
-    assert ACTIONS == ("start", "resume", "publish", "ci_fix", "merge")
+def test_action_table() -> None:
+    assert ACTIONS == ("start", "resume", "ci_fix", "merge")
 
 
 @pytest.mark.parametrize(("name", "pilot_facts", "pilot_state", "expected_action", "expected_rule"), [
     (
-        "rule0_copilot_never_acts",
-        facts(
-            task("CHG-1.1", state="ready", why_code="ready_to_start"),
-            task("CHG-1.2", state="blocked", why_code="usage_limit", can_resume=True),
-            task("CHG-1.3", state="to_merge", why_code="not_published", integrate="pr"),
-        ),
-        state("copilot"),
-        "none",
-        "guard_copilot",
-    ),
-    (
-        "rule0_paused_never_acts",
-        facts(
-            task("CHG-1.1", state="ready", why_code="ready_to_start"),
-            task("CHG-1.2", state="blocked", why_code="usage_limit", can_resume=True),
-        ),
-        state("pilot", paused=True),
-        "none",
-        "guard_paused",
-    ),
-    (
         "rule0_snapshot_error_never_acts",
         facts(task("CHG-1.1", state="ready", why_code="ready_to_start"), snapshot_error="git failed"),
-        state("pilot"),
+        state(),
         "none",
         "guard_snapshot_error",
     ),
@@ -153,27 +134,16 @@ def test_rule0_guards(
 
 @pytest.mark.parametrize(("name", "pilot_facts", "pilot_state", "expected"), [
     (
-        "rule1_resume_over_publish_and_start",
+        "rule1_resume_over_merge_and_start",
         facts(
             task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
-            task("CHG-1.2", state="to_merge", why_code="not_published", integrate="pr", in_todo=False, todo_index=None),
+            task("CHG-1.2", state="to_merge", why_code="not_published", in_todo=False, todo_index=None),
             task("CHG-1.3", state="blocked", why_code="usage_limit", can_resume=True, in_todo=False, todo_index=None),
             running_count=2,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("resume", "CHG-1.3", "resume"),
-    ),
-    (
-        "rule3_publish_over_start",
-        facts(
-            task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
-            task("CHG-1.2", state="to_merge", why_code="not_published", integrate="pr", in_todo=False, todo_index=None),
-            running_count=0,
-            effective_max_running=2,
-        ),
-        state("pilot"),
-        ("publish", "CHG-1.2", "publish"),
     ),
     (
         "rule5_start_respects_todo_order",
@@ -183,7 +153,7 @@ def test_rule0_guards(
             running_count=0,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("start", "CHG-1.1", "start"),
     ),
     (
@@ -195,7 +165,7 @@ def test_rule0_guards(
             running_count=0,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("start", "CHG-1.2", "start"),
     ),
     (
@@ -206,7 +176,7 @@ def test_rule0_guards(
             running_count=0,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("start", "CHG-1.1", "start"),
     ),
     (
@@ -217,14 +187,14 @@ def test_rule0_guards(
             running_count=0,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("start", "CHG-1.1", "start"),
     ),
     (
         "rule2_autopilot_merges_ready_to_merge",
         facts(
             task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
-            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge",
                  published_at="2026-12-27T11:00:00Z", in_todo=False, todo_index=None),
         ),
         state("autopilot"),
@@ -232,21 +202,21 @@ def test_rule0_guards(
     ),
     (
         "rule2_autopilot_merges_not_published",
-        facts(task("CHG-1.2", state="to_merge", why_code="not_published", integrate="pr",
+        facts(task("CHG-1.2", state="to_merge", why_code="not_published",
                    in_todo=False, todo_index=None)),
         state("autopilot"),
         ("merge", "CHG-1.2", "merge"),
     ),
     (
         "rule2_autopilot_merges_incoming_review_needed",
-        facts(task("CHG-1.2", state="to_merge", why_code="incoming_review_needed", integrate="pr",
+        facts(task("CHG-1.2", state="to_merge", why_code="incoming_review_needed",
                    published_at="2026-12-27T11:00:00Z", in_todo=False, todo_index=None)),
         state("autopilot"),
         ("merge", "CHG-1.2", "merge"),
     ),
     (
         "rule2_autopilot_merges_finished",
-        facts(task("CHG-1.2", state="to_merge", why_code="finished", integrate="merge",
+        facts(task("CHG-1.2", state="to_merge", why_code="finished",
                    in_todo=False, todo_index=None)),
         state("autopilot"),
         ("merge", "CHG-1.2", "merge"),
@@ -254,11 +224,11 @@ def test_rule0_guards(
     (
         "rule2_autopilot_picks_oldest_published_first",
         facts(
-            task("CHG-1.1", state="to_merge", why_code="not_published", integrate="pr",
+            task("CHG-1.1", state="to_merge", why_code="not_published",
                  published_at=None, in_todo=False, todo_index=None),
-            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge",
                  published_at="2026-12-27T11:30:00Z", in_todo=False, todo_index=None),
-            task("CHG-1.3", state="to_merge", why_code="ready_to_merge", integrate="pr",
+            task("CHG-1.3", state="to_merge", why_code="ready_to_merge",
                  published_at="2026-12-27T10:30:00Z", in_todo=False, todo_index=None),
         ),
         state("autopilot"),
@@ -267,7 +237,7 @@ def test_rule0_guards(
     (
         "rule1_resume_over_rule2_merge",
         facts(
-            task("CHG-1.2", state="to_merge", why_code="ready_to_merge", integrate="pr",
+            task("CHG-1.2", state="to_merge", why_code="ready_to_merge",
                  published_at="2026-12-27T10:30:00Z", in_todo=False, todo_index=None),
             task("CHG-1.3", state="blocked", why_code="usage_limit", can_resume=True,
                  in_todo=False, todo_index=None),
@@ -284,7 +254,7 @@ def test_rule0_guards(
             running_count=1,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
         ("ci_fix", "CHG-1.2", "ci_fix"),
     ),
     (
@@ -314,22 +284,22 @@ def test_positive_rules_priority_and_selection(
     (
         "never_start_unapproved_design",
         facts(task("CHG-1.1", state="pending", why_code="design_not_approved", todo_index=0)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_not_in_todo",
         facts(task("CHG-1.1", state="ready", why_code="not_queued", in_todo=False, todo_index=None)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_waiting_dependency",
         facts(task("CHG-1.1", state="pending", why_code="waiting_dependency", todo_index=0)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_already_starting",
         facts(task("CHG-1.1", state="ready", why_code="starting", starting=True, todo_index=0), running_count=1),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_when_slots_full",
@@ -338,7 +308,7 @@ def test_positive_rules_priority_and_selection(
             running_count=2,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_when_quota_at_threshold",
@@ -346,7 +316,7 @@ def test_positive_rules_priority_and_selection(
             task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0),
             usage={"claude": ProviderUsageFact("claude", used_percent=90.0, resets_at="2026-12-27T14:05:00Z")},
         ),
-        state("pilot"),
+        state(),
     ),
     (
         "never_start_when_provider_blocked_by_limit",
@@ -355,17 +325,17 @@ def test_positive_rules_priority_and_selection(
             usage={"claude": ProviderUsageFact("claude", used_percent=50.0,
                                                resets_at="2026-12-27T14:05:00Z", blocked_by_limit=True)},
         ),
-        state("pilot"),
+        state(),
     ),
     (
         "never_resume_before_reset",
         facts(task("CHG-1.1", state="blocked", why_code="usage_limit", can_resume=False, in_todo=False)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_resume_interrupted_task",
         facts(task("CHG-1.1", state="interrupted", why_code="agent_closed", in_todo=False)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_unblock_paused_or_blocked_task",
@@ -375,27 +345,7 @@ def test_positive_rules_priority_and_selection(
             task("CHG-1.3", state="blocked", why_code="review_stuck", in_todo=False),
             task("CHG-1.4", state="blocked", why_code="design_changed", in_todo=False),
         ),
-        state("pilot"),
-    ),
-    (
-        "never_publish_merge_mode_task",
-        facts(task("CHG-1.1", state="to_merge", why_code="not_published", integrate="merge", in_todo=False)),
-        state("pilot"),
-    ),
-    (
-        "never_merge_ready_to_merge_in_pilot",
-        facts(task("CHG-1.1", state="to_merge", why_code="ready_to_merge", integrate="pr", in_todo=False)),
-        state("pilot"),
-    ),
-    (
-        "never_merge_incoming_review_needed_in_pilot",
-        facts(task("CHG-1.1", state="to_merge", why_code="incoming_review_needed", integrate="pr", in_todo=False)),
-        state("pilot"),
-    ),
-    (
-        "never_merge_finished_in_pilot",
-        facts(task("CHG-1.1", state="to_merge", why_code="finished", integrate="merge", in_todo=False)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_merge_ci_running",
@@ -456,12 +406,12 @@ def test_positive_rules_priority_and_selection(
     (
         "never_ci_fix_when_lead_alive",
         facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_alive=True, in_todo=False)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_ci_fix_when_spent",
         facts(task("CHG-1.1", state="to_merge", why_code="ci_failed", ci_fix_used=True, in_todo=False)),
-        state("pilot"),
+        state(),
     ),
     (
         "never_ci_fix_when_disabled",
@@ -475,7 +425,7 @@ def test_positive_rules_priority_and_selection(
             running_count=2,
             effective_max_running=2,
         ),
-        state("pilot"),
+        state(),
     ),
     (
         "never_ci_fix_when_quota_at_threshold",
@@ -483,7 +433,7 @@ def test_positive_rules_priority_and_selection(
             task("CHG-1.1", state="to_merge", why_code="ci_failed", lead_provider="codex", in_todo=False),
             usage={"codex": ProviderUsageFact("codex", used_percent=95.0, resets_at="2026-12-27T14:05:00Z")},
         ),
-        state("pilot"),
+        state(),
     ),
     (
         "never_ci_fix_when_provider_blocked_by_limit",
@@ -500,7 +450,7 @@ def test_positive_rules_priority_and_selection(
             task("CHG-1.2", state="in_progress", why_code="agent_asks", in_todo=False),
             task("CHG-1.3", state="in_progress", why_code="agent_permission", in_todo=False),
         ),
-        state("pilot"),
+        state(),
     ),
 ])
 def test_never_cases_produce_no_action(name: str, pilot_facts: PilotFacts, pilot_state: dict[str, Any]) -> None:
@@ -523,7 +473,7 @@ def test_backoff_schedule_1_5_15_minutes(count: int, at: str, expected_action: s
     assert BACKOFF_SECONDS == (60, 300, 900)
     pilot_facts = facts(task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0))
     pilot_state = state(
-        "pilot",
+        "autopilot",
         tries={"CHG-1.1 start": {"count": count, "at": AT, "error": "boom", "code": "ready_to_start"}},
     )
     assert decide(pilot_facts, pilot_state, at)["action"] == expected_action
@@ -534,7 +484,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
     # While why_code is pilot_held, it stays held and is not cleared.
     got = decide(
         facts(task("CHG-1.1", state="ready", why_code="pilot_held", todo_index=0)),
-        state("pilot", held=held),
+        state(held=held),
         AT,
     )
     assert got["action"] == "none"
@@ -545,7 +495,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
     # When person acts and why_code changes (e.g. removed from To do -> not_queued), stale_held marks it for removal.
     cleared = decide(
         facts(task("CHG-1.1", state="ready", why_code="not_queued", in_todo=False, todo_index=None)),
-        state("pilot", held=held),
+        state(held=held),
         AT,
     )
     assert cleared["action"] == "none"
@@ -557,14 +507,14 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         "active_start",
         facts(task("CHG-1.1", state="ready", why_code="starting", starting=True, todo_index=0),
               active_action=("start", "CHG-1.1")),
-        state("pilot"),
+        state(),
         "starting",
         ("Starting CHG-1.1",),
     ),
     (
         "paused",
         facts(task("CHG-1.1", state="ready", why_code="ready_to_start", todo_index=0)),
-        state("pilot", paused=True),
+        state("autopilot", paused=True),
         "paused",
         ("Paused",),
     ),
@@ -572,7 +522,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         "slots_full",
         facts(task("CHG-4.2", state="ready", why_code="ready_to_start", todo_index=0),
               running_count=2, effective_max_running=2),
-        state("pilot"),
+        state(),
         "slots",
         ("CHG-4.2", "waits for a free place"),
     ),
@@ -582,14 +532,14 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
             task("CHG-4.2", state="ready", why_code="ready_to_start", todo_index=0),
             usage={"claude": ProviderUsageFact("claude", used_percent=92.0, resets_at="2026-12-27T14:05:00Z")},
         ),
-        state("pilot"),
+        state(),
         "quota",
         ("CHG-4.2", "Claude at 92 %", limit_text.clock("2026-12-27T14:05:00Z") or ""),
     ),
     (
         "held",
         facts(task("CHG-4.2", state="ready", why_code="pilot_held", todo_index=0)),
-        state("pilot", held={"CHG-4.2": {"action": "start", "error": "boom", "at": AT, "code": "ready_to_start"}}),
+        state(held={"CHG-4.2": {"action": "start", "error": "boom", "at": AT, "code": "ready_to_start"}}),
         "pilot_held",
         ("CHG-4.2", "needs you"),
     ),
@@ -597,7 +547,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         "waiting_dependency",
         facts(task("CHG-4.2", state="pending", why_code="waiting_dependency",
                    why_text="Waits for CHG-4.1 to be merged.", todo_index=0)),
-        state("pilot"),
+        state(),
         "waiting_dependency",
         ("CHG-4.2", "Waits for CHG-4.1 to be merged."),
     ),
@@ -605,7 +555,7 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         "waiting_ci_when_todo_empty",
         facts(task("CHG-3.1", state="to_merge", why_code="ci_running",
                    why_text="PR #7: CI is still running.", in_todo=False, todo_index=None)),
-        state("pilot"),
+        state(),
         "ci_running",
         ("CHG-3.1", "CI is still running"),
     ),
@@ -613,14 +563,14 @@ def test_held_task_is_skipped_and_cleared_when_why_changes() -> None:
         "active_ci_fix",
         facts(task("CHG-3.1", state="in_progress", why_code="working", in_todo=False, todo_index=None),
               active_action=("ci_fix", "CHG-3.1")),
-        state("pilot"),
+        state(),
         "ci_fix",
         ("Fixing CI of CHG-3.1",),
     ),
     (
         "nothing_in_todo",
         facts(),
-        state("pilot"),
+        state(),
         "empty",
         ("Nothing in To do",),
     ),
@@ -642,28 +592,82 @@ def test_next_line_looks_past_a_waiting_first_task() -> None:
     got = decide(facts(
         task("CHG-1.1", state="pending", why_code="waiting_dependency", why_text="Waits.", todo_index=0),
         task("CHG-1.2", state="ready", why_code="ready_to_start", todo_index=1),
-    ), state("pilot"), AT)
+    ), state(), AT)
     assert got["next"]["text"] == "CHG-1.2 — ready to start"
 
 
 @pytest.mark.parametrize("code", ["usage_limit", "ci_failed"])
 def test_next_line_mentions_usage_limit_and_failed_ci(code: str) -> None:
     got = decide(facts(task("CHG-1.1", state="blocked", why_code=code, why_text="Stopped.", in_todo=False,
-                            todo_index=None, ci_fix_used=True)), state("pilot"), AT)
+                            todo_index=None, ci_fix_used=True)), state(), AT)
     assert (got["next"]["task"], got["next"]["code"]) == ("CHG-1.1", code)
 
 
 def test_backoff_from_the_future_does_not_stall() -> None:
     tries = {"CHG-1.1 start": {"count": 3, "at": "2030-01-01T00:00:00Z", "code": "ready_to_start"}}
     got = decide(facts(task("CHG-1.1", state="ready", why_code="ready_to_start")),
-                 state("pilot", tries=tries), AT)
+                 state(tries=tries), AT)
     assert got["action"] == "start"
 
 
-@pytest.mark.parametrize("action,text", [("resume", "Resuming CHG-1.1"), ("publish", "Publishing CHG-1.1")])
+@pytest.mark.parametrize("action,text", [("resume", "Resuming CHG-1.1"), ("merge", "Merging CHG-1.1")])
 def test_next_line_names_every_running_action(action: str, text: str) -> None:
-    got = decide(facts(active_action=(action, "CHG-1.1")), state("pilot"), AT)
+    got = decide(facts(active_action=(action, "CHG-1.1")), state(), AT)
     assert got["next"]["text"] == text
+
+
+def _requested(*ids: str) -> dict[str, Any]:
+    return {tid: {"at": AT, "by": "cli", "commit": "abc"} for tid in ids}
+
+
+def _to_merge(task_id: str, code: str = "ready_to_merge", **kwargs: Any) -> TaskPilotFact:
+    return task(task_id, state="to_merge", why_code=code, in_todo=False, todo_index=None, **kwargs)
+
+
+def test_copilot_does_nothing_on_its_own() -> None:
+    got = decide(facts(
+        task("CHG-1.1", state="ready", why_code="ready_to_start"),
+        task("CHG-1.2", state="blocked", why_code="usage_limit", can_resume=True, in_todo=False),
+        _to_merge("CHG-1.3", "ci_failed"),
+        _to_merge("CHG-1.4"),
+    ), state("copilot"), AT)
+    assert (got["action"], got["next"]["code"]) == ("none", "copilot")
+
+
+@pytest.mark.parametrize("pilot_state", [
+    state("copilot", merge_requests=_requested("CHG-1.2")),
+    state("autopilot", paused=True, merge_requests=_requested("CHG-1.2")),
+])
+def test_a_requested_merge_is_served_in_copilot_and_when_paused(pilot_state: dict[str, Any]) -> None:
+    got = decide(facts(
+        task("CHG-1.1", state="ready", why_code="ready_to_start"),
+        _to_merge("CHG-1.2", merge_requested=True),
+        _to_merge("CHG-1.3", published_at="2020-01-01T00:00:00Z"),  # older, but nobody asked
+    ), pilot_state, AT)
+    assert (got["action"], got["task"], got["stale_requests"]) == ("merge", "CHG-1.2", [])
+
+
+def test_a_requested_merge_waits_while_ci_runs() -> None:
+    got = decide(facts(_to_merge("CHG-1.1", "ci_running", merge_requested=True)),
+                 state("copilot", merge_requests=_requested("CHG-1.1")), AT)
+    assert (got["action"], got["stale_requests"], got["next"]["task"]) == ("none", [], "CHG-1.1")
+
+
+@pytest.mark.parametrize("facts_of_task", [
+    _to_merge("CHG-1.1", "ci_failed", merge_requested=True),
+    _to_merge("CHG-1.1", "pr_closed", merge_requested=True),
+    _to_merge("CHG-1.1", "incoming_findings", merge_requested=True),
+    _to_merge("CHG-1.1", merge_requested=False),  # the work changed since the person asked
+    task("CHG-1.1", state="in_progress", why_code="working", merge_requested=True),
+])
+def test_a_merge_request_that_can_no_longer_be_served_is_dropped(facts_of_task: TaskPilotFact) -> None:
+    got = decide(facts(facts_of_task), state("copilot", merge_requests=_requested("CHG-1.1")), AT)
+    assert (got["action"], got["stale_requests"]) == ("none", ["CHG-1.1"])
+
+
+def test_no_request_is_dropped_on_a_board_that_cannot_be_read() -> None:
+    got = decide(facts(snapshot_error="git failed"), state("copilot", merge_requests=_requested("CHG-1.1")), AT)
+    assert got["stale_requests"] == []
 
 
 def _merge_hold(code: str = "ready_to_merge") -> dict[str, Any]:

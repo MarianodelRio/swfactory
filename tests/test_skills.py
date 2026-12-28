@@ -291,3 +291,14 @@ def test_portable_ac_commands_deploy_check_placeholders_and_design_markers():
     assert "{sha}" in deploy and "{environment}" in deploy
     design = flat_file("factory-design")
     assert "What the CLI parses in a design (`verified by:`" not in design
+
+
+def test_skills_say_who_merges_by_the_mode():
+    quick = flat_file("factory-quick")
+    for needle in ("swfactory pilot status --json", "`autopilot`", "`copilot`"):
+        assert needle in quick
+    assert "PR or merge" not in quick
+    overview = flat_file("factory-help", "references/overview.md")
+    assert "## Modes" in overview and "swfactory task merge" in overview
+    lead = skill_dir("factory-build").joinpath("references/lead.md").read_text()
+    assert "swfactory task merge" in lead and "Autopilot" in lead

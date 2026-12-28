@@ -356,6 +356,7 @@ WIRING_CALLS: list[tuple[str, list[str]]] = [
     ("task update", ["task", "update", TASK]),
     ("task merged", ["task", "merged", TASK]),
     ("task publish", ["task", "publish", TASK, "--wait-ci", "5"]),
+    ("task merge", ["task", "merge", TASK]),
     ("task todo", ["task", "todo", TASK, "--remove"]),
     ("task launch", ["task", "launch", TASK, "--agent", "claude", "--reviewer", "codex"]),
     ("task checkpoint", ["task", "checkpoint", TASK, "--done", "d", "--next", "n"]),
@@ -410,7 +411,7 @@ WIRING_CALLS: list[tuple[str, list[str]]] = [
     ("board snapshot", ["board", "snapshot", "snap.html"]),
     ("pilot status", ["pilot", "status", "--full"]),
     ("pilot mode (copilot)", ["pilot", "mode", "copilot"]),
-    ("pilot mode (pilot)", ["pilot", "mode", "pilot", "--max", "3"]),
+    ("pilot mode (autopilot, max)", ["pilot", "mode", "autopilot", "--confirm", "--max", "3"]),
     ("pilot mode (autopilot)", ["pilot", "mode", "autopilot", "--confirm"]),
     ("pilot pause", ["pilot", "pause"]),
     ("pilot continue", ["pilot", "continue"]),
@@ -536,7 +537,8 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
             (board_daemon, "board.daemon", {"start": {}, "open_board": ({}, []), "status": {}, "stop": {}}),
             (board_page, "board.page", {"snapshot": {}}),
             (board_server, "board.server", {"serve": None}),
-            (pilot, "pilot", {"status": ({}, []), "set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
+            (pilot, "pilot", {"request_merge": ({"task": TASK, "state": "to_merge", "merge_requested": True}, []),
+                             "status": ({}, []), "set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():

@@ -5,7 +5,7 @@ import pytest
 from conftest import TASK, cli, git, load_fixture, worktree_paths
 from test_claim_launch import BRANCH
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import merge, set_git
+from test_integrate import merge, publish_merge, set_git
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import orca
@@ -214,7 +214,7 @@ def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, c
 
     monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     (project.root / ".factory/config.toml").write_text(
-        'schema_version = 1\n[review]\nmode = "never"\n[git]\nintegrate = "merge"\n' + CHECKS
+        'schema_version = 1\n[review]\nmode = "never"\n' + CHECKS
     )
 
     assert cli(capsys, "task", "claim", TASK)[0] == 0
@@ -226,7 +226,7 @@ def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, c
     prove()
     code, finished_out = cli(capsys, "task", "finish", TASK, "--memory", "none")
     assert code == 0, finished_out
-    code, published_out = cli(capsys, "task", "publish", TASK)
+    code, published_out = publish_merge()
     assert code == 0, published_out
     worktree = project.root.parent.resolve() / "project-worktrees" / BRANCH
     import shutil
@@ -250,6 +250,9 @@ def test_claim_launch_merge_cleanup_orca_call_log(project, fake_orca, fake_gh, c
          "--workspace-status", "in-progress", "--comment", "lead agent claude working", "--json"],
         ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
          "--workspace-status", "in-review", "--comment", "2/2 AC verified · to merge", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
+         "--workspace-status", "in-review", "--comment", "2/2 AC verified · PR #1 · to merge", "--json"],
+        ["worktree", "set", "--worktree", "path:<wt>", "--pr", "1", "--json"],
         ["worktree", "set", "--worktree", "path:<wt>", "--display-name", title,
          "--workspace-status", "in-review", "--comment", "2/2 AC verified · PR #1 · to merge", "--json"],
         ["worktree", "set", "--worktree", "path:<wt>", "--pr", "1", "--json"],

@@ -321,7 +321,6 @@ def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | No
         return None
     error = _clean_param(f.pilot_held_error or "unknown error")
     text = (say("The pilot could not resume it: {error}", error=error) if f.pilot_held_action == "resume"
-            else say("The pilot could not publish it: {error}", error=error) if f.pilot_held_action == "publish"
             else say("The pilot could not merge it: {error}", error=error) if f.pilot_held_action == "merge"
             else say("The pilot could not fix its CI: {error}", error=error) if f.pilot_held_action == "ci_fix"
             else say("The pilot could not start it: {error}", error=error))

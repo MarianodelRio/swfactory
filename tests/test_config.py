@@ -9,7 +9,7 @@ DEFAULTS = {
     "terminal": {"open": "auto"},
     "checks": {},
     "review": {"mode": "auto", "max_failed_rounds": 2},
-    "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"},
+    "git": {"cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"},
     "workspace": {"copy": []},
     "language": {"artifacts": "en"},
     "board": {"port": 8765, "idle_minutes": 30},
@@ -49,8 +49,7 @@ def test_empty_file_returns_defaults(tmp_path):
 def test_partial_section_is_merged_with_defaults(tmp_path):
     cfg = load_config(write(tmp_path, '[review]\nquality = "always"\n'))
     assert cfg["review"] == {"mode": "always", "quality": "always", "max_failed_rounds": 2}
-    assert cfg["git"] == {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn",
-                          "ci_fix": "once"}
+    assert cfg["git"] == {"cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"}
 
 
 def test_full_valid_config(tmp_path):
@@ -70,7 +69,7 @@ mode = "never"
 max_rounds = 3
 
 [git]
-pr_on_done = "never"
+cleanup = "always"
 
 [language]
 artifacts = "es"
@@ -83,7 +82,7 @@ artifacts = "es"
         "checks": {name: {"command": cmd, "cwd": ""} for name, cmd in
                    (("test", "pytest"), ("lint", "ruff check ."), ("typecheck", "mypy src"))},
         "review": {"mode": "never", "max_rounds": 3},
-        "git": {"pr_on_done": "never", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn", "ci_fix": "once"},
+        "git": {"cleanup": "always", "code_scanning": "warn", "ci_fix": "once"},
         "workspace": {"copy": []},
         "language": {"artifacts": "es"},
         "board": {"port": 8765, "idle_minutes": 30},
@@ -115,11 +114,6 @@ def test_old_review_keys_are_read_as_one_mode(tmp_path, text, mode):
     assert load_config(write(tmp_path, f"[review]\n{text}\n"))["review"]["mode"] == mode
 
 
-@pytest.mark.parametrize("value", ["offer", "always", "never"])
-def test_pr_on_done_values_accepted(tmp_path, value):
-    assert load_config(write(tmp_path, f'[git]\npr_on_done = "{value}"\n'))["git"]["pr_on_done"] == value
-
-
 def test_unknown_sections_and_keys_are_kept(tmp_path):
     text = '[templates]\n"a.md" = "abc123"\n\n[review]\nextra = 5\n'
     cfg = load_config(write(tmp_path, text))
@@ -133,13 +127,6 @@ def test_invalid_review_value(tmp_path, key):
     assert f"review.{key}" in message
     assert "sometimes" in message
     assert "auto, always, never" in message
-
-
-def test_invalid_pr_on_done(tmp_path):
-    message = invalid(write(tmp_path, '[git]\npr_on_done = "maybe"\n'))
-    assert "git.pr_on_done" in message
-    assert "maybe" in message
-    assert "offer, always, never" in message
 
 
 @pytest.mark.parametrize("value", ["0", "-1", '"2"', "1.5", "true"])
@@ -201,9 +188,8 @@ def test_board_values_are_validated(tmp_path, text):
     assert "board." in invalid(write(tmp_path, text))
 
 
-@pytest.mark.parametrize(("key", "value"), [("integrate", "squash"), ("cleanup", "sometimes")])
-def test_invalid_integration_and_cleanup(tmp_path, key, value):
-    assert f"git.{key}" in invalid(write(tmp_path, f'[git]\n{key} = "{value}"\n'))
+def test_invalid_cleanup(tmp_path):
+    assert "git.cleanup" in invalid(write(tmp_path, '[git]\ncleanup = "sometimes"\n'))
 
 
 def test_code_scanning_defaults_to_warn_and_takes_off_warn_block(tmp_path):

@@ -14,6 +14,7 @@ import pytest
 from conftest import CHANGE, DESIGN, TASK, cli, set_home
 
 from swfactory.app import (
+    landing,
     planning,
     task_claim,
     task_context,
@@ -148,10 +149,10 @@ def test_append_log_and_read_log_tail_and_missing_newline(tmp_path: Path, monkey
 # --- Engine AC 2, 10: start in To do order, via=pilot, same facts twice, person+engine, crash -----
 
 
-def test_engine_starts_todo_task_with_via_pilot_and_lead_note(pilot_repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_engine_starts_todo_task_with_via_pilot(pilot_repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     launched: list[dict[str, Any]] = []
     real_launch = task_launch.launch
@@ -174,7 +175,6 @@ def test_engine_starts_todo_task_with_via_pilot_and_lead_note(pilot_repo: Any, m
     assert len(launched) == 1
     assert launched[0]["task"] == TASK
     assert launched[0]["actor"] == {"via": "pilot"}
-    assert "Pilot mode:" in (launched[0]["note"] or "")
 
     events = (ctx.store.root / f"{TASK}.events.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(events[-1])["by"] == {"via": "pilot"}
@@ -185,7 +185,7 @@ def test_engine_same_facts_twice_claims_once_and_skips_second(
 ) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     claims = 0
     launches = 0
@@ -224,7 +224,7 @@ def test_engine_and_person_start_at_once_claims_only_once(
 ) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     entered = threading.Event()
     release = threading.Event()
@@ -261,7 +261,7 @@ def test_crash_between_claim_and_launch_is_never_claimed_again(
 ) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     def crashing_launch(*_a: Any, **_k: Any) -> tuple[dict[str, Any], list[str]]:
         raise FactoryError("launch_failed", "terminal crashed", EXIT_PRECONDITION)
@@ -310,7 +310,7 @@ def test_failure_retried_1_5_15_then_held_and_why_pilot_held(
 ) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     attempts = 0
 
@@ -384,7 +384,7 @@ def test_engine_resumes_usage_limit_and_holds_when_no_session(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     run = runs.create(ctx.store.root, {"kind": "task", "id": TASK}, "lead", "claude", "p", str(pilot_repo.root), "t")
     runs.update(ctx.store.root, run["id"], lambda r: {**r, "status": "finished", "session_id": "s1"})
     ctx.store.update_task(TASK, lambda _: {
@@ -419,61 +419,78 @@ def test_engine_resumes_usage_limit_and_holds_when_no_session(
     assert pstate["held"][TASK]["action"] == "resume"
 
 
-# --- AC 6: publish pr-mode, never merge-mode ------------------------------------------------------
+# --- A merge the person asked for is served in Copilot ---------------------------------------------
 
 
-def test_engine_publishes_pr_task_and_ignores_merge_task(
-    pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (pilot_repo.root / ".factory" / "config.toml").write_text(
-        '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
-        '[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
-        encoding="utf-8",
-    )
-    ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
-    ws1 = pilot_repo.add_worktree("w1")
+def _finished_with_pr(pilot_repo: Any, ctx: task_context.Context, branch: str) -> None:
+    ws = pilot_repo.add_worktree(branch)
+    head = pilot_repo.commit("f.txt", "ok\n", "work", cwd=ws)
+    from conftest import git
+    git("push", "-q", "-u", "origin", branch, cwd=ws)
+    from swfactory.adapters import git as swgit
+    swgit.pr_create("main", branch, "t", "b", pilot_repo.root)
     ctx.store.update_task(TASK, lambda _: {
         **empty_state(TASK),
         "state": "to_merge",
-        "workspace": {"path": str(ws1), "branch": "w1"},
+        "workspace": {"path": str(ws), "branch": branch},
         "attempts": [{"id": 1, "agent": "claude", "started_at": now()}],
+        "commits": [head],
+        "published_at": "2026-12-27T11:00:00Z",
+        "pull_request": {"number": 1, "url": "https://example.test/pr/1"},
     }, "finish")
 
-    published: list[tuple[str, int]] = []
 
-    def fake_publish(task_id: str, pctx: task_context.Context, wait_ci: int = 0) -> tuple[dict[str, Any], list[str]]:
-        published.append((task_id, wait_ci))
-        pctx.store.update_task(task_id, lambda s: {
-            **s, "published_at": now(), "pull_request": {"number": 42, "url": "https://example.test/pr/42"},
-        }, "publish")
-        return {"task": task_id, "merged": False, "pull_request": {"number": 42}}, []
-
-    monkeypatch.setattr(task_publish, "publish", fake_publish)
+def test_task_merge_is_served_in_copilot(
+    pilot_repo: Any, fake_gh: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    (pilot_repo.root / ".factory" / "config.toml").write_text(
+        '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n', encoding="utf-8")
+    monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
+    started: list[Any] = []
+    monkeypatch.setattr(board_daemon, "start", lambda m, s, p: started.append(s) or {"running": True})
+    ctx = _ctx(pilot_repo)
+    _finished_with_pr(pilot_repo, ctx, "w-ask")
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pending"}])
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):
-        engine.tick()
-    assert published == [(TASK, 0)]
+        engine.tick()  # nothing asked: Copilot does nothing
+    assert not store_pilot.is_active(ctx.store.root)
 
-    # Now switch git.integrate to "merge" for the second task: Pilot must leave it untouched.
-    (pilot_repo.root / ".factory" / "config.toml").write_text(
-        '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
-        '[git]\nintegrate = "merge"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
-        encoding="utf-8",
-    )
-    task2 = f"{CHANGE}-02"
-    ws2 = pilot_repo.add_worktree("w2")
-    ctx.store.update_task(task2, lambda _: {
-        **empty_state(task2),
-        "state": "to_merge",
-        "workspace": {"path": str(ws2), "branch": "w2"},
-        "attempts": [{"id": 1, "agent": "claude", "started_at": now()}],
-    }, "finish")
+    code, out = cli(capsys, "task", "merge", TASK)
+    assert code == 0 and out["data"]["merge_requested"] is True and started, out
+    assert store_pilot.is_active(ctx.store.root)  # the board stays up to serve it
+    code, status = cli(capsys, "status")
+    assert status["data"]["pilot"]["merge_requests"] == [TASK]
+    assert next(t for t in status["data"]["tasks"] if t["id"] == TASK)["merge_requested"] is True
+    with store_pilot.engine_lock(ctx.store.root):
+        engine.tick()  # CI is running: the request waits
+    assert ctx.store.read_task(TASK)["state"] == "to_merge"
+    assert list(store_pilot.read(ctx.store.root)["merge_requests"]) == [TASK]
+
+    from swfactory.board import watch as board_watch
+
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "pass"}])
+    board_watch.ci_cache.clear()
+    snapshot.invalidate()
     with store_pilot.engine_lock(ctx.store.root):
         engine.tick()
     snapshot.close()
+    assert ctx.store.read_task(TASK)["state"] == "done"
+    assert store_pilot.read(ctx.store.root)["merge_requests"] == {}
+    assert fake_gh.prs()[0]["state"] == "MERGED"
 
-    assert published == [(TASK, 0)]
+
+def test_task_merge_refuses_what_only_the_person_can_fix(
+    pilot_repo: Any, fake_gh: Any, capsys: pytest.CaptureFixture[str],
+) -> None:
+    ctx = _ctx(pilot_repo)
+    code, out = cli(capsys, "task", "merge", TASK)
+    assert code == EXIT_PRECONDITION and out["error"]["code"] == "task_not_started", out
+    _finished_with_pr(pilot_repo, ctx, "w-red")
+    fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail"}])
+    code, out = cli(capsys, "task", "merge", TASK)
+    assert code == EXIT_PRECONDITION and out["error"]["code"] == "merge_blocked", out
+    assert store_pilot.read(ctx.store.root)["merge_requests"] == {}
 
 
 # --- AC 9, 13: second engine idle, exception inside tick, pause with board down, board idle & stop --
@@ -483,7 +500,7 @@ def test_engine_lock_is_exclusive_and_exception_keeps_engine_alive(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     engine1, snap1, _, _ = _make_engine(pilot_repo, monkeypatch)
 
@@ -511,7 +528,7 @@ def test_pause_with_board_down_holds_at_next_start_and_board_no_idle_stop(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     # Mode pilot via CLI starts board? Let's test pause while board is down first:
-    store_pilot.update(pilot_repo.root / ".factory" / "state", lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(pilot_repo.root / ".factory" / "state", lambda s: {**s, "mode": "autopilot"})
     code, out = cli(capsys, "pilot", "pause")
     assert code == 0 and out["data"]["paused"] is True
 
@@ -554,7 +571,7 @@ def test_board_does_not_idle_stop_while_pilot_on_and_payload_has_pilot(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot", "paused": False})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot", "paused": False})
     monkeypatch.setattr(board_server, "IDLE_CHECK_SECONDS", 0.05)
     monkeypatch.setattr(board_pilot, "TICK_SECONDS", 10.0)
     monkeypatch.setattr(board_pilot, "POLL_SECONDS", 0.05)
@@ -578,7 +595,7 @@ def test_board_does_not_idle_stop_while_pilot_on_and_payload_has_pilot(
         with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/api/board", timeout=5) as reply:
             payload = json.loads(reply.read())
         assert "pilot" in payload
-        assert payload["pilot"]["mode"] == "pilot"
+        assert payload["pilot"]["mode"] == "autopilot"
         assert payload["pilot"]["paused"] is False
         assert payload["pilot"]["max_running"] == 2
         assert payload["pilot"]["engine"]["alive"] is True
@@ -591,7 +608,7 @@ def test_board_does_not_idle_stop_while_pilot_on_and_payload_has_pilot(
     assert code == 0 and out["data"]["engine"]["running"] is False
 
 
-# --- AC 15: CLI shapes, mode pilot starts board without browser, manual refused, autopilot refused -
+# --- AC 15: CLI shapes, autopilot starts the board without a browser, manual and unconfirmed refused -
 
 
 def test_cli_pilot_commands_and_status_integration(
@@ -617,16 +634,16 @@ def test_cli_pilot_commands_and_status_integration(
 
     # Manual opener refused
     (pilot_repo.root / ".factory" / "config.toml").write_text('[terminal]\nopen = "manual"\n', encoding="utf-8")
-    code, err = cli(capsys, "pilot", "mode", "pilot")
+    code, err = cli(capsys, "pilot", "mode", "autopilot", "--confirm")
     assert code == EXIT_PRECONDITION and "manual" in err["error"]["message"].lower()
 
-    # Restore auto/orca opener: mode pilot --max 3 works and starts board daemon without browser
+    # Restore auto/orca opener: mode autopilot --max 3 works and starts board daemon without browser
     (pilot_repo.root / ".factory" / "config.toml").write_text(
         '[agents]\nlead = "claude"\n[pilot]\nmax_running = 2\n', encoding="utf-8",
     )
-    code, res = cli(capsys, "pilot", "mode", "pilot", "--max", "3")
+    code, res = cli(capsys, "pilot", "mode", "autopilot", "--confirm", "--max", "3")
     assert code == 0
-    assert res["data"]["mode"] == "pilot"
+    assert res["data"]["mode"] == "autopilot"
     assert res["data"]["max_running"] == 3
     assert res["data"]["max_running_source"] == "override"
     assert len(started_boards) == 1
@@ -634,10 +651,10 @@ def test_cli_pilot_commands_and_status_integration(
     # swfactory status (human + json) shows Pilot line & pilot key when mode != copilot
     assert main(["status"]) == 0
     human = capsys.readouterr().out
-    assert "Pilot: pilot" in human and "0/3" in human and "next:" in human
+    assert "Pilot: autopilot" in human and "0/3" in human and "next:" in human
 
     code, st_pilot = cli(capsys, "status")
-    assert code == 0 and st_pilot["data"]["pilot"]["mode"] == "pilot"
+    assert code == 0 and st_pilot["data"]["pilot"]["mode"] == "autopilot"
 
     # pause & continue
     assert cli(capsys, "pilot", "pause")[1]["data"]["paused"] is True
@@ -700,7 +717,7 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
         lock_states.append(acting.locked())
         assert merge is True
         return {
-            "task": tid, "branch": "w-merge", "integrate": "pr",
+            "task": tid, "branch": "w-merge",
             "pull_request": {"number": 1}, "merged": False, "state": "to_merge",
             "ci": {"status": "pending", "failed": [], "pending": ["test"]},
             "next_step": "PR #1 was not merged: CI is still running (test)", "reason": "ci_pending",
@@ -731,14 +748,14 @@ def test_engine_autopilot_merges_pr_task_without_acting_lock_and_waits_on_ci(
 
 
 def _red_ci_task(pilot_repo: Any, fake_gh: Any) -> task_context.Context:
-    """A published task whose CI failed, in Pilot mode."""
+    """A published task whose CI failed, in Autopilot mode."""
     (pilot_repo.root / ".factory" / "config.toml").write_text(
         '[agents]\nlead = "claude"\nreviewer = "codex"\n[review]\nmode = "never"\n'
         '[git]\nci_fix = "once"\n[board]\nidle_minutes = 1\n[pilot]\nmax_running = 2\n',
         encoding="utf-8",
     )
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     ws = pilot_repo.add_worktree("w-ci")
     head = pilot_repo.commit("f.txt", "bad\n", "work", cwd=ws)
     from conftest import git
@@ -824,7 +841,7 @@ def test_engine_thread_retries_lock_and_takes_over_when_released(
 ) -> None:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     monkeypatch.setattr(task_launch, "launch", lambda *_a, **_k: ({"run": "run-1"}, []))
 
     engine, snapshot, _, stopping = _make_engine(pilot_repo, monkeypatch)
@@ -863,7 +880,7 @@ def test_board_pilot_status_and_status_give_same_next(
     from swfactory.app import task_status
 
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     def check_same() -> None:
         board_nxt = board_collect.collect(ctx, Path.home(), fetch_antigravity=False)["pilot"]["next"]
@@ -895,7 +912,7 @@ def test_pilot_tick_does_not_invalidate_or_reparse_when_idle(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
 
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     snapshot.data(fresh=True, with_jobs=True)
@@ -943,7 +960,7 @@ def test_permanent_ci_fix_refusal_is_held_at_once(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, code: str,
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
 
     def refuse(*_: Any, **__: Any) -> Any:

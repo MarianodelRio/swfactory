@@ -1,4 +1,6 @@
-"""Pure deterministic Pilot decision rules (rules 0..6; ordered rule table; backoff/hold; next line).
+"""Pure deterministic Pilot decision rules (ordered rule table; backoff/hold; next line).
+
+Copilot only serves the merges the person asked for; Autopilot also starts, resumes, fixes CI and merges.
 
 No files, no clock, no git: `at` is passed as a parameter so equal facts yield identical output.
 """
@@ -14,8 +16,8 @@ from swfactory.core.languages import say
 from swfactory.domain import limit_text, why
 from swfactory.domain.why_steps import same_step
 
-ACTIONS: tuple[str, ...] = ("start", "resume", "publish", "ci_fix", "merge")
-MODES: tuple[str, ...] = ("copilot", "pilot", "autopilot")
+ACTIONS: tuple[str, ...] = ("start", "resume", "ci_fix", "merge")
+MODES: tuple[str, ...] = ("copilot", "autopilot")
 BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 900)  # 1, 5, 15 minutes before holding on the next failure
 DEFAULT_QUOTA_THRESHOLD = 90
 _WAITING_MERGE_CODES = frozenset({
@@ -30,6 +32,14 @@ _WAITING_MERGE_CODES = frozenset({
 })
 _MERGE_CODES = frozenset({"ready_to_merge", "not_published", "pushed_no_pr", "incoming_review_needed",
                           "finished"})
+# A requested merge stops here: only the person can go on, so the request is dropped.
+REQUEST_BLOCKERS = frozenset({"ci_failed", "pr_closed", "incoming_findings", "scanning_blocked", "reviewer_ended",
+                              "design_changed"})
+
+
+def automatic(state: Mapping[str, Any]) -> bool:
+    """Whether the engine starts, resumes, fixes CI and merges on its own: Autopilot, not paused."""
+    return state.get("mode") == "autopilot" and not state.get("paused")
 
 
 class NextInfo(TypedDict):
@@ -47,6 +57,7 @@ class Decision(TypedDict):
     next: NextInfo
     stale_held: list[str]
     stale_tries: list[str]
+    stale_requests: list[str]
 
 
 @dataclass(frozen=True)
@@ -60,7 +71,7 @@ class TaskPilotFact:
     why_msg: Mapping[str, Any] | None = None
     in_todo: bool = False
     todo_index: int | None = None
-    integrate: str = "pr"
+    merge_requested: bool = False  # the person asked to merge the finished work it has now
     lead_provider: str | None = None
     lead_alive: bool = False
     can_resume: bool = False
@@ -263,8 +274,6 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
         act, tid = facts.active_action
         if act == "resume":
             return _next_info(tid, "resuming", say("Resuming {task}", task=tid))
-        if act == "publish":
-            return _next_info(tid, "publishing", say("Publishing {task}", task=tid))
         if act == "start":
             return _next_info(tid, "starting", say("Starting {task}", task=tid))
         if act == "merge":
@@ -276,8 +285,13 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
     for t in facts.tasks:
         if t.starting:
             return _next_info(t.id, "starting", say("Starting {task}", task=t.id))
-    if state.get("paused"):
-        return _next_info(None, "paused", say("Paused"))
+    if not automatic(state):
+        for t in facts.tasks:
+            if t.merge_requested:
+                return _next_info(t.id, t.why_code, say("{task} — {reason}", task=t.id, reason=_reason(t)))
+        if state.get("mode") == "autopilot":
+            return _next_info(None, "paused", say("Paused"))
+        return _next_info(None, "copilot", say("Copilot: you start tasks and ask to merge"))
 
     todo = _todo_tasks(facts.tasks)
     unstarted = [t for t in todo if t.state in ("pending", "ready") or t.why_code == "pilot_held"]
@@ -299,20 +313,6 @@ def _compute_next(facts: PilotFacts, state: Mapping[str, Any], at: str) -> NextI
     return _next_info(None, "empty", say("Nothing in To do"))
 
 
-def _rule_guard_copilot(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    mode = str(state.get("mode") or "copilot")
-    if mode not in ("pilot", "autopilot"):
-        return _RuleHit("none", None, "guard_copilot",
-                        next=_next_info(None, "copilot", say("Copilot: you start and merge")))
-    return None
-
-
-def _rule_guard_paused(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if state.get("paused"):
-        return _RuleHit("none", None, "guard_paused", next=_next_info(None, "paused", say("Paused")))
-    return None
-
-
 def _rule_guard_snapshot_error(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
     if facts.snapshot_error is not None:
         return _RuleHit(
@@ -324,6 +324,8 @@ def _rule_guard_snapshot_error(facts: PilotFacts, state: Mapping[str, Any], at: 
 
 
 def _rule_resume(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
+    if not automatic(state):
+        return None
     for t in facts.tasks:
         if t.why_code == "usage_limit" and t.can_resume and _can_attempt(t, "resume", state, at):
             return _RuleHit("resume", t.id, "resume", t.why_code)
@@ -331,11 +333,11 @@ def _rule_resume(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleH
 
 
 def _rule_merge(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if str(state.get("mode") or "copilot") != "autopilot":
-        return None
     if facts.landing_task is not None or any(t.why_code == "merging" for t in facts.tasks):
         return None
-    candidates = [t for t in facts.tasks if t.why_code in _MERGE_CODES and _can_attempt(t, "merge", state, at)]
+    every = automatic(state)
+    candidates = [t for t in facts.tasks if (every or t.merge_requested) and t.why_code in _MERGE_CODES
+                  and _can_attempt(t, "merge", state, at)]
     if not candidates:
         return None
     candidates.sort(key=_merge_sort_key)
@@ -343,17 +345,8 @@ def _rule_merge(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHi
     return _RuleHit("merge", first.id, "merge", first.why_code)
 
 
-def _rule_publish(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if str(state.get("mode") or "copilot") != "pilot":
-        return None
-    for t in facts.tasks:
-        if t.why_code == "not_published" and t.integrate == "pr" and _can_attempt(t, "publish", state, at):
-            return _RuleHit("publish", t.id, "publish", t.why_code)
-    return None
-
-
 def _rule_ci_fix(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if facts.ci_fix_mode == "off" or facts.running_count >= facts.effective_max_running:
+    if not automatic(state) or facts.ci_fix_mode == "off" or facts.running_count >= facts.effective_max_running:
         return None
     for t in facts.tasks:
         if t.why_code != "ci_failed" or t.lead_alive or t.ci_fix_used:
@@ -366,7 +359,7 @@ def _rule_ci_fix(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleH
 
 
 def _rule_start(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHit | None:
-    if facts.running_count >= facts.effective_max_running:
+    if not automatic(state) or facts.running_count >= facts.effective_max_running:
         return None
     for t in _todo_tasks(facts.tasks):
         if t.starting or t.why_code != "ready_to_start":
@@ -379,21 +372,29 @@ def _rule_start(facts: PilotFacts, state: Mapping[str, Any], at: str) -> _RuleHi
 
 
 RULES: tuple[PilotRule, ...] = (
-    _rule_guard_copilot,
-    _rule_guard_paused,
     _rule_guard_snapshot_error,
     _rule_resume,
     _rule_merge,
-    _rule_publish,
     _rule_ci_fix,
     _rule_start,
 )
+
+
+def _stale_requests(facts: PilotFacts, state: Mapping[str, Any]) -> list[str]:
+    """Merge requests that can no longer be served: the work changed or left To merge, or only the person can
+    go on. Nothing is judged on a board that could not be read."""
+    if facts.snapshot_error is not None:
+        return []
+    waiting = {t.id for t in facts.tasks
+               if t.merge_requested and t.state == "to_merge" and t.why_code not in REQUEST_BLOCKERS}
+    return [str(tid) for tid in (state.get("merge_requests") or {}) if tid not in waiting]
 
 
 def decide(facts: PilotFacts, state: Mapping[str, Any], at: str) -> Decision:
     """First matching Pilot rule wins; deterministic for `(facts, state, at)`."""
     tasks_by_id = {t.id: t for t in facts.tasks}
     stale_held, stale_tries = _stale_entries(tasks_by_id, state)
+    stale_requests = _stale_requests(facts, state)
 
     def result(action: str, task: str | None, rule: str, why_code: str | None, nxt: NextInfo) -> Decision:
         return {
@@ -404,6 +405,7 @@ def decide(facts: PilotFacts, state: Mapping[str, Any], at: str) -> Decision:
             "next": nxt,
             "stale_held": stale_held,
             "stale_tries": stale_tries,
+            "stale_requests": stale_requests,
         }
 
     for rule in RULES:

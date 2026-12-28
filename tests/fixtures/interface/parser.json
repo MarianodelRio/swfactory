@@ -2998,8 +2998,80 @@
               "type": "int",
               "choices": null,
               "required": false,
-              "help": "wait up to this long for the PR's CI (merge mode: then merge; pr mode: just report it)",
+              "help": "wait up to this long for the PR's CI and report it",
               "metavar": "MINUTES"
+            }
+          ],
+          "mutually_exclusive_groups": [],
+          "subparsers": null,
+          "children": []
+        },
+        {
+          "name": "merge",
+          "help": "ask to merge a finished task: the board merges it once CI and the review pass",
+          "description": null,
+          "defaults": {
+            "command": "task merge"
+          },
+          "actions": [
+            {
+              "class": "_HelpAction",
+              "option_strings": [
+                "-h",
+                "--help"
+              ],
+              "dest": "help",
+              "nargs": 0,
+              "const": null,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "show this help message and exit",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--json"
+              ],
+              "dest": "json",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print one JSON object",
+              "metavar": null
+            },
+            {
+              "class": "_StoreTrueAction",
+              "option_strings": [
+                "--full"
+              ],
+              "dest": "full",
+              "nargs": 0,
+              "const": true,
+              "default": "<SUPPRESS>",
+              "type": null,
+              "choices": null,
+              "required": false,
+              "help": "print everything, not the compact output",
+              "metavar": null
+            },
+            {
+              "class": "_StoreAction",
+              "option_strings": [],
+              "dest": "task",
+              "nargs": null,
+              "const": null,
+              "default": null,
+              "type": "task_id",
+              "choices": null,
+              "required": true,
+              "help": null,
+              "metavar": null
             }
           ],
           "mutually_exclusive_groups": [],
@@ -7352,7 +7424,7 @@
     },
     {
       "name": "pilot",
-      "help": "Pilot mode: start, resume and publish tasks by themselves",
+      "help": "the mode: who starts tasks and who merges them",
       "description": null,
       "defaults": {},
       "actions": [
@@ -7412,7 +7484,7 @@
       "children": [
         {
           "name": "status",
-          "help": "show Pilot mode, engine liveness, next action, and recent decisions",
+          "help": "show the mode, engine liveness, next action, and recent decisions",
           "description": null,
           "defaults": {
             "command": "pilot status"
@@ -7471,7 +7543,7 @@
         },
         {
           "name": "mode",
-          "help": "switch between copilot, pilot and autopilot (starts the board daemon without a browser)",
+          "help": "switch between copilot and autopilot (autopilot starts the board daemon without a browser)",
           "description": null,
           "defaults": {
             "command": "pilot mode"
@@ -7533,11 +7605,10 @@
               "type": null,
               "choices": [
                 "copilot",
-                "pilot",
                 "autopilot"
               ],
               "required": true,
-              "help": "copilot (manual), pilot (starts, fixes CI, PRs), or autopilot (also merges)",
+              "help": "copilot (you start and ask to merge) or autopilot (starts, fixes CI and merges)",
               "metavar": null
             },
             {

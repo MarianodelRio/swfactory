@@ -23,7 +23,7 @@ def requirement_line(prefix: str) -> re.Pattern[str]:
 
 
 REQUIRED = ("id", "title", "depends_on", "complexity", "review", "acceptance")
-OPTIONAL = ("scope", "integrate", "verification", "ci_checks", "brief")
+OPTIONAL = ("scope", "verification", "ci_checks", "brief")
 
 
 @functools.cache

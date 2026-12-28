@@ -56,7 +56,7 @@ PILOT_MODE = Action(
     fields=(text("mode"), _optional_int("max_running"), _optional_int("quota_threshold"), flag("confirm")),
     handler=_set_mode,
     locked=False,  # only pilot.json (its own mutex): never waits for a running action
-    examples=({"mode": "copilot"}, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
+    examples=({"mode": "copilot"}, {"mode": "autopilot", "confirm": True, "max_running": 2, "quota_threshold": 90}),
 )
 
 PILOT_PAUSE = Action(

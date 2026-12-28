@@ -41,7 +41,7 @@ Pure business rules and state models; may import `core/` and sideways within `do
 - `domain/design_model.py` — pure change model (stdlib only; lazy `yaml`): ids, markdown sections, digest, cached YAML loading, and approval state.
 - `domain/language.py` — texts swfactory writes in `[language] artifacts` (commits, PR body): English and Spanish.
 - `domain/limit_text.py` — usage-limit reset times parsed, shown, and described.
-- `domain/pilot.py` — pure deterministic Pilot rules (ordered rule table: guards, resume, merge, publish, CI fix, start, backoff/hold, and `next` line).
+- `domain/pilot.py` — pure deterministic Pilot rules (ordered rule table: guard, resume, merge, CI fix, start, backoff/hold, and `next` line).
 - `domain/proof.py` — requirement sources and structured review coverage.
 - `domain/records.py` — typed record shapes and helpers for task and run data.
 - `domain/review_policy.py` — accounting and diagnosis policy for review results.

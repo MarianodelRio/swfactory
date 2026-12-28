@@ -17,14 +17,13 @@ branch anyway.
 `[verify] after_update` adds an opt-in `"ci"` mode (default `"local"`, which preserves ADR 0002's
 middle row):
 
-- When `[verify] after_update = "ci"`, the repository uses a PR flow (`git.pr_on_done != "never"`),
-  and `freshness.decide` sees `kind = "code"` only (nothing the task changed or its scope, and no
+- When `[verify] after_update = "ci"`, and `freshness.decide` sees `kind = "code"` only (nothing the task changed or its scope, and no
   dependency manifests, configuration files, migrations, CI workflows, `[approvals.categories]`
   paths, or `[freshness] extra_risky_paths`), a passed or CI-deferred `ci = true` check stays
   valid (`verify: keep`, reason `"the PR's CI confirms"`).
 - Checks without `ci = true`, failed or unrun checks, and any `overlap` update still repeat locally.
-- `task show --full` (`ci_owed`), `task finish` warnings, the PR body, and `landing` (`publish`
-  with `integrate = "merge"`) still treat those kept checks as owed by the PR's CI so the branch is
+- `task show --full` (`ci_owed`), `task finish` warnings, the PR body, and `landing` (the
+  engine's merge) still treat those kept checks as owed by the PR's CI so the branch is
   not merged without green CI.
 
 ## Consequences

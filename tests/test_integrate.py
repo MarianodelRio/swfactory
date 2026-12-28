@@ -11,7 +11,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 from test_publish import remote_branches
 
-from swfactory.app import landing, task_cleanup, task_merges
+from swfactory.app import landing, task_cleanup, task_merges, task_publish
 from swfactory.cli.spec import task_context
 
 
@@ -33,6 +33,12 @@ def set_task_field(repo, **fields):
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
+def publish_merge(wait_ci=0):
+    """What the engine does to merge (Autopilot, or `task merge`), shaped like a `cli` answer."""
+    data, warnings = task_publish.publish(TASK, task_context(), wait_ci, merge=True)
+    return 0, {"data": data, "warnings": warnings}
+
+
 def test_the_branch_is_on_the_remote_from_the_claim(ready_to_finish, capsys):  # noqa: F811
     assert BRANCH in remote_branches(ready_to_finish["repo"])
 
@@ -43,25 +49,20 @@ def test_finish_backs_up_the_branch(finished):  # noqa: F811
     assert pushed == git("rev-parse", "HEAD", cwd=finished["workspace"])
 
 
-def test_pr_mode_leaves_the_merge_to_the_person(finished, fake_gh, fake_orca, capsys):  # noqa: F811
+def test_publish_leaves_the_merge_to_the_person(finished, fake_gh, fake_orca, capsys):  # noqa: F811
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0, out
-    assert (out["data"]["integrate"], out["data"]["merged"], out["data"]["state"]) == ("pr", False, "to_merge")
+    assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert fake_gh.prs()[0].get("state", "OPEN") == "OPEN"
     linked = [c for c in orca_calls(fake_orca, "worktree set") if "--pr" in c]
     assert linked and linked[-1][linked[-1].index("--pr") + 1] == "1"
 
 
-@pytest.mark.parametrize("where", ["config", "task"])
-def test_merge_mode_merges_and_tidies_the_remote(finished, fake_gh, capsys, where):  # noqa: F811
+def test_a_merge_tidies_the_remote(finished, fake_gh, capsys):  # noqa: F811
     repo, store = finished["repo"], finished["store"]
-    if where == "config":
-        set_git(repo, integrate="merge")
-    else:
-        set_task_field(repo, integrate="merge")
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0, out
-    assert (out["data"]["integrate"], out["data"]["merged"], out["data"]["state"]) == ("merge", True, "done")
+    assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert fake_gh.prs()[0]["method"] == "--merge"
     record = store.read_task(TASK)
     assert (record["state"], record["merged_at"]) == ("done", "2026-10-20T12:00:00Z")
@@ -69,23 +70,21 @@ def test_merge_mode_merges_and_tidies_the_remote(finished, fake_gh, capsys, wher
 
 
 def test_a_merge_github_refuses_leaves_the_pr_open(finished, fake_gh, capsys):  # noqa: F811
-    set_git(finished["repo"], integrate="merge")
-    cli(capsys, "task", "publish", TASK)  # opens PR #1 and merges it
+    publish_merge()  # opens PR #1 and merges it
     finished["store"].update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
     fake_gh.set_pr(1, state="OPEN", unmergeable=True)
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0, out
     assert out["data"]["state"] == "to_merge"
     assert any("could not be merged" in w for w in out["warnings"])
 
 
-def test_merge_mode_without_gh_leaves_it_to_the_person(finished, fake_gh, capsys):  # noqa: F811
-    set_git(finished["repo"], integrate="merge")
+def test_a_merge_without_gh_leaves_it_to_the_person(finished, fake_gh, capsys):  # noqa: F811
     fake_gh.fail()
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0, out
     assert out["data"]["state"] == "to_merge"
-    assert any("merge chg-" in w for w in out["warnings"])
+    assert any("cannot be merged into main" in w for w in out["warnings"])
 
 
 def merge(finished, capsys):  # noqa: F811

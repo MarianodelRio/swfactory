@@ -125,8 +125,6 @@ def attention(
             return {"kind": "code_scanning_blocked",
                     **say("Auto-merge stopped: {count} new code scanning alert on PR #{number}",
                           count=count, number=number)}
-        if status == "passed" and row.get("integrate") == "merge" and pull_request.get("number"):
-            return {"kind": "ci_passed_merge", **say("CI passed: publish to merge")}
         if pull_request.get("number"):
             number = pull_request["number"]
             return {"kind": "ready_to_merge", **say("Ready to merge: review PR #{number}", number=number)}

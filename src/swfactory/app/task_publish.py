@@ -25,22 +25,22 @@ from swfactory.app import (
     task_execution,
     task_merges,
     task_remote_checks,
-    task_views,
 )
 from swfactory.app.task_context import Context
 from swfactory.core import clock, system
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
 from swfactory.domain.records import PullRequest
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State, now
 
 
 def publish(task_id: str, ctx: Context, wait_ci: int = 0, merge: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Push the task branch (only it, never forced) and open its PR against the base branch, or
-    reuse the open one; a task that integrates by `merge` (or when `merge=True`) has its PR
-    merged right away, unless its CI failed or is still running after `wait_ci` minutes. With `pr`
-    (the person merges) `wait_ci` waits for the CI of the pushed commit and reports it, never
-    merging. Without a usable `gh` the PR (and the merge) is left to the person."""
+    reuse the open one. With `merge` (the engine: Autopilot, or a merge the person asked for) the PR is
+    merged right away, unless its CI failed or is still running after `wait_ci` minutes. Without
+    `merge`, `wait_ci` waits for the CI of the pushed commit and reports it, never merging. Without a
+    usable `gh` the PR (and the merge) is left to the person."""
     if wait_ci < 0:
         raise FactoryError("usage_error", "--wait-ci takes minutes, 0 or more", EXIT_USAGE)
     with system.try_lock(ctx.store.root / "locks" / f"publish-{task_id}.lock") as free:
@@ -48,14 +48,14 @@ def publish(task_id: str, ctx: Context, wait_ci: int = 0, merge: bool = False) -
             raise FactoryError("publish_running", f"{task_id} is already being published", EXIT_PRECONDITION,
                                next=f"once it ends, read the result: swfactory task show {task_id}")
         data, warnings = _publish(task_id, ctx, wait_ci, merge)
-    if wait_ci and not (merge or data["integrate"] == "merge") and data["pull_request"] and not data["merged"]:
+    if wait_ci and not merge and data["pull_request"] and not data["merged"]:
         warnings += _wait_pr_ci(task_id, data, ctx, wait_ci)  # the lock is released: nothing is held while waiting
     return data, warnings
 
 
 def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) -> list[str]:
-    """`pr` mode with `--wait-ci`: wait for the CI of the pushed commit and put it in `data["ci"]` with what to do
-    next. Never merges, never updates the branch; a PR the person merged meanwhile is recorded as merged."""
+    """`--wait-ci`: wait for the CI of the pushed commit and put it in `data["ci"]` with what to do next.
+    Never merges, never updates the branch; a PR merged meanwhile is recorded as merged."""
     number, branch = data["pull_request"]["number"], data["branch"]
     head = git.commit_of(f"refs/heads/{branch}", ctx.main_checkout)
     if head is None:
@@ -83,9 +83,16 @@ def _wait_pr_ci(task_id: str, data: dict[str, Any], ctx: Context, minutes: int) 
         warning = f"PR #{number} is published, but its CI is still running ({', '.join(ci['pending'])})"
         data["next_step"] = f"{warning}; publish again with `{again}`, or tell the person"
     else:
-        data["next_step"] = f"CI {ci['status']}: the person merges PR #{number}"
+        data["next_step"] = f"CI {ci['status']}: {who_merges(task_id, number, ctx)}"
         return warnings
     return [*warnings, warning]
+
+
+def who_merges(task_id: str, number: int, ctx: Context) -> str:
+    """What an agent tells the person about PR `number`: the mode decides who merges it."""
+    if store_pilot.read(ctx.store.root)["mode"] == "autopilot":
+        return f"Autopilot merges PR #{number} once CI and the review pass: do not merge it yourself"
+    return f"PR #{number} waits for the person: when they ask to merge it, run swfactory task merge {task_id}"
 
 
 def _ci_failed_next_step(task_id: str, warning: str, ctx: Context, data: dict[str, Any] | None = None) -> str:
@@ -110,11 +117,9 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     task, record = task_catalog.started_task(task_id, ctx)
     if record["state"] == "done" and (pr := record.get("pull_request")) and not pr.get("closed"):
         done_ws = record.get("workspace")
-        mode = task_views.integrate_mode(task, task_context.task_config(ctx))
         return {
             "task": task_id,
             "branch": done_ws.get("branch") if done_ws else None,
-            "integrate": mode,
             "pull_request": pr,
             "merged": True,
             "already_merged": True,
@@ -150,8 +155,6 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
             raise
         warnings.append(f"{exc.message}: the branch {branch} is pushed; open the PR against {base} yourself")
 
-    mode = task_views.integrate_mode(task, task_context.task_config(ctx))  # `pr` (the person merges) or `merge`
-    should_merge = merge or mode == "merge"
     merged, merged_at = False, None
     ci: dict[str, Any] | None = None
     blocker: str | None = None
@@ -182,14 +185,14 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
         finished_at = commits[-1] if commits else None
         if finished_at and finished_at == git.commit_of(f"refs/heads/{branch}", ctx.main_checkout):
             warnings += mark_proven(finished_at, _proven_words(record), ctx)
-        added = _added_after(finished_at, branch, base, ctx) if should_merge else 0
+        added = _added_after(finished_at, branch, base, ctx) if merge else 0
         if added:
             blocker = (f"PR #{pull_request['number']} was not merged: {added} commit(s) were added after the task was "
                        f"finished, so its checks and review do not cover them; run swfactory task rework {task_id} "
                        "--feedback \"<what changed>\", or merge the PR yourself")
             reason = "commits_added"
             warnings.append(blocker)
-        elif should_merge:
+        elif merge:
             left_checks, left_acceptance = task_evidence.deferred_to_ci(
                 record, task_context.freshness_judge(task, record, task_context.task_config(ctx), ctx))
             deferred = (task_evidence.named_deferred(left_checks, left_acceptance)
@@ -222,16 +225,13 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
                 merged_at = git.pr_state(pull_request["number"], ctx.main_checkout).get("mergedAt")
             except FactoryError:
                 merged_at = None
-    elif should_merge:
+    elif merge:
         reason = "no_pull_request"
-        warnings.append(f"PR could not be opened without gh, so {branch} cannot be merged into {base} automatically"
-                        if merge and mode != "merge" else
-                        f"the task integrates by merge, but without gh it cannot be merged: merge {branch} "
-                        f"into {base} yourself")
+        warnings.append(f"PR could not be opened without gh, so {branch} cannot be merged into {base} automatically")
     if merged:
         warnings += sync.refresh(ctx.main_checkout, ctx.store.root, base)
         warnings += task_merges.apply_merge(task_id, "to_merge", True, merged_at or now(), False, ctx)
-    data: dict[str, Any] = {"task": task_id, "branch": branch, "integrate": mode, "pull_request": pull_request,
+    data: dict[str, Any] = {"task": task_id, "branch": branch, "pull_request": pull_request,
                             "merged": merged, "state": "done" if merged else "to_merge", "ci": ci}
     if ci_fix := record.get("ci_fix"):
         data["ci_fix"] = ci_fix

@@ -121,21 +121,20 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    - **save as idea**: `swfactory idea add "CHG-N.M <finding id>: <problem, file:line>" --json`, cut
      to the 300 characters an idea holds.
    - **leave it**: nothing to do; the PR lists it as not confirmed as fixed.
-2. `git.pr_on_done` decides: `offer` (default) ask first, `always` do it, `never` do not. With
-   integration (`integrate` in `task show`, else `git.integrate`) `pr` the person merges; with
-   `merge`, publish merges once CI is green or there is none.
-   With `always` and `pr`, `finish` already published (read `published`, or `warnings`/`next_step`
-   if it failed): do not publish twice. In Pilot mode (when your prompt says so), do not ask to
-   publish after `task finish`: end your turn so the pilot can publish it. Otherwise, when `always`
-   (`merge`), when the person accepts (`offer`), or when the person asks, run
-   `swfactory task publish <task> --wait-ci 30 --json`
-   (in Claude Code, run it in the background and end your turn with no polling, sleeps or scheduled
-   wakeups until its single notification arrives — its output is the result; in Codex and
-   Antigravity, give the shell tool its longest timeout, or run it in the background and wait for
-   its notification with no polling, sleeps or wakeups).
-3. If a PR was opened (by `finish` or `publish`), run `gh pr view <number> --json mergeable,mergeStateStatus`.
+2. `finish` publishes the pull request itself (read `published`, or `warnings`/`next_step` if it
+   failed or the repository has no `origin`). When a PR was opened, watch its CI:
+   `swfactory task publish <task> --wait-ci 30 --json` (in Claude Code, run it in the background and
+   end your turn with no polling, sleeps or scheduled wakeups until its single notification arrives —
+   its output is the result; in Codex and Antigravity, give the shell tool its longest timeout, or run
+   it in the background and wait for its notification with no polling, sleeps or wakeups).
+3. If a PR was opened, run `gh pr view <number> --json mergeable,mergeStateStatus`.
    If it is not `MERGEABLE`, CI is `failed` or `pending`, or publish fails: read `publish.md` (it
    covers the one automatic CI fix via `task rework <task> --ci --json`).
+4. End your last message with who merges, from the `mode` of `finish`:
+   - `autopilot`: Autopilot merges the PR once CI and the review pass; there is nothing for the person to do.
+   - `copilot`: the PR waits for the person. They can ask you to merge it, or merge it on GitHub. When they
+     ask, run `swfactory task merge <task> --json`: the board merges it once CI and the review pass, so
+     do not wait for it.
 
 Never merge any other way or with CI red or running, never force push, never delete branches or
 workspaces.

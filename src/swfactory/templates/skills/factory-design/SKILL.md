@@ -2,7 +2,7 @@
 name: factory-design
 description: Research, design and register a change (CHG-N) for the Software Factory, with acceptance criteria and a task block, and approve or reject it only on the person's explicit message. Use when the person wants to design, plan or specify a change or feature with /factory-design, asks to change an existing design, or says "approve CHG-N" / "apruebo CHG-N" or "reject CHG-N" / "rechaza CHG-N".
 ---
-<!-- factory-template: skills/factory-design@25 -->
+<!-- factory-template: skills/factory-design@26 -->
 
 # /factory-design
 
@@ -32,8 +32,8 @@ request.
    through your question tool if you have one, so the board shows it. Independent research questions
    go through `factory-swarm`.
 4. **Outline and wait**: 10–20 lines: goal and scope; approach, trade-offs and alternatives; plain
-   ACs with how each is verified; tasks (goal, dependencies, complexity, review, integration); risks
-   and open questions. Ask "PR or direct merge?" (`integrate: pr` or `merge`; omit for `git.integrate`).
+   ACs with how each is verified; tasks (goal, dependencies, complexity, review); risks
+   and open questions.
    Write nothing until they say OK, which is never an approval.
 5. **Reserve the id**: `swfactory design register --slug <2-4-kebab-words> --json` answers `CHG-N`
    and the `design` path; add `--idea I-3` when the brief names a board idea.

@@ -154,7 +154,7 @@ def collect(ctx: Context, home: Path, *, antigravity_usage: dict[str, Any] | Non
         approvals = (record.get("category_approvals") if record else None) or []
         row["category_approvals"] = [{k: entry.get(k) for k in ("category", "approved_at", "note")}
                                      for entry in approvals]
-        row["integrate"] = task_views.integrate_mode(task, cfg)
+        row["merge_requested"] = task["id"] in pilot_state.get("merge_requests", {})
         task_extras[task["id"]] = {
             "liveness": row["liveness"],
             "broken": row["broken_link"],
@@ -337,7 +337,6 @@ def _row(task: dict[str, Any], record: State | None, live: str | None, missing: 
 
     def compute() -> dict[str, Any]:
         row = task_status.task_row(task, record, live, missing, cfg, ctx, review_status=not merged)
-        row["integrate"] = task_views.integrate_mode(task, cfg)
         row.update(_details(task, record))
         row.update(board_changes.intro(task, ctx))
         return row

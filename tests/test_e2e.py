@@ -203,9 +203,7 @@ def test_next_step_after_done(initialized, capsys):
     def next_step():
         return next(t for t in ok(capsys, "status")["tasks"] if t["id"] == task)["next_step"]
 
-    assert next_step() == f"swfactory task publish {task}"
-    ok(capsys, "task", "publish", task)  # the fake gh opens PR #1
-    assert next_step().startswith("merge PR #1")
+    assert f"swfactory task merge {task}" in next_step()  # finishing opened PR #1
     branch = json.loads((initialized.root / f".factory/state/{task}.json").read_text())["workspace"]["branch"]
     git("merge", "-q", "--no-ff", "-m", "merge", branch, cwd=initialized.root)
     assert next_step().startswith("merged: remove its workspace?")
@@ -218,8 +216,7 @@ def test_next_step_after_a_push_without_pr(initialized, fake_gh, capsys):
     ok(capsys, "task", "launch", task, "--agent", "claude")
     initialized.commit("src/export.py", "x = 1\n", "Export", cwd=workspace_of(initialized, task))
     ok(capsys, "task", "verify", task)
-    ok(capsys, "task", "finish", task, "--memory", "none")
     fake_gh.fail()
-    ok(capsys, "task", "publish", task)  # pushed; the PR is left to the person
+    ok(capsys, "task", "finish", task, "--memory", "none")  # pushed; the PR is left to the person
     step = next(t for t in ok(capsys, "status")["tasks"] if t["id"] == task)["next_step"]
     assert "is pushed: open its PR or merge it into main" in step

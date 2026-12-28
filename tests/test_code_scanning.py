@@ -4,7 +4,7 @@
 import pytest
 from conftest import TASK, cli
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import set_git
+from test_integrate import publish_merge, set_git
 from test_landing import GREEN, clock, env  # noqa: F401
 from test_publish import done as finished  # noqa: F401
 
@@ -181,9 +181,9 @@ def test_warn_still_merges_when_scanning_is_pending(env):  # noqa: F811
 # publish and status -----------------------------------------------------------------------------------------
 
 def published_with(finished, fake_gh, mode, alerts, capsys):  # noqa: F811
-    set_git(finished["repo"], integrate="merge", code_scanning=mode)
+    set_git(finished["repo"], code_scanning=mode)
     fake_gh.set_scanning({PR_REF: alerts})
-    return cli(capsys, "task", "publish", TASK)
+    return publish_merge()
 
 
 def test_publish_with_warn_merges_and_shows_the_alert_with_its_link(finished, fake_gh, capsys, clock):  # noqa: F811
@@ -213,9 +213,9 @@ def test_publish_with_block_does_not_merge_and_says_why(finished, fake_gh, capsy
 def test_publish_with_block_goes_on_when_scanning_cannot_be_read(finished, fake_gh, capsys, clock):  # noqa: F811
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)
-    set_git(finished["repo"], integrate="merge", code_scanning="block")
+    set_git(finished["repo"], code_scanning="block")
     fake_gh.set_scanning(error="gh: HTTP 403: You are not authorized to read code scanning alerts")
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0 and out["data"]["merged"] is True
     assert out["data"]["code_scanning"]["status"] == "unavailable"
     assert any("code scanning could not be read" in w for w in out["warnings"])
@@ -224,8 +224,7 @@ def test_publish_with_block_goes_on_when_scanning_cannot_be_read(finished, fake_
 def test_publish_without_code_scanning_is_unchanged(finished, fake_gh, capsys, clock):  # noqa: F811
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)
-    set_git(finished["repo"], integrate="merge")
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0 and out["data"]["merged"] is True
     assert not any("code scanning" in w for w in out["warnings"])
 
@@ -233,9 +232,9 @@ def test_publish_without_code_scanning_is_unchanged(finished, fake_gh, capsys, c
 def test_publish_reports_pending_code_scanning(finished, fake_gh, capsys, clock):  # noqa: F811
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)
-    set_git(finished["repo"], integrate="merge", code_scanning="block")
+    set_git(finished["repo"], code_scanning="block")
     fake_gh.set_scanning({}, check_runs=[{"name": "Analyze (python)", "status": "in_progress"}])
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0 and out["data"]["merged"] is False
     assert out["data"]["code_scanning"]["status"] == "pending"
     assert "pending" in out["data"]["next_step"]

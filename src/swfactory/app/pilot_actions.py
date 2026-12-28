@@ -25,7 +25,6 @@ from swfactory.domain import pilot as domain_pilot
 from swfactory.store.state import State, TaskStore
 
 ACTIONS = domain_pilot.ACTIONS
-PILOT_LEAD_NOTE = "Pilot mode: when finished, do not ask to publish; end your turn."
 
 
 def execute_action(
@@ -50,8 +49,6 @@ def execute_action(
         return data, warnings + more
     if action == "resume":
         return task_resume.resume(task_id, pilot_ctx, relaunch=False)
-    if action == "publish":
-        return task_publish.publish(task_id, pilot_ctx, wait_ci=0)
     if action == "merge":
         return task_publish.publish(task_id, pilot_ctx, wait_ci=0, merge=True)
     if action == "ci_fix":
@@ -79,7 +76,7 @@ def _launch(task_id: str, lead: str | None, reviewer: str | None,
             ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Launch the lead of a task just claimed or reworked; `lead_not_started` when it is left without one."""
     try:
-        return task_launch.launch(task_id, lead, reviewer, ctx, note=PILOT_LEAD_NOTE)
+        return task_launch.launch(task_id, lead, reviewer, ctx)
     except FactoryError as exc:
         if exc.code in _LAUNCH_AS_IS:
             raise

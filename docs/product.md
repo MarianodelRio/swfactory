@@ -25,7 +25,7 @@ reviews) rather than "the agent said so."
   terminals, method and record (task state, evidence, memory).
 - Not for changes too small to deserve a design (`/factory-quick` instead).
 - Not a deployment tool: it never deploys or force-pushes, and merges only what you chose to
-  merge (a task with `integrate: merge`, a quick change, or when **Autopilot** mode is on).
+  merge (when you ask for it, or when **Autopilot** mode is on).
 
 ## Main flows
 

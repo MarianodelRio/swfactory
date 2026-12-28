@@ -57,19 +57,9 @@ def unverified(task: dict[str, Any], record: State) -> list[str]:
             if (entry.get("status") if (entry := acceptance.get(ac)) else None) != "verified"]
 
 
-def integrate_mode(task: dict[str, Any], cfg: dict[str, Any]) -> str:
-    """Effective integration mode for a task: its own `integrate` or `git.integrate`."""
-    return str(task.get("integrate") or cfg["git"]["integrate"])
-
-
-def unpublished(task: dict[str, Any], record: State | None, cfg: dict[str, Any]) -> bool:
-    """Whether a finished task integrates by PR and has not opened one yet."""
-    return (
-        record is not None
-        and record["state"] == "to_merge"
-        and integrate_mode(task, cfg) == "pr"
-        and not record.get("pull_request")
-    )
+def unpublished(record: State | None) -> bool:
+    """Whether a finished task has not opened its PR yet."""
+    return record is not None and record["state"] == "to_merge" and not record.get("pull_request")
 
 
 def liveness_and_interrupt(task: dict[str, Any], ctx: Context,

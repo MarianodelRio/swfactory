@@ -1,8 +1,8 @@
 ---
 name: factory-quick
-description: Make a quick, small change without the Software Factory's design, approval and task workspace — a fix, a rename, a doc or config tweak — in this session, with the project checks, a commit and a push with PR or merge. Use for "/factory-quick <what>", "quick fix …" / "cambio rápido …", or when the person wants something small done fast without a design.
+description: Make a quick, small change without the Software Factory's design, approval and task workspace — a fix, a rename, a doc or config tweak — in this session, with the project checks, a commit, a push and a pull request (Autopilot also merges it). Use for "/factory-quick <what>", "quick fix …" / "cambio rápido …", or when the person wants something small done fast without a design.
 ---
-<!-- factory-template: skills/factory-quick@9 -->
+<!-- factory-template: skills/factory-quick@10 -->
 
 # /factory-quick
 
@@ -42,14 +42,15 @@ stop and propose the same.
    report here: it answers with its findings; put step 4's result in its brief as the evidence); fix
    `blocker` and `major` findings and check again.
 6. **Commit** with a clear message: only the files of this change (`git add <paths>`).
-7. **Integrate**: ask once, suggesting `git.integrate` from `.factory/config.toml`:
-   - **PR**: `git push -u origin <branch>`, then `gh pr create --base <base> --fill`. The person
-     merges it.
-   - **Merge**: read `references/merge.md` (only if the person chooses merging).
-   - **On the base branch**: `git push origin <base>`, only if the person's own unpushed commits are
-     not mixed in (`git log origin/<base>..<base>`); otherwise ask.
+7. **Integrate**, without asking: the mode decides (`mode` of `swfactory pilot status --json`).
+   - On a branch: `git push -u origin <branch>`, then `gh pr create --base <base> --fill`.
+     In `copilot` the person merges it, or asks you to: then read `references/merge.md`. In
+     `autopilot` you merge it, as `references/merge.md` says.
+   - On the base branch (only when they asked at step 2): `git push origin <base>`, only if the
+     person's own unpushed commits are not mixed in (`git log origin/<base>..<base>`); otherwise ask.
    Without `gh`, push the branch and leave the PR to the person. Never force push.
 8. **Finish the record** once the branch is pushed (and its PR created), before any merge:
    `swfactory quick finish <id> --why "<one sentence>" [--review passed] [--pr <number>] --json`. If the person stops the change, run `swfactory quick drop <id> --json`. These records must never
    block the work: if a `quick` command fails for a reason of its own, mention it and go on.
-9. **Report**: what changed, the checks, the commit and the PR or merge.
+9. **Report**: what changed, the checks, the commit and the PR. End with who merges: in `copilot`, the
+   person (they can ask you); in `autopilot`, that it is merged, or why it is not.

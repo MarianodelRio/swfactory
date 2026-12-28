@@ -16,9 +16,9 @@ from typing import Any
 
 from swfactory.core import clock, system
 from swfactory.core.output import EXIT_ERROR, FactoryError, mask_secrets
+from swfactory.domain.pilot import MODES, automatic
 
 SCHEMA_VERSION = 1
-MODES = ("copilot", "pilot", "autopilot")
 DEFAULT_QUOTA_THRESHOLD = 90
 LOG_MAX_LINES = 1000
 LOG_KEEP_LINES = 500
@@ -49,6 +49,7 @@ def defaults() -> dict[str, Any]:
         "revision": 0,  # counts mode changes, pauses and continues: an older action writes no tries or holds
         "tries": {},
         "held": {},
+        "merge_requests": {},  # task id -> {at, by, commit}: finished work the person asked to merge
     }
 
 
@@ -89,6 +90,8 @@ def _normalize(loaded: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         state["tries"] = {}
     if not isinstance(state.get("held"), dict):
         state["held"] = {}
+    if not isinstance(state.get("merge_requests"), dict):
+        state["merge_requests"] = {}
     return state, None
 
 
@@ -112,10 +115,13 @@ def read(state_dir: Path) -> dict[str, Any]:
     return load(state_dir)[0]
 
 
+def has_work(state: dict[str, Any]) -> bool:
+    """Whether the engine has something to do: Autopilot not paused, or merges the person asked for."""
+    return automatic(state) or bool(state["merge_requests"])
+
+
 def is_active(state_dir: Path) -> bool:
-    """True when mode is Pilot or Autopilot and not paused."""
-    state = read(state_dir)
-    return state["mode"] in ("pilot", "autopilot") and not state["paused"]
+    return has_work(read(state_dir))
 
 
 def _current(path: Path) -> dict[str, Any]:
