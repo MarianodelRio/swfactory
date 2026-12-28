@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import TASK, git, restore_snapshot, save_snapshot
+from conftest import TASK, build_once, git
 from test_claim_launch import BRANCH, orca_calls
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 
@@ -13,15 +13,14 @@ MINOR = {"severity": "minor", "kind": "quality", "file": "src/bookings/model.py"
 
 @pytest.fixture
 def done(ready_to_finish, capsys, tmp_path, snapshots, monkeypatch):  # noqa: F811
-    """`ready_to_finish`, finished with a minor finding in its review; built once per worker."""
-    monkeypatch.chdir(tmp_path)  # the copy replaces the repository folder
-    if not restore_snapshot(snapshots, "done", tmp_path):
-        monkeypatch.chdir(ready_to_finish["repo"].root)
+    """`ready_to_finish`, finished with a minor finding in its review; built once per run."""
+
+    def build() -> None:
         store = ready_to_finish["store"]
         store.update_task(TASK, lambda s: {**s, "reviews": [{**s["reviews"][0], "findings": [MINOR]}]}, "x")
         assert main(["task", "finish", TASK, "--memory", "Added ADR 0003"]) == 0
-        save_snapshot(snapshots, "done", tmp_path)
-    monkeypatch.chdir(ready_to_finish["repo"].root)
+
+    build_once(snapshots, "done", tmp_path, monkeypatch, ready_to_finish["repo"].root, build)
     capsys.readouterr()
     return ready_to_finish
 

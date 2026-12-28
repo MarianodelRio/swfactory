@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import CHANGE, FOLDER, TASK, restore_snapshot, save_snapshot
+from conftest import CHANGE, FOLDER, TASK, build_once
 from review_support import deliver_review, report_data
 from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
@@ -33,12 +33,8 @@ def build_ready_to_finish(repo, tmp_path):
 def ready_to_finish(repo, fake_orca, monkeypatch, capsys, tmp_path, snapshots):
     """CHG-0012-01 implemented in its workspace, verified (AC-01 by command, AC-02 manual), with
      a passing review on its last commit. The first test builds it; the others copy it."""
-    monkeypatch.chdir(tmp_path)  # the copy replaces the repository folder
-    if not restore_snapshot(snapshots, "ready", tmp_path):
-        monkeypatch.chdir(repo.root)
-        build_ready_to_finish(repo, tmp_path)
-        save_snapshot(snapshots, "ready", tmp_path)
-    monkeypatch.chdir(repo.root)
+    build_once(snapshots, "ready", tmp_path, monkeypatch, repo.root,
+               lambda: build_ready_to_finish(repo, tmp_path))
     store = TaskStore(repo.root / ".factory" / "state")
     workspace = Path(store.read_task(TASK)["workspace"]["path"])
     capsys.readouterr()

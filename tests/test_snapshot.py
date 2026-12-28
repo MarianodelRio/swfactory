@@ -3,9 +3,13 @@ file read-only on Windows, and the restore must still replace and rewrite them."
 
 import json
 import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from conftest import restore_snapshot, save_snapshot
+import pytest
+from conftest import build_once, restore_snapshot, save_snapshot
 
 from swfactory.store import runs
 
@@ -49,5 +53,34 @@ def test_the_agents_of_an_old_copy_count_as_opened_now(tmp_path):
     assert runs.liveness(runs.read(second / "project" / ".factory" / "state", "r")) == "unknown"
 
 
-def test_the_approved_project_is_built_once_per_worker(project, snapshots):
+def test_racing_workers_build_a_snapshot_once_and_all_get_it_whole(tmp_path):
+    """Contenders for one name, as xdist workers are: one builds, the rest wait and copy all of it."""
+    workers, snapshots = 4, tmp_path / "snapshots"
+    snapshots.mkdir()
+    start, builds = threading.Barrier(workers), []
+
+    def contend(number: int) -> list[str]:
+        folder = tmp_path / f"worker{number}"
+        root = folder / "project"
+        root.mkdir(parents=True)
+
+        def build() -> None:
+            builds.append(number)
+            for index in range(20):  # slow enough for the others to arrive while it is half built
+                (root / f"{index}.txt").write_text(str(folder), encoding="utf-8")
+                time.sleep(0.005)
+
+        start.wait()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.chdir = lambda path: None  # threads share one working directory
+            build_once(snapshots, "s", folder, patch, root, build)
+        return [(root / f"{index}.txt").read_text(encoding="utf-8") for index in range(20)]
+
+    with ThreadPoolExecutor(workers) as pool:
+        results = list(pool.map(contend, range(workers)))
+    assert len(builds) == 1
+    assert results == [[str(tmp_path / f"worker{number}")] * 20 for number in range(workers)]
+
+
+def test_the_approved_project_is_built_once_per_run(project, snapshots):
     assert (snapshots / "project" / "project" / ".factory" / "state").is_dir()
