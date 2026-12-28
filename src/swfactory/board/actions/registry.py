@@ -11,33 +11,20 @@ from swfactory.core.output import EXIT_USAGE, FactoryError
 
 _ORDERED: tuple[Action, ...] = (
     design.APPROVE_DESIGN,
-    design.REJECT_DESIGN,
-    design.REQUEST_CHANGES,
     design.SET_GROUP,
     task.TODO_TASK,
     task.LAUNCH_TASK,
-    task.REWORK_TASK,
-    task.RESUME_TASK,
     task.APPROVE_CATEGORY,
     run.FOCUS_TERMINAL,
     run.STOP_RUN,
-    run.OPEN_RUN,
-    task.CHECK_MERGE,
     task.MERGE_TASK,
-    task.PUBLISH_TASK,
     idea.ADD_IDEA,
     idea.EDIT_IDEA,
     idea.DROP_IDEA,
     idea.DESIGN_IDEA,
     improve.IMPROVE_START,
-    task.DISMISS_START,
-    task.DISMISS_MERGE_WARNINGS,
-    task.UNBLOCK_TASK,
-    task.RECOVER_TASK,
-    task.CLEANUP_TASK,
     pilot.PILOT_MODE,
     pilot.PILOT_PAUSE,
-    pilot.PILOT_RETRY,
 )
 
 

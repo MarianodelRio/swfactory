@@ -48,33 +48,20 @@ from swfactory.store.state import TaskStore, now
 
 MERGES_SECONDS = 60.0  # how often the server fetches origin and records merged tasks
 APPROVE_DESIGN = "/api/changes/approve"
-REJECT_DESIGN = "/api/changes/reject"
 SET_GROUP = "/api/changes/group"
-REQUEST_CHANGES = "/api/changes/request-changes"
 TODO_TASK = "/api/tasks/todo"
 LAUNCH_TASK = "/api/tasks/launch"
-REWORK_TASK = "/api/tasks/rework"
-RESUME_TASK = "/api/tasks/resume"
 APPROVE_CATEGORY = "/api/tasks/approve-category"
 FOCUS_TERMINAL = "/api/terminal"
 STOP_RUN = "/api/runs/stop"
-OPEN_RUN = "/api/runs/open"
-CHECK_MERGE = "/api/tasks/check-merge"
 MERGE_TASK = "/api/tasks/merge"
-PUBLISH_TASK = "/api/tasks/publish"
 ADD_IDEA = "/api/ideas/add"
 EDIT_IDEA = "/api/ideas/edit"
 DROP_IDEA = "/api/ideas/drop"
 DESIGN_IDEA = "/api/ideas/design"
 IMPROVE_START = "/api/improve/start"
-DISMISS_START = "/api/tasks/dismiss-start"
-DISMISS_MERGE_WARNINGS = "/api/tasks/dismiss-merge-warnings"
-UNBLOCK_TASK = "/api/tasks/unblock"
-RECOVER_TASK = "/api/tasks/recover"
-CLEANUP_TASK = "/api/tasks/cleanup"
 PILOT_MODE = "/api/pilot/mode"
 PILOT_PAUSE = "/api/pilot/pause"
-PILOT_RETRY = "/api/pilot/retry"
 ACTIONS = tuple(board_actions_registry.ACTIONS)
 MAX_BODY = 16 * 1024
 

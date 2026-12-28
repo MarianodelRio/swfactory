@@ -41,7 +41,7 @@ its own workspace.
    `swfactory task setup <task>` runs it again. When Orca is running, a card appears in its sidebar;
    either way, your main session is free for other things.
 
-Open that terminal (or the workspace from Orca's sidebar, or **Open terminal** on the board)
+Open that terminal (or the workspace from Orca's sidebar)
 whenever you want to watch the agent or talk to it.
 
 ## What the lead agent does
@@ -65,7 +65,7 @@ Along the way it:
 - **Stops and blocks the task** (`swfactory task block --suggest ...`) if something needs a
   decision (continue, set aside as an idea, or request a design change with `swfactory task redesign`),
   instead of improvising.
-- **Saves out-of-scope problems as ideas** (`swfactory idea add --from <task> --file <path:line>`)
+- **Saves out-of-scope problems as ideas** (`swfactory idea add --from <task> --file <path:line> --title "…"`)
   instead of fixing them or blocking the task, and tells you when finishing.
 
 ## Verification and evidence
@@ -292,7 +292,7 @@ The task branch is on the remote from the start: claiming a task pushes it (so i
 right away). `task finish` publishes it: it pushes and opens the pull request (`published` in its
 output; a failure warns and keeps the task finished, and `swfactory task publish <task>` retries).
 Without an `origin` remote there is no pull request: you merge the branch into the base yourself.
-A finished task without a pull request shows **Not published** with a **Publish** button on the board.
+A finished task without a pull request is published with `swfactory task publish <task>`.
 Who merges the pull request depends on the mode ([Copilot and Autopilot](pilot.md)): the lead says it
 in its last message.
 
@@ -341,7 +341,7 @@ its idle agents, closes their terminals, and removes its clean workspace and loc
 a time). It never removes a workspace with uncommitted files (keeping idle agents and terminals too, and
 saying so), nor one where a busy agent (working, starting, asking, waiting, limited, error, or with an
 open subagent) is still running (`workspace_in_use`: close or stop it first). Ignored files (`.env`,
-`node_modules/`) are deleted with the workspace; the board's **Clean up** dialog lists them first.
+`node_modules/`) are deleted with the workspace.
 
 Removing a workspace runs the archive hook (`workspace.archive`, else the `orca.yaml` one: for example,
 dropping a per-task test database), then `git worktree remove`. If the hook fails, the workspace is kept and `task cleanup` says why: fix the cause and run

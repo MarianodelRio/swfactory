@@ -34,19 +34,12 @@ from swfactory.app import (
     run_control,
     spawn,
     task_approvals,
-    task_blocks,
     task_cards,
     task_claim,
-    task_cleanup,
     task_launch,
-    task_publish,
-    task_recover,
-    task_resume,
 )
 from swfactory.app.task_context import Context
 from swfactory.board import daemon, server
-from swfactory.board import merges as board_merges
-from swfactory.board import starts as board_starts
 from swfactory.board import template as board_page
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError
 from swfactory.store import runs
@@ -56,7 +49,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "interface"
 CHANGE = "CHG-0012"
 GET_ROUTES = ["/health", "/", "/api/board", "/api/design", "/api/tokens", "/api/timeline"]
 LONG_TEXT = "x" * 2001
-LONG_FEEDBACK = "x" * 4001
 
 
 # --- 1. Routes ------------------------------------------------------------------------------------
@@ -72,19 +64,6 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("approve: bad change id", server.APPROVE_DESIGN, {"change": TASK}),
     ("approve: bad confirm", server.APPROVE_DESIGN, {"change": CHANGE, "confirm": "yes"}),
     ("approve: change wins over confirm", server.APPROVE_DESIGN, {"change": "bad", "confirm": "yes"}),
-    ("reject: missing change", server.REJECT_DESIGN, {"reason": "no"}),
-    ("reject: bad change id", server.REJECT_DESIGN, {"change": TASK, "reason": "no"}),
-    ("reject: missing reason", server.REJECT_DESIGN, {"change": CHANGE}),
-    ("reject: change wins over reason", server.REJECT_DESIGN, {"change": "bad", "reason": ""}),
-    ("request-changes: missing text", server.REQUEST_CHANGES, {"change": CHANGE}),
-    ("request-changes: bad fresh", server.REQUEST_CHANGES, {"change": CHANGE, "text": "x", "fresh": "yes"}),
-    ("request-changes: bad expect.event_at", server.REQUEST_CHANGES,
-     {"change": CHANGE, "text": "x", "expect": {"event_at": 1}}),
-    ("request-changes: missing change", server.REQUEST_CHANGES, {"text": "x"}),
-    ("request-changes: text wins over fresh and change", server.REQUEST_CHANGES,
-     {"text": 123, "fresh": "yes", "change": ""}),
-    ("request-changes: fresh wins over change", server.REQUEST_CHANGES,
-     {"text": "x", "fresh": "yes", "change": ""}),
     ("group: missing change", server.SET_GROUP, {"group": "g"}),
     ("group: bad group", server.SET_GROUP, {"change": CHANGE, "group": 123}),
     ("group: change wins over group", server.SET_GROUP, {"change": "", "group": 123}),
@@ -96,33 +75,6 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("launch: bad reviewer", server.LAUNCH_TASK, {"task": TASK, "reviewer": "gpt"}),
     ("launch: task wins over agent", server.LAUNCH_TASK, {"task": "", "agent": "gpt"}),
     ("launch: agent wins over reviewer", server.LAUNCH_TASK, {"task": TASK, "agent": "gpt", "reviewer": "gpt"}),
-    ("dismiss-start: missing task", server.DISMISS_START, {}),
-    ("dismiss-start: long task", server.DISMISS_START, {"task": LONG_TEXT}),
-    ("dismiss-merge-warnings: missing task", server.DISMISS_MERGE_WARNINGS, {}),
-    ("dismiss-merge-warnings: long task", server.DISMISS_MERGE_WARNINGS, {"task": LONG_TEXT}),
-    ("rework: missing task", server.REWORK_TASK, {}),
-    ("rework: long feedback", server.REWORK_TASK, {"task": TASK, "feedback": LONG_FEEDBACK}),
-    ("rework: bad agent", server.REWORK_TASK, {"task": TASK, "agent": "gpt"}),
-    ("rework: bad reviewer", server.REWORK_TASK, {"task": TASK, "reviewer": "gpt"}),
-    ("rework: task wins over feedback", server.REWORK_TASK, {"task": "", "feedback": 123}),
-    ("rework: feedback wins over agent", server.REWORK_TASK, {"task": TASK, "feedback": 123, "agent": "gpt"}),
-    ("resume: bad relaunch", server.RESUME_TASK, {"task": TASK, "relaunch": "yes"}),
-    ("resume: missing task", server.RESUME_TASK, {}),
-    ("resume: relaunch wins over task", server.RESUME_TASK, {"task": "", "relaunch": "yes"}),
-    ("unblock: missing task", server.UNBLOCK_TASK, {}),
-    ("unblock: bad preview", server.UNBLOCK_TASK, {"task": TASK, "preview": "yes"}),
-    ("unblock: task wins over preview", server.UNBLOCK_TASK, {"task": "", "preview": "yes"}),
-    ("cleanup: missing task", server.CLEANUP_TASK, {}),
-    ("cleanup: bad preview", server.CLEANUP_TASK, {"task": TASK, "preview": "yes"}),
-    ("cleanup: bad keep", server.CLEANUP_TASK, {"task": TASK, "keep": "yes"}),
-    ("cleanup: preview wins over keep", server.CLEANUP_TASK, {"task": TASK, "preview": "yes", "keep": "yes"}),
-    ("recover: missing task", server.RECOVER_TASK, {}),
-    ("recover: bad agent", server.RECOVER_TASK, {"task": TASK, "agent": "gpt"}),
-    ("recover: bad preview", server.RECOVER_TASK, {"task": TASK, "preview": "yes"}),
-    ("recover: bad replace", server.RECOVER_TASK, {"task": TASK, "replace": "yes"}),
-    ("recover: bad reviewer", server.RECOVER_TASK, {"task": TASK, "reviewer": "gpt"}),
-    ("recover: agent wins over preview", server.RECOVER_TASK, {"task": TASK, "agent": "gpt", "preview": "yes"}),
-    ("recover: preview wins over replace", server.RECOVER_TASK, {"task": TASK, "preview": "yes", "replace": "yes"}),
     ("approve-category: missing task", server.APPROVE_CATEGORY, {"category": "c", "note": "n"}),
     ("approve-category: missing category", server.APPROVE_CATEGORY, {"task": TASK, "note": "n"}),
     ("approve-category: missing note", server.APPROVE_CATEGORY, {"task": TASK, "category": "c"}),
@@ -130,16 +82,11 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
      {"task": "", "category": "", "note": ""}),
     ("approve-category: category wins over note", server.APPROVE_CATEGORY,
      {"task": TASK, "category": "", "note": ""}),
-    ("terminal: empty object (needs task)", server.FOCUS_TERMINAL, {}),
+    ("terminal: empty object (needs run)", server.FOCUS_TERMINAL, {}),
     ("terminal: blank run", server.FOCUS_TERMINAL, {"run": ""}),
-    ("terminal: blank idea", server.FOCUS_TERMINAL, {"idea": ""}),
-    ("terminal: run wins over idea", server.FOCUS_TERMINAL, {"run": "", "idea": ""}),
     ("stop-run: missing run", server.STOP_RUN, {}),
     ("stop-run: unknown run", server.STOP_RUN, {"run": "missing-run"}),
-    ("open-run: missing run", server.OPEN_RUN, {}),
-    ("check-merge: missing task", server.CHECK_MERGE, {}),
     ("merge: missing task", server.MERGE_TASK, {}),
-    ("publish: missing task", server.PUBLISH_TASK, {}),
     ("add-idea: missing text", server.ADD_IDEA, {}),
     ("add-idea: bad title", server.ADD_IDEA, {"text": "idea", "title": 123}),
     ("add-idea: text wins over title", server.ADD_IDEA, {"text": "", "title": 123}),
@@ -159,7 +106,6 @@ BAD_BODIES: list[tuple[str, str, dict[str, Any]]] = [
     ("pilot-mode: bad quota_threshold", server.PILOT_MODE, {"mode": "copilot", "quota_threshold": True}),
     ("pilot-pause: missing paused", server.PILOT_PAUSE, {}),
     ("pilot-pause: bad paused", server.PILOT_PAUSE, {"paused": "yes"}),
-    ("pilot-retry: missing task", server.PILOT_RETRY, {}),
 ]
 
 
@@ -203,34 +149,13 @@ def collect_bad_bodies(url: str, token: str) -> dict[str, dict[str, Any]]:
 
 WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("approve", server.APPROVE_DESIGN, {"change": "chg-0012", "confirm": True}),
-    ("reject", server.REJECT_DESIGN, {"change": "chg-0012", "reason": "no"}),
-    ("request-changes", server.REQUEST_CHANGES,
-     {"change": CHANGE, "text": "  keep spaces  ", "fresh": True, "expect": {"event_at": "2026-01-01T00:00:00Z"}}),
     ("group", server.SET_GROUP, {"change": CHANGE, "group": "grp"}),
     ("todo", server.TODO_TASK, {"task": "chg-0012-01", "remove": True}),
     ("launch", server.LAUNCH_TASK, {"task": "chg-0012-01", "agent": "claude", "reviewer": "codex"}),
-    ("dismiss-start", server.DISMISS_START, {"task": "chg-0012-01"}),
-    ("dismiss-merge-warnings", server.DISMISS_MERGE_WARNINGS, {"task": "chg-0012-01"}),
-    ("rework", server.REWORK_TASK,
-     {"task": "chg-0012-01", "feedback": "fix it", "agent": "codex", "reviewer": "claude"}),
-    ("resume", server.RESUME_TASK, {"task": "chg-0012-01", "relaunch": True}),
-    ("unblock", server.UNBLOCK_TASK, {"task": "chg-0012-01"}),
-    ("unblock (preview)", server.UNBLOCK_TASK, {"task": "chg-0012-01", "preview": True}),
-    ("cleanup", server.CLEANUP_TASK, {"task": "chg-0012-01", "keep": True}),
-    ("cleanup (preview)", server.CLEANUP_TASK, {"task": "chg-0012-01", "preview": True, "keep": "ignored"}),
-    ("recover", server.RECOVER_TASK,
-     {"task": "chg-0012-01", "agent": "claude", "reviewer": "codex", "replace": True}),
-    ("recover (preview)", server.RECOVER_TASK,
-     {"task": "chg-0012-01", "agent": "claude", "preview": True, "replace": "ignored", "reviewer": "gpt"}),
     ("approve-category", server.APPROVE_CATEGORY, {"task": "chg-0012-01", "category": "bookings", "note": "ok"}),
     ("terminal (run)", server.FOCUS_TERMINAL, {"run": "r1"}),
-    ("terminal (idea)", server.FOCUS_TERMINAL, {"idea": "I-1"}),
-    ("terminal (task)", server.FOCUS_TERMINAL, {"task": "chg-0012-01"}),
     ("stop-run", server.STOP_RUN, {"run": "r1"}),
-    ("open-run", server.OPEN_RUN, {"run": "r1"}),
-    ("check-merge", server.CHECK_MERGE, {"task": "chg-0012-01"}),
     ("merge", server.MERGE_TASK, {"task": "chg-0012-01"}),
-    ("publish", server.PUBLISH_TASK, {"task": "chg-0012-01"}),
     ("add-idea", server.ADD_IDEA, {"text": "new idea", "title": "t"}),
     ("edit-idea", server.EDIT_IDEA, {"idea": "I-1", "title": "t", "text": "x"}),
     ("drop-idea", server.DROP_IDEA, {"idea": "I-1"}),
@@ -238,7 +163,6 @@ WIRING_CALLS: list[tuple[str, str, dict[str, Any]]] = [
     ("improve-start", server.IMPROVE_START, {"all": True, "agent": "claude"}),
     ("pilot-mode", server.PILOT_MODE, {"mode": "pilot", "max_running": 2, "quota_threshold": 90}),
     ("pilot-pause", server.PILOT_PAUSE, {"paused": True}),
-    ("pilot-retry", server.PILOT_RETRY, {"task": "CHG-0001-01"}),
 ]
 
 
@@ -288,32 +212,23 @@ def collect_wiring() -> dict[str, list[dict[str, Any]]]:
         patch.setattr(TaskStore, "update_task", make_recorder("store.update_task", task_record))
 
         domain_specs: list[tuple[Any, str, dict[str, Any]]] = [
-            (design, "design", {"approve": ({}, []), "reject": ({}, [])}),
+            (design, "design", {"approve": ({}, [])}),
             (improve_run, "improve_run", {"start": ({}, [])}),
-            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []), "retry": ({}, []),
+            (pilot, "pilot", {"set_mode": ({}, []), "set_paused": ({}, []),
                               "request_merge": ({}, [])}),
             (planning, "planning", {
                 "refuse_if_revising": None, "finish_approval": [], "set_group": ({}, []), "set_todo": ({}, []),
                 "add_idea": ({}, []), "edit_idea": ({}, []), "drop_idea": ({}, []),
-                "design_idea": ({}, []), "read": planning_data, "request_changes": ({"run": "r-des"}, []),
+                "design_idea": ({}, []), "read": planning_data,
             }),
             (reviewers, "reviewers", {"launch_choices": None}),
             (task_approvals, "task_approvals", {"approve_category": ({}, [])}),
             (task_cards, "task_cards", {"last_attempt": task_record["attempts"][0]}),
-            (task_cleanup, "task_cleanup", {"cleanup_preview": {}, "cleanup": ({}, [])}),
             (task_claim, "task_claim", {"claim": ({}, [])}),
-            (task_launch, "task_launch", {"launch": ({"run": "r-lead"}, []), "open_run": ({}, [])}),
-            (task_blocks, "task_blocks", {"unblock_preview": {}, "unblock": ({}, [])}),
-            (task_recover, "task_recover", {
-                "rework": ({}, []), "recover_preview": {}, "recover": ({}, []),
-            }),
-            (task_publish, "task_publish", {"publish": ({}, [])}),
-            (task_resume, "task_resume", {"resume": ({}, [])}),
+            (task_launch, "task_launch", {"launch": ({"run": "r-lead"}, [])}),
             (run_control, "run_control", {"stop": True}),
             (runs, "runs", {"read": run_record, "terminal_ref": "term-1"}),
             (spawn, "spawn", {"focus": (True, "focused")}),
-            (board_starts, "board_starts", {"dismiss_start": None}),
-            (board_merges, "board_merges", {"check_merge": ({}, [])}),
         ]
         for mod, mod_name, fns in domain_specs:
             for fn_name, retval in fns.items():
@@ -355,7 +270,7 @@ def test_wiring_matches_golden():
 
 # --- Transport, lock, start marker, GET tokens, Host/Origin ---------------------------------------
 
-def test_request_changes_is_unlocked_while_other_actions_serialize(live, monkeypatch):  # noqa: F811
+def test_pilot_pause_is_unlocked_while_other_actions_serialize(live, monkeypatch):  # noqa: F811
     url, token, _ = live
     entered = threading.Event()
     release = threading.Event()
@@ -368,7 +283,7 @@ def test_request_changes_is_unlocked_while_other_actions_serialize(live, monkeyp
 
     monkeypatch.setattr(planning, "drop_idea", slow_drop)
     monkeypatch.setattr(planning, "add_idea", lambda *_a, **_k: ({}, []))
-    monkeypatch.setattr(planning, "request_changes", lambda *_a, **_k: ({"change": CHANGE}, []))
+    monkeypatch.setattr(pilot, "set_paused", lambda *_a, **_k: ({}, []))
 
     t1 = threading.Thread(target=post, args=(url + "api/ideas/drop", {"idea": "I-1"}, token), daemon=True)
     t1.start()
@@ -382,7 +297,7 @@ def test_request_changes_is_unlocked_while_other_actions_serialize(live, monkeyp
     t2.start()
 
     # Unlocked route completes immediately while `acting` is held by drop_idea.
-    status, answer = post(url + "api/changes/request-changes", {"change": CHANGE, "text": "fix"}, token)
+    status, answer = post(url + "api/pilot/pause", {"paused": True}, token)
     assert (status, answer["ok"]) == (200, True)
     assert not second_done.is_set()
 
@@ -421,7 +336,7 @@ def test_launch_start_marker_lifecycle(live, monkeypatch):  # noqa: F811
     status, conflict = post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)
     assert (status, conflict["error"]["code"]) == (409, "start_running")
 
-    # Failure records start_failed until dismissed.
+    # Failure records start_failed until the next start.
     outcome[0] = FactoryError("launch_failed", "boom", EXIT_PRECONDITION)
     release.set()
     t.join(timeout=5)
@@ -429,10 +344,6 @@ def test_launch_start_marker_lifecycle(live, monkeypatch):  # noqa: F811
     row = next(r for r in json.loads(get(url + "api/board")[1])["tasks"] if r["id"] == TASK)
     assert row["starting"] is None
     assert "boom" in row["start_failed"]["reason"]
-
-    assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
-    row = next(r for r in json.loads(get(url + "api/board")[1])["tasks"] if r["id"] == TASK)
-    assert row["start_failed"] is None
 
 
 def test_get_routes_tokens_refusal_shapes_and_host_origin(live):  # noqa: F811

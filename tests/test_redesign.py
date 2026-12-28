@@ -77,7 +77,7 @@ def test_redesign_from_blocked_preserves_blocked_from(claimed, store, monkeypatc
     assert "blocked_suggestion" not in record
 
 
-def test_redesign_with_known_designer_reuses_request_changes(claimed, store, monkeypatch, capsys):
+def test_redesign_with_a_known_designer_asks_it(claimed, store, monkeypatch, capsys):
     # Register an idea->change designer run
     idea, _ = planning.add_idea(store.root, "Timezone support")
     run = runs.create(store.root, {"kind": "idea", "id": idea["id"]}, "designer", "claude", "brief",
@@ -85,14 +85,14 @@ def test_redesign_with_known_designer_reuses_request_changes(claimed, store, mon
     planning.retire_idea(store.root, idea["id"], "CHG-0012")
     calls = []
 
-    def fake_request_changes(change_id, text, fresh, ctx, expect=None):
-        calls.append((change_id, text, fresh))
-        return {"run": run["id"], "mode": "restarted", "change": change_id}, []
+    def fake_ask(ctx, change, run, text):
+        calls.append((change, text))
+        return {"run": run["id"], "mode": "restarted", "change": change}
 
-    monkeypatch.setattr(planning, "request_changes", fake_request_changes)
+    monkeypatch.setattr(planning, "_ask_designer", fake_ask)
     code, out = cli(capsys, "task", "redesign", TASK, "--reason", "Clarify DST")
     assert code == 0, out
-    assert calls == [("CHG-0012", f"CHG-0012 is approved; {TASK}'s lead asks for this change: Clarify DST", True)]
+    assert calls == [("CHG-0012", f"CHG-0012 is approved; {TASK}'s lead asks for this change: Clarify DST")]
     assert out["data"]["designer"]["run"] == run["id"]
 
 

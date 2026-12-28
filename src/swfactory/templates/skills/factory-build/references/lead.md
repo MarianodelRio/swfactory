@@ -39,8 +39,9 @@ When you need the person's answer, ask it with your question tool if you have on
   answer has `paused` true, stop and say so.
 - When something stops you:
   - **An out-of-scope problem that does not affect this task:** do not fix it; save it with
-    `swfactory idea add --from <task> --file <path:line> "<problem>" --json` (max 300 characters)
-    and keep working.
+    `swfactory idea add --from <task> --file <path:line> --title "<headline>" "<problem>" --json`
+    and keep working. Write `--title` as a short functional headline (≤ 80 chars) without task IDs,
+    finding IDs, or file paths; put the explanation in the description text.
   - **Otherwise, stop:**
     - `swfactory task block <task> --reason "<problem in one line>" --suggest <continue|set_aside|change_design> --json`;
     - tell the person in 3-5 lines in functional/architectural terms: what you found, the three choices, your recommendation and why;
@@ -48,7 +49,7 @@ When you need the person's answer, ask it with your question tool if you have on
   - **Then do what the person chose:**
     - **continue:** `swfactory task unblock <task> --json` and go on. If they accepted extra scope,
       `swfactory task note <task> --text "..." --json` so the PR explains it.
-    - **set aside:** `swfactory idea add --from <task> ... --json`, then `swfactory task unblock <task> --json`
+    - **set aside:** `swfactory idea add --from <task> --title "<headline>" "<problem>" --json`, then `swfactory task unblock <task> --json`
       and go on.
     - **change the design:** `swfactory task redesign <task> --reason "<what must change>" --json`, then wait.
       You are told when it is approved; then read the design again and continue.
@@ -118,8 +119,9 @@ For extra angles (security, performance) use `factory-swarm`; they are not recor
    - **fix now**: `swfactory task rework <task> --feedback "<the findings to fix>" --json`, continue
      in this session as the new attempt (verify, review, finish). When you already know the findings
      from `task wait`, offer this before running `finish` instead: fix, verify and review.
-   - **save as idea**: `swfactory idea add "CHG-N.M <finding id>: <problem, file:line>" --json`, cut
-     to the 300 characters an idea holds.
+   - **save as idea**: `swfactory idea add --from <task> --file <path:line> --title "<headline>"
+     "CHG-N.M <finding id>: <the problem and what it affects>" --json`; `--title` as above, the text at most 1000
+     characters.
    - **leave it**: nothing to do; the PR lists it as not confirmed as fixed.
 2. `finish` publishes the pull request itself (read `published`, or `warnings`/`next_step` if it
    failed or the repository has no `origin`). When a PR was opened, watch its CI:

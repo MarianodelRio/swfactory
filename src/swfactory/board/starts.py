@@ -12,7 +12,7 @@ from swfactory.store import config
 from swfactory.store.state import now
 
 # The starts the board is running (in memory, so every tab and a reload see them) and the last one that
-# failed, per task, until Start is pressed again or the person dismisses it.
+# failed, per task, until it is started again.
 _starts: dict[tuple[str, str], dict[str, Any]] = {}
 _starts_lock = threading.Lock()
 
@@ -47,13 +47,6 @@ def end_start(state_dir: Path, task_id: str, error: FactoryError | None = None) 
             _starts.pop(key, None)
         else:
             _starts[key] = {"failed": {"reason": mask_secrets(error.message), "at": now()}}
-
-
-def dismiss_start(state_dir: Path, task_id: str) -> None:
-    """Clear a recorded start failure for a task."""
-    with _starts_lock:
-        if "failed" in (_starts.get((str(state_dir), task_id)) or {}):
-            del _starts[(str(state_dir), task_id)]
 
 
 def starting_ids(state_dir: Path) -> set[str]:

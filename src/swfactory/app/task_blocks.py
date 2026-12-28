@@ -19,7 +19,6 @@ from swfactory.app.task_context import Context
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import design_model, task_states
 from swfactory.domain.records import TaskBlockedSuggestion
-from swfactory.store import runs
 from swfactory.store.state import State, now
 
 BLOCK_SUGGESTIONS = ("continue", "set_aside", "change_design")
@@ -115,24 +114,3 @@ def unblock(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
 
     record = ctx.store.update_task(task_id, apply, "unblock")
     return {"task": task_id, "state": record["state"]}, task_cards.card(task, record, ctx)
-
-
-def unblock_preview(task_id: str, ctx: Context) -> dict[str, Any]:
-    """What `unblock` would do, for the board to show before the person agrees: where the task
-    returns to, what else changes, and `refusal` when it would be refused now. Changes nothing."""
-    task, record = task_catalog.started_task(task_id, ctx)
-    task_states.require(record, ("blocked",), "unblock")
-    reason, returns_to = record["blocked_reason"], record["blocked_from"]
-    refusal: dict[str, str] | None = None
-    if not task["approved"]:
-        refusal = {"code": "approval_not_valid",
-                   "message": f"{task['change']} is awaiting approval: approve the design again before unblocking"}
-    liveness = runs.liveness_of(ctx.store.root, record["attempts"][-1].get("run"))
-    steps = [f"Return the task to '{returns_to}'."]
-    if reason == task_states.REVIEW_NOT_CONVERGING:
-        steps.append("The reviews count again from zero: a new review period starts.")
-    steps.append("Nothing is launched: " + (
-        "its agent is still running; tell it in its terminal to continue." if liveness == "alive"
-        else "its agent is not running; recover the task afterwards to start a new one."))
-    return {"task": task_id, "state": record["state"], "blocked_reason": reason, "returns_to": returns_to,
-            "approved": task["approved"], "liveness": liveness, "refusal": refusal, "steps": steps}

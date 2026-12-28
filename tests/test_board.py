@@ -30,7 +30,6 @@ from swfactory.app import (
     task_context,
     task_merges,
     task_remote_checks,
-    task_resume,
 )
 from swfactory.board import changes as board_changes
 from swfactory.board import collect as board_collect
@@ -586,7 +585,7 @@ def test_a_merge_on_github_moves_the_task_to_done(working, home, monkeypatch):
 def test_check_now_says_when_the_pull_request_is_not_merged_yet(working, monkeypatch):
     monkeypatch.setattr(git, "pr_state", lambda number, cwd: {"state": "OPEN", "mergedAt": None})
     store, ctx = waiting_for_merge(working)
-    data, _ = board_server.act(board_server.CHECK_MERGE, {"task": TASK}, ctx)
+    data, _ = board_merges.check_merge(ctx, TASK)
     assert (data["merged"], data["state"], data["pull_request"]) == (False, "OPEN", 7)
     assert store.read_task(TASK)["state"] == "to_merge"  # nothing moves the task by hand
 
@@ -594,14 +593,8 @@ def test_check_now_says_when_the_pull_request_is_not_merged_yet(working, monkeyp
 def test_check_now_records_a_merge(working, monkeypatch):
     monkeypatch.setattr(git, "pr_state", lambda number, cwd: MERGED)
     store, ctx = waiting_for_merge(working)
-    data, _ = board_server.act(board_server.CHECK_MERGE, {"task": TASK}, ctx)
+    data, _ = board_merges.check_merge(ctx, TASK)
     assert data["merged"] is True and store.read_task(TASK)["state"] == "done"
-
-
-def test_check_now_needs_a_task_ready_to_merge(working):
-    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
-    with pytest.raises(FactoryError):
-        board_server.act(board_server.CHECK_MERGE, {"task": TASK}, ctx)  # still in progress
 
 
 def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
@@ -615,33 +608,23 @@ def test_without_gh_the_card_says_it_cannot_check(working, home, monkeypatch):
     task = task_in(collect(working, home))
     assert "gh is not installed" in task["merge_wait"]["error"] and task["state"] == "to_merge"
     board_merges._merge_checks.clear()
-    with pytest.raises(FactoryError) as caught:  # Check now answers with the same error
-        board_server.act(board_server.CHECK_MERGE, {"task": TASK}, ctx)
+    with pytest.raises(FactoryError) as caught:
+        board_merges.check_merge(ctx, TASK)
     assert caught.value.code == "gh_unavailable"
     assert task_in(collect(working, home))["merge_wait"]["error"] == "gh is not installed"
 
 
-def test_the_page_shows_the_waiting_line_and_check_now():
+def test_the_page_shows_the_waiting_line():
     page = board_page.page(token="t")
-    assert board_server.CHECK_MERGE in board_server.ACTIONS and "api/tasks/check-merge" in page
-    assert "Waiting for the merge on GitHub…" in page and "Check now" in page
-    assert "Cannot check GitHub for the merge" in page
+    assert "Waiting for the merge on GitHub…" in page and "Cannot check GitHub for the merge" in page
 
 
-def test_unpublished_task_shows_not_published_and_publish_button_works(working, home, fake_gh):
+def test_unpublished_task_is_ready_to_merge(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "to_merge"}, "x")
     task = task_in(collect(working, home))
     assert task["unpublished"] is True
     assert (task["card"]["state"], task["card"]["button"]) == ("Ready to merge", "merge")
-    page = board_page.page(token="t")
-    assert board_server.PUBLISH_TASK in board_server.ACTIONS and "api/tasks/publish" in page
-
-    ctx = task_context.Context(working.root, store)
-    data, _ = board_server.act(board_server.PUBLISH_TASK, {"task": TASK}, ctx)
-    assert data["pull_request"]["number"] == 1
-    assert store.read_task(TASK)["pull_request"]["number"] == 1
-    assert task_in(collect(working, home))["unpublished"] is False
 
 
 # --- The person's actions from the page -----------------------------------------------------------
@@ -783,50 +766,6 @@ def test_approve_design_from_the_board(live, project):  # noqa: F811
     assert (status, answer["error"]["code"]) == (409, "already_approved")
 
 
-def test_reject_design_from_the_board(live, project, monkeypatch):  # noqa: F811
-    url, token, state = live
-    design_file = project.root / ".factory/changes/CHG-0012/design.md"
-    design_file.write_text(design_file.read_text() + "\nOne more line.\n")
-    designers = {"CHG-0012": {"run": "run-1", "agent": "claude"}}
-    planning._update(state, lambda data: data.__setitem__("designers", designers))
-    stopped = []
-    monkeypatch.setattr(run_control, "stop", lambda root, run_id: stopped.append(run_id) or True)
-    assert post(url + "api/changes/reject", {"change": "CHG-0012"}, token)[0] == 400  # a reason is required
-    assert post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "  "}, token)[0] == 400
-    assert post(url + "api/changes/reject", {"change": "CHG-0099", "reason": "no"}, token)[0] == 404
-    assert not (design_file.parent / "rejection.json").exists() and stopped == []
-    status, answer = post(url + "api/changes/reject", {"change": "chg-0012", "reason": "Out of scope"}, token)
-    assert status == 200, answer
-    assert answer["data"]["designer_stopped"] is True and stopped == ["run-1"]
-    rejection = json.loads((design_file.parent / "rejection.json").read_text())
-    assert (rejection["method"], rejection["reason"]) == ("board", "Out of scope")
-    assert "Reject CHG-0012" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=project.root,
-                                               capture_output=True, text=True).stdout
-    data = json.loads(get(url + "api/board")[1])
-    assert next(c for c in data["changes"] if c["id"] == "CHG-0012")["phase"] == "rejected"
-    assert [(r["id"], r["reason"]) for r in data["rejected"]] == [("CHG-0012", "Out of scope")]
-    assert data["rejected"][0]["rejected_at"] and data["rejected"][0]["title"]
-    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "again"}, token)
-    assert (status, answer["error"]["code"]) == (409, "change_rejected")
-    assert stopped == ["run-1"]
-
-
-def test_rejecting_warns_when_the_designer_cannot_be_stopped(live, project, monkeypatch):  # noqa: F811
-    url, token, state = live
-    planning._update(state, lambda data: data.__setitem__("designers", {"CHG-0012": {"run": "run-1"}}))
-    monkeypatch.setattr(run_control, "stop", lambda root, run_id: False)
-    status, answer = post(url + "api/changes/reject", {"change": "CHG-0012", "reason": "no"}, token)
-    assert status == 200 and answer["data"]["designer_stopped"] is False
-    assert "could not be stopped" in " ".join(answer["warnings"])
-
-
-def test_page_has_the_reject_dialog_and_the_rejected_section():
-    page = board_page.page()
-    assert "api/changes/reject" in page and "Reject " in page
-    assert "Files stay in" in page and "no code is deleted" in page
-    assert "Rejected · " in page and "data.rejected" in page
-
-
 def test_launch_a_ready_task_from_the_board(live, project, fake_orca):  # noqa: F811
     url, token, state = live
     assert board_task(url)["state"] == "ready"
@@ -917,8 +856,6 @@ def test_a_start_that_fails_returns_the_card_to_its_column_with_the_reason(live,
     assert (first["card"]["state"], first["card"]["notify"]) == ("Stopped", True)
     assert "no space left on /tmp" in first["card"]["cause"]
     assert board_task(url)["start_failed"] == first["start_failed"]  # a second tab sees the same
-    assert post(url + "api/tasks/dismiss-start", {"task": TASK}, token)[0] == 200
-    assert (board_task(url)["start_failed"], board_task(url)["card"]["notify"]) == (None, False)
     monkeypatch.setattr(task_claim, "claim", lambda task_id, ctx: (_ for _ in ()).throw(
         FactoryError("workspace_failed", "again", EXIT_UNAVAILABLE)))
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 503
@@ -937,12 +874,6 @@ def test_a_refused_start_is_not_a_failed_one(live, project, fake_orca):  # noqa:
     assert board_task(url)["start_failed"] is None
     assert post(url + "api/tasks/launch", {"task": "CHG-0099-01", "agent": "claude"}, token)[0] == 404
     assert not board_starts._starts
-
-
-def test_the_page_says_starting_and_why_a_start_failed():
-    page = board_page.page()
-    assert 'code === "start_failed"' in page and "whyTooltip" in page
-    assert "api/tasks/dismiss-start" in page
 
 
 def fresh(project, home):
@@ -1006,7 +937,7 @@ def test_the_page_offers_only_the_categories_that_apply():
     assert "task.sensitive" in page and "Sensitive approvals" in page and "approveCategoryDialog" in page
     section = page.split("function categoriesSection")[1].split("function formatSeconds")[0]
     assert "data.approval_categories" not in section
-    for words in ("Approve: ", "Review & approve", "Approve again", "Why you approve these changes (required)",
+    for words in ("Review & approve", "Approve again", "Why you approve these changes (required)",
                   "Approved (earlier version)", "The approval ends if one of them changes"):
         assert words in page
 
@@ -1026,22 +957,23 @@ def test_plan_tasks_and_keep_ideas_from_the_board(live, project, fake_orca):  # 
     assert planning.read(state)["todo"] == []  # started: no longer on the to-do list
     assert board_task(url)["column"] == "in_progress"
     status, answer = post(url + "api/ideas/add", {"text": "  Import\nfrom a calendar "}, token)
-    assert (status, answer["data"]["text"]) == (200, "Import from a calendar")
-    assert post(url + "api/ideas/add", {"text": "x" * 301}, token)[0] == 400
+    assert (status, answer["data"]["text"]) == (200, "Import\nfrom a calendar")
+    assert post(url + "api/ideas/add", {"text": "x" * 1001}, token)[0] == 400
     assert post(url + "api/changes/group", {"change": "CHG-0012", "group": "Phase 1"}, token)[0] == 200
     data = json.loads(get(url + "api/board")[1])
-    assert [i["text"] for i in data["ideas"]] == ["Import from a calendar"] and data["groups"] == ["Phase 1"]
+    assert [i["text"] for i in data["ideas"]] == ["Import\nfrom a calendar"] and data["groups"] == ["Phase 1"]
     assert post(url + "api/ideas/drop", {"idea": "I-1"}, token)[0] == 200
     assert post(url + "api/ideas/drop", {"idea": "I-1"}, token)[1]["error"]["code"] == "idea_not_found"
 
 
 def test_open_an_agent_terminal_from_the_board(live, project, fake_orca, capsys):  # noqa: F811
     url, token, _ = live
-    status, answer = post(url + "api/terminal", {"task": TASK}, token)
-    assert (status, answer["error"]["code"]) == (409, "terminal_unknown")  # not started: no terminal
+    status, answer = post(url + "api/terminal", {"run": "no-such-run"}, token)
+    assert (status, answer["error"]["code"]) == (409, "terminal_unknown")
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
     fake_orca.respond("terminal switch", {"id": "fake", "ok": True, "result": {"switched": True}, "_meta": {}})
-    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    [run] = runs.list_runs(project.root / ".factory/state")
+    status, answer = post(url + "api/terminal", {"run": run["id"]}, token)
     assert status == 200, answer
     [switch] = orca_calls(fake_orca, "terminal switch")
     assert answer["data"]["terminal"] in switch
@@ -1051,13 +983,13 @@ def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, 
     url, token, _ = live
     (project.root / ".factory/config.toml").write_text('[terminal]\nopen = "manual"\n')
     assert post(url + "api/tasks/launch", {"task": TASK, "agent": "claude"}, token)[0] == 200
-    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    root = project.root / ".factory/state"
+    run = runs.list_runs(root)[-1]
+    status, answer = post(url + "api/terminal", {"run": run["id"]}, token)
     assert status == 200, answer
     assert answer["data"]["focused"] is False and answer["data"]["opener"] == "manual"
     assert "agent run --run" in answer["data"]["command"].replace(Q, "")
     assert "not opened by swfactory" in answer["data"]["message"]
-    root = project.root / ".factory/state"
-    run = runs.list_runs(root)[-1]
 
     class Term:
         name = "fake-term"
@@ -1070,7 +1002,7 @@ def test_focus_a_manual_or_os_terminal_from_the_board(live, project, fake_orca, 
     term = Term()
     monkeypatch.setattr(spawn, "detect", lambda preferred=None: term)
     runs.update(root, run["id"], lambda r: r.update(terminal={"opener": "fake-term", "ref": "w:1"}))
-    status, answer = post(url + "api/terminal", {"task": TASK}, token)
+    status, answer = post(url + "api/terminal", {"run": run["id"]}, token)
     assert status == 200 and answer["data"]["focused"] is True and term.seen == ["w:1"]
 
 
@@ -1116,34 +1048,10 @@ def test_a_design_summary_without_some_sections_and_with_secrets():
     assert details.design_summary("# CHG-0001 — x\n\njust words\n") is None
 
 
-def test_request_changes_on_a_finished_task(finished, fake_orca):  # noqa: F811
-    store = finished["store"]
-    ctx = task_context.Context(finished["repo"].root, store)
-    store.update_task(TASK, lambda s: {**s, "attempts": [{**s["attempts"][-1], "agent": "codex", "model": None}]}, "x")
-    with pytest.raises(FactoryError) as empty:
-        board_server.act(board_server.REWORK_TASK, {"task": TASK, "feedback": " "}, ctx)
-    assert empty.value.code == "feedback_missing"
-    data, _ = board_server.act(board_server.REWORK_TASK,
-                                {"task": TASK, "feedback": "Rename next_dates to upcoming"}, ctx)
-    assert (data["state"], data["round"], data["launch"]["agent"]) == ("in_progress", 1, "codex")
-    record = store.read_task(TASK)
-    assert record["state"] == "in_progress" and record["attempts"][-1]["agent"] == "codex"
-    assert record["rework"][0]["feedback"] == "Rename next_dates to upcoming"
-
-
 def test_an_unreadable_planning_file_does_not_take_the_board_down(working, home):
     (working.root / ".factory/state/planning.json").write_text("{not json")
     data = collect(working, home)
     assert data["planning_error"] and data["ideas"] == [] and task_in(data)["column"] == "in_progress"
-
-
-def test_a_bad_launch_choice_does_not_move_a_finished_task(finished, fake_orca):  # noqa: F811
-    store = finished["store"]
-    ctx = task_context.Context(finished["repo"].root, store)
-    with pytest.raises(FactoryError) as refused:
-        board_server.act(board_server.REWORK_TASK, {"task": TASK, "feedback": "x", "agent": "gemini"}, ctx)
-    assert refused.value.code == "usage_error"
-    assert store.read_task(TASK)["state"] == "to_merge" and store.read_claim(TASK) is None
 
 
 def test_an_approved_design_edited_into_an_invalid_one_is_in_design(working, home):
@@ -1371,19 +1279,6 @@ def test_usage_cache_never_blocks_snapshot_and_backs_off_on_failure():
     assert calls[0] == 3
 
 
-@pytest.mark.parametrize("relaunch", [False, True])
-def test_usage_actions_call_task_resume(working, home, monkeypatch, relaunch):
-    seen = []
-    monkeypatch.setattr(task_resume, "resume",
-                        lambda task, ctx, again: seen.append((task, again)) or ({"task": task}, []))
-    ctx = task_context.Context(working.root, TaskStore(working.root / ".factory" / "state"))
-    data, _ = board_server.act(board_server.RESUME_TASK, {"task": TASK, "relaunch": relaunch}, ctx)
-    assert (data, seen) == ({"task": TASK}, [(TASK, relaunch)])
-    assert board_server.RESUME_TASK in board_server.ACTIONS and "api/tasks/resume" in board_page.page()
-    with pytest.raises(FactoryError):
-        board_server.act(board_server.RESUME_TASK, {"task": TASK, "relaunch": "yes"}, ctx)
-
-
 def test_a_board_that_dies_while_answering_its_health_check_is_not_running():
     """`board stop` waits for the board to stop answering: one that closes mid-answer has stopped."""
     listener = socket.socket()
@@ -1516,19 +1411,6 @@ def test_stop_run_route_stops_or_refuses_if_still_alive(live, tmp_path, monkeypa
     assert code == 404 and missing["error"]["code"] == "run_not_found"
 
 
-def test_open_run_route_reopens_and_returns_manual_command(live, project, tmp_path):
-    url, token, state = live
-    (project.root / ".factory" / "config.toml").write_text('[terminal]\nopen = "manual"\n')
-    run = runs.create(state, {"kind": "task", "id": TASK}, "lead", "claude", "hi", str(tmp_path), "title")
-    code, data = post(url + "api/runs/open", {"run": run["id"]}, token)
-    assert code == 200 and data["data"]["run"] == run["id"] and data["data"]["opener"] == "manual"
-    assert "command" in data["data"] and run["id"] in data["data"]["command"]
-
-    runs.abandon(state, run["id"])
-    code, refused = post(url + "api/runs/open", {"run": run["id"]}, token)
-    assert code == 409 and refused["error"]["code"] == "run_started"
-
-
 def test_can_continue_reflects_interrupted_resumable_state(working, home):
     store = TaskStore(working.root / ".factory" / "state")
     run_id = lead_run(working)
@@ -1570,7 +1452,7 @@ def test_page_agent_controls_and_notifications(tmp_path):
 
     # Needs you, Agents section, Notifications and tab title
     assert "cardText" in page and "whyText(task)" in page
-    assert "api/runs/stop" in page and "api/runs/open" in page and "api/tasks/resume" in page
+    assert "api/runs/stop" in page
     assert "X-Swfactory-Token" in page
     assert "Terminals" not in page
     assert "localStorage" in page and "Notification.requestPermission" in page and "document.title" in page
@@ -1724,7 +1606,7 @@ def run_page(tmp_path, checks, token=""):
     assert done.returncode == 0, done.stderr
 
 
-def test_page_renders_markdown_phases_and_grouped_tool_calls(tmp_path):
+def test_page_renders_markdown(tmp_path):
     run_page(tmp_path, """
 const md = markdown(
   "# Title\\n\\n> Quote line\\n\\n---\\n\\n"
@@ -1740,23 +1622,6 @@ const liText = ol.children[0].textContent;
 if (!liText.includes("First") || !liText.includes("bad")) throw new Error("List text wrong: " + liText);
 const links = ol.children[0].children.filter((c) => c instanceof Element && c.tag === "A");
 if (links.length !== 1 || links[0].attrs.href !== "https://example.com") throw new Error("Link filtering failed");
-
-const mkWhy = (code, text, msg) => ({
-  code, text, msg: msg || { key: text }, who: "person", next: "", next_msg: { key: "" },
-});
-if (phaseOf({ why: mkWhy("ready_to_merge", "Ready to merge: PR #1.") }).tone !== "teal") {
-  throw new Error("Expected teal for ready_to_merge");
-}
-const unpub = phaseOf({ why: mkWhy("not_published", "Finished, not published.") });
-if (unpub.text !== "Finished, not published." || unpub.tone !== "amber") {
-  throw new Error("Expected not_published / amber");
-}
-if (phaseOf({ why: mkWhy("ci_running", "PR #1: CI is still running.") }).tone !== "blue") {
-  throw new Error("Expected blue for CI pending");
-}
-if (phaseOf({ why: mkWhy("ci_failed", "PR #1: CI failed.") }).tone !== "red") {
-  throw new Error("Expected red for CI failed");
-}
 """)
 
 
@@ -1862,7 +1727,7 @@ if (opened || prevented) throw new Error("the card took the button's key");
 key(event(cardNode, "Enter")); key(event(cardNode, " "));
 if (opened !== 2 || prevented !== 2) throw new Error("the card does not open with the keyboard");
 """)
-    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 3
+    assert board_page.page().count("onkeydown: pressed(") + board_page.page().count("= pressed(") == 4
 
 
 def test_page_remembered_group_filter_and_search_hide_nothing(tmp_path):
@@ -1882,42 +1747,6 @@ ui.query = "accounts";
 if (!planningView().textContent.includes("Accounts")) throw new Error("the search hides what it found");
 """)
 
-
-def test_page_batch_does_not_call_a_blocked_task_resumed(tmp_path):
-    run_page(tmp_path, """
-const said = [];
-toast = (text) => said.push(text); render = () => {}; poll = async () => {};
-postAction = async (route, body) => ({ data: { state: body.task === "a" ? "in_progress" : "blocked" }, warnings: [] });
-resumeAll([{ id: "a" }, { id: "b" }], false).then(() => {
-  if (said.join("|") !== "Resumed 1 task|1 task is still blocked") { console.error(said); process.exit(1); }
-  if (Object.keys(ui.pending).length) { console.error("buttons left disabled"); process.exit(1); }
-});
-""")
-
-
-def test_page_idea_title_in_form_and_card(tmp_path):
-    run_page(tmp_path, """
-const now = new Date().toISOString();
-data = { repo: "r", changes: [], groups: [], tasks: [], quick: [], providers: { installed: [] },
-         ideas: [{ id: "I-1", title: "Short title", text: "Long description", state: "open", created_at: now,
-                   card: mkCard("Idea", "design") },
-                 { id: "I-2", title: null, text: "Untitled idea text", state: "open", created_at: now,
-                   card: mkCard("Idea", "design") }] };
-const view = planningView();
-const text = view.textContent;
-if (!text.includes("Short title")) throw new Error("titled idea should show its title");
-if (text.includes("Long description")) throw new Error("titled idea card should not show description text");
-if (!text.includes("Untitled idea text")) throw new Error("untitled idea should show its text");
-if (!text.includes("Edit")) throw new Error("idea card should have an Edit button");
-const ids = new Set();
-const walk = (n) => {
-  if (n && n.attrs && n.attrs.id) ids.add(n.attrs.id);
-  for (const c of (n && n.children) || []) if (typeof c === "object") walk(c);
-};
-walk(view);
-if (!ids.has("idea-title-input")) throw new Error("idea form should have #idea-title-input");
-if (!ids.has("idea-input")) throw new Error("idea form should have #idea-input");
-""", token="t")
 
 def test_a_turn_that_ends_with_a_question_asks_you_and_one_that_ends_with_work_is_finished(working, home, capsys):
     hook(working, "UserPromptSubmit")
@@ -1989,7 +1818,7 @@ def test_a_designer_that_ended_is_not_shown_as_running(working, home, capsys):
 def test_the_page_shows_alerts_on_the_cards_and_no_task_in_the_top_block():
     page = board_page.page()
     assert "attentionBlock" not in page and "attn:" not in page  # no entry per task above the columns
-    assert ".card.amber { background: var(--amber-bg);" in page
+    assert ".card.red { background: var(--red-bg);" in page
     assert "stateBadge" in page and "Ready to merge" in page
     assert "(data.changes || [])" in page and "(data.ideas || [])" in page  # the title and alerts count designs too
 
@@ -2230,7 +2059,7 @@ def composer_page(tmp_path, name):
     run_page(tmp_path, prelude + (COMPOSER_JS / f"{name}.js").read_text(encoding="utf-8"), token="t")
 
 
-def test_page_summarises_the_design_and_builds_requests_item_by_item(tmp_path):
+def test_page_summarises_the_design(tmp_path):
     composer_page(tmp_path, "composer_summary")
 def _scanning_view(mode, count, blocked=None):
     new = [{"number": n, "rule": "py/xss", "severity": "high", "path": "a.py", "line": n,
@@ -2296,7 +2125,7 @@ def test_the_scanning_answer_is_cached_like_the_ci(working, home, monkeypatch):
 
 def test_the_page_shows_the_alerts_and_the_stop():
     page = board_page.page()
-    assert "scanBox" in page and "View all" in page and "Auto-merge stopped" in page
+    assert "scanBox" in page and "View all" in page
     assert "Code scanning: pending" in page
     assert "new code scanning alert" in page and ".innerHTML" not in page
 
@@ -2311,121 +2140,6 @@ def test_pending_scanning_waits_for_it_and_carries_pending_status(working, home,
 
 def board_ctx(repo):
     return task_context.Context(repo.root, TaskStore(repo.root / ".factory" / "state"))
-
-
-def test_recover_and_unblock_are_board_actions_and_the_page_explains_first(working):
-    for route in (board_server.RECOVER_TASK, board_server.UNBLOCK_TASK):
-        assert route in board_server.ACTIONS
-    page = board_page.page()
-    for text in ("api/tasks/recover", "api/tasks/unblock", "What will happen:", "Recover task", "Unblock task",
-                 "preview: true", "providerForm(values, false)", "agent: values.agent"):
-        assert text in page
-    assert "Copy command" not in page  # the button that copied `/factory-status recover` is Recover now
-
-
-def test_the_recover_preview_changes_nothing(working, fake_orca):
-    store = TaskStore(working.root / ".factory" / "state")
-    set_liveness(store.root, lead_run(working), "finished")  # the lead stopped; the task is not yet `interrupted`
-    before = state_files(working)
-    data, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
-    assert data["liveness"] == "finished" and data["refusal"] is None and data["needs_replace"] is False
-    steps = " ".join(data["steps"])
-    assert "attempt 2" in steps and "Stop the previous agent" not in steps
-    assert store.read_task(TASK)["state"] == "in_progress" and len(store.read_task(TASK)["attempts"]) == 1
-    assert state_files(working) == before
-    assert len(orca_calls(fake_orca, "terminal create")) == 1  # nothing launched
-
-
-def test_recover_from_the_board_opens_a_new_attempt_and_launches_a_lead(working, fake_orca):
-    store = TaskStore(working.root / ".factory" / "state")
-    set_liveness(store.root, lead_run(working), "finished")
-    data, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK}, board_ctx(working))
-    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "claude"
-    record = store.read_task(TASK)
-    assert [a["result"] for a in record["attempts"]] == ["interrupted", None]
-    assert record["attempts"][-1]["agent"] == "claude"
-    assert len(orca_calls(fake_orca, "terminal create")) == 2
-
-
-def test_recover_from_the_board_with_another_agent_launches_and_records_it(working, fake_orca):
-    store = TaskStore(working.root / ".factory" / "state")
-    set_liveness(store.root, lead_run(working), "finished")
-    ctx = board_ctx(working)
-    preview, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK, "preview": True, "agent": "codex"}, ctx)
-    assert "Start a new codex agent" in " ".join(preview["steps"])
-    data, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK, "agent": "codex"}, ctx)
-    assert data["state"] == "in_progress" and data["attempt"] == 2 and data["launch"]["agent"] == "codex"
-    record = store.read_task(TASK)
-    assert record["attempts"][-1]["agent"] == "codex"
-    created = orca_calls(fake_orca, "terminal create")
-    assert len(created) == 2
-    assert runs.read(store.root, data["launch"]["run"])["provider"] == "codex"
-
-
-def test_recover_from_the_board_refuses_an_unknown_agent(working):
-    store = TaskStore(working.root / ".factory" / "state")
-    set_liveness(store.root, lead_run(working), "finished")
-    ctx = board_ctx(working)
-    for payload in ({"task": TASK, "preview": True, "agent": "bogus"}, {"task": TASK, "agent": "bogus"}):
-        with pytest.raises(FactoryError) as refused:
-            board_server.act(board_server.RECOVER_TASK, payload, ctx)
-        assert refused.value.code == "usage_error" and "bogus" in refused.value.message
-    assert len(store.read_task(TASK)["attempts"]) == 1
-
-
-def test_recover_a_live_lead_needs_replace(working):
-    store = TaskStore(working.root / ".factory" / "state")
-    ctx = board_ctx(working)
-    preview, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK, "preview": True}, ctx)
-    assert preview["needs_replace"] is True and "will be stopped" in preview["steps"][0]
-    with pytest.raises(FactoryError) as refused:
-        board_server.act(board_server.RECOVER_TASK, {"task": TASK}, ctx)
-    assert refused.value.code == "session_alive" and "--replace" in refused.value.message
-    assert len(store.read_task(TASK)["attempts"]) == 1
-    with pytest.raises(FactoryError) as bad:
-        board_server.act(board_server.RECOVER_TASK, {"task": TASK, "replace": "yes"}, ctx)
-    assert bad.value.code == "usage_error"
-
-
-def test_the_recover_preview_names_a_missing_workspace(working):
-    set_liveness(working.root / ".factory" / "state", lead_run(working), "finished")
-    record = TaskStore(working.root / ".factory" / "state").read_task(TASK)
-    shutil.rmtree(task_context.workspace_path(record), ignore_errors=True)
-    data, _ = board_server.act(board_server.RECOVER_TASK, {"task": TASK, "preview": True}, board_ctx(working))
-    assert data["refusal"]["code"] == "workspace_missing"
-    with pytest.raises(FactoryError) as refused:
-        board_server.act(board_server.RECOVER_TASK, {"task": TASK}, board_ctx(working))
-    assert refused.value.code == "workspace_missing"
-
-
-def test_the_unblock_preview_changes_nothing_and_unblock_calls_the_cli_code(working, capsys):
-    store = TaskStore(working.root / ".factory" / "state")
-    ctx = board_ctx(working)
-    with pytest.raises(FactoryError) as running:  # not blocked: nothing to explain
-        board_server.act(board_server.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
-    assert running.value.code == "invalid_transition"
-    cli(capsys, "task", "block", TASK, "--reason", "waiting for the API key")
-    before = state_files(working)
-    data, _ = board_server.act(board_server.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
-    assert (data["blocked_reason"], data["returns_to"]) == ("waiting for the API key", "in_progress")
-    assert data["refusal"] is None
-    assert data["steps"][0] == "Return the task to 'in_progress'." and "Nothing is launched" in data["steps"][-1]
-    assert state_files(working) == before
-    data, _ = board_server.act(board_server.UNBLOCK_TASK, {"task": TASK}, ctx)
-    assert data == {"task": TASK, "state": "in_progress"} and store.read_task(TASK)["blocked_reason"] is None
-
-
-def test_unblock_is_refused_while_the_design_is_not_approved(working, capsys):
-    cli(capsys, "task", "block", TASK, "--reason", "stuck")
-    design_file = working.root / ".factory/changes/CHG-0012/design.md"
-    design_file.write_text(design_file.read_text() + "\nOne more note.\n")
-    ctx = board_ctx(working)
-    data, _ = board_server.act(board_server.UNBLOCK_TASK, {"task": TASK, "preview": True}, ctx)
-    assert data["refusal"]["code"] == "approval_not_valid"
-    with pytest.raises(FactoryError) as refused:
-        board_server.act(board_server.UNBLOCK_TASK, {"task": TASK}, ctx)
-    assert refused.value.code == "approval_not_valid"
-
 
 
 # --- Ask the designer for changes -----------------------------------------------------------------
@@ -2447,29 +2161,32 @@ def change_row(url):
     return next(c for c in json.loads(get(url + "api/board")[1])["changes"] if c["id"] == "CHG-0012")
 
 
+def redesign(project, state, text="x"):
+    ctx = task_context.Context(project.root, TaskStore(state))
+    return planning.request_redesign("CHG-0012", "CHG-0012.1", text, ctx)[0]
+
+
 def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, project, monkeypatch):  # noqa: F811
     url, token, state, run = awaiting_designer(live, project)
     sent = []
     monkeypatch.setattr(planning.replies, "send",
                         lambda *args: sent.append(args) or {"run": args[2], "mode": "restarted"})
     assert change_row(url)["revising"] is False
-    code, data = post(url + "api/changes/request-changes", {"change": "chg-0012", "text": f"drop the cache {SECRET}",
-                                                            "expect": {"event_at": "2026-12-20T10:00:00Z"}}, token)
-    assert code == 200 and data["data"] == {"change": "CHG-0012", "run": run, "mode": "restarted"}
-    assert "hunter2xyz" not in json.dumps(data)
-    [(root, _context, run_id, text, kind, by, expect)] = sent
-    assert (root, run_id, text, kind, by, expect) == (state, run, f"drop the cache {SECRET}", "changes", "board",
-                                                      "2026-12-20T10:00:00Z")
+    data = redesign(project, state, f"drop the cache {SECRET}")
+    assert data == {"change": "CHG-0012", "run": run, "mode": "restarted"}
+    [(root, _context, run_id, text, kind, by, _expect)] = sent
+    assert (root, run_id, kind, by) == (state, run, "changes", "board") and text.endswith(f"drop the cache {SECRET}")
     stored = planning.read(state)["designers"]["CHG-0012"]
     assert stored["idea"] == "I-1" and stored["revising"]["run"] == run and "hunter2xyz" not in json.dumps(stored)
     # the resumed agent starts working: revising shows, and approve is refused until its turn ends
     runs.update(state, run, lambda r: r.update(agent_state="working", last_event="userpromptsubmit"))
-    row = change_row(url)
-    assert row["revising"] is True and row["card"]["state"] == "Designing"  # not the person's turn
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
     assert (status, answer["error"]["code"]) == (409, "design_revising")
+    row = change_row(url)  # the refused action made the board read again
+    assert row["revising"] is True and row["card"]["state"] == "Designing"  # not the person's turn
     runs.update(state, run, lambda r: r.update(agent_state="idle", last_event="stop",
                                                last_event_at="2999-01-01T00:00:00Z"))
+    post(url + "api/changes/approve", {"change": "CHG-0099"}, token)  # any action makes the board read again
     row = change_row(url)
     assert row["revising"] is False and row["card"]["button"] == "approve"  # the person's turn again
     status, answer = post(url + "api/changes/approve", {"change": "CHG-0012"}, token)
@@ -2479,7 +2196,7 @@ def test_ask_for_changes_reaches_the_designer_and_approve_waits_for_it(live, pro
 def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypatch):  # noqa: F811
     url, _, state, run = awaiting_designer(live, project)
     monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    planning.request_changes("CHG-0012", "x", False, task_context.Context(project.root, TaskStore(state)))
+    redesign(project, state)
     runs.update(state, run, lambda r: r.update(agent_state="working"))
     assert planning.revising(state, "CHG-0012")
     runs.update(state, run, lambda r: r.update(agent_state="asking", last_event="stop",
@@ -2498,34 +2215,17 @@ def test_revising_ends_when_the_designer_ends_or_crashes(live, project, monkeypa
     assert planning.revising(state, "CHG-0012") is None
 
 
-def test_ask_for_changes_refuses_with_its_reason_and_echoes_nothing(live, project, monkeypatch):  # noqa: F811
-    url, token, state, run = awaiting_designer(live, project)
-    ask = lambda body: post(url + "api/changes/request-changes", body, token)  # noqa: E731
-    for body in ({"change": "CHG-0012"}, {"text": "x"}, {"change": "CHG-0012", "text": "  "},
-                 {"change": "CHG-0012", "text": "x" * 4001}, {"change": "CHG-0012", "text": "x", "fresh": "yes"},
-                 {"change": "CHG-0012", "text": "x", "expect": {"event_at": 5}}):
-        got, data = ask(body)
-        assert (got, data["error"]["code"]) == (400, "usage_error"), body
-    assert post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, "wrong")[0] == 403
-    got, data = ask({"change": "CHG-0099", "text": f"x {SECRET}"})
-    assert (got, data["error"]["code"]) == (404, "change_not_found") and "hunter2xyz" not in json.dumps(data)
-    planning._update(state, lambda d: d.__setitem__("designers", {}))  # designed in a terminal
-    got, data = ask({"change": "CHG-0012", "text": f"x {SECRET}"})
-    assert (got, data["error"]["code"]) == (409, "no_designer") and "hunter2xyz" not in json.dumps(data)
-    (project.root / ".factory/changes/CHG-0012/rejection.json").write_text("{}")
-    assert ask({"change": "CHG-0012", "text": "x"})[1]["error"]["code"] == "change_rejected"
-
-
 def test_ask_for_changes_to_a_busy_designer_marks_nothing(live, project):  # noqa: F811
-    url, token, state, run = awaiting_designer(live, project)
+    _, _, state, run = awaiting_designer(live, project)
     runs.update(state, run, lambda r: r.update(agent_state="working"))
-    got, data = post(url + "api/changes/request-changes", {"change": "CHG-0012", "text": "x"}, token)
-    assert (got, data["error"]["code"]) == (409, "agent_busy")
+    with pytest.raises(FactoryError) as refused:
+        redesign(project, state)
+    assert refused.value.code == "agent_busy"
     assert "revising" not in planning.read(state)["designers"]["CHG-0012"]
 
 
-def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project, monkeypatch):  # noqa: F811
-    url, token, state, run = awaiting_designer(live, project, session=None)
+def test_a_designer_with_no_session_is_replaced_by_a_new_one(live, project, monkeypatch):  # noqa: F811
+    _, _, state, run = awaiting_designer(live, project, session=None)
     started = []
 
     def start(root, subject, role, provider, prompt, cwd, title, model, effort, where, **kw):
@@ -2535,46 +2235,24 @@ def test_fresh_starts_a_new_designer_only_when_there_is_no_session(live, project
 
     monkeypatch.setattr(planning.spawn, "start", start)
     monkeypatch.setattr(planning.task_context, "opener", lambda ctx, prefer=None: None)
-    body = {"change": "CHG-0012", "text": f"fewer tasks {SECRET}"}
-    got, data = post(url + "api/changes/request-changes", body, token)
-    assert (got, data["error"]["code"]) == (409, "session_unknown") and not started
-    got, data = post(url + "api/changes/request-changes", {**body, "fresh": True}, token)
-    assert got == 200 and data["data"]["mode"] == "new_run" and data["data"]["new_run"] != run, data
-    assert len(started) == 1
+    data = redesign(project, state, f"fewer tasks {SECRET}")
+    assert data["mode"] == "new_run" and data["new_run"] != run and len(started) == 1, data
     assert started[0][:2] == ({"kind": "idea", "id": "I-1"}, "designer")
-    assert started[0][2].splitlines()[0] == (
-        "/factory-design revise CHG-0012: the person asks for changes before approving: " + body["text"]
-    )
+    assert started[0][2].startswith("/factory-design revise CHG-0012: the person asks for changes before approving: ")
     assert "Write to the person in English" in started[0][2]
-    new = runs.read(state, data["data"]["new_run"])
+    new = runs.read(state, data["new_run"])
     assert "hunter2xyz" not in json.dumps(new) and "fewer tasks" in new["prompt"]
-    assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["data"]["new_run"]
+    assert planning.read(state)["designers"]["CHG-0012"]["revising"]["run"] == data["new_run"]
     assert "hunter2xyz" not in (state / "planning.json").read_text()
 
 
 def test_the_cli_approve_waits_for_a_revising_designer_too(live, project, capsys, monkeypatch):  # noqa: F811
     _, _, state, run = awaiting_designer(live, project)
     monkeypatch.setattr(planning.replies, "send", lambda *args: {"run": args[2], "mode": "restarted"})
-    planning.request_changes("CHG-0012", "x", False, task_context.Context(project.root, TaskStore(state)))
+    redesign(project, state)
     runs.update(state, run, lambda r: r.update(agent_state="working"))
     code, out = cli(capsys, "design", "approve", "CHG-0012", "--message", "approve CHG-0012")
     assert code == 3 and out["error"]["code"] == "design_revising"
-
-
-def test_the_page_asks_for_changes_and_waits_for_the_designer(tmp_path):
-    page = board_page.page()
-    assert ("api/changes/request-changes" in page and "Request changes" in page
-            and "The designer is revising the design…" in page)
-    composer_page(tmp_path, "composer_changes")
-
-
-def test_cleanup_is_a_board_action_and_the_page_explains_first():
-    assert board_server.CLEANUP_TASK in board_server.ACTIONS
-    page = board_page.page()
-    for text in ("api/tasks/cleanup", "Clean up", "These ignored files will be deleted", "Remove workspace",
-                 "can_cleanup", "cleanupDialog"):
-        assert text in page
-    assert "ignore_hook_failure" not in page
 
 
 def test_a_merged_task_with_its_workspace_can_be_cleaned_up_from_the_board(finished, home, capsys):  # noqa: F811
@@ -2603,45 +2281,6 @@ def test_board_rows_name_the_failed_local_checks_until_they_pass(working, home):
     assert runs_of("passed") == []
 
 
-def test_page_shows_one_local_checks_line_and_never_finished_meanwhile(tmp_path):
-    run_page(tmp_path, """
-const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
-  agent: "claude", last_checkpoint: { done: ["wrote tests"], at: "2026-10-01T10:00:00Z" }, checks_failed: [],
-  card: mkCard("Working"),
-  runs: [{ run: "r", role: "lead", state: "idle", active: true, provider: "claude" }], acceptance: {} };
-const mkWhy = (code, text) => ({ code, text, msg: { key: text } });
-const expect = (task, text) => {
-  const got = cardLine({ ...base, ...task }).text;
-  if (got !== text) throw new Error(got + " != " + text);
-};
-expect({ why: mkWhy("working", "The agent is working.") }, "wrote tests");
-expect({ checks_failed: ["test", "lint"], why: mkWhy("checks_failed", "Local checks failed: test, lint.") },
-  "Local checks failed: test, lint.");
-const queued = { state: "queued", position: 2, behind: "CHG-7.2", eta_seconds: 720 };
-expect({ verify_lock: queued, checks_failed: ["test"],
-  why: mkWhy("checks_queued", "Checks wait their turn: 2 in line.") },
-  "Checks wait their turn: 2 in line., starts in ~12 min");
-expect({ verify_lock: { state: "queued", position: 1 },
-  why: mkWhy("checks_queued", "Checks wait their turn: 1 in line.") }, "Checks wait their turn: 1 in line.");
-const running = { state: "running", step: "test", elapsed_seconds: 480, expected_seconds: 1200 };
-expect({ verify_lock: running, why: mkWhy("checks_running", "Running checks: test.") },
-  "Running checks: test., 8 of ~20 min");
-expect({ verify_lock: { ...running, elapsed_seconds: 1500 },
-  why: mkWhy("checks_running", "Running checks: test.") }, "Running checks: test., 25 min, usually ~20");
-expect({ verify_lock: { state: "running", step: "test", elapsed_seconds: 0 },
-  why: mkWhy("checks_running", "Running checks: test.") }, "Running checks: test.");
-expect({ verify_lock: { state: "running" }, state: "in_review", why: mkWhy("checks_running", "Running checks.") },
-  "Running checks.");
-expect({ verify_lock: running, state: "to_merge", why: mkWhy("checks_running", "Running checks: test.") },
-  "Running checks: test., 8 of ~20 min");
-Element.prototype.cloneNode = function () { return new Element(this.tag); };
-const shown = (task) => card({ ...base, ...task }).textContent;
-if (shown({ why: mkWhy("working", "The agent is working.") }).includes("Finished")) throw new Error("no Finished");
-const busy = shown({ verify_lock: running, why: mkWhy("checks_running", "Running checks: test.") });
-if (busy.includes("Finished") || busy.split("Running checks").length !== 2) throw new Error(busy);
-""")
-
-
 def test_board_row_and_page_show_reviewer_and_why(working, tmp_path, capsys):
     (working.root / ".factory/config.toml").write_text('[agents]\nreviewer = "antigravity"\n')
     snap = board_collect.collect(board_ctx(working), tmp_path)
@@ -2655,64 +2294,23 @@ def test_board_row_and_page_show_reviewer_and_why(working, tmp_path, capsys):
 const base = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_review", column: "in_review",
   agent: "antigravity", reviewer: "claude", checks_failed: [], runs: [], acceptance: {}, card: mkCard("Reviewing") };
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
-const chosen = card({ ...base, review_agent: { agent: "claude", source: "chosen", config: "antigravity",
+const chosen = taskDrawer({ ...base, review_agent: { agent: "claude", source: "chosen", config: "antigravity",
   why: "chosen at launch; config says Antigravity" } }).textContent;
-if (!chosen.includes("Reviewed by Claude (chosen at launch; config says Antigravity)")) throw new Error(chosen);
-const fromCfg = card({ ...base, reviewer: "antigravity",
+if (!chosen.includes("(chosen at launch; config says Antigravity)")) throw new Error(chosen);
+const fromCfg = taskDrawer({ ...base, reviewer: "antigravity",
   review_agent: { agent: "antigravity", source: "config", config: "antigravity",
   why: "configured in [agents] reviewer" } }).textContent;
-if (!fromCfg.includes("Reviewed by Antigravity") || fromCfg.includes("configured in")) throw new Error(fromCfg);
+if (!fromCfg.includes("Antigravity") || fromCfg.includes("configured in")) throw new Error(fromCfg);
 """)
 
 
-def test_account_error_shows_agent_account_attention_and_continue_with_another_agent(working, home, tmp_path):
+def test_account_error_stops_the_card_with_its_cause(working, home):
     hook(working, "StopFailure", error="oauth_org_not_allowed", last_assistant_message="Org not allowed")
     task = task_in(collect(working, home))
     assert (task["why"]["code"], task["card"]["cause"]) == ("account_error", "Claude cannot use your account.")
 
-    run_page(tmp_path, """
-data = { providers: { installed: ["claude", "codex"], configured: {} }, changes: [], tasks: [] };
-const t = { id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "in_progress", column: "in_progress",
-  agent: "claude", card: mkCard("Stopped", null, true), checks_failed: [], acceptance: {},
-  why: { code: "account_error",
-    text: "Claude cannot use your account.",
-    msg: { key: "{name} cannot use your account.", params: { name: "Claude" } },
-    who: "person",
-    next: "Fix the account, or continue with another agent.",
-    next_msg: { key: "Fix the account, or continue with another agent." },
-    command: null,
-    since: null,
-  },
-  runs: [{ run: "r-1", role: "lead", state: "error", error_kind: "account", active: true, provider: "claude",
-    detail: "Org not allowed" }] };
-Element.prototype.cloneNode = function () { return new Element(this.tag); };
-Element.prototype.showModal = () => {};
-Element.prototype.close = () => {};
-Element.prototype.querySelector = () => null;
-Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
-const el = card(t);
-if (!el.className.includes("red")) throw new Error("expected red card: " + el.className);
-const findButtons = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
-if (findButtons(el).length) throw new Error("a stopped card has no button");
-const btns = findButtons(taskDrawer(t));
-if (!btns.some((b) => b.textContent === "Continue with another agent")) {
-  throw new Error("missing button: " + btns.map((b) => b.textContent).join(", "));
-}
-const btn = btns.find((b) => b.textContent === "Continue with another agent");
-let posted = null;
-postAction = (route, body) => {
-  posted = { route, body };
-  return Promise.resolve({ data: { needs_replace: true, steps: ["s"] } });
-};
-btn._on.click({ stopPropagation() {} });
-if (!posted || posted.route !== "api/tasks/recover" || posted.body.agent !== "codex") {
-  throw new Error("unexpected recover preview: " + JSON.stringify(posted));
-}
-""", token="tok")
 
-
-def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys):  # noqa: F811
+def test_board_keeps_merge_warnings(finished, home, capsys):  # noqa: F811
     from swfactory.store import config
 
     # Set cleanup = true and leave an uncommitted file so merge produces a warning.
@@ -2727,13 +2325,9 @@ def test_board_keeps_merge_warnings_and_dismisses_them(finished, home, capsys): 
     task_merges.record_merges(ctx)
     row = task_in(collect(finished["repo"], home))
     assert any("was kept" in w for w in row["merge_warnings"])
-    assert board_server.DISMISS_MERGE_WARNINGS in board_server.ACTIONS
-    board_server.act(board_server.DISMISS_MERGE_WARNINGS, {"task": TASK}, ctx)
-    assert task_in(collect(finished["repo"], home))["merge_warnings"] == []
-    assert "api/tasks/dismiss-merge-warnings" in board_page.page()
 
 
-def test_blocked_card_shows_stopped_suggestion_and_single_action(working, home, tmp_path):
+def test_blocked_card_is_stopped_and_its_panel_says_the_suggestion(working, home, tmp_path):
     store = TaskStore(working.root / ".factory" / "state")
     store.update_task(TASK, lambda s: {**s, "state": "blocked", "blocked_reason": "missing dependency CHG-0006",
                                        "blocked_from": "in_progress", "blocked_suggestion": "continue"}, "block")
@@ -2752,87 +2346,22 @@ def test_blocked_card_shows_stopped_suggestion_and_single_action(working, home, 
     assert req["blocked_detail"] == "Clarify timeout"
 
     run_page(tmp_path, """
-data = {
-  providers: { installed: ["claude", "codex"], configured: {} },
-  changes: [{ id: "CHG-0007", title: "Feat" }], tasks: []
-};
+data = { providers: { installed: ["claude"], configured: {} }, tasks: [],
+  changes: [{ id: "CHG-0007", title: "Feat" }] };
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
-Element.prototype.showModal = () => {};
-Element.prototype.close = () => {};
-Element.prototype.querySelector = () => null;
-Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
-const findButtons = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
-
-// A card has at most the one button of its `card`; the drawer keeps each code's own action.
-const mkWhy = (code, text = code) => ({
-  code, text, msg: { key: text }, who: "person", next: "", next_msg: { key: "" }, command: null, since: null,
-});
-const stopped = mkCard("Stopped", null, true);
-const task = (why, extra) => ({
-  id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked", column: "in_progress", agent: "claude",
-  liveness: "alive", lead_run: "r-1", can_continue: true, checks_failed: [], runs: [], acceptance: {}, why,
-  card: stopped, ...extra,
-});
-const expected = [["design_changed", "Review design"], ["paused", "Open terminal"], ["review_stuck", "Open terminal"]];
-for (const [code, want] of expected) {
-  const got = attentionAction(task(mkWhy(code))).textContent;
-  if (got !== want) throw new Error(code + ": expected " + want + ", got " + got);
-}
-const approving = task(mkWhy("category_approval", "Approve"), {
-  sensitive: [{ category: "deps", state: "needed", files: [] }],
-  card: mkCard("Category approval", "approve_category", true) });
-const approval = findButtons(card(approving));
-if (approval.length !== 1 || approval[0].textContent !== "Approve category") {
-  throw new Error("category_approval card: " + approval.map((b) => b.textContent));
-}
-
-const aliveCard = card(task(mkWhy("blocked", "Stopped: missing dependency"), { blocked_suggestion: "continue" }));
-if (!aliveCard.className.includes("amber")) throw new Error("expected amber card: " + aliveCard.className);
-if (!aliveCard.textContent.includes("Stopped: missing dependency · Suggests: Continue")) {
-  throw new Error("unexpected text: " + aliveCard.textContent);
-}
-if (findButtons(aliveCard).length) throw new Error("a stopped card has no button");
-
-const setAside = task(mkWhy("blocked", "Stopped: flaky test"),
-  { liveness: "dead", lead_run: null, blocked_suggestion: "set_aside" });
-if (!card(setAside).textContent.includes("Stopped: flaky test · Suggests: Set it aside")) {
-  throw new Error("unexpected set_aside text: " + card(setAside).textContent);
-}
-const fresh = attentionAction(setAside);
-if (fresh.textContent !== "Start a new agent") throw new Error("expected Start a new agent: " + fresh.textContent);
-let posted = null;
-postAction = (route, body) => { posted = { route, body }; return Promise.resolve({ data: { steps: ["s"] } }); };
-fresh._on.click({ stopPropagation() {} });
-if (!posted || posted.route !== "api/tasks/recover") {
-  throw new Error("expected Start a new agent to open recover dialog: " + JSON.stringify(posted));
-}
-
-if (!card(task(mkWhy("blocked", "Stopped: scope mismatch"), { blocked_suggestion: "change_design" }))
-    .textContent.includes("Suggests: Change the design")) throw new Error("unexpected change_design text");
-
-const requested = task(mkWhy("design_change_requested", "Waiting for the design change"));
-if (!card(requested).textContent.includes("Waiting for the design change")) throw new Error("lost the cause");
-let openedChange = null;
-switchView = () => {};
-openChange = (id) => { openedChange = id; };
-const view = attentionAction(requested);
-if (view.textContent !== "View design") throw new Error("expected View design: " + view.textContent);
-view._on.click({ stopPropagation() {} });
-if (openedChange !== "CHG-0007") throw new Error("expected openChange(CHG-0007), got: " + openedChange);
-
-const limitBtns = findButtons(taskDrawer(task(mkWhy("usage_limit", "Usage limit")))).map((b) => b.textContent);
-if (!limitBtns.includes("Resume")) throw new Error("usage_limit should keep Resume: " + limitBtns);
-
-const drawerBtns = findButtons(taskDrawer(task(mkWhy("blocked", "Stopped: missing dependency"),
-  { blocked_suggestion: "continue" }))).map((b) => b.textContent);
-for (const expectedButton of ["Unblock", "Recover", "Resume"]) {
-  if (!drawerBtns.includes(expectedButton)) throw new Error("drawer missing " + expectedButton + ": " + drawerBtns);
+const task = (suggestion) => ({ id: "CHG-0007-01", change: "CHG-0007", title: "t", state: "blocked",
+  column: "in_progress", agent: "claude", checks_failed: [], runs: [], acceptance: {}, blocked_suggestion: suggestion,
+  why: { code: "blocked", text: "Stopped: flaky test", who: "person", next: "" },
+  card: mkCard("Stopped", null, true) });
+for (const [suggestion, label] of [["continue", "Continue"], ["set_aside", "Set it aside"],
+                                   ["change_design", "Change the design"]]) {
+  const panel = taskDrawer(task(suggestion)).textContent;
+  if (!panel.includes("Stopped: flaky test · Suggests: " + label)) throw new Error(panel);
 }
 """, token="tok")
 
 
-def test_ideas_show_origin_tag_and_open_task(working, home, tmp_path):
+def test_ideas_keep_their_origin(working, home):
     planning_path = working.root / ".factory" / "state" / "planning.json"
     planning_data = (json.loads(planning_path.read_text(encoding="utf-8"))
                      if planning_path.exists() else {"ideas": [], "groups": {}, "todo": []})
@@ -2846,27 +2375,6 @@ def test_ideas_show_origin_tag_and_open_task(working, home, tmp_path):
     ideas = collect(working, home)["ideas"]
     assert ideas[0]["origin"] == {"task": "CHG-0007-01", "file": "cache.py:88"}
     assert ideas[1].get("origin") is None
-
-    run_page(tmp_path, """
-data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
-Element.prototype.addEventListener = function (ev, fn) { (this._on || (this._on = {}))[ev] = fn; };
-const findButtons = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findButtons));
-const block = ideasBlock([
-  { id: "I-1", text: "Cache invalidation", state: "open", origin: { task: "CHG-7.3", file: "cache.py:88" },
-    card: mkCard("Idea", "design") },
-  { id: "I-2", text: "Plain idea", state: "open", card: mkCard("Idea", "design") }
-]);
-if (!block.textContent.includes("from CHG-7.3 · cache.py:88")) {
-  throw new Error("missing origin tag in: " + block.textContent);
-}
-let opened = null;
-openTask = (id) => { opened = id; };
-const taskLink = findButtons(block).find((b) => b.textContent === "CHG-7.3");
-if (!taskLink) throw new Error("missing CHG-7.3 link button");
-taskLink._on.click({ stopPropagation() {} });
-if (opened !== "CHG-7.3") throw new Error("expected openTask(CHG-7.3), got: " + opened);
-""", token="tok")
 
 
 def test_board_has_no_conversation_routes_or_ui(live):
@@ -2957,7 +2465,3 @@ def test_each_agent_state_has_its_why_and_card(working, home):
     runs.update(state, r_chg["id"], lambda r: r.update(agent_state="waiting", notification="Allow edit?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == chg_id)
     assert chg["why"]["code"] == "designer_permission"
-
-
-def test_page_created_designer_paused_tone_and_resume_primary(tmp_path):
-    composer_page(tmp_path, "review_fixes")

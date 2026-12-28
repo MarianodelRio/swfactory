@@ -435,15 +435,15 @@ if (!mwNode.textContent.includes("GitHub CLI (gh) no está disponible")
   throw new Error("mergeWaitLine lost error_code translation or detail: " + mwNode.textContent);
 }
 
-const doneCard = card({
+const donePanel = taskDrawer({
   id: "CHG-1.1", change: "CHG-1", title: "Done task", state: "done", column: "done",
-  merged_at: "2026-12-27T10:00:00Z", card: mkCard("Done"),
+  merged_at: "2026-12-27T10:00:00Z", card: mkCard("Done"), checks_failed: [], acceptance: {}, runs: [],
   merge_warnings: ["the workspace of CHG-1.1 was kept: still running"],
   merge_warnings_msg: [{ text: "the workspace of CHG-1.1 was kept: still running",
     msg: { key: "The workspace of {task} was kept: {reason}", params: { task: "CHG-1.1", reason: "still running" } } }],
 });
-if (!doneCard.textContent.includes("espacio de trabajo")) {
-  throw new Error("merge_warnings not translated on card: " + doneCard.textContent);
+if (!donePanel.textContent.includes("espacio de trabajo")) {
+  throw new Error("merge_warnings not translated in the panel: " + donePanel.textContent);
 }
 })();"""
     file = tmp_path / "es_checks.js"

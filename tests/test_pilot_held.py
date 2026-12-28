@@ -28,7 +28,7 @@ def test_held_why_keeps_what_the_task_was_and_says_how_to_retry() -> None:
     assert why["code"] == "pilot_held"
     assert why["refs"] == [{"type": "why_code", "id": "ready_to_start"}]
     assert why["command"] == "swfactory pilot retry CHG-0001-01"
-    assert "Retry" in why["next"]
+    assert "retry" in why["next"]
 
 
 def test_a_done_task_is_never_held() -> None:
@@ -69,41 +69,6 @@ def test_spanish_has_the_error_codes_and_agrees_in_gender() -> None:
         assert f"error:{code}" in es
     assert es["Approved; no task started."].startswith("Aprobado;")
     assert "modificando" in es["The designer is revising the design."]
-
-
-def test_page_held_cards_keep_their_buttons_plus_retry(tmp_path: Path) -> None:
-    run_page(tmp_path, """(() => {
-Element.prototype.cloneNode = function () { return new Element(this.tag); };
-data = { providers: { installed: ["claude"], configured: {} }, changes: [], tasks: [] };
-const btns = (n) => !n || typeof n === "string" ? []
-  : (n.tag === "BUTTON" ? [n.textContent] : []).concat(...n.children.map(btns));
-const held = (under, over) => ({ id: "CHG-1.1", change: "CHG-1", title: "T", state: "blocked",
-  column: "in_progress", agent: "claude", checks_failed: [], acceptance: {}, runs: [],
-  card: mkCard("Stopped", null, true),
-  why: { code: "pilot_held", who: "person", text: "x", next: "", refs: [{ type: "why_code", id: under }] }, ...over });
-const want = (node, names) => {
-  const got = btns(nextBox(node));
-  for (const name of names) {
-    if (got.filter((b) => b === name).length !== 1) throw new Error(name + " in " + JSON.stringify(got));
-  }
-};
-want(held("usage_limit", { can_resume: true, can_relaunch: true }),
-  ["Resume", "Relaunch on the active account", "Retry"]);
-want(held("ci_failed", { state: "to_merge", column: "in_review", ci_fix_mode: "auto" }),
-  ["Fix CI", "Request changes", "Retry"]);
-want(held("ready_to_merge", { state: "to_merge", column: "in_review",
-  ci: { status: "passed" }, pull_request: { number: 5, url: "https://github.com/o/r/pull/5" } }),
-  ["Request changes", "Retry"]);
-const todo = held("ready_to_start", { state: "ready", column: "todo" });
-want(todo, ["Start", "Retry"]);
-const styles = card(todo).children.map((c) => c.children.map((s) => s.attrs && s.attrs.style));
-if (!JSON.stringify(styles).includes("--red")) {
-  throw new Error("a held To do task must show its error in red");
-}
-const next = { text: "en", msg: { key: "es" } };
-const nested = msgText({ msg: { key: "{dep}: {next}", params: { dep: "A", next } } });
-if (nested !== "A: es") throw new Error("nested msg not translated: " + nested);
-})();""", token="tok")
 
 
 def test_a_held_task_is_counted_and_alerted(working, home) -> None:  # noqa: F811
@@ -151,4 +116,3 @@ def test_switching_autopilot_to_copilot_keeps_held_tasks_visible(working, home) 
     assert row["why"]["code"] == "pilot_held"
     assert (row["card"]["state"], row["card"]["notify"]) == ("Stopped", True)
     assert board["counts"]["development"] >= 1
-

@@ -735,12 +735,10 @@ for (let i = 0; i < 80; i++) {
   cacheSet(ui.tokens, `T-${i}`, { total: i });
   cacheSet(ui.timelines, `T-${i}`, { rounds: [] });
   cacheSet(ui.design, `C-${i}`, { markdown: "x" });
-  cacheSet(ui.commands, `R-${i}`, "cmd");
 }
 if (Object.keys(ui.tokens).length > UI_CACHE_LIMIT) throw new Error("tokens unbounded");
 if (Object.keys(ui.timelines).length > UI_CACHE_LIMIT) throw new Error("timelines unbounded");
 if (Object.keys(ui.design).length > UI_CACHE_LIMIT) throw new Error("design unbounded");
-if (Object.keys(ui.commands).length > UI_CACHE_LIMIT) throw new Error("commands unbounded");
 if (!ui.tokens["T-79"] || ui.tokens["T-0"]) throw new Error("expected LRU eviction of oldest");
 
 // Removed task/change entries are pruned on next use()

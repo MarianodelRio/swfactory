@@ -9,73 +9,6 @@ from test_board import PAGE_DOM, run_page
 from swfactory.board import page as board_page
 
 
-def test_review_words_and_tones_reflect_lead_activity(tmp_path) -> None:
-    run_page(tmp_path, """(() => {
-const assertEq = (got, want, label) => {
-  if (got !== want) throw new Error(`${label}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
-};
-
-const base = {
-  id: "CHG-0001-01",
-  change: "CHG-0001",
-  title: "Test task",
-  state: "in_review",
-  review_status: { review: "failed" },
-  updated_at: "2026-12-24T10:00:00Z",
-  card: mkCard("Working"),
-};
-
-const mkWhy = (code, text, who = "agent") => ({
-  code, text, msg: { key: text }, who, next: "Next", next_msg: { key: "Next" }, command: null, since: null,
-});
-
-// fixing_findings -> blue
-const working = { ...base, why: mkWhy("fixing_findings", "Fixing review findings.", "agent") };
-assertEq(phaseOf(working).text, "Fixing review findings.", "working phase text");
-assertEq(phaseOf(working).tone, "blue", "working phase tone");
-
-// findings_unattended -> amber
-const idle = {
-  ...base,
-  why: mkWhy("findings_unattended", "The review found problems and no agent is working on them.", "person"),
-};
-assertEq(phaseOf(idle).text, "The review found problems and no agent is working on them.", "idle phase text");
-assertEq(phaseOf(idle).tone, "amber", "idle phase tone");
-const spans = (el) => (typeof el === "string" ? [] : [el, ...el.children.flatMap(spans)]);
-const lineOf = (task, text) => spans(card(task)).find((s) => s.tag === "SPAN" && s.textContent === text);
-const idleLine = lineOf(idle, "The review found problems and no agent is working on them.");
-if (!idleLine || !String(idleLine.attrs.style || "").includes("--amber")) throw new Error("idle line not amber");
-const workingLine = lineOf(working, "Fixing review findings.");
-if (!workingLine || String(workingLine.attrs.style || "").includes("--amber")) throw new Error("working line amber");
-
-// reviewer_ended -> amber
-const ended = {
-  ...base,
-  why: mkWhy("reviewer_ended", "The reviewer ended without a result.", "person"),
-};
-assertEq(phaseOf(ended).text, "The reviewer ended without a result.", "reviewer_ended phase text");
-assertEq(phaseOf(ended).tone, "amber", "reviewer_ended phase tone");
-
-// to_merge with running review of incoming code -> blue
-const incomingRunning = {
-  ...base,
-  state: "to_merge",
-  why: mkWhy("incoming_review_running", "Reviewing the code that came in.", "agent"),
-};
-assertEq(phaseOf(incomingRunning).text, "Reviewing the code that came in.", "incomingRunning phase text");
-assertEq(phaseOf(incomingRunning).tone, "blue", "incomingRunning phase tone");
-
-// to_merge with review findings -> amber
-const incomingFailed = {
-  ...base,
-  state: "to_merge",
-  why: mkWhy("incoming_findings", "The review of what came in found problems.", "person"),
-};
-assertEq(phaseOf(incomingFailed).text, "The review of what came in found problems.", "incomingFailed phase text");
-assertEq(phaseOf(incomingFailed).tone, "amber", "incomingFailed phase tone");
-})();""")
-
-
 def test_drawer_local_checks_queued_vs_running_and_before_checkpoint(tmp_path) -> None:
     run_page(tmp_path, """
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
@@ -114,6 +47,7 @@ const queuedTask = {
   },
   runs: [{ run: "r-1", role: "lead", provider: "claude", active: true, state: "idle" }],
   acceptance: { verified: 0, total: 1 },
+  card: mkCard("Working"),
 };
 
 const queuedAgents = agentsSection(queuedTask);
@@ -210,7 +144,8 @@ const pendingTask = {{
   runs: [],
   acceptance: {{ verified: 1, total: 1 }},
 }};
-assertEq(phaseOf(pendingTask).text, {wait_text!r}, "pending phase text (" + {lang!r} + ")");
+pendingTask.card.cause = pendingTask.why.text;
+pendingTask.card.cause_msg = pendingTask.why.msg;
 const pendingCard = card(pendingTask);
 if (!pendingCard.textContent.includes({wait_text!r})) {{
   throw new Error("card missing Waiting for CI (" + {lang!r} + "): " + pendingCard.textContent);
@@ -235,7 +170,8 @@ if (pendingNext.textContent.includes("Waiting for the merge")
 const greenMergeTask = {{
   ...pendingTask,
   ci: {{ status: "passed", failed: [], pending: [] }},
-  card: mkCard("Ready to merge", "merge", true),
+  card: {{ ...mkCard("Ready to merge", "merge", true), cause: "Ready",
+    cause_msg: {{ key: "Ready to merge: PR #{{n}}.", params: {{ n: 7 }} }} }},
   why: {{
     code: "ready_to_merge",
     text: "Ready to merge: PR #7.",

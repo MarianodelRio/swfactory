@@ -11,18 +11,6 @@
     "one": "Code scanning · {count} new alert (warn only)",
     "other": "Code scanning · {count} new alerts (warn only)"
   },
-  "Relaunch {count} task?": {
-    "one": "Relaunch {count} task?",
-    "other": "Relaunch {count} tasks?"
-  },
-  "Relaunched {count} task": {
-    "one": "Relaunched {count} task",
-    "other": "Relaunched {count} tasks"
-  },
-  "Resumed {count} task": {
-    "one": "Resumed {count} task",
-    "other": "Resumed {count} tasks"
-  },
   "Review failed · {count} finding": {
     "one": "Review failed · {count} finding",
     "other": "Review failed · {count} findings"
@@ -103,10 +91,6 @@
     "one": "{count} merged this week",
     "other": "{count} merged this week"
   },
-  "{count} new code scanning alert on PR #{number}": {
-    "one": "{count} new code scanning alert on PR #{number}",
-    "other": "{count} new code scanning alerts on PR #{number}"
-  },
   "{count} new code scanning alert(s) on PR #{n}.": {
     "one": "{count} new code scanning alert on PR #{n}.",
     "other": "{count} new code scanning alerts on PR #{n}."
@@ -119,10 +103,6 @@
     "one": "{count} quick change",
     "other": "{count} quick changes"
   },
-  "{count} scanning alert": {
-    "one": "{count} scanning alert",
-    "other": "{count} scanning alerts"
-  },
   "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.": {
     "one": "{count} task in this period — under ~8 tasks it is hard to tell a pattern from one bad task.",
     "other": "{count} tasks in this period — under ~8 tasks it is hard to tell a pattern from one bad task."
@@ -131,14 +111,6 @@
     "one": "{count} task in this period.",
     "other": "{count} tasks in this period."
   },
-  "{count} task is still blocked": {
-    "one": "{count} task is still blocked",
-    "other": "{count} tasks are still blocked"
-  },
-  "{count} task stopped at a usage limit": {
-    "one": "{count} task stopped at a usage limit",
-    "other": "{count} tasks stopped at a usage limit"
-  },
   "{count} task(s) in progress.": {
     "one": "{count} task in progress.",
     "other": "{count} tasks in progress."
@@ -146,14 +118,6 @@
   "{count} task(s) need you.": {
     "one": "{count} task needs you.",
     "other": "{count} tasks need you."
-  },
-  "{count} uncommitted file": {
-    "one": "{count} uncommitted file",
-    "other": "{count} uncommitted files"
-  },
-  "{count} uncommitted file kept": {
-    "one": "{count} uncommitted file kept",
-    "other": "{count} uncommitted files kept"
   },
   "{label}: {count} session unknown ({reasons})": {
     "one": "{label}: {count} session unknown ({reasons})",

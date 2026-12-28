@@ -105,16 +105,6 @@ def text(name: str, limit: int = 2000) -> Field:
     return Field(name, lambda body: read_text(body, name, limit=limit))
 
 
-def raw_text(name: str) -> Field:
-    def _read(body: dict[str, Any]) -> str:
-        value = body.get(name)
-        if not isinstance(value, str):
-            raise FactoryError("usage_error", f"'{name}' is required", EXIT_USAGE)
-        return value
-
-    return Field(name, _read)
-
-
 def optional_str(name: str) -> Field:
     def _read(body: dict[str, Any]) -> str | None:
         value = body.get(name)
@@ -139,17 +129,6 @@ def change_id(name: str = "change") -> Field:
         if not design_model.CHANGE_ID.match(change):
             raise FactoryError("usage_error", f"'{change}' is not a change id (CHG-N)", EXIT_USAGE)
         return change
-
-    return Field(name, _read)
-
-
-def expect_event_at(name: str = "expect") -> Field:
-    def _read(body: dict[str, Any]) -> str | None:
-        expect = body.get(name)
-        event_at = expect.get("event_at") if isinstance(expect, dict) else None
-        if event_at is not None and not isinstance(event_at, str):
-            raise FactoryError("usage_error", "'expect.event_at' must be a text", EXIT_USAGE)
-        return event_at
 
     return Field(name, _read)
 

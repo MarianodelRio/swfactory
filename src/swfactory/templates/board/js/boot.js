@@ -265,7 +265,7 @@ function alertItems(d) {
     words: () => causeText(card) || msgText(card.why) });
   return [...(d.tasks || []).map((t) => item("task:" + t.id, t.title, t, t.column === "planning", () => openTask(t.id))),
     ...(d.changes || []).map((c) => item("change:" + c.id, c.title, c, true, () => openChange(c.id))),
-    ...(d.ideas || []).map((i) => item("idea:" + i.id, i.text, i, true, () => {})),
+    ...(d.ideas || []).map((i) => item("idea:" + i.id, i.title || i.text, i, true, () => openIdea(i.id))),
     ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: tr("Usage analysis"),
       card: { state: d.analysis.attention.kind, notify: true }, planning: true,
       words: () => msgText(d.analysis.attention), open: () => {} }] : [])];
@@ -312,16 +312,9 @@ function use(next) {
   for (const id of Object.keys(ui.timelines)) {
     if (!tasksById.has(id) && id !== openId) delete ui.timelines[id];
   }
-  const liveRuns = new Set();
-  for (const t of data.tasks || []) for (const r of t.runs || []) if (r.run) liveRuns.add(r.run);
-  for (const c of data.changes || []) if (c.agent && c.agent.run) liveRuns.add(c.agent.run);
-  for (const id of Object.keys(ui.commands)) {
-    if (!liveRuns.has(id)) delete ui.commands[id];
-  }
   trimMap(ui.design, UI_CACHE_LIMIT, openId);
   trimMap(ui.tokens, UI_CACHE_LIMIT, openId);
   trimMap(ui.timelines, UI_CACHE_LIMIT, openId);
-  trimMap(ui.commands, UI_CACHE_LIMIT, null);
 }
 function banner(parsed) {
   const problems = [parsed.planning_error ? tr("Ideas, groups and To do are unreadable: {error}", { error: parsed.planning_error }) : "",
@@ -383,6 +376,7 @@ function route() {
   if (!wanted || !data) return;
   if (taskOf(wanted)) { const t = taskOf(wanted); ui.view = t.column === "planning" ? "planning" : "development"; openTask(wanted); }
   else if (changeOf(wanted)) { ui.view = "planning"; openChange(wanted); }
+  else if ((data.ideas || []).some((i) => i.id === wanted)) { ui.view = "planning"; openIdea(wanted); }
 }
 
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => switchView(tab.dataset.view));

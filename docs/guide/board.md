@@ -15,56 +15,41 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 ![Planning tab with ideas and features](../assets/board-planning.png)
 
 **Planning** lists every change as a *feature*:
-- **Ideas** come first: things you want but have not designed yet, with an optional short title
-  (`swfactory idea add "<text>" --title "<title>"`, or type them on the board; `--from <task>` and
-  `--file <path[:line]>` record where an out-of-scope idea came from and show it on the row) and editable later
-  (`swfactory idea edit I-N [--title ...] [--text ...]`, or **Edit** on the board). When an idea has
-  a title, the board shows it instead of the full description and uses it for the reserved change
-  until the design has its own title. **Design** opens an agent with `/factory-design` and the idea's
-  title and text in the main checkout; designing is a conversation, so it continues in that agent's
-  terminal (**Open terminal**). When the agent reserves the change (or starts a quick change with
-  `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change becomes that
-  feature (*in design*, with its agent). **Dismiss** removes the idea (`swfactory idea drop <idea>`).
+- **Ideas** come first: things you want but have not designed yet, one card each, with a short title (at most
+  80 characters), a few lines of the text (at most 1000, line breaks kept) and who saved it: you, or an agent
+  and the task it was on. Write one on the board (**+ Write down an idea…**; with only one field filled it is a
+  note without title) or with `swfactory idea add "<text>" --title "<title>"`. Agents add `--from <task>` and
+  `--file <path[:line]>`, and must then give a title and a separate text. A card has one button, **Design**;
+  clicking it opens the panel with the full text, **Design**, **Edit** (in place; `swfactory idea edit I-N
+  [--title ...] [--text ...]`) and **Dismiss** (`swfactory idea drop <idea>`, a second click confirms).
+  **Design** opens an agent with `/factory-design` and the idea's title and text in the main checkout;
+  designing is a conversation, so it continues in that agent's terminal. When the agent reserves the change (or
+  starts a quick change with `swfactory quick start --idea I-N`), the idea leaves the list; a reserved change
+  becomes that feature (*in design*, with its agent) and keeps the title until the design has its own.
 - **Groups** ("Phase 2", "Frontend"…) only organize the list: they are yours, stored locally
   (`swfactory design group CHG-12 "Phase 2"`, or the menu in a feature), and never touch a design.
   Completed features in each group fold behind a `N completed` toggle; a search shows the ones it finds.
-- **Each feature** shows its phase (*in design*, *awaiting approval*, *approved*, *in development*,
-  *done*), its tasks merged, and, opened, the goal of its design, its tasks (proposed ones until it
-  is approved) and who builds each. **Read design** shows `design.md`; **Approve** approves it (a
-  second click confirms) and closes an idle designer. **Reject** (a quiet red button next to it) asks for a reason, then rejects
-  the design for good: it leaves the list, its files stay in `.factory/changes/`, no code is deleted
-  and a designer still working on it is stopped (`rejection.json` records the method `board`; the
-  same as `swfactory design reject`). While its designer is still working (including waiting for an
-  open subagent) or its critical review is still running, **Approve** is disabled and no
-  ready-to-approve alert is raised until it answers; if it left open
-  blockers or saw another version of the design, the viewer says so next to **Approve**, a feature with blockers shows a "N blockers" tag, and approving
-  opens "Approve CHG-N anyway?": a warning you can accept, not a block.
+- **Each feature** shows its state word, its tasks merged, and, opened, the goal of its design, its tasks
+  (proposed ones until it is approved) and who builds each. **Read the design** opens it; **Approve** approves it
+  (a second click confirms) and closes an idle designer. While its designer is still working (including waiting
+  for an open subagent) or its critical review is still running, there is no **Approve** and no ready-to-approve
+  alert; if the review left open blockers or saw another version of the design, the viewer says so next to
+  **Approve**, a feature with blockers shows a "N blockers" tag, and approving opens "Approve CHG-N anyway?": a
+  warning you can accept, not a block.
 - **When a designer needs you.** When a designer asks you something, waits for a permission or ended its
-  turn without finishing (and has no open subagent), the idea or feature row lights up in amber, says in one line what it wants and
-  offers **Open terminal** to answer it there (the board has no conversation with agents). Once a
-  design is approved, only a designer waiting for permission raises an alert (unless it is revising). If an idea's
-  designer ended, the row shows *Designer ended* and offers **Start a new agent** alongside **Dismiss**.
-- **Requesting changes on a design.** While a design waits for approval, the design viewer has a **Request
-  changes** button (opening a dialog with your pending requests and a box for what should change): your text
-  goes to the designer as a request to revise the design before you approve (never as an approval), and the
-  viewer shows "The designer is revising the design…" with **Approve** disabled. The designer edits the same
-  `design.md`, validates it, runs the critical review again and tells you; when its turn ends (or it asks
-  you something, or its terminal closes) **Request changes** and **Approve** come back. `swfactory design
-  approve` refuses too (`design_revising`) while it revises. If the designer left no session to resume, the
-  board retries with `fresh: true` to start a new designer; if the designer cannot be messaged from here,
-  the viewer tells you to tell it in its terminal (or run `/factory-design revise CHG-N` if it is gone).
-- **The design's summary, and requests item by item.** The design viewer opens with a summary built from
-  the design itself (no agent): the **Goal** (the first lines of "Goal and scope"), **What will be done**
-  (each task: id, title, first line of its brief, complexity, review yes/no, what it depends on), **How it
-  will be checked** (the acceptance criteria) and the status (awaiting approval, critical review running,
-  open blockers, revising). **Read the full design** is folded below it, and open by default only when the
-  summary cannot be built; a design that lacks a section shows the rest. When **Request changes** is offered,
-  each task has **Drop** and **Change…**, each criterion **Change…**, and there are **Add a task…** and **Add a
-  criterion…**: your requests pile up in a small list ("Drop CHG-0012-03", "CHG-0012-02: retry once"), where
-  you can edit or remove each one. Nothing is sent until you press **Request changes** and send the dialog,
-  which sends them numbered, in plain words, followed by any text in the box, and then clears the list. The
-  designer applies them; nothing changes the design directly. The API's `GET /api/design` carries the summary
-  as `summary`.
+  turn without finishing (and has no open subagent), the idea or feature lights up and says in one line what it
+  wants: answer it in its terminal (the board has no conversation with agents). Once a design is approved, only
+  a designer waiting for permission raises an alert (unless it is revising).
+- **Changing or rejecting a design** is told to its designer, in its terminal (or run `/factory-design revise
+  CHG-N` if it is gone); `swfactory design reject` rejects it from a terminal. While it revises, the viewer
+  shows "The designer is revising the design…" and there is no **Approve** (`swfactory design approve` refuses
+  too: `design_revising`).
+- **The design's summary.** The design viewer opens with a summary built from the design itself (no agent): the
+  **Goal** (the first lines of "Goal and scope"), **What will be done** (each task: id, title, first line of its
+  brief, complexity, review yes/no, what it depends on), **How it will be checked** (the acceptance criteria)
+  and the status (awaiting approval, critical review running, open blockers, revising). **Read the full design**
+  is folded below it, and open by default only when the summary cannot be built; a design that lacks a section
+  shows the rest. The API's `GET /api/design` carries the summary as `summary`.
 - **Rejected · N**, folded at the bottom of Planning, lists the rejected designs with when and why;
   opening one shows its design, read-only.
 - **Send to To do** (one task, or every ready task of a feature) plans the work: it moves the task to
@@ -74,7 +59,7 @@ any other language keeps it in English). It has two tabs: **Planning**, about wh
 
 ![Design viewer in light theme](../assets/board-design.png)
 
-The design viewer opens with the summary described above, with **Approve**, **Reject**, and **Request changes** when the design is awaiting approval.
+The design viewer opens with the summary described above, with **Approve** when the design is awaiting approval.
 
 ## Execution mode
 
@@ -95,10 +80,8 @@ is shown for every provider it reports. Without Orca, Antigravity's quota comes 
 and Codex agents show a muted line with the reason, never `0 %`. Starting a task whose lead's
 provider is at 90 % or more warns you; it does not block.
 
-A task stopped by a [usage limit](status.md#usage-limits) says `⏸ Claude limit until 13:50`.
-**Resume** continues it in the same session (enabled after the reset), and **Relaunch on the active
-account** appears when a fresh lead can take over. With several such tasks, a bar above the columns offers
-**Resume all** and **Relaunch all**.
+A task stopped by a [usage limit](status.md#usage-limits) says until when on its card; resume it with
+`swfactory task resume <task>` once the limit resets (Autopilot does it by itself).
 
 ## Development
 
@@ -110,8 +93,8 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
   *Done* (a task in To do says *To do*; a design *Designing* or *Design ready*; an idea *Idea*), with one
   line of cause when it helps. It has **at most one button**, only when the board can do it: **Design**,
   **Approve**, **Start**, **Approve category** and **Merge** (the last three in Copilot, except category
-  approval, which both modes ask). A **Stopped** card has none: look at its terminal, or open the card for
-  its ways out (**Resume**, **Recover**, **Unblock**, **Fix CI**, **Publish**, **Request changes**). A merge
+  approval, which both modes ask). A **Stopped** card is red and has none: answer the agent in its terminal,
+  or recover, resume, unblock or publish the task from chat or the CLI ([status](status.md)). A merge
   that was tried and failed (a conflict, GitHub refused it) leaves the card *Stopped* with the reason;
   ask to merge again (**Merge** in its panel, or `swfactory task merge <task>`) when it is fixed.
 - **Notices** (the tab title's counter and, with **Alerts** on, browser notifications) come when a button
@@ -124,46 +107,35 @@ account** appears when a fresh lead can take over. With several such tasks, a ba
 - **To do**: **Start** (or drag the card to *In progress*) asks which provider implements and which reviews, and does
   what `/factory-build` does: claims the task, creates its workspace and launches its lead agent.
   The card moves to *In progress* as **Starting…** at once, in every tab, while the workspace is created; a second
-  Start of the same task is refused. If the start fails, the card goes back to its column with the reason in red
-  until you press **Start** again or **Dismiss** it.
+  Start of the same task is refused. If the start fails, the card goes back to its column, red, with the reason,
+  until the task is started again (drag it to *In progress*, or `/factory-build`).
   A task whose dependencies are not merged yet waits here; nothing starts by itself.
 - **In progress**: the lead working, blocked or interrupted (marked).
 - **In review**: first **Ready to merge** (finished, checks and reviews passed), then everything else
-  **In review**. On a finished task, **Request changes** (in the card's panel) takes your feedback in words: the task goes
-  back to *In progress*, a new lead agent continues it in the same workspace and branch, and the new
-  commits land in the same PR (`swfactory task rework <task> --feedback "…"`).
+  **In review**. To ask for changes on a finished task, tell its agent in chat, or run
+  `swfactory task rework <task> --feedback "…"`: the task goes back to *In progress*, a new lead agent continues
+  it in the same workspace and branch, and the new commits land in the same PR.
 - **Done**: merged this week, the most recent first, with a button for older ones.
 - **Quick changes** (under the columns, when there are any): read-only list of open (from the last 7 days),
   waiting-to-merge and the last 5 merged quick changes (`/factory-quick`), with their state, checks/proof/review
   marks and PR links (merged ones folded).
 - **When an agent needs you.** You answer agents in their terminal: the board has no chat, reply boxes or
   notes. When an agent asks a question, waits for a permission, ends its turn without finishing, or is
-  blocked or paused, its card says *Stopped* with that one line, in **amber** (red for a problem). Its panel
-  has **Open terminal**, the agent's suggestion for a blocked task (*Continue*, *Set it aside* or *Change
-  the design*), **View design** / **Review design** for a design change, and **Resume**, **Recover**,
-  **Start a new agent**, **Relaunch** or **Continue with another agent** when the agent is gone, hit a usage
-  limit or cannot use its account. On a phone, where **Open terminal** is hidden, the panel says "Answer it
-  in its terminal on your computer". To reply or leave a note from a terminal, `swfactory agent reply` and
-  `swfactory task note` work as before (see [status](status.md)).
-- **Local checks on the card.** While a task's verify runs or waits its turn, and after it failed, the card's
-  line says so before anything about the review, CI or the last checkpoint: *Local checks: waiting, 2nd after
-  7.1, starts in ~12 min*, *Local checks: running test, 8 of ~20 min* or *Local checks failed: test*
-  (until a newer run passes). The usual time is that of the task's earlier run of the same check, else of other
-  tasks'; without history no estimate is shown.
-  A card that is Stopped (a question, a block) still says why first.
-- **Each card** shows the feature, the agent building it (and reviewing it, with why when it was not taken from `[agents] reviewer`) with its logo, its last
-  step, the criteria verified and the PR. **Click a card** for its details: next step, agents and
-  models, the **Agents** section (each agent's state, **Open terminal**, **Stop**,
-  **Open again** for an unstarted run, and **Resume** when it can continue), the folded **Tokens** (what the task used, by lead, helpers and reviewers and by new,
-  cached, written and output tokens, read from the agents' sessions only when you open it; a session that
-  cannot be read shows as unknown, never as zero), the task's brief (or, without one, its change's goal) with
-  the paths it touches and the tasks it depends on, every criterion and how it is verified, review findings, the **History**
-  timeline (grouped by round — relaunch or changes requested — with launches, folded checkpoints, verify durations,
+  blocked or paused, its card says *Stopped* with that one line. To reply or leave a note from a terminal,
+  `swfactory agent reply` and `swfactory task note` work as before (see [status](status.md)).
+- **Each card** shows its ID, its feature, its title, one state word, a short cause when useful and at most one
+  button. **Click a card** for its details: its state and cause, who builds and reviews it (with why, when it
+  was not taken from `[agents] reviewer`), the next step (with the command to run when it is yours), the
+  **Agents** section (each agent's state and models), the folded **Tokens** (what the task used, by lead,
+  helpers and reviewers and by new, cached, written and output tokens, read from the agents' sessions only when
+  you open it; a session that cannot be read shows as unknown, never as zero), the task's brief (or, without
+  one, its change's goal) with the paths it touches and the tasks it depends on, every criterion and how it is
+  verified, review findings, sensitive approvals, merge warnings, the pull request, the **History** timeline
+  (grouped by round — relaunch or changes requested — with launches, folded checkpoints, verify durations,
   reviews, PR and merge, read from the task's events only when you open it; steps you triggered with a click
-  say *from board*, and each board action also leaves a line in `.factory/state/board.log`) and technical details. The address with `#CHG-1.1`
-  opens that task. For a waiting or blocked task, **Open terminal** brings its agent's terminal to
-  the front (in Orca, or in the terminal that opened it when that can do it; for a manual run it
-  shows the command to run again), to answer it there.
+  say *from board*, and each board action also leaves a line in `.factory/state/board.log`) and technical
+  details. The panel has no recovery or terminal buttons: only the card's button, **Merge** after a failed
+  merge, and **Send to To do** / **Move back to Planning**. The address with `#CHG-1.1` opens that task.
 
 ## On a phone
 
@@ -175,8 +147,7 @@ design opens as a sheet from the bottom with its main action pinned, and the but
 large enough to tap. It keeps what you need to follow and drive the work (what needs you, what is
 running, what is next, and their actions, plus approving designs, managing ideas, and **Send to To do** /
 **Move back to Planning**). Search, groups, alerts, the Done column, drag and drop, Start all,
-opening a terminal, copying a command, technical details and keyboard shortcuts are on the desktop only
-(and an agent that needs you shows "Answer it in its terminal on your computer").
+copying a command, technical details and keyboard shortcuts are on the desktop only.
 
 In **Orca mobile**, a board tab opened on the computer shows the desktop layout at first, because
 Orca draws the page on the computer. Open the page menu of the tab and turn off **Desktop site**:
@@ -207,21 +178,10 @@ single-user machine.
 
 **What it does on its own, and what your clicks do.** On its own it only records facts: once a
 minute it fetches `origin`, records the tasks whose work was merged (`to_merge` → `done`) and retries pending `git.cleanup = true` removals (retiring idle agents once quiet for 10 minutes), and it
-marks the tasks whose agents stopped at a usage limit. (When Autopilot is on or a merge is requested, the engine runs in the background every 30 seconds; see [Copilot and Autopilot](pilot.md).) A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. **Check now** asks at once and tells you if the PR is not merged yet; if `gh` is missing or fails, the card says it cannot check. There is no button to mark a task merged by hand. Each
+marks the tasks whose agents stopped at a usage limit. (When Autopilot is on or a merge is requested, the engine runs in the background every 30 seconds; see [Copilot and Autopilot](pilot.md).) A task **Ready to merge** with an open pull request shows *Waiting for the merge on GitHub…* with the PR's link: with the board open it asks GitHub about every 15 seconds (only those tasks; the rest as above) and moves the task to Done only when GitHub confirms the merge. If `gh` is missing or fails, the task's panel says it cannot check. There is no button to mark a task merged by hand. Each
 click goes through the exact same code the CLI and skills use, never a separate implementation.
-**Unblock** and **Recover** open a dialog that says what will happen before the button (it asks the board for a preview, which
-changes nothing). Unblock returns a blocked task to the state it was in (the dialog says so, and that nothing is launched);
-it is refused while the design's approval is not valid. Recover shows the branch, how many uncommitted files stay, an **Agent** picker (defaulting to the task's current agent, so you can continue with another provider when one fails), and numbered steps:
-close the attempt and open the next one in the same workspace, then start a new lead agent that continues from the last
-checkpoint. If the old agent is still running, the button waits for you to tick *Stop it and replace it*; a workspace that is gone
-or a design change refuse it with the reason. `swfactory task unblock` and `task recover` (with `--confirm`) do the same from the CLI;
-`task recover` has no option for extra instructions to the new agent, so the dialog has none either.
-A **Done** card whose workspace is still there has **Clean up**: its dialog (also a preview that changes nothing) shows the workspace path,
-the local branch to delete, whether the archive hook runs, any uncommitted files and, in amber, the **ignored** files that will be deleted with the folder
-(`.env`, `node_modules/`, which `git status` does not show). It is refused, with the button disabled, while the workspace has uncommitted files
-(they are listed) or a busy agent is still running in it (it says which); idle agents are listed as a step and stopped on confirm. It runs the same code as `swfactory task cleanup`
-and never `--ignore-hook-failure`: if the archive hook fails the board says so and the workspace is kept.
-Merging stays on GitHub and deploying with `/factory-deploy`; notes and pauses are for `/factory-status`. Ideas, groups and the To do list live in
+Merging stays on GitHub and deploying with `/factory-deploy`; recovering, unblocking, publishing and cleaning up a task,
+notes and pauses are for `/factory-status` (or `swfactory task`). Ideas, groups and the To do list live in
 `.factory/state/planning.json` (local, like the rest of the state).
 
 ## Where the information comes from

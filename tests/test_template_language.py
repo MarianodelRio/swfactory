@@ -59,5 +59,5 @@ def test_open_findings_heading_is_translated():
 def test_the_lead_offers_each_open_finding_to_the_person():
     lead = flat(skill_files()["factory-build/references/lead.md"])
     for words in ("open_findings", "question tool", "fix now", "swfactory idea add", "CHG-N.M <finding id>:",
-                  "300", "leave it", "task rework"):
+                  "1000", "leave it", "task rework"):
         assert words in lead, words

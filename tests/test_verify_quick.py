@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from conftest import CHANGE, FOLDER, TASK, cli
 from review_support import quality
-from test_board import run_page
 from test_finish import finish
 from test_shared_verification import command
 from test_verify import DESIGN
@@ -328,12 +327,3 @@ def test_finish_pr_body_and_board_texts_with_quick_ci(project, tmp_path, capsys,
 
     row = next(r for r in collect.collect(project["ctx"], tmp_path)["tasks"] if r["id"] == TASK)
     assert row["checks_quick_ci"] is True
-
-    run_page(tmp_path, """
-const t = { state: "to_merge", checks: "passed", checks_quick_ci: true,
-  review_status: {}, updated_at: "2026-10-01T10:00:00Z" };
-const got = activityOf(t).text;
-if (got !== "Related tests passed locally; full suite in CI") throw new Error(got);
-const plain = activityOf({ ...t, checks_quick_ci: false }).text;
-if (plain !== "Checks passed") throw new Error(plain);
-""")
