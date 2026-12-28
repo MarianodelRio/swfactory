@@ -88,7 +88,7 @@ def _find(state: State, run_id: str) -> ReviewRun:
 def _delta(run: ReviewRun, record: State, cwd: Path,
            judge: Callable[[str], freshness.Decision] | None = None) -> ReviewRunDelta | None:
     """What `run` can limit itself to: the change since the last completed review of the same design
-    and base, or, when the base moved with code the task depends on (`freshness`), of the same design: the
+    and base, or, when the base moved in files the task changed (`freshness`), of the same design: the
     reviewer gets what came in. None means the whole diff."""
     completed = [r for r in review_status.review_runs_of(record) if r["status"] == "completed"]
     if not completed or run.get("empty_diff"):
@@ -163,7 +163,7 @@ def _change(run: ReviewRun, previous: ReviewReport | None, cwd: Path) -> str:
                 f"commit {start}. Review the change since then and what it could break; a requirement it does "
                 "not touch needs no new reading.\n")
     if incoming:
-        text += ("The base branch moved since that review and brought in files the task depends on: "
+        text += ("The base branch moved since that review and brought in changes to files this task changed: "
                  f"{', '.join(incoming)}. They are part of this change (commits of the base, not the task's own "
                  "work): review what they could break in the task and what the task must now do differently.\n")
     text += (f"Changed (`git diff --stat {start}..{commit}`, without lockfiles and generated files):\n"

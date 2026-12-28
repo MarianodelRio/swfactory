@@ -97,7 +97,7 @@ def freshness_judge(task: dict[str, Any], record: State, cfg: dict[str, Any],
     if base is None or not record.get("workspace"):
         return None
     cwd = workspace_path(record)
-    return freshness.judge(base, cwd, cfg, task.get("scope") or []) if cwd.is_dir() else None
+    return freshness.judge(base, cwd, cfg) if cwd.is_dir() else None
 
 
 def short_id(task_id: str) -> str:

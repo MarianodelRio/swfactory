@@ -10,6 +10,7 @@ from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
 from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
+from swfactory.adapters import git as gitmod
 from swfactory.adapters import git as swgit
 from swfactory.app import landing
 from swfactory.core.output import FactoryError
@@ -516,6 +517,12 @@ def test_gate_stops_merge_with_tip_after_update_and_ci(env):
     assert env.merges() == []
 
 
+def _task_also_changed(monkeypatch, *paths):
+    """Make `paths` count among the files the task changed, so a base change to them overlaps."""
+    real = gitmod.changed_files
+    monkeypatch.setattr(gitmod, "changed_files", lambda base, cwd: [*real(base, cwd), *paths])
+
+
 def _complete_incoming_review(done_env, tmp_path, run_id, verdict="pass", findings=()):
     import json
 
@@ -530,13 +537,14 @@ def _complete_incoming_review(done_env, tmp_path, run_id, verdict="pass", findin
     reviews.complete(TASK, run_id, path, ctx)
 
 
-def test_incoming_dependency_stops_merge_and_starts_delta_review_and_republish_merges(
-    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+def test_incoming_overlap_stops_merge_and_starts_delta_review_and_republish_merges(
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path, monkeypatch  # noqa: F811
 ):
+    _task_also_changed(monkeypatch, "pyproject.toml")
     repo, store = finished["repo"], finished["store"]
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)
-    # 1. Commit on main bumps a dependency -> publish does not merge, starts delta review of incoming
+    # 1. Commit on main changes a file the task changed -> publish does not merge, starts delta review of incoming
     repo.commit("pyproject.toml", "[project]\nname = 'x'\n", "bump dep")
     git("push", "-q", "origin", "main", cwd=repo.root)
     code, out = publish_merge()
@@ -584,8 +592,9 @@ def test_incoming_unrelated_module_merges_without_review(finished, fake_gh, caps
 
 
 def test_second_incoming_change_while_review_open_asks_for_second_review_and_publish_twice_is_idempotent(
-    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path, monkeypatch  # noqa: F811
 ):
+    _task_also_changed(monkeypatch, "pyproject.toml", "config/runtime.ini")
     repo, store = finished["repo"], finished["store"]
     assert cli(capsys, "task", "publish", TASK)[0] == 0
     fake_gh.set_pr(1, checks=GREEN)

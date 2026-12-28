@@ -17,7 +17,6 @@ DEFAULTS = {
     "models": {},
     "environments": [],
     "approvals": {"categories": {}},
-    "freshness": {"extra_risky_paths": []},
     "docs": {"adr": {}},
     "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
     "pilot": {"max_running": 2},
@@ -90,7 +89,6 @@ artifacts = "es"
         "models": {},
         "environments": [],
         "approvals": {"categories": {}},
-        "freshness": {"extra_risky_paths": []},
         "docs": {"adr": {}},
         "verify": {"exclusive": False, "timeout_minutes": 30, "ci_checks": "defer", "after_update": "local"},
         "pilot": {"max_running": 2},
@@ -481,13 +479,6 @@ def test_the_older_max_rounds_name_is_still_the_limit(tmp_path):
     assert "max_failed_rounds" not in old["review"] and review_policy.limit(old) == 5
     both = load_config(write(tmp_path, "[review]\nmax_rounds = 5\nmax_failed_rounds = 3\n"))
     assert review_policy.limit(both) == 3
-
-
-def test_freshness_extra_risky_paths_are_validated(tmp_path):
-    ok = load_config(write(tmp_path, '[freshness]\nextra_risky_paths = ["src/gen/*"]\n'))
-    assert ok["freshness"]["extra_risky_paths"] == ["src/gen/*"]
-    for bad in ('"src/gen/*"', '["/abs"]', '["../x"]', "[1]"):
-        assert "freshness.extra_risky_paths" in invalid(write(tmp_path, f"[freshness]\nextra_risky_paths = {bad}\n"))
 
 
 def test_check_quick_is_read_and_validated(tmp_path):

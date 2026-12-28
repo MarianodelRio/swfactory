@@ -57,7 +57,6 @@ KNOWN_KEYS: dict[str, tuple[str, ...]] = {
     "agents": (*config.DEFAULTS["agents"], *config.OLD_MODEL_KEYS),
     "models": config.AGENT_NAMES,
     "memory": ("paths", "behavior_paths"),
-    "freshness": tuple(config.DEFAULTS["freshness"]),
     "docs": tuple(config.DEFAULTS["docs"]),
     "verify": (*config.DEFAULTS["verify"], "max_parallel", "ready"),
     "pilot": tuple(config.DEFAULTS["pilot"]),

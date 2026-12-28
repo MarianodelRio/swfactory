@@ -180,12 +180,12 @@ from the base (one rule, [ADR 0002](../decisions/0002-one-freshness-rule.md)):
 | What came in from the base | Verify and checks | Review |
 |---|---|---|
 | Only documentation, project memory or `.factory/` records | kept | kept |
-| Code the task does not touch | repeated | kept |
-| Code the task touches (files it changed, its `scope`), dependencies (`pyproject.toml`, lockfiles, `package*.json`, `requirements*.txt`...), configuration (`*.toml`, `*.yaml`, `*.ini`, `.env*`), migrations, CI workflows, the paths of `[approvals.categories]` or `[freshness] extra_risky_paths` | repeated | repeated, but only what came in: the reviewer gets those files and the diff since the reviewed commit |
+| Code in files the task did not change (also dependencies, configuration, migrations or CI workflows) | repeated | kept |
+| Code in files the task also changed | repeated | repeated, but only what came in: the reviewer gets those files and the diff since the reviewed commit |
 
 `swfactory task update` and `swfactory task show` say it in `freshness` (`since`, `incoming`, `kind`,
-`verify`, `review`, `reasons`: each reason is a file and why, for example `pyproject.toml: dependency
-manifest`) and `task update` prints it as a warning. With opt-in
+`verify`, `review`, `reasons`: each reason is a file and why, for example `src/a.py: also changed
+by this task`) and `task update` prints it as a warning. With opt-in
 [`[verify] after_update = "ci"`](configuration.md#verify),
 an unrelated update (`kind = "code"`) keeps passed `ci = true` checks valid (`"the PR's CI confirms"`),
 while non-`ci` checks and any `overlap` update still re-run locally (`task show --full` `ci_owed`,
@@ -230,7 +230,7 @@ security rules) that every review reads and applies; see [Configuration](configu
 
 The repeated review is a **delta** (same design and base): it looks at the change since the last
 one, at its open findings and at what the change could break, instead of the whole task again.
-A review made stale only because the base brought in code the task depends on is also a delta: the
+A review made stale only because the base brought in changes to files the task changed is also a delta: the
 reviewer is given the incoming files and the diff since the reviewed commit. After three deltas in a row the next one covers the whole task, as does one after a binary file
 changed or requested with `task review --whole`.
 **After two failed rounds the task is blocked** (`review_not_converging`), the findings are kept,
@@ -325,8 +325,8 @@ protection rules. Quick changes get one too when their checks passed on what was
 
 Before merging a PR, the Factory checks whether anything arrived from the base since
 the task's last passing review ([ADR 0002](../decisions/0002-one-freshness-rule.md)). Documentation,
-Factory records and unrelated code merge as usual; if code the task touches or depends on
-(dependencies, configuration, migrations) came in, publish leaves the PR open, starts a delta
+Factory records and code in other files merge as usual; if code in files the task changed came in,
+publish leaves the PR open, starts a delta
 review of only what came in, and merges once that review passes on the final commit. Publishing an
 already merged task again returns ok without merging twice.
 The PR body opens with a plain-language summary (from `swfactory task finish --summary` or the

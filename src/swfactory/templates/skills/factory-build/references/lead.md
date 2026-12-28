@@ -62,8 +62,8 @@ When you need the person's answer, ask it with your question tool if you have on
 2. If `behind` (`task show`) is not 0, commit and `swfactory task update <task> --json`. If
    you cannot resolve its `conflicts` with what the task knows, stop and tell the person. Read the
    `freshness` of its answer to know what to repeat: `verify` is `repeat` when code came in (then run
-   `task verify` again), and `review` is `repeat_incoming` when what came in touches the task
-   (dependencies, configuration, migrations, files it changed): then `task review` again, which looks
+   `task verify` again), and `review` is `repeat_incoming` when what came in changes files
+   the task changed too: then `task review` again, which looks
    only at the incoming files and the change since the last review. With `keep` for both, repeat nothing.
    Its `reasons` say which files and why.
 3. Commit everything before running `swfactory task verify` (uncommitted behavioural changes are

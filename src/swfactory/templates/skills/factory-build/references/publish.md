@@ -17,7 +17,7 @@
   `swfactory task update <task>` (it merges `origin/<base>`, never a rebase), resolve, commit, publish
   again. Conflicts you cannot resolve with what the task knows: tell the person instead of guessing.
 - **Base moved** or **incoming code**: the merge (never you) brings `origin/<base>` into the branch,
-  waits for the CI of that new commit and merges only that commit. If the code the task depends on
+  waits for the CI of that new commit and merges only that commit. If code in files the task changed
   arrived since its review, it first starts a review of only those files and merges once that passes;
   if the review finds problems, stop and tell the person in one sentence (what came in and what the
   reviewer found).

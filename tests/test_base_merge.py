@@ -48,11 +48,11 @@ def test_a_clean_merge_that_brings_unrelated_code_repeats_verify_but_not_the_rev
     assert not _evidence_covers(ctx, cwd)
 
 
-def test_a_clean_merge_that_brings_a_dependency_asks_for_a_review_again(ctx, tmp_path, working):
+def test_a_clean_merge_that_brings_a_dependency_the_task_did_not_change_keeps_the_review(ctx, tmp_path, working):
     cwd = _reviewed(ctx, tmp_path)
     working.commit("pyproject.toml", "[project]\n", "dependency on the base")
     _merge_main(cwd)
-    assert status(ctx) == {"review": "stale"}
+    assert status(ctx) == {"review": "passed"}
     assert not _evidence_covers(ctx, cwd)
 
 
