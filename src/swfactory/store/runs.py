@@ -338,7 +338,7 @@ EVENT_STATES: dict[str, RunAgentState] = {
     "sessionend": "idle",  # the session ended, not the run (/clear, resume): the launcher ends the run
 }
 NEEDS_PERSON = ("waiting", "asking", "limited", "error")
-QUESTION_TOOLS = ("askuserquestion", "request_user_input")  # tools that put a question to the person
+QUESTION_TOOLS = ("askuserquestion", "request_user_input", "ask_question")  # tools that put a question to the person
 # A reviewer's turn that ends with a question is not one for the person.
 QUESTION_ROLES = ("lead", "designer", "analyst")
 WAITING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")

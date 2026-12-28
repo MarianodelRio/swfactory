@@ -82,7 +82,7 @@ def test_a_launch_passes_the_hooks_that_call_agent_event(tmp_path, provider):
     elif provider == "antigravity":
         hooks_dir = Path(argv[argv.index("--add-dir") + 1])
         hooks = json.loads((hooks_dir / ".agents" / "hooks.json").read_text(encoding="utf-8"))["swfactory"]
-        assert set(hooks) == {"SessionStart", "PreInvocation", "Stop"}
+        assert set(hooks) == {"SessionStart", "PreInvocation", "Stop", "PreToolUse", "PostToolUse"}
         assert "agent-event antigravity.Stop" in hooks["Stop"][0]["command"].replace("'", "")
     else:
         assert "--dangerously-bypass-hook-trust" in argv

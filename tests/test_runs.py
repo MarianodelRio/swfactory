@@ -349,9 +349,10 @@ def test_a_designer_asks_and_a_reviewer_does_not(tmp_path):
 
 
 @pytest.mark.parametrize("event", ["PermissionRequest", "PreToolUse"])
-def test_a_question_tool_asks_for_sure_and_a_permission_only_waits(tmp_path, event):
+@pytest.mark.parametrize("tool_name", ["AskUserQuestion", "request_user_input", "ask_question"])
+def test_a_question_tool_asks_for_sure_and_a_permission_only_waits(tmp_path, event, tool_name):
     run = create(tmp_path)
-    ask = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Which   branch?"}]}}
+    ask = {"tool_name": tool_name, "tool_input": {"questions": [{"question": "Which   branch?"}]}}
     runs.record_event(tmp_path, run["id"], event, ask)
     done = runs.read(tmp_path, run["id"])
     assert (done["agent_state"], done["question"]) == ("asking", "Which branch?")

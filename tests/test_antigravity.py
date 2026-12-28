@@ -20,18 +20,37 @@ def test_write_hooks_writes_atomically_for_posix_and_windows(tmp_path: Path) -> 
     folder = antigravity.write_hooks(tmp_path, ["/opt/my tools/python", "-m", "swfactory"], windows=False)
     assert folder == tmp_path / "antigravity"
     data = json.loads((folder / ".agents" / "hooks.json").read_text(encoding="utf-8"))
-    assert set(data["swfactory"]) == {"SessionStart", "PreInvocation", "Stop"}
+    assert set(data["swfactory"]) == {"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}
     stop = data["swfactory"]["Stop"][0]
     assert stop == {
         "type": "command",
         "command": "'/opt/my tools/python' -m swfactory agent-event antigravity.Stop",
         "timeout": 10,
     }
+    assert data["swfactory"]["PreToolUse"] == [{
+        "matcher": "ask_question",
+        "hooks": [{
+            "type": "command",
+            "command": "'/opt/my tools/python' -m swfactory agent-event antigravity.PreToolUse",
+            "timeout": 10,
+        }],
+    }]
+    assert data["swfactory"]["PostToolUse"] == [{
+        "matcher": "ask_question",
+        "hooks": [{
+            "type": "command",
+            "command": "'/opt/my tools/python' -m swfactory agent-event antigravity.PostToolUse",
+            "timeout": 10,
+        }],
+    }]
 
     antigravity.write_hooks(tmp_path, ["C:\\Program Files\\swfactory.exe"], windows=True)
     win_data = json.loads((folder / ".agents" / "hooks.json").read_text(encoding="utf-8"))
     assert win_data["swfactory"]["PreInvocation"][0]["command"] == (
         '"C:\\Program Files\\swfactory.exe" agent-event antigravity.PreInvocation'
+    )
+    assert win_data["swfactory"]["PreToolUse"][0]["hooks"][0]["command"] == (
+        '"C:\\Program Files\\swfactory.exe" agent-event antigravity.PreToolUse'
     )
 
 
@@ -286,3 +305,153 @@ def test_usage_windows_picks_gemini_group_and_ignores_claude_gpt() -> None:
 ])
 def test_usage_windows_tolerates_missing_and_unexpected_fields(payload: object) -> None:
     assert antigravity_adapter.usage_windows(payload) == {"session": None, "weekly": None}
+
+
+def _ask_fixtures() -> dict[str, object]:
+    path = Path(__file__).parent / "fixtures" / "telemetry" / "antigravity-ask.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_ask_question_hook_sets_asking_survives_title_and_clears_after_answer(tmp_path: Path) -> None:
+    fx = _ask_fixtures()
+    run = make_run(tmp_path, tmp_path, provider="antigravity", role="lead")
+    agy = antigravity_adapter.Antigravity()
+
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {
+        "conversationId": "conv-ask-1", "transcriptPath": str(tmp_path / "t.jsonl"),
+    })
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "working"
+
+    response = agent_events.record_event(agy, tmp_path, run["id"], "PreToolUse", fx["pre_tool_use_ask_question"])
+    assert response == {}
+    asking = runs.read(tmp_path, run["id"])
+    assert asking is not None
+    assert asking["agent_state"] == "asking"
+    assert asking["question"] == "Should the endpoint require authentication?"
+
+    # Periodic Title updates while ask_question is open must not clobber "asking"
+    for title_key in ("title_tool_use", "title_confirmation_pending", "title_idle"):
+        agent_events.record_event(agy, tmp_path, run["id"], "Title", fx[title_key])
+        kept = runs.read(tmp_path, run["id"])
+        assert kept is not None
+        assert kept["agent_state"] == "asking"
+        assert kept["question"] == "Should the endpoint require authentication?"
+
+    # Once the person answers, PostToolUse (and PreInvocation) return to "working" and clear question
+    agent_events.record_event(agy, tmp_path, run["id"], "PostToolUse", fx["post_tool_use_ask_question"])
+    resumed = runs.read(tmp_path, run["id"])
+    assert resumed is not None
+    assert resumed["agent_state"] == "working"
+    assert resumed["question"] is None
+
+
+def test_title_waiting_and_asking_states_are_not_mapped_to_working(tmp_path: Path) -> None:
+    fx = _ask_fixtures()
+    run = make_run(tmp_path, tmp_path, provider="antigravity", role="designer",
+                   subject={"kind": "idea", "id": "idea-1"})
+    agy = antigravity_adapter.Antigravity()
+
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {"conversationId": "conv-ask-1"})
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_waiting"])
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "waiting"
+
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_tool_use"])
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "working"
+
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_asking"])
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "asking"
+
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {"conversationId": "conv-ask-1"})
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_idle_waiting_subagent"])
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "waiting"
+
+
+def test_title_idle_before_stop_reads_question_from_transcript_and_stops_at_user_input(tmp_path: Path) -> None:
+    fx = _ask_fixtures()
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("\n".join(json.dumps(row) for row in fx["transcript_question_turn"]) + "\n",
+                          encoding="utf-8")
+
+    run = make_run(tmp_path, tmp_path, provider="antigravity", role="designer",
+                   subject={"kind": "idea", "id": "idea-2"})
+    agy = antigravity_adapter.Antigravity()
+    agent_events.record_event(agy, tmp_path, run["id"], "SessionStart", {
+        "conversationId": "conv-ask-1", "transcriptPath": str(transcript),
+    })
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {
+        "conversationId": "conv-ask-1", "transcriptPath": str(transcript),
+    })
+
+    # Title reports idle before Stop fires: question from transcript is still captured
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_idle"])
+    asked = runs.read(tmp_path, run["id"])
+    assert asked is not None
+    assert asked["agent_state"] == "asking"
+    assert asked["question"] == "Which branch should I target?"
+
+    # A reviewer ending with "?" stays idle, not asking
+    rev = make_run(tmp_path, tmp_path, provider="antigravity", role="reviewer")
+    agent_events.record_event(agy, tmp_path, rev["id"], "PreInvocation", {
+        "conversationId": "conv-rev-1", "transcriptPath": str(transcript),
+    })
+    agent_events.record_event(agy, tmp_path, rev["id"], "Title", fx["title_idle"])
+    rev_done = runs.read(tmp_path, rev["id"])
+    assert rev_done is not None and rev_done["agent_state"] == "idle" and rev_done["question"] is None
+
+    # A later turn with no PLANNER_RESPONSE text must not reuse an earlier turn's question across USER_INPUT
+    transcript.write_text("\n".join(json.dumps(row) for row in fx["transcript_previous_question_then_work"]) + "\n",
+                          encoding="utf-8")
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {
+        "conversationId": "conv-ask-1", "transcriptPath": str(transcript),
+    })
+    agent_events.record_event(agy, tmp_path, run["id"], "Title", fx["title_idle"])
+    next_turn = runs.read(tmp_path, run["id"])
+    assert next_turn is not None
+    assert next_turn["agent_state"] == "idle"
+    assert next_turn["question"] is None
+
+
+def test_pre_tool_use_design_approval_guard_marks_run_waiting(tmp_path: Path) -> None:
+    run = make_run(tmp_path, tmp_path, provider="antigravity", role="designer",
+                   subject={"kind": "idea", "id": "idea-3"})
+    agy = antigravity_adapter.Antigravity()
+    agent_events.record_event(agy, tmp_path, run["id"], "PreInvocation", {"conversationId": "conv-1"})
+    resp = agent_events.record_event(agy, tmp_path, run["id"], "PreToolUse", {
+        "conversationId": "conv-1",
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design approve CHG-1"}},
+    })
+    assert resp == {"decision": "force_ask", "reason": antigravity_adapter.FORCE_ASK_REASON}
+    assert (runs.read(tmp_path, run["id"]) or {})["agent_state"] == "waiting"
+
+
+def test_agent_event_cli_records_ask_question_inside_a_run(tmp_path: Path) -> None:
+    fx = _ask_fixtures()
+    state = tmp_path / "state"
+    run = make_run(state, tmp_path, provider="antigravity", role="lead")
+    env = {**fake_environment(tmp_path), runs.STATE_VARIABLE: str(state), runs.RUN_VARIABLE: run["id"]}
+
+    pre = subprocess.run(
+        [sys.executable, "-m", "swfactory", "agent-event", "antigravity.PreToolUse"],
+        env=env,
+        input=json.dumps(fx["pre_tool_use_ask_question"]),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert pre.returncode == 0 and pre.stderr == "" and json.loads(pre.stdout) == {}
+    asked = runs.read(state, run["id"])
+    assert asked is not None
+    assert asked["agent_state"] == "asking"
+    assert asked["question"] == "Should the endpoint require authentication?"
+
+    post = subprocess.run(
+        [sys.executable, "-m", "swfactory", "agent-event", "antigravity.PostToolUse"],
+        env=env,
+        input=json.dumps(fx["post_tool_use_ask_question"]),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert post.returncode == 0 and post.stdout == "" and post.stderr == ""
+    resumed = runs.read(state, run["id"])
+    assert resumed is not None and resumed["agent_state"] == "working" and resumed["question"] is None

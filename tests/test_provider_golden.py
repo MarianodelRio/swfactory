@@ -238,6 +238,22 @@ def test_launcher_writes_antigravity_hooks_file_before_launch(monkeypatch: pytes
                 "command": "'/opt/my tools/python3' -m swfactory agent-event antigravity.PreInvocation",
                 "timeout": 10,
             }],
+            "PreToolUse": [{
+                "matcher": "ask_question",
+                "hooks": [{
+                    "type": "command",
+                    "command": "'/opt/my tools/python3' -m swfactory agent-event antigravity.PreToolUse",
+                    "timeout": 10,
+                }],
+            }],
+            "PostToolUse": [{
+                "matcher": "ask_question",
+                "hooks": [{
+                    "type": "command",
+                    "command": "'/opt/my tools/python3' -m swfactory agent-event antigravity.PostToolUse",
+                    "timeout": 10,
+                }],
+            }],
             "Stop": [{
                 "type": "command",
                 "command": "'/opt/my tools/python3' -m swfactory agent-event antigravity.Stop",

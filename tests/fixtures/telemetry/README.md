@@ -11,3 +11,6 @@ files Antigravity writes under `.system_generated/logs/` (copy each as `transcri
 `transcript.jsonl` beside a run's transcript): `PLANNER_RESPONSE` rows carry the model, the token counts
 and the tool calls; the `GENERIC` rows after one are the results of its calls, in order, with an
 `exit_code` for commands. The short transcript has its tool arguments cut (`truncated_fields`).
+
+`antigravity-ask.json` holds synthetic Antigravity `PreToolUse` / `PostToolUse` (`ask_question`),
+`Title`, and transcript turn payloads matching `agy`'s hook and transcript schemas.

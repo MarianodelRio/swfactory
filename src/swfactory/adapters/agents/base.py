@@ -196,7 +196,8 @@ class AgentProvider:
     answers_without_run: tuple[str, ...] = ()  # events answered on stdout even outside a run
 
     def handle_event(self, event: str, payload: dict[str, Any],
-                     *, current_state: str | None = None) -> EventOutcome:
+                     *, current_state: str | None = None,
+                     transcript_path: str | None = None) -> EventOutcome:
         """Handle one hook event for this provider; return stdout JSON and/or a `(event, payload)` to record."""
         return EventOutcome(record=(event, payload))
 
