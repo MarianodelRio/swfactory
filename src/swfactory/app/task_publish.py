@@ -167,7 +167,7 @@ def _publish(task_id: str, ctx: Context, wait_ci: int, merge: bool = False) -> t
     def apply(state: State) -> State:
         task_states.require(state, ("to_merge",), "publish")  # it may have been merged meanwhile
         state["pull_request"] = cast(PullRequest, pull_request) if pull_request else state.get("pull_request")
-        state["published_at"] = now()
+        state["published_at"] = state.get("published_at") or now()  # the first time: merge order
         if pull_request and head:  # when this commit and this PR were first published: its CI starts then
             seen = state.get("ci_since")
             if not seen or seen.get("head") != head or seen.get("pr") != pull_request["number"]:

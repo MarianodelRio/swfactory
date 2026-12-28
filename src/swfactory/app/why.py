@@ -168,7 +168,7 @@ def build_task_facts(
     dep_states: dict[str, str] = {}
     dep_facts: dict[str, TaskFacts] = {}
     cycle_hit = False
-    if state == "pending" and depends_on:
+    if state in ("pending", "ready") and depends_on:
         next_visited = _visited | {task_id}
         for dep_id in depends_on:
             dep_rec = records.get(dep_id)

@@ -119,3 +119,9 @@ def test_a_held_task_is_counted_and_alerted(working, home) -> None:  # noqa: F81
     assert row["why"]["code"] == "pilot_held"
     assert row["attention"]["kind"] == "pilot_held"
     assert board["counts"]["development"] >= 1
+
+
+def test_a_merge_hold_stays_on_the_card_when_the_merge_label_changes() -> None:
+    held = facts(state="to_merge", in_todo=False, pr_number=7, review_status="stale",
+                 pilot_held_action="merge", pilot_held_code="ready_to_merge")
+    assert domain_why.explain_task(held, AT)["code"] == "pilot_held"

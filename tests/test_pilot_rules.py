@@ -664,3 +664,24 @@ def test_backoff_from_the_future_does_not_stall() -> None:
 def test_next_line_names_every_running_action(action: str, text: str) -> None:
     got = decide(facts(active_action=(action, "CHG-1.1")), state("pilot"), AT)
     assert got["next"]["text"] == text
+
+
+def _merge_hold(code: str = "ready_to_merge") -> dict[str, Any]:
+    return {"action": "merge", "error": "boom", "at": AT, "code": code, "count": 1}
+
+
+@pytest.mark.parametrize("label", ["incoming_review_needed", "ci_running", "merging", "checks_running",
+                                   "merge_unchecked", "incoming_review_running"])
+def test_a_merge_hold_and_its_tries_survive_the_labels_of_a_merge(label: str) -> None:
+    pilot_facts = facts(task("CHG-1.1", state="to_merge", why_code=label, in_todo=False))
+    for kept in ({"held": {"CHG-1.1": _merge_hold()}}, {"tries": {"CHG-1.1 merge": _merge_hold()}}):
+        got = decide(pilot_facts, state("autopilot", **kept), "2026-12-27T12:00:30Z")
+        assert (got["action"], got["stale_held"], got["stale_tries"]) == ("none", [], [])
+
+
+@pytest.mark.parametrize("label", ["ci_failed", "incoming_findings", "working"])
+def test_a_merge_hold_ends_when_the_task_really_changes(label: str) -> None:
+    pilot_facts = facts(task("CHG-1.1", state="to_merge", why_code=label, in_todo=False, ci_fix_used=True))
+    got = decide(pilot_facts, state("autopilot", held={"CHG-1.1": _merge_hold()},
+                                    tries={"CHG-1.1 merge": _merge_hold()}), AT)
+    assert (got["stale_held"], got["stale_tries"]) == (["CHG-1.1"], ["CHG-1.1 merge"])

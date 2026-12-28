@@ -12,7 +12,7 @@ from typing import Any, Literal, TypedDict
 from swfactory.core.clock import parse_time
 from swfactory.core.languages import say
 from swfactory.core.output import mask_secrets
-from swfactory.domain import task_states
+from swfactory.domain import task_states, why_steps
 
 Who = Literal["person", "agent", "factory", "ci", "nobody"]
 RefType = Literal["task", "change", "pr", "run", "provider", "file", "category", "why_code"]
@@ -317,7 +317,7 @@ def _rule_pilot_held(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | No
     if f.pilot_held_action is None or f.state == "done":
         return None
     under = _explain_task(f, at, visited, start_after=_rule_pilot_held)["code"]
-    if f.pilot_held_code is not None and under != f.pilot_held_code:
+    if f.pilot_held_code is not None and not why_steps.same_step(f.pilot_held_action, f.pilot_held_code, under):
         return None
     error = _clean_param(f.pilot_held_error or "unknown error")
     text = (say("The pilot could not resume it: {error}", error=error) if f.pilot_held_action == "resume"
@@ -523,7 +523,7 @@ def _rule_to_merge(f: TaskFacts, at: str, visited: frozenset[str]) -> Why | None
             command=f"swfactory task rework {f.id}",
             since=f.review_completed_at,
         )
-    if f.review_status in ("stale", "missing"):
+    if f.review_status in ("stale", "missing") and f.ci_state not in ("failed", "pending"):  # CI first
         return _make(
             "incoming_review_needed", "person",
             say("New code came in that nobody reviewed."),

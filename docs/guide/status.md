@@ -291,7 +291,7 @@ and renaming or removing one is a major change. Consumers must accept unknown `c
 | `agent_unknown` | `person` | Cannot tell whether the lead agent is running |
 | `incoming_review_running` | `agent` | Reviewing code that came in from the base branch |
 | `incoming_findings` | `person` | Review of incoming code found problems |
-| `incoming_review_needed` | `person` | New code came in that has not been reviewed |
+| `incoming_review_needed` | `person` | New code came in that has not been reviewed (a failed or running CI is shown first) |
 | `merging` | `factory` | Pull request is being merged now |
 | `ci_failed` | `person` | Pull request CI checks failed |
 | `ci_running` | `ci` | Pull request CI checks are still running |
