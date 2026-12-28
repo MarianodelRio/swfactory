@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import types
 from typing import Any, Literal, NotRequired, Required, Union, get_args, get_origin, get_type_hints, is_typeddict
 
@@ -10,6 +11,11 @@ def _unwrap_qualifier(tp: Any) -> Any:
     while get_origin(tp) in (NotRequired, Required):
         tp = get_args(tp)[0]
     return tp
+
+
+@functools.cache
+def _hints(record: type) -> dict[str, Any]:
+    return get_type_hints(record, include_extras=True)
 
 
 def check(value: Any, expected: Any, *, require_all: bool = False, path: str = "$") -> None:
@@ -68,7 +74,7 @@ def check(value: Any, expected: Any, *, require_all: bool = False, path: str = "
     if is_typeddict(expected):
         if not isinstance(value, dict):
             raise AssertionError(f"{path}: expected {expected.__name__} dict, got {type(value).__name__} ({value!r})")
-        hints = get_type_hints(expected, include_extras=True)
+        hints = _hints(expected)
         extra = set(value) - set(hints)
         if extra:
             raise AssertionError(f"{path}: unexpected keys {sorted(extra)} for {expected.__name__}")

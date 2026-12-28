@@ -8,8 +8,10 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
+import records_check
 from conftest import CHANGE, DESIGN, FOLDER, TASK, cli, git
 from records_check import check
 from review_support import commit_work, prove
@@ -359,3 +361,20 @@ def test_nested_task_record_schemas() -> None:
     for case in nested_cases:
         with pytest.raises(AssertionError, match="unexpected keys"):
             check({"task": TASK, **case}, TaskRecord)
+
+
+def test_checker_reads_the_hints_of_a_record_type_once(monkeypatch) -> None:
+    class Record(TypedDict):
+        a: int
+
+    seen: list[type] = []
+    real = records_check.get_type_hints
+
+    def counted(expected, **options):
+        seen.append(expected)
+        return real(expected, **options)
+
+    monkeypatch.setattr(records_check, "get_type_hints", counted)
+    check({"a": 1}, Record)
+    check({"a": 2}, Record)
+    assert seen == [Record]

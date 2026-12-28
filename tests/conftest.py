@@ -492,13 +492,16 @@ def show(capsys):
 
 
 @pytest.fixture
-def project(repo, fake_orca, monkeypatch, capsys):
+def project(repo, fake_orca, monkeypatch, capsys, snapshots, tmp_path):
     """The main checkout with CHANGE's design approved (its tasks are ready)."""
-    monkeypatch.chdir(repo.root)
-    folder = repo.root / FOLDER
-    folder.mkdir(parents=True)
-    (folder / "design.md").write_text(DESIGN)
-    assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
+
+    def build() -> None:
+        folder = repo.root / FOLDER
+        folder.mkdir(parents=True)
+        (folder / "design.md").write_text(DESIGN)
+        assert main(["design", "approve", CHANGE, "--message", "apruebo CHG-0012"]) == 0
+
+    build_once(snapshots, "project", tmp_path, monkeypatch, repo.root, build)
     capsys.readouterr()
     return repo
 

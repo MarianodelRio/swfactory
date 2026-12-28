@@ -47,3 +47,7 @@ def test_the_agents_of_an_old_copy_count_as_opened_now(tmp_path):
     save_snapshot(snapshots, "s", first)
     assert restore_snapshot(snapshots, "s", second)
     assert runs.liveness(runs.read(second / "project" / ".factory" / "state", "r")) == "unknown"
+
+
+def test_the_approved_project_is_built_once_per_worker(project, snapshots):
+    assert (snapshots / "project" / "project" / ".factory" / "state").is_dir()
