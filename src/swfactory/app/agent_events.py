@@ -39,7 +39,11 @@ def record_event(
     current = runs.read(root, run_id)
     if current is None or current.get("status") == "finished":
         return provider.handle_event(event, payload).response if event in provider.answers_without_run else None
-    outcome = provider.handle_event(event, payload, current_state=current.get("agent_state"))
+    outcome = provider.handle_event(
+        event, payload,
+        current_state=current.get("agent_state"),
+        transcript_path=current.get("transcript_path"),
+    )
     if outcome.record is not None:
         mapped_event, mapped_payload = outcome.record
         runs.record_event(root, run_id, mapped_event, mapped_payload)

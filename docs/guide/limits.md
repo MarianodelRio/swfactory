@@ -9,11 +9,14 @@ What swfactory cannot do, and the assumptions it works under.
   `-c hooks.*` with `--dangerously-bypass-hook-trust`); an agent you start yourself has none. Codex
   replaces your own hooks for the same event in those launches. It has no notification event: it shows *waiting for you* only for permission requests.
 - **What an agent says it needs from you.** *Asks you* comes from the agent's question tool when its hook reports it
-  (Claude Code's `AskUserQuestion` and Codex's `request_user_input`, through the permission hook; not checked against
-  real agents: where the hook does not fire for them, the question is found by its words) and, for every provider, from the last message of a turn: its last paragraph
+  (Claude Code's `AskUserQuestion`, Codex's `request_user_input`, and Antigravity's `ask_question`, through the permission
+  or pre-tool hook; where the hook does not fire for them, the question is found by its words) and, for every provider,
+  from the last message of a turn: its last paragraph
   (or the one before a list of options) has a question mark. That is a heuristic that errs towards warning: a rhetorical
-  question can raise it and a question without a question mark can be missed. Antigravity exposes no question
-  event, only the words, and *waiting for you* only while a tool asks for confirmation. A reviewer that ends with a question
+  question can raise it and a question without a question mark can be missed. For Antigravity, `ask_question` is reported
+  via `PreToolUse` / `PostToolUse` hooks, plain-text questions come from `Stop` (or the run transcript when `Title`
+  reports idle first), and *waiting for you* comes from `tool_confirmation_pending`, `agent_state = "waiting"`, or the
+  design-approval guard. A reviewer that ends with a question
   is not *asks you*: the review handles it. The same states mark the agent that designs an idea in Planning.
 - **Models.** swfactory records the model it asked for, if any. When agents open in Orca, model names
   are resolved with Orca's model catalog, an internal file (recent Orca compresses it with zstd: swfactory decodes

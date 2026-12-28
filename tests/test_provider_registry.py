@@ -136,10 +136,13 @@ def test_handle_event_base_and_antigravity(tmp_path: Path) -> None:
     agy = get("antigravity")
     assert agy.handle_event("PreToolUse", {
         "toolCall": {"name": "run_command", "args": {"CommandLine": "swfactory design approve CHG-1"}},
-    }) == EventOutcome(response={
-        "decision": "force_ask",
-        "reason": "Approving or rejecting a design needs the person's explicit permission.",
-    })
+    }) == EventOutcome(
+        response={
+            "decision": "force_ask",
+            "reason": "Approving or rejecting a design needs the person's explicit permission.",
+        },
+        record=("PermissionRequest", {}),
+    )
     assert agy.handle_event("SessionStart", {"conversationId": "c-1"}) == EventOutcome(
         record=("SessionStart", {"session_id": "c-1"}),
     )

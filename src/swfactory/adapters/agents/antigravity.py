@@ -27,6 +27,8 @@ from swfactory.core import clock, system
 from swfactory.core.output import EXIT_USAGE, FactoryError
 
 HOOK_EVENTS = ("SessionStart", "PreInvocation", "Stop")
+TOOL_HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+QUESTION_TOOL_MATCHER = "ask_question"
 SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
 IDLE_FROM_STATES = ("starting", "working", "waiting")
 NON_ACTIVE_STATES = ("authenticating", "idle", "error", "ended")
@@ -113,17 +115,22 @@ def _command(argv: list[str], windows: bool) -> str:
     return subprocess.list2cmdline(argv) if windows else shlex.join(argv)
 
 
-def hooks_payload(program: list[str], windows: bool) -> dict[str, Any]:
+def _hook_handler(program: list[str], event: str, windows: bool) -> dict[str, Any]:
     return {
-        "swfactory": {
-            event: [{
-                "type": "command",
-                "command": _command([*program, "agent-event", f"antigravity.{event}"], windows),
-                "timeout": HOOK_TIMEOUT,
-            }]
-            for event in HOOK_EVENTS
-        }
+        "type": "command",
+        "command": _command([*program, "agent-event", f"antigravity.{event}"], windows),
+        "timeout": HOOK_TIMEOUT,
     }
+
+
+def hooks_payload(program: list[str], windows: bool) -> dict[str, Any]:
+    hooks: dict[str, Any] = {
+        event: [_hook_handler(program, event, windows)]
+        for event in HOOK_EVENTS
+    }
+    for event in TOOL_HOOK_EVENTS:
+        hooks[event] = [{"matcher": QUESTION_TOOL_MATCHER, "hooks": [_hook_handler(program, event, windows)]}]
+    return {"swfactory": hooks}
 
 
 def write_hooks(state: Path, program: list[str], windows: bool) -> Path:
@@ -197,42 +204,60 @@ def _quota_limit_message(quota: Any) -> str | None:
 
 def _last_planner_response(transcript_path: str) -> str | None:
     for entry in reversed(jsonl_entries(Path(transcript_path), TRANSCRIPT_TAIL_BYTES, tail=True)):
-        if entry.get("type") == "PLANNER_RESPONSE":
+        kind = entry.get("type")
+        if kind == "USER_INPUT":
+            break
+        if kind == "PLANNER_RESPONSE":
             content = entry.get("content")
             if isinstance(content, str) and content.strip():
                 return content
     return None
 
 
-def _translate_title(payload: dict[str, Any], current_state: str | None) -> tuple[str, dict[str, Any]] | None:
+def _subagent_status(payload: dict[str, Any], wanted: str) -> bool:
+    subagents = payload.get("subagents")
+    return isinstance(subagents, list) and any(
+        isinstance(sub, dict) and sub.get("status") == wanted for sub in subagents
+    )
+
+
+def _translate_title(payload: dict[str, Any], current_state: str | None,
+                     *, transcript_path: str | None = None) -> tuple[str, dict[str, Any]] | None:
     base: dict[str, Any] = {}
     conv_id = payload.get("conversation_id")
     if isinstance(conv_id, str) and conv_id:
         base["session_id"] = conv_id
 
-    if payload.get("tool_confirmation_pending"):
-        desired: tuple[str, str, dict[str, Any]] = ("PermissionRequest", "waiting", base)
-    else:
-        agent_state = str(payload.get("agent_state") or "").strip()
-        if agent_state == "idle":
-            if not conv_id:  # it has not taken its first prompt yet
-                return None
-            subagents, tasks = payload.get("subagents"), payload.get("task_count")
-            if (isinstance(tasks, int) and tasks > 0) or (isinstance(subagents, list) and any(
-                    isinstance(sub, dict) and sub.get("status") == "running" for sub in subagents)):
-                agent_state = "working"  # it waits for its subagents or background commands, not for the person
-        if agent_state == "idle":
-            if (limit_msg := _quota_limit_message(payload.get("quota"))) is not None:
-                desired = ("StopFailure", "limited",
-                           {**base, "error": "rate_limit", "last_assistant_message": limit_msg})
-            elif current_state in IDLE_FROM_STATES:
-                desired = ("Stop", "idle", base)
-            else:
-                return None
-        elif agent_state and agent_state not in NON_ACTIVE_STATES:
+    agent_state = str(payload.get("agent_state") or "").strip()
+    if agent_state == "idle" and (limit_msg := _quota_limit_message(payload.get("quota"))) is not None:
+        if not conv_id:
+            return None
+        desired: tuple[str, str, dict[str, Any]] = (
+            "StopFailure", "limited", {**base, "error": "rate_limit", "last_assistant_message": limit_msg},
+        )
+    elif current_state == "asking":
+        # Do not let periodic Title updates (active tool_use, confirmation flags, or idle) clobber "asking".
+        return None
+    elif payload.get("tool_confirmation_pending") or agent_state == "waiting" or _subagent_status(payload, "waiting"):
+        desired = ("PermissionRequest", "waiting", base)
+    elif agent_state == "idle":
+        if not conv_id:  # it has not taken its first prompt yet
+            return None
+        tasks = payload.get("task_count")
+        if (isinstance(tasks, int) and tasks > 0) or _subagent_status(payload, "running"):
             desired = ("PreToolUse", "working", base)
+        elif current_state in IDLE_FROM_STATES:
+            msg = _last_planner_response(transcript_path) if transcript_path else None
+            stop_payload = {**base, **({"last_assistant_message": msg} if msg else {})}
+            desired = ("Stop", "idle", stop_payload)
         else:
             return None
+    elif agent_state == "asking":
+        desired = ("PreToolUse", "asking", {**base, "tool_name": "ask_question"})
+    elif agent_state and agent_state not in NON_ACTIVE_STATES:
+        desired = ("PreToolUse", "working", base)
+    else:
+        return None
 
     mapped_event, desired_state, mapped_payload = desired
     if desired_state == current_state:
@@ -241,10 +266,11 @@ def _translate_title(payload: dict[str, Any], current_state: str | None) -> tupl
 
 
 def translate(event: str, payload: dict[str, Any],
-              current_state: str | None = None) -> tuple[str, dict[str, Any]] | None:
+              current_state: str | None = None,
+              *, transcript_path: str | None = None) -> tuple[str, dict[str, Any]] | None:
     """Turn an Antigravity hook or Title payload into `(runs_event, runs_payload)`, or None to ignore."""
     if event == "Title":
-        return _translate_title(payload, current_state)
+        return _translate_title(payload, current_state, transcript_path=transcript_path)
 
     conv_id = payload.get("conversationId")
     root_id = payload.get("rootConversationId")
@@ -266,6 +292,20 @@ def translate(event: str, payload: dict[str, Any],
         return ("SessionStart", base)
     if event == "PreInvocation":
         return ("UserPromptSubmit", base)
+    if event == "PreToolUse":
+        if pre_tool_use(payload).get("decision") == "force_ask":
+            return ("PermissionRequest", base)
+        tool_call = payload.get("toolCall")
+        if isinstance(tool_call, dict):
+            tool_name = tool_call.get("name")
+            if isinstance(tool_name, str) and tool_name:
+                base["tool_name"] = tool_name
+            tool_args = tool_call.get("args")
+            if isinstance(tool_args, dict):
+                base["tool_input"] = tool_args
+        return ("PreToolUse", base)
+    if event == "PostToolUse":
+        return ("PostToolUse", base)
     if event == "Stop":
         reason = str(payload.get("terminationReason") or "")
         if reason == "ERROR":
@@ -277,7 +317,8 @@ def translate(event: str, payload: dict[str, Any],
             return ("Interrupt", base)
         if payload.get("fullyIdle") is False:
             return ("PreToolUse", base)
-        msg = _last_planner_response(base["transcript_path"]) if "transcript_path" in base else None
+        effective_transcript = base.get("transcript_path") or transcript_path
+        msg = _last_planner_response(effective_transcript) if effective_transcript else None
         return ("Stop", {**base, **({"last_assistant_message": msg} if msg else {})})
     return None
 
@@ -348,10 +389,13 @@ class Antigravity(AgentProvider):
     answers_without_run = ("PreToolUse",)  # the design-approval guard answers in any session
 
     def handle_event(self, event: str, payload: dict[str, Any],
-                     *, current_state: str | None = None) -> EventOutcome:
-        if event == "PreToolUse":
-            return EventOutcome(response=pre_tool_use(payload))
-        return EventOutcome(record=translate(event, payload, current_state))
+                     *, current_state: str | None = None,
+                     transcript_path: str | None = None) -> EventOutcome:
+        response = pre_tool_use(payload) if event == "PreToolUse" else None
+        return EventOutcome(
+            response=response,
+            record=translate(event, payload, current_state, transcript_path=transcript_path),
+        )
 
     def transcript_entries(self, path: Path, size: int | None = None, *, tail: bool = False) -> list[dict[str, Any]]:
         return jsonl_entries(path, size, tail=tail)
