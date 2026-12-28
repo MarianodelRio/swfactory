@@ -626,6 +626,7 @@ class TaskRecord(TypedDict):
     base_merges: NotRequired[list[str]]  # commits `task publish` made by merging the base into the branch
     cleanup: NotRequired[TaskCleanup]
     merge_warnings: NotRequired[list[str]]
+    merge_failed: NotRequired[dict[str, Any]]  # the failed merge of the finished work: `text`, `msg`, `at`, `commit`
     approval_wait: NotRequired[ApprovalWait | None]
     lead_told: NotRequired[LeadTold | None]
 

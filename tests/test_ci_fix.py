@@ -13,7 +13,7 @@ from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as swgit
 from swfactory.app import task_recover
-from swfactory.board import attention, collect, timeline
+from swfactory.board import collect, timeline
 from swfactory.cli.spec import task_context as make_ctx
 from swfactory.core.output import FactoryError
 from swfactory.store import config, runs
@@ -225,7 +225,7 @@ def test_publish_ci_off_points_to_person(finished, fake_gh, capsys):  # noqa: F8
     assert err["error"]["code"] == "ci_fix_disabled"
 
 
-def test_board_attention_and_timeline_for_ci_fix(finished, fake_gh, monkeypatch, tmp_path, capsys):  # noqa: F811
+def test_board_row_and_timeline_for_ci_fix(finished, fake_gh, monkeypatch, tmp_path, capsys):  # noqa: F811
     _publish_pr(capsys)
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": "fail", "link": JOB1_URL}])
     fake_gh.set_job_log("11111", "AssertionError\n")
@@ -238,11 +238,7 @@ def test_board_attention_and_timeline_for_ci_fix(finished, fake_gh, monkeypatch,
     _finish_again(finished)
     monkeypatch.chdir(finished["repo"].root)
     row = collect.collect(make_ctx(), tmp_path)["tasks"][0]
-    row["ci"] = {"status": "failed", "failed": ["test"], "pending": []}
-    att = attention.attention(row)
-    assert att is not None
-    assert att["kind"] == "ci_failed"
-    assert att["text"] == "CI failed again after one automatic fix"
+    assert row["ci_fix"]  # the automatic fix is used: the next failure stops the card
 
 
 def test_job_id_regex_only_accepts_digits():

@@ -43,7 +43,7 @@ def test_working_designer_suppresses_design_ready_and_disables_approve(working, 
     data = collect(working, home)
     chg = next(c for c in data["changes"] if c["id"] == change_id)
     assert chg["phase"] == "awaiting_approval"
-    assert chg["attention"] is None
+    assert chg["card"]["button"] is None and not chg["card"]["notify"]
     assert chg["why"]["code"] == "designing"
     assert chg["why"]["who"] == "agent"
 
@@ -51,7 +51,7 @@ def test_working_designer_suppresses_design_ready_and_disables_approve(working, 
     runs.record_event(state, run, "Stop", {"last_assistant_message": "Design ready."})
     data = collect(working, home)
     chg = next(c for c in data["changes"] if c["id"] == change_id)
-    assert chg["attention"]["kind"] == "design_ready"
+    assert chg["card"]["button"] == "approve" and chg["card"]["notify"]
     assert chg["why"]["code"] == "awaiting_approval"
     assert chg["why"]["who"] == "person"
 
@@ -66,7 +66,7 @@ def test_reapproval_with_working_designer_shows_revising_and_no_attention(workin
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0012")
     assert chg["phase"] == "awaiting_approval"
     assert chg["reapproval"] is True
-    assert chg["attention"] is None
+    assert chg["card"]["button"] is None and not chg["card"]["notify"]
     assert chg["why"]["code"] == "design_revising"
     assert chg["why"]["who"] == "agent"
 
@@ -80,7 +80,7 @@ def test_idle_designer_with_open_subagent_is_busy_not_idle_or_ready(working, hom
     # Still an idea: no attention, why is designing
     data = collect(working, home)
     [idea] = data["ideas"]
-    assert idea["attention"] is None
+    assert idea["card"]["state"] == "Designing"
     assert idea["why"]["code"] == "designing"
 
     # Registered change in_design: no attention, why is designing
@@ -88,7 +88,7 @@ def test_idle_designer_with_open_subagent_is_busy_not_idle_or_ready(working, hom
     data = collect(working, home)
     chg = next(c for c in data["changes"] if c["id"] == change_id)
     assert chg["phase"] == "in_design"
-    assert chg["attention"] is None
+    assert chg["card"]["button"] is None and not chg["card"]["notify"]
     assert chg["why"]["code"] == "designing"
 
     # Valid design written while subagent still open: still designing, no design_ready
@@ -97,7 +97,7 @@ def test_idle_designer_with_open_subagent_is_busy_not_idle_or_ready(working, hom
     data = collect(working, home)
     chg = next(c for c in data["changes"] if c["id"] == change_id)
     assert chg["phase"] == "awaiting_approval"
-    assert chg["attention"] is None
+    assert chg["card"]["button"] is None and not chg["card"]["notify"]
     assert chg["why"]["code"] == "designing"
     assert chg["agent"]["subagent_running"] is True
 
@@ -106,7 +106,7 @@ def test_idle_designer_with_open_subagent_is_busy_not_idle_or_ready(working, hom
     runs.record_event(state, run, "Stop", {"last_assistant_message": "Design is ready."})
     data = collect(working, home)
     chg = next(c for c in data["changes"] if c["id"] == change_id)
-    assert chg["attention"]["kind"] == "design_ready"
+    assert chg["card"]["button"] == "approve" and chg["card"]["notify"]
     assert chg["why"]["code"] == "awaiting_approval"
     assert chg["agent"]["subagent_running"] is False
 
@@ -119,13 +119,13 @@ def test_post_approval_designer_asking_raises_neither_attention_nor_why(working,
 
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0012")
     assert chg["phase"] == "in_development"
-    assert chg["attention"] is None
+    assert chg["card"]["button"] is None and not chg["card"]["notify"]
     assert chg["why"]["code"] == "tasks_moving"
 
     # Waiting for permission still raises attention and why
     runs.update(state, run, lambda r: r.update(agent_state="waiting", notification="Allow bash?"))
     chg = next(c for c in collect(working, home)["changes"] if c["id"] == "CHG-0012")
-    assert chg["attention"]["kind"] == "needs_you"
+    assert chg["card"]["state"] == "Stopped"
     assert chg["why"]["code"] == "designer_permission"
 
 
@@ -145,8 +145,7 @@ const busyWorking = {
   tasks: [],
   agent: { run: "r1", role: "designer", provider: "claude", state: "working", active: true, subagent_running: false },
   why: mkWhy("designing", "The design is being written.", "agent"),
-  why_needs_you: false,
-  attention: null,
+  card: mkCard("Designing"),
 };
 const busySubagent = {
   ...busyWorking,

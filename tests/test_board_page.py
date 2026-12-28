@@ -173,6 +173,7 @@ global.requestAnimationFrame = () => 1;
 global.fetch = () => Promise.resolve({ ok: true, status: 304 });
 """
     checks = """
+const mkCard = (state) => ({ state, state_msg: null, cause: null, cause_msg: null, button: null, notify: false });
 const findBtns = (n) => !n || typeof n === "string" ? []
   : (n.tag === "BUTTON" ? [n] : []).concat(...n.children.map(findBtns));
 
@@ -189,14 +190,16 @@ const findBtns = (n) => !n || typeof n === "string" ? []
 
   const task1 = {
     id: "CHG-1.1", change: "CHG-1", title: "Ready task", state: "ready", column: "planning",
-    agent: "claude", reviewer: "codex", todo: false, acceptance: { verified: 0, total: 1 },
+    agent: "claude", reviewer: "codex", todo: false, card: mkCard("To do"), acceptance: { verified: 0, total: 1 },
     runs: [{ kind: "agent", run: "R-1", role: "lead", provider: "claude", state: "working", active: true }],
   };
   const task2 = {
     id: "CHG-1.2", change: "CHG-1", title: "Todo task", state: "ready", column: "todo",
-    agent: "claude", reviewer: "codex", todo: true, acceptance: { verified: 0, total: 1 }, runs: [],
+    agent: "claude", reviewer: "codex", todo: true, card: mkCard("To do"),
+    acceptance: { verified: 0, total: 1 }, runs: [],
   };
-  const chg1 = { id: "CHG-1", title: "Change 1", phase: "ready", tasks: ["CHG-1.1", "CHG-1.2"] };
+  const chg1 = { id: "CHG-1", title: "Change 1", phase: "ready", tasks: ["CHG-1.1", "CHG-1.2"],
+    card: mkCard("To do") };
   use({
     repo: "demo",
     providers: { installed: ["codex"], agent: "claude", reviewer: "claude" },
@@ -414,7 +417,7 @@ const makeData = (tasks) => ({
   ideas: [],
   changes: [],
   rejected: [],
-  tasks,
+  tasks: tasks.map((t) => ({ ...t, card: mkCard("Working") })),
   quick: [],
 });
 

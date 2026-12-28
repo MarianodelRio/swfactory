@@ -248,7 +248,6 @@ def test_status_lists_the_new_alerts_of_a_published_task(finished, fake_gh, caps
     assert code == 0
     row = next(r for r in out["data"]["tasks"] if r["id"] == TASK)
     assert row["code_scanning"]["count"] == 1 and row["code_scanning"]["new"][0]["rule"] == "py/path-injection"
-    assert any("code scanning alert" in line for line in out["data"].get("attention", []) + out.get("warnings", []))
     _, shown = cli(capsys, "task", "show", TASK)
     assert shown["data"]["code_scanning"]["count"] == 1
 

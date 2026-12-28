@@ -357,7 +357,7 @@ def test_usage_limit_detected_by_status_and_reads_only_the_tail(working, home, c
     code, out = cli(capsys, "status")
     row = next(r for r in out["data"]["tasks"] if r["id"] == TASK)
     assert code == 0 and (row["state"], row["reason"]) == ("blocked", "usage_limit")
-    assert any("task resume" in line for line in out["data"]["attention"])
+    assert row["card"]["state"].startswith(("Waits for ", "Stopped"))
     assert "task resume" in row["next_step"]
 
 

@@ -76,7 +76,7 @@ def test_runs_come_from_the_run_records_with_their_hook_states(tmp_path):
     assert agents == [(lead, "lead", "waiting", "Claude needs your permission to use Bash"),
                       (reviewer, "reviewer", "idle", "LGTM")]
     assert found[0]["last_activity"] == "2026-12-13T10:00:00Z" and found[0]["provider"] == "claude"
-    needing = activity.task_needing("CHG-0012-01", record(lead, 2), state)
+    needing = activity.needing(found)
     assert needing and needing["state"] == "waiting"
 
 
@@ -139,10 +139,11 @@ def test_account_error_needs_words_and_agent_detail(tmp_path):
     runs.record_event(state, run["id"], "StopFailure", {
         "error": "oauth_org_not_allowed", "last_assistant_message": "Org is not allowed",
     })
-    agent = activity.task_needing("CHG-1-1", {"attempts": [{"id": "a1", "run": run["id"]}]}, state)
+    record = {"attempts": [{"id": "a1", "run": run["id"]}]}
+    agent = activity.needing(activity.runs("CHG-1-1", record, tmp_path, state))
     assert agent is not None
     assert (agent["state"], agent["error_kind"], agent["detail"]) == ("error", "account", "Org is not allowed")
-    assert activity.needs_words(agent) == (
+    assert activity.needs_say(agent)["text"] == (
         "Claude cannot use your account: Org is not allowed. Fix the account, or continue with another agent"
     )
 

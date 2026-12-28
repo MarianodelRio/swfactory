@@ -266,7 +266,7 @@ function nextBox(task) {
   const w = task.why || { code: "unknown", who: "nobody", text: "", msg: null, next: "", next_msg: null, command: null, since: null };
   const mainText = ["working", "working_quiet"].includes(w.code) && task.last_checkpoint
     ? activityOf(task).text : whyText(task);  // while it works, its latest news says more
-  const next = whyNextText(w);
+  const next = factoryDoes(task) ? "" : whyNextText(w);
   const extras = [];
   if (w.code === "design_change_requested" && task.blocked_detail) {
     extras.push(h("div", { class: "dim", style: "margin-top:4px" }, task.blocked_detail));
@@ -287,6 +287,9 @@ function nextBox(task) {
     } else if (task.state === "to_merge") {
       const prClosed = Boolean(task.pull_request && task.pull_request.closed);
       actions = [
+        task.card.button === "merge" ? cardButton(task) : null,
+        actionCode(task) === "merge_failed"  // tried and failed: the person asks again once it is fixed
+          ? button(tr("Merge"), { cls: "primary", key: "merge:" + task.id, onclick: () => mergeTask(task) }) : null,
         !prClosed && actionCode(task) === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
           ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
         (task.unpublished || actionCode(task) === "not_published" || prClosed) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
@@ -302,7 +305,7 @@ function nextBox(task) {
   const body = h("div", {},
     h("div", {}, mainText),
     next ? h("div", { class: "dim", style: "margin-top:4px" }, h("b", {}, tr("Next:")), " ", next) : null,
-    w.who === "person" && w.command
+    w.who === "person" && w.command && !factoryDoes(task)
       ? h("div", { class: "agent-cmd", style: "margin-top:6px" }, h("code", { class: "mono" }, w.command), button(tr("Copy"), { cls: "sm", onclick: () => copy(w.command) }))
       : null,
     extras);

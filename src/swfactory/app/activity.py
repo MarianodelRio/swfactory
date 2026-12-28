@@ -12,6 +12,7 @@ from swfactory.adapters import agents as agent_providers
 from swfactory.adapters.agents.base import clean_text as _text
 from swfactory.adapters.names import NAMES
 from swfactory.app import run_control, workspaces
+from swfactory.core.languages import say
 from swfactory.store import runs as run_records
 from swfactory.store.state import State
 
@@ -100,14 +101,6 @@ def _can_reply(run: run_records.Run) -> bool:
     return run_control.reply_refusal(run, None, alive=run_records.liveness(run) == "alive") is None
 
 
-def task_needing(task_id: str, record: State, state_root: Path,
-                 index: dict[tuple[str, str], list[run_records.Run]] | None = None,
-                 reviewing: bool = False) -> dict[str, Any] | None:
-    """`needing` for the task's runs, without the subagents (cheap enough for `swfactory status`)."""
-    found = [_agent(run) for run in task_runs(task_id, record, state_root, index)]
-    return needing(wait_for_review(found) if reviewing else found)
-
-
 def wait_for_review(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A lead that ended its turn while its review runs waits for the review: it neither finished nor asks."""
     for agent in found:
@@ -142,78 +135,29 @@ def needing(found: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((r for r in found if r["kind"] == "agent" and r["state"] in NEEDS_YOU), None)
 
 
-def needs_words(agent: dict[str, Any], who: str = "An agent") -> str:
-    """What the person is told about an agent that needs them, by its state."""
-    return str(needs_say(agent, who)["text"])
-
-
-def needs_say(agent: dict[str, Any], who: str = "An agent") -> dict[str, Any]:
-    """Return `{"text": ..., "msg": ...}` for an agent that needs the person, by its state."""
-    from swfactory.core.languages import say
-
+def needs_say(agent: dict[str, Any]) -> dict[str, Any]:
+    """Return `{"text": ..., "msg": ...}` for an analyst that needs the person, by its state."""
     state = agent["state"]
     detail = agent.get("detail")
-    if state == "setup_failed":
-        return say(
-            "The setup hook failed, so its agent never started: fix the cause and run swfactory task setup {task}",
-            task=agent.get("task"),
-        )
     if state == "error" and agent.get("error_kind") == "account":
-        name = NAMES.get(str(agent.get("provider")), who)
+        name = NAMES.get(str(agent.get("provider")), "The analyst")
         if detail:
-            return say(
-                "{name} cannot use your account: {detail}. Fix the account, or continue with another agent",
-                name=name,
-                detail=detail,
-            )
-        return say(
-            "{name} cannot use your account: account error. Fix the account, or continue with another agent",
-            name=name,
-        )
-    if who == "The designer":
-        if state == "unstarted":
-            return say(
-                "The designer waits for you to start it: run `swfactory agent open {run}` to see its command",
-                run=agent["run"],
-            )
-        if state == "waiting":
-            return say("The designer is waiting for you in its terminal: open it and answer")
-        if state == "asking":
-            return (say("The designer asks you: {detail}", detail=detail) if detail
-                    else say("The designer asks you: open its terminal and answer it"))
-        if state == "limited":
-            return say("The designer stopped at a usage limit")
-        return (say("The designer failed: {detail}", detail=detail) if detail
-                else say("The designer failed: unknown error"))
-    if who == "The analyst":
-        if state == "unstarted":
-            return say(
-                "The analyst waits for you to start it: run `swfactory agent open {run}` to see its command",
-                run=agent["run"],
-            )
-        if state == "waiting":
-            return say("The analyst is waiting for you in its terminal: open it and answer")
-        if state == "asking":
-            return (say("The analyst asks you: {detail}", detail=detail) if detail
-                    else say("The analyst asks you: open its terminal and answer it"))
-        if state == "limited":
-            return say("The analyst stopped at a usage limit")
-        return (say("The analyst failed: {detail}", detail=detail) if detail
-                else say("The analyst failed: unknown error"))
+            return say("{name} cannot use your account: {detail}. Fix the account, or continue with another agent",
+                       name=name, detail=detail)
+        return say("{name} cannot use your account: account error. Fix the account, or continue with another agent",
+                   name=name)
     if state == "unstarted":
-        return say(
-            "An agent waits for you to start it: run `swfactory agent open {run}` to see its command",
-            run=agent["run"],
-        )
+        return say("The analyst waits for you to start it: run `swfactory agent open {run}` to see its command",
+                   run=agent["run"])
     if state == "waiting":
-        return say("An agent is waiting for you in its terminal: open it and answer")
+        return say("The analyst is waiting for you in its terminal: open it and answer")
     if state == "asking":
-        return (say("An agent asks you: {detail}", detail=detail) if detail
-                else say("An agent asks you: open its terminal and answer it"))
+        return (say("The analyst asks you: {detail}", detail=detail) if detail
+                else say("The analyst asks you: open its terminal and answer it"))
     if state == "limited":
-        return say("An agent stopped at a usage limit")
-    return (say("An agent failed: {detail}", detail=detail) if detail
-            else say("An agent failed: unknown error"))
+        return say("The analyst stopped at a usage limit")
+    return (say("The analyst failed: {detail}", detail=detail) if detail
+            else say("The analyst failed: unknown error"))
 
 
 # --- Everything that runs in one workspace --------------------------------------------------------

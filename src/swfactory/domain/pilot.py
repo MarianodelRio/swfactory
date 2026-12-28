@@ -34,7 +34,7 @@ _MERGE_CODES = frozenset({"ready_to_merge", "not_published", "pushed_no_pr", "in
                           "finished"})
 # A requested merge stops here: only the person can go on, so the request is dropped.
 REQUEST_BLOCKERS = frozenset({"ci_failed", "pr_closed", "incoming_findings", "scanning_blocked", "reviewer_ended",
-                              "design_changed"})
+                              "design_changed", "merge_failed"})
 
 
 def automatic(state: Mapping[str, Any]) -> bool:

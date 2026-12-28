@@ -13,6 +13,7 @@ from test_publish import done as finished  # noqa: F401
 from swfactory.adapters import git as gitmod
 from swfactory.adapters import git as swgit
 from swfactory.app import landing
+from swfactory.board import daemon as board_daemon
 from swfactory.core.output import FactoryError
 from swfactory.store import locks
 
@@ -345,9 +346,16 @@ def test_publish_merges_the_base_into_a_task_and_reports_it(finished, fake_gh, c
     assert any("base was merged into" in w for w in out["warnings"])
 
 
+def _status_row(capsys):
+    code, out = cli(capsys, "status", "--full")
+    assert code == 0, out
+    return next(row for row in out["data"]["tasks"] if row["id"] == TASK)
+
+
 def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(
-    finished, fake_gh, fake_orca, capsys, clock, tmp_path  # noqa: F811
+    finished, fake_gh, fake_orca, capsys, clock, tmp_path, monkeypatch  # noqa: F811
 ):
+    monkeypatch.setattr(board_daemon, "start", lambda *args: {"running": True})
     repo, work = finished["repo"], finished["workspace"]
     shared = git("diff", "--name-only", "main...HEAD", cwd=work).split()[0]
     assert cli(capsys, "task", "publish", TASK)[0] == 0
@@ -360,6 +368,13 @@ def test_publish_reports_the_conflicting_files_and_leaves_the_task_to_merge(
     assert out["data"]["conflicts"] == [shared]
     assert f"swfactory task update {TASK}" in out["data"]["next_step"]
     assert git("status", "--porcelain", cwd=work) == ""
+    row = _status_row(capsys)
+    assert row["why"]["code"] == "merge_failed"
+    assert (row["card"]["state"], row["card"]["button"], row["card"]["notify"]) == ("Stopped", None, True)
+    assert row["card"]["cause"] == f"The merge failed: conflicts in {shared}."
+    code, out = cli(capsys, "task", "merge", TASK)  # asking again forgets the failure
+    assert code == 0 and out["data"]["merge_requested"] is True, out
+    assert _status_row(capsys)["why"]["code"] != "merge_failed"
 
     code, out = cli(capsys, "task", "update", TASK)  # what it said: resolve, commit and publish again
     assert code == 0 and f"swfactory task publish {TASK}" in out["data"]["next"]

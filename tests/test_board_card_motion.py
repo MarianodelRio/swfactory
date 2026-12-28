@@ -108,6 +108,8 @@ Element.prototype.classList = { add: () => {}, remove: () => {}, toggle: () => {
 Element.prototype.cloneNode = function () { return new Element(this.tag); };
 
 // Seed board data and render Development view.
+const shownCard = { state: "Working", state_msg: null, cause: null, cause_msg: null, button: null, notify: false };
+const withCard = (items) => items.map((item) => ({ ...item, card: shownCard }));
 const makeData = (tasks, changes = [], rejected = []) => ({
   repo: "demo",
   base: "main",
@@ -115,9 +117,9 @@ const makeData = (tasks, changes = [], rejected = []) => ({
   providers: { installed: ["claude"], agent: "claude", reviewer: "claude" },
   groups: [],
   ideas: [],
-  changes,
+  changes: withCard(changes),
   rejected,
-  tasks,
+  tasks: withCard(tasks),
   quick: [],
 });
 

@@ -22,24 +22,27 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
     rows = []
     for row in data["tasks"]:
         kept = {key: row[key] for key in ("id", "state", "next_step")}
-        notes = [n for n in data["attention"] if n.startswith((f"{row['id']} ", f"{row['id']}:"))]
         if "verify_lock" in row:
             kept["verify_lock"] = row["verify_lock"]
         if row.get("unpublished"):
             kept["unpublished"] = True
         if row.get("merge_requested"):
             kept["merge_requested"] = True
+        if scanning := row.get("code_scanning"):
+            if scanning["count"]:
+                kept["code_scanning"] = scanning
         if "why" in row and row["state"] != "done":
             kept["why"] = app_why.compact_why(row["why"])
-        rows.append({**kept, "attention": notes} if notes else kept)
-    ids = tuple(prefix for row in data["tasks"] for prefix in (f"{row['id']} ", f"{row['id']}:"))
-    general = [n for n in data["attention"] if not n.startswith(ids)] if ids else list(data["attention"])
-    changes = [{"id": c["id"], "why": app_why.compact_why(c["why"])} for c in (data.get("changes") or [])]
+        if "card" in row and row["state"] != "done":
+            kept["card"] = app_why.compact_card(row["card"])
+        rows.append(kept)
+    changes = [{"id": c["id"], "why": app_why.compact_why(c["why"]), "card": app_why.compact_card(c["card"])}
+               for c in (data.get("changes") or [])]
     return {
         "summary": data["summary"],
         "tasks": rows,
         **({"changes": changes} if "changes" in data else {}),
-        **({"attention": general} if general else {}),
+        **({"lingering_agents": data["lingering_agents"]} if data.get("lingering_agents") else {}),
         **({"pilot": data["pilot"]} if "pilot" in data else {}),
     }
 
@@ -69,8 +72,9 @@ def _status_markdown(data: dict[str, Any]) -> str:
         nxt = why.get("next") or row.get("next_step") or ""
         suffix = f" Next: {nxt}" if nxt and nxt != "Nothing to do." else ""
         lines.append(f"{row['id']} [{row['state']}]: {text}{suffix}")
-    for note in data.get("attention") or []:
-        lines.append(f"! {note}")
+    for agent in data.get("lingering_agents") or []:
+        lines.append(f"! {agent['task']}: its {agent['role']} agent is still open; close its terminal when you no "
+                     "longer need it")
     return "\n".join(lines) if lines else "No tasks."
 
 

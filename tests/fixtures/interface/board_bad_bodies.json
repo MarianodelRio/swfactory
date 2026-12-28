@@ -389,6 +389,12 @@
     "code": "usage_error",
     "message": "'task' is required"
   },
+  "merge: missing task": {
+    "route": "/api/tasks/merge",
+    "status": 400,
+    "code": "usage_error",
+    "message": "'task' is required"
+  },
   "publish: missing task": {
     "route": "/api/tasks/publish",
     "status": 400,

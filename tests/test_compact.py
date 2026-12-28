@@ -16,7 +16,7 @@ LONG = "first line\n" + "x" * 3000
 # What the commands with a shape of their own project; the others get `GENERIC`.
 SHAPED = {
     "task wait": {"pending": True, "task": TASK, "run": {"id": "r"}},
-    "status": {"summary": {"tasks": {}}, "attention": [f"{TASK} is blocked: why"],
+    "status": {"summary": {"tasks": {}}, "lingering_agents": [{"task": TASK, "run": "r", "role": "lead"}],
                "tasks": [{"id": TASK, "state": "blocked", "next_step": "unblock", "agent": "claude"}]},
     "task list": {"tasks": [{"id": TASK, "title": "t", "state": "ready", "reason": None}]},
     "design show": {"change": CHANGE, "digest": "d", "state": "approved", "problems": [], "approval": {},
@@ -57,8 +57,6 @@ def test_full_returns_the_handler_data_and_compact_is_a_part_of_it(command, monk
     assert json.loads(capsys.readouterr().out)["data"] == data
     assert swfactory_cli.main(argv) == 0
     short = json.loads(capsys.readouterr().out)["data"]
-    if command == "status":  # attention moves from one list to each task
-        assert short["tasks"][0].pop("attention") == data["attention"]
     if command == "check":
         assert short["checks"]["unit"].pop("output").splitlines() == [str(n) for n in range(30, 50)]
     assert subset(short, data)

@@ -91,6 +91,7 @@ const SUGGESTION_LABELS = {
 function whyText(task) {
   const w = task.why;
   if (!w) return "";
+  if (factoryDoes(task)) return causeText(task);
   if (w.code === "blocked" && task.blocked_suggestion) {
     const label = SUGGESTION_LABELS[task.blocked_suggestion] || task.blocked_suggestion;
     return tr("{text} · Suggests: {suggestion}", { text: msgText(w), suggestion: label });
@@ -170,6 +171,20 @@ function attentionAction(task) {
   }
   return null;
 }
+const mergeTask = (task) => act("merge:" + task.id, "api/tasks/merge", { task: task.id }, (d) =>
+  toast(d.merge_requested ? tr("Merge of {id} requested", { id: shortId(task.id) })
+    : tr("{id} was merged: it is Done", { id: shortId(task.id) })));
+// The one button of a task's card, when the board can do what it waits for.
+function cardButton(task) {
+  if (!canAct()) return null;
+  const wanted = task.card.button;
+  if (wanted === "start") return button(tr("Start"), { cls: "sm", key: "start:" + task.id, onclick: () => startDialog(task) });
+  if (wanted === "merge") return button(tr("Merge"), { cls: "sm primary", key: "merge:" + task.id, onclick: () => mergeTask(task) });
+  const category = wanted === "approve_category" ? pendingApproval(task) : null;
+  return category ? button(tr("Approve category"), { cls: "sm primary", key: `category:${task.id}:${category.category}`,
+    onclick: () => approveCategoryDialog(task, category) }) : null;
+}
+const readyToMerge = (task) => task.card.state === "Ready to merge";
 function copy(text) {
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
     () => toast(tr("Copied: {text}", { text })), () => toast(text));
@@ -190,12 +205,12 @@ function column(key, label, color, tasks) {
   let body;
   let extra = null;
   if (key === "in_review") {
-    const ready = list.filter((t) => t.state === "to_merge"), reviewing = list.filter((t) => t.state !== "to_merge");
+    const ready = list.filter(readyToMerge), reviewing = list.filter((t) => !readyToMerge(t));
     body = [
       ready.length ? [h("div", { class: "sect" }, h("i", { class: "dot", style: "background:var(--teal-dot)" }),
         h("span", {}, tr("Ready to merge")), h("span", { class: "count" }, ready.length)), ready.map(card)] : null,
       reviewing.length ? [h("div", { class: "sect" + (ready.length ? " sect-line" : "") }, h("i", { class: "dot", style: "background:var(--blue-dot)" }),
-        h("span", {}, tr("Reviewing")), h("span", { class: "count" }, reviewing.length)), reviewing.map(card)] : null];
+        h("span", {}, tr("In review")), h("span", { class: "count" }, reviewing.length)), reviewing.map(card)] : null];
   } else if (key === "done") {
     const recent = list.filter((t) => withinDays(t.merged_at, DONE_DAYS));
     const older = list.length - recent.length;
@@ -264,7 +279,7 @@ function card(task) {
   const change = changeOf(task.change) || {};
   const w = task.why;
   const code = (w && w.code) || "";
-  const whyTone = whyUi(w).tone;
+  const whyTone = toneOf(task);
   const tone = ["amber", "red", "teal"].includes(whyTone) ? " " + whyTone : "";
   const tip = whyTooltip(w);
   const openKey = pressed(() => openTask(task.id));
@@ -273,7 +288,7 @@ function card(task) {
   if (task.state === "done") return h("article", { class: "card quiet", "data-key": "card:" + task.id, role: "button", tabindex: "0", onclick: () => openTask(task.id), onkeydown: openKey },
     h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
     h("div", { class: "ctitle clamp-2" }, task.title),
-    h("div", { class: "meta" }, h("span", { class: "st green", style: "font-size:12px" }, tr("Merged")), h("span", {}, when(task.merged_at))),
+    h("div", { class: "meta" }, stateBadge(task), h("span", {}, when(task.merged_at))),
     mergeWarns.length ? h("div", { class: "critique-warn" },
       h("ul", {}, mergeWarns.map((warn) => h("li", {}, lineText(warn))))) : null,
     (task.can_cleanup || mergeWarns.length) && canAct() ? h("div", { class: "actions" },
@@ -282,44 +297,24 @@ function card(task) {
         onclick: () => dismissMergeWarnings(task) }) : null) : null);
   const line = cardLine(task);
   const draggable = task.column === "todo" && task.state === "ready" && canAct() && !busyWith("start:" + task.id);
-  const asking = ["in_progress", "in_review"].includes(task.column) && task.why_needs_you
-    ? (task.runs || []).find((r) => r.kind !== "subagent" && r.active && r.status !== "created" && ["waiting", "asking", "limited", "error", "idle"].includes(r.state)) : null;
-  const lead = (task.runs || []).find((r) => r.kind !== "subagent" && r.role === "lead");
-  const leadTag = task.why_needs_you && ["in_progress", "in_review"].includes(task.column) ? h("span", { class: "tag warn", style: "margin-left:auto", title: asking && asking.state === "asking" ? tr("The agent asked you something") : tr("An agent is waiting for you") },
-      asking && asking.state === "asking" ? tr("Asks you") : tr("Needs you"))
-    : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: tr("Its agent waits in the background for the review") }, tr("Waiting for the review"))
-    : null;
-  const under = actionCode(task);
-  const actions = task.column === "todo" ? [] : [
-    under === "usage_limit" && canAct() ? limitButtons(task) : null,
-    (["agent_asks", "agent_permission", "agent_unstarted", "agent_error", "agent_idle", "agent_unknown", "setup_failed",
-     "account_error", "design_changed", "design_change_requested", "agent_closed", "blocked", "paused", "review_stuck",
-     "workspace_missing", "category_approval", "approval_expired", "reviewer_ended", "findings_unattended"].includes(under)
-      || (isHeld(task) && task.state !== "to_merge" && under !== "usage_limit")) && canAct() ? attentionAction(task) : null,
-    under === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
-      ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-    checkNowButton(task),
-    (task.unpublished || under === "not_published" || under === "pr_closed") && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-    task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
-    retryButton(task),
-  ].flat().filter(Boolean);
+  const action = cardButton(task);
   const lineColor = whyTone === "amber" ? "color:var(--amber)" : whyTone === "red" ? "color:var(--red)" : null;
   const node = h("article", { class: "card" + tone, "data-key": "card:" + task.id, role: "button", tabindex: "0", draggable: draggable ? "true" : null, onclick: () => openTask(task.id), onkeydown: openKey },
-    h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change)),
+    h("div", { class: "meta" }, h("span", { class: "mono" }, shortId(task.id)), h("span", { class: "ell" }, change.title || task.change),
+      stateBadge(task, ";margin-left:auto;flex:none")),
     h("div", { class: "ctitle clamp-2" }, task.title),
     task.column === "todo" ? h("div", { class: "card-foot" },
         code === "start_failed" || isHeld(task) ? h("span", { class: "clamp-2", style: "color:var(--red);font-size:12px", title: tip }, line.text)
           : h("span", { class: "st grey", style: "font-size:12px", title: tip }, line.text),
         h("span", { class: "spacer" }),
-        canAct() ? [retryButton(task), code === "start_failed" ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
-          button(tr("Start"), { cls: "sm", key: "start:" + task.id, disabled: task.state !== "ready", onclick: () => startDialog(task) }),
+        canAct() ? [code === "start_failed" ? button(tr("Dismiss"), { cls: "sm ghost", key: "dismiss:" + task.id, onclick: () => dismissStart(task) }) : null,
+          action,
           button("", { cls: "sm ghost icon desk", aria: tr("Move back to Planning"), title: tr("Move back to Planning"), icon: ICON.close(), key: "todo:" + task.id, onclick: () => sendToDo(task, true) })] : null)
       : [h("div", { class: "activity" }, h("span", { class: "avs" }, avatar(task.agent, { role: tr("lead") }),
             task.state === "in_review" && task.reviewer && task.reviewer !== task.agent ? avatar(task.reviewer, { role: tr("reviewer") }) : null),
           h("span", { class: lineColor ? "ell alert-line" : "clamp-2", title: tip || null, style: lineColor }, line.text),
           line.at ? h("span", { class: "faint", style: "flex:none" }, "· ", when(line.at)) : null,
-          leadTag
-            || (task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: tr("Agent running"), style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null)),
+          task.liveness === "alive" && task.state === "in_progress" ? h("i", { class: "dot pulse", title: tr("Agent running"), style: "width:6px;height:6px;background:var(--blue-dot);margin-left:auto" }) : null),
         mergeWaitLine(task), scanLine(task), reviewAgentLine(task),
         h("div", { class: "card-foot" }, acDots(task), waitsForMerge(task) ? null : task.state === "to_merge" ? prTag(task) : null,
           task.ci && task.ci.status === "failed" ? h("span", { class: "tag bad" }, tr("CI failed")) : null,
@@ -330,7 +325,7 @@ function card(task) {
           task.rework && task.rework.length ? h("span", { class: "tag" }, tr("Round {n}", { n: task.rework.length + 1 })) : null,
           task.checks === "failed" ? h("span", { class: "tag bad" }, tr("Checks failed")) : null,
           sensitiveTags(task)),
-        actions.length ? h("div", { class: "card-acts" }, actions) : null]);
+        action ? h("div", { class: "card-acts" }, action) : null]);
   if (draggable) {
     node.addEventListener("dragstart", (e) => {
       const r = node.getBoundingClientRect();

@@ -41,7 +41,7 @@ function devOrderKey() {
   return ["todo", "in_progress", "in_review", "done"].map((c) => {
     let items = list.filter((t) => t.column === c);
     if (c === "in_review") {
-      items = [...items.filter((t) => t.state === "to_merge"), ...items.filter((t) => t.state !== "to_merge")];
+      items = [...items.filter(readyToMerge), ...items.filter((t) => !readyToMerge(t))];
     } else if (c === "done" && !ui.showOldDone) {
       items = items.filter((t) => withinDays(t.merged_at, DONE_DAYS));
     }
@@ -89,7 +89,7 @@ function render() {  // however many times it is asked for, once per frame
 }
 function updateTitle() {
   if (!data) return;
-  const n = alertItems(data).filter((a) => a.attention).length;
+  const n = alertItems(data).filter((a) => a.card.notify).length;
   document.title = n ? `(${n}) swfactory` : "swfactory";
 }
 function renderNow() {
@@ -259,25 +259,26 @@ function toggleNotify() {
   if (Notification.permission === "granted") { saveNotify(true); return; }
   Notification.requestPermission().then((perm) => saveNotify(perm === "granted"));
 }
-// Everything that can need the person: tasks, designs (a design to approve, a designer that asks) and ideas being designed.
+// Every card (tasks, designs and ideas; its `notify` says when the person must hear of it) and the analyst.
 function alertItems(d) {
-  return [...(d.tasks || []).map((t) => ({ key: "task:" + t.id, id: t.id, title: t.title, attention: t.attention, planning: t.column === "planning",
-      words: () => t.why ? msgText(t.why) : msgText(t.attention), open: () => openTask(t.id) })),
-    ...(d.changes || []).map((c) => ({ key: "change:" + c.id, id: c.id, title: c.title, attention: c.attention, planning: true,
-      words: () => c.why ? msgText(c.why) : msgText(c.attention), open: () => openChange(c.id) })),
-    ...(d.ideas || []).map((i) => ({ key: "idea:" + i.id, id: i.id, title: i.text, attention: i.attention, planning: true,
-      words: () => i.why ? msgText(i.why) : msgText(i.attention), open: () => {} })),
+  const item = (key, title, card, planning, open) => ({ key, id: card.id, title, card: card.card, planning, open,
+    words: () => causeText(card) || msgText(card.why) });
+  return [...(d.tasks || []).map((t) => item("task:" + t.id, t.title, t, t.column === "planning", () => openTask(t.id))),
+    ...(d.changes || []).map((c) => item("change:" + c.id, c.title, c, true, () => openChange(c.id))),
+    ...(d.ideas || []).map((i) => item("idea:" + i.id, i.text, i, true, () => {})),
     ...(d.analysis && d.analysis.attention ? [{ key: "analysis:repo", id: "Analyze", title: tr("Usage analysis"),
-      attention: d.analysis.attention, planning: true, words: () => msgText(d.analysis.attention), open: () => {} }] : [])];
+      card: { state: d.analysis.attention.kind, notify: true }, planning: true,
+      words: () => msgText(d.analysis.attention), open: () => {} }] : [])];
 }
-function notifyNeeded(prevAlerts) {
+// One notice per change of state: none while the same card asks the same.
+const noticed = (item) => item.card.notify ? item.card.state : "";
+function notifyNeeded(prevNotices) {
   if (!notifyActive()) return;
   for (const item of alertItems(data)) {
-    const kind = item.attention && item.attention.kind;
-    if (!kind || kind === "ci_pending") continue;  // nothing to do yet
-    if (kind === prevAlerts.get(item.key)) continue;
+    const state = noticed(item);
+    if (!state || state === prevNotices.get(item.key)) continue;
     let note;
-    try { note = new Notification(`${shortId(item.id)}: ${item.title}`, { body: item.words(), tag: `${item.key}:${kind}` }); }
+    try { note = new Notification(`${shortId(item.id)}: ${item.title}`, { body: item.words(), tag: `${item.key}:${state}` }); }
     catch (e) { return; }  // some mobile browsers only notify from a service worker
     note.onclick = () => {
       window.focus();
@@ -291,13 +292,13 @@ function notifyNeeded(prevAlerts) {
 function use(next) {
   const hadData = Boolean(data);
   const before = changesById;
-  const prevAlerts = new Map(hadData ? alertItems(data).map((a) => [a.key, a.attention && a.attention.kind]) : []);
+  const prevNotices = new Map(hadData ? alertItems(data).map((a) => [a.key, noticed(a)]) : []);
   data = next;
   loadUiState(data.repo);
   tasksById = new Map(data.tasks.map((t) => [t.id, t]));
   changesById = new Map((data.changes || []).map((c) => [c.id, c]));
   updateTitle();
-  if (hadData) notifyNeeded(prevAlerts);
+  if (hadData) notifyNeeded(prevNotices);
   const openId = ui.drawer ? ui.drawer.id : null;
   for (const id of Object.keys(ui.design)) {
     if (!changesById.has(id) && id !== openId) { delete ui.design[id]; continue; }

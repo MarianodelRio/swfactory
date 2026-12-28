@@ -11,6 +11,7 @@ const WHY_UI = {
   checks_failed: { tone: "red" },
   ci_failed: { tone: "red" },
   scanning_blocked: { tone: "red" },
+  merge_failed: { tone: "red" },
   review_stuck: { tone: "red" },
   merge_unchecked: { tone: "red" },
   usage_limit: { tone: "amber" },
@@ -71,8 +72,26 @@ function whyTooltip(why) {
   if (why.since) parts.push(tr("since {when}", { when: ago(why.since) }));
   return parts.join("\n");
 }
+// --- The card: the server's one engine says its state word, cause, button and whether to notify ----
+const cardText = (item) => msgText({ text: item.card.state, msg: item.card.state_msg });
+const causeText = (item) => item.card.cause ? msgText({ text: item.card.cause, msg: item.card.cause_msg }) : "";
+const cardLit = (card) => card.state === "Stopped" || card.notify;
+function cardTone(card) {
+  if (card.state === "Stopped") return "red";
+  if (card.button === "merge") return "teal";
+  if (card.button === "approve" || card.button === "approve_category") return "amber";
+  if (card.state === "Done") return "green";
+  return ["Idea", "To do"].includes(card.state) || card.state.startsWith("Waits for ") ? "grey" : "blue";
+}
+const stateBadge = (item, style) => h("span", { class: "st " + cardTone(item.card), style: "font-size:12px" + (style || "") }, cardText(item));
+// Where the factory does what `why` would ask of the person, its cause is said and nothing looks like asking.
+const factoryDoes = (task) => Boolean(task.card && task.card.cause && ["Working", "Merging"].includes(task.card.state));
+function toneOf(task) {
+  const tone = whyUi(task.why).tone;
+  return factoryDoes(task) && tone !== "grey" ? "blue" : tone;
+}
 function phaseOf(task) {
-  if (task.why) return { text: msgText(task.why), tone: whyUi(task.why).tone };
+  if (task.why) return { text: factoryDoes(task) ? causeText(task) : msgText(task.why), tone: toneOf(task) };
   if (task.state === "done") return { text: tr("Merged"), tone: "green" };
   return { text: tr("No reason recorded."), tone: "grey" };
 }

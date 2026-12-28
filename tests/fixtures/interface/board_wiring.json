@@ -616,6 +616,22 @@
       "kwargs": {}
     }
   ],
+  "merge": [
+    {
+      "fn": "pilot.request_merge",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {
+        "changed_by": "board"
+      }
+    }
+  ],
   "publish": [
     {
       "fn": "task_publish.publish",

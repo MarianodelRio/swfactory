@@ -866,19 +866,19 @@
   "status": {
     "human": {
       "exit": 0,
-      "stdout": "CHG-0012-01 [blocked]: blocked Next: unblock\n! CHG-0012-01 is blocked: why\n"
+      "stdout": "CHG-0012-01 [blocked]: blocked Next: unblock\n! CHG-0012-01: its lead agent is still open; close its terminal when you no longer need it\n"
     },
     "human_full": {
       "exit": 0,
-      "stdout": "summary:\n  tasks: none\nattention:\n  - CHG-0012-01 is blocked: why\ntasks:\n  -\n    id: CHG-0012-01\n    state: blocked\n    next_step: unblock\n    agent: claude\n"
+      "stdout": "summary:\n  tasks: none\nlingering_agents:\n  -\n    task: CHG-0012-01\n    run: r\n    role: lead\ntasks:\n  -\n    id: CHG-0012-01\n    state: blocked\n    next_step: unblock\n    agent: claude\n"
     },
     "json": {
       "exit": 0,
-      "stdout": "{\"ok\": true, \"data\": {\"summary\": {\"tasks\": {}}, \"tasks\": [{\"id\": \"CHG-0012-01\", \"state\": \"blocked\", \"next_step\": \"unblock\", \"attention\": [\"CHG-0012-01 is blocked: why\"]}]}, \"warnings\": []}\n"
+      "stdout": "{\"ok\": true, \"data\": {\"summary\": {\"tasks\": {}}, \"tasks\": [{\"id\": \"CHG-0012-01\", \"state\": \"blocked\", \"next_step\": \"unblock\"}], \"lingering_agents\": [{\"task\": \"CHG-0012-01\", \"run\": \"r\", \"role\": \"lead\"}]}, \"warnings\": []}\n"
     },
     "json_full": {
       "exit": 0,
-      "stdout": "{\"ok\": true, \"data\": {\"summary\": {\"tasks\": {}}, \"attention\": [\"CHG-0012-01 is blocked: why\"], \"tasks\": [{\"id\": \"CHG-0012-01\", \"state\": \"blocked\", \"next_step\": \"unblock\", \"agent\": \"claude\"}]}, \"warnings\": []}\n"
+      "stdout": "{\"ok\": true, \"data\": {\"summary\": {\"tasks\": {}}, \"lingering_agents\": [{\"task\": \"CHG-0012-01\", \"run\": \"r\", \"role\": \"lead\"}], \"tasks\": [{\"id\": \"CHG-0012-01\", \"state\": \"blocked\", \"next_step\": \"unblock\", \"agent\": \"claude\"}]}, \"warnings\": []}\n"
     }
   },
   "sync": {

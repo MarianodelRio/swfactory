@@ -726,8 +726,9 @@ def test_page_bounds_per_task_maps(tmp_path):
 const tasks = [];
 const changes = [];
 for (let i = 0; i < 80; i++) {
-  tasks.push({ id: `T-${i}`, change: `C-${i}`, title: `T ${i}`, state: "ready", column: "planning" });
-  changes.push({ id: `C-${i}`, title: `C ${i}`, phase: "approved", tasks: [`T-${i}`] });
+  tasks.push({ id: `T-${i}`, change: `C-${i}`, title: `T ${i}`, state: "ready", column: "planning",
+    card: mkCard("To do") });
+  changes.push({ id: `C-${i}`, title: `C ${i}`, phase: "approved", tasks: [`T-${i}`], card: mkCard("To do") });
 }
 use({ repo: "demo", tasks, changes, counts: { planning: 0, development: 0 } });
 for (let i = 0; i < 80; i++) {

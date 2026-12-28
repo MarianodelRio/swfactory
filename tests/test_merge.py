@@ -47,7 +47,7 @@ def test_a_closed_pull_request_needs_the_person(finished, fake_gh, capsys):  # n
     task, data = row(capsys, TASK)
     assert task["state"] == "to_merge"
     assert "closed without merging" in task["next_step"]
-    assert f"{TASK}: its PR was closed without merging" in data["attention"]
+    assert (task["card"]["state"], task["card"]["cause"]) == ("Stopped", "PR #1 was closed without merging.")
 
 
 def test_the_person_can_say_it_is_merged(finished, capsys):  # noqa: F811

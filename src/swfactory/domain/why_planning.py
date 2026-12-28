@@ -10,7 +10,6 @@ from swfactory.domain.why import (
     Why,
     WhyRef,
     clean_param,
-    is_needs_you,
     limit_text,
     limit_who,
     make_why,
@@ -58,6 +57,10 @@ IDEA_CODES: frozenset[str] = frozenset({
     "designer_asks", "designer_permission", "designer_unstarted", "designer_error", "designer_limit",
     "designer_idle", "designing", "designer_closed", "unknown",
 })
+
+
+# Codes that name the person without asking anything of them yet.
+_PASSIVE = frozenset({"ready_to_start", "not_queued", "merged_cleanup", "waiting_dependency"})
 
 
 def _designer_busy(designer: RunFact | None) -> bool:
@@ -216,7 +219,7 @@ def explain_change(f: ChangeFacts, at: str) -> Why:
             say("Not finished and no designer is running."),
             say("Start a new designer."),
         )
-    need = [(tid, w) for tid, w in f.tasks if is_needs_you(w)]
+    need = [(tid, w) for tid, w in f.tasks if w["who"] == "person" and w["code"] not in _PASSIVE]
     if need:
         return make_why(
             "tasks_need_you", "person",

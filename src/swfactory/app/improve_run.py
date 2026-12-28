@@ -63,7 +63,7 @@ def board_state(run_index: dict[tuple[str, str], list[runs.Run]]) -> dict[str, A
         return None
     attention: dict[str, Any] | None = None
     if needs := activity.needing([agent]):
-        attention = {"kind": "needs_you", **activity.needs_say(needs, "The analyst")}
+        attention = {"kind": "needs_you", **activity.needs_say(needs)}
     elif agent.get("active") and agent.get("state") == "idle":
         attention = {"kind": "agent_stopped", **languages.say("The analyst is waiting for you")}
     last_at = latest.get("ended_at") or latest.get("started_at") or latest.get("created_at")
