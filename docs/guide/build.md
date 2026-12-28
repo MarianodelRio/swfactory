@@ -186,7 +186,7 @@ from the base (one rule, [ADR 0002](../decisions/0002-one-freshness-rule.md)):
 `swfactory task update` and `swfactory task show` say it in `freshness` (`since`, `incoming`, `kind`,
 `verify`, `review`, `reasons`: each reason is a file and why, for example `pyproject.toml: dependency
 manifest`) and `task update` prints it as a warning. With opt-in
-[`[verify] after_update = "ci"`](configuration.md#verify) in a PR flow (`git.pr_on_done != "never"`),
+[`[verify] after_update = "ci"`](configuration.md#verify),
 an unrelated update (`kind = "code"`) keeps passed `ci = true` checks valid (`"the PR's CI confirms"`),
 while non-`ci` checks and any `overlap` update still re-run locally (`task show --full` `ci_owed`,
 `task finish` and the PR body name what CI still owes). A conflict resolved by hand in code, or in a memory
@@ -286,48 +286,43 @@ Review findings that no later review marked as resolved (usually `minor` ones) a
 `open_findings`, with a warning each. The agent asks you, for each one, whether to fix it now, save it
 as an idea or leave it.
 
-## Publishing and integrating
+## Publishing and merging
 
 The task branch is on the remote from the start: claiming a task pushes it (so it shows on GitHub
-right away) and finishing pushes it again.
+right away). `task finish` publishes it: it pushes and opens the pull request (`published` in its
+output; a failure warns and keeps the task finished, and `swfactory task publish <task>` retries).
+Without an `origin` remote there is no pull request: you merge the branch into the base yourself.
+A finished task without a pull request shows **Not published** with a **Publish** button on the board.
+Who merges the pull request depends on the mode ([Copilot and Autopilot](pilot.md)): the lead says it
+in its last message.
 
-Each task says how its work reaches the base branch, `integrate` in the design (you choose it when
-the agent shows the outline; without it, `git.integrate` applies, `pr` by default):
+`swfactory task publish <task> --wait-ci <minutes>` waits up to that long for the CI of the pushed
+commit and reports it (`ci`, `next_step`); it never merges, and a failed or still running CI is not an
+error: the PR is published. A repository without CI answers soon after GitHub's grace period for
+checks to appear. If the PR is merged meanwhile, the task is recorded as merged.
 
-- **`pr`**: the agent offers to **push the branch and open the PR**. You review and merge it.
-- **`merge`**: the agent offers to **push and merge**. swfactory opens the PR and merges it with a
-  merge commit, so the history and the evidence stay on GitHub. Merging is one task at a time per
-  repository, and what is merged is what was tested on top of the base as it is on the remote:
-  when the branch already contains `origin/<base>`, swfactory waits for CI before taking the
-  repository's merge turn (so other tasks with green CI can merge meanwhile, and a failed or
-  still-running check returns without holding the turn). Once it takes the turn, if `origin/<base>`
-  has commits the branch lacks, swfactory merges them into the branch in its worktree (never a
-  rebase, never a forced push), pushes it, and waits for the CI of that new commit. It then
-  merges the PR only if its head is still that commit; if the base moved again meanwhile, it goes
-  round again. With a failed or still running check it does not merge, and the task stays
-  `to_merge`. If the merge conflicts, the worktree is left as it was and the output
-  lists the files: `swfactory task update <task>`, resolve, verify, publish again. It also stops,
-  saying why, if the worktree is missing, on another branch or has uncommitted changes.
-  `swfactory task publish <task> --wait-ci <minutes>` is the most it waits in total, for its turn
-  and for the CI (the agent uses 30); 0 waits for nothing. A PR with no checks is merged right
-  away only at the commit the task was finished on; otherwise the project checks run in the
-  worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR stays
-  open for you. After any stop, publishing again resumes.
-
-With `integrate = "pr"`, `swfactory task publish <task> --wait-ci <minutes>` waits up to that long for
-the CI of the pushed commit and reports it (`ci`, `next_step`); it never merges, and a failed or
-still running CI is not an error: the PR is published. A repository without CI answers soon after
-GitHub's grace period for checks to appear. If you merge the PR meanwhile, the task is recorded as merged.
-
-`git.pr_on_done` decides whether `task finish` sets `next_step` to publish and the agent offers it (`offer`), `task finish` publishes in-process right away when `integrate = "pr"` (returning `published`, or a warning and `next_step` on error; with `integrate = "merge"` the agent runs `task publish --wait-ci`) (`always`), or it stays unpublished (`never`). A finished `integrate = "pr"` task without a PR yet is marked `unpublished: true` and shows **Not published** with a **Publish** button on the board.
-`swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link, or `pending` until CodeQL has analysed the head commit). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, publish does not merge a PR that adds alerts (or is still `pending`) and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
+A merge by swfactory (Autopilot, or `swfactory task merge <task>`) opens the PR if needed and merges it
+with a merge commit, so the history and the evidence stay on GitHub. Merging is one task at a time per
+repository, and what is merged is what was tested on top of the base as it is on the remote: when the
+branch already contains `origin/<base>`, swfactory waits for CI before taking the repository's merge
+turn (so other tasks with green CI can merge meanwhile). Once it takes the turn, if `origin/<base>` has
+commits the branch lacks, swfactory merges them into the branch in its worktree (never a rebase, never a
+forced push), pushes it, and waits for the CI of that new commit. It then merges the PR only if its head
+is still that commit; if the base moved again meanwhile, it goes round again. With a failed or still
+running check it does not merge, and the task stays `to_merge`. If the merge conflicts, the worktree is
+left as it was and the files are listed: `swfactory task update <task>`, resolve, verify, publish again.
+It also stops, saying why, if the worktree is missing, on another branch or has uncommitted changes. A PR
+with no checks is merged right away only at the commit the task was finished on; otherwise the project
+checks run in the worktree first and must pass. If GitHub refuses (conflicts, branch protection), the PR
+stays open for you.
+`swfactory task show <task> --full` and the board show the CI of a published task (`ci`) and, unless `[git] code_scanning` is `off`, its new code scanning alerts (`code_scanning`: open on the PR and not on the base, with rule, `path:line` and link, or `pending` until CodeQL has analysed the head commit). `task publish` and `swfactory status` list them too. With `code_scanning = "block"`, swfactory does not merge a PR that adds alerts (or is still `pending`) and says why; with `warn` (the default) it merges and warns. Alerts that cannot be read (no permission, code scanning not enabled) never stop the merge.
 When GitHub Actions CI fails on a task's PR, `swfactory task rework <task> --ci` starts one automatic fix attempt with the failing job log tails (`[git] ci_fix = "once"` by default; `"off"` disables it); a second failure waits for you.
 The PR also gets a commit status, `swfactory/evidence`, that says what was proven ("5/5 criteria, checks
 passed, reviewed"). It belongs to the commit the task was finished on: a commit pushed later does not
 have it. It is not counted as CI, and it blocks nothing unless you require it in the branch's
 protection rules. Quick changes get one too when their checks passed on what was committed.
 
-In `merge` mode, before merging a PR the Factory checks whether anything arrived from the base since
+Before merging a PR, the Factory checks whether anything arrived from the base since
 the task's last passing review ([ADR 0002](../decisions/0002-one-freshness-rule.md)). Documentation,
 Factory records and unrelated code merge as usual; if code the task touches or depends on
 (dependencies, configuration, migrations) came in, publish leaves the PR open, starts a delta
@@ -360,8 +355,9 @@ when it comes from a board idea so the idea is retired and its text is kept if `
 it; `quick proof` for bug fixes; `quick check` which also suggests a review when a sensitive
 category or many files are touched). If you ask for or accept a review, a read-only reviewer
 checks the uncommitted changes (`git diff <base>` plus untracked files) before committing. Then
-it commits, asks whether to push with a PR or merge it right away, and records `quick finish`
-once pushed (before any merge).
+it commits, pushes, opens a pull request and records `quick finish` (before any merge). The mode
+decides who merges it, as for tasks ([Copilot and Autopilot](pilot.md)): in Copilot you do (or ask the
+agent to), in Autopilot the agent does.
 Open, published and the last 5 merged quick changes appear on the board's **Development** tab.
 If the change turns out not to be small, it proposes `/factory-design`.
 

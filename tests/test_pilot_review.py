@@ -24,7 +24,7 @@ from swfactory.store import pilot as store_pilot
 from swfactory.store.state import empty_state, now
 
 
-def _queued(pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, mode: str = "pilot") -> tuple[Any, ...]:
+def _queued(pilot_repo: Any, monkeypatch: pytest.MonkeyPatch, mode: str = "autopilot") -> tuple[Any, ...]:
     ctx = _ctx(pilot_repo)
     planning.set_todo(TASK, False, ctx)
     store_pilot.update(ctx.store.root, lambda s: {**s, "mode": mode})
@@ -126,7 +126,7 @@ def test_engine_reads_a_new_board_after_pilot_json_changes(
     pilot_repo: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     computed: list[bool] = []
     snapshot = board_cache.Snapshot(lambda jobs: computed.append(jobs) or {"tasks": []})
     engine = board_pilot.PilotEngine(pilot_repo.root, ctx.store.root, snapshot, threading.Lock(), threading.Event())
@@ -146,7 +146,7 @@ def test_copilot_recovers_a_broken_pilot_json(pilot_repo: Any, capsys: pytest.Ca
     (state_dir / "pilot.json").write_text("{broken", encoding="utf-8")
     assert main(["pilot", "status"]) == 0
     assert "unreadable" in capsys.readouterr().out  # shown although the mode reads as Copilot
-    assert main(["pilot", "mode", "pilot"]) != 0
+    assert main(["pilot", "mode", "autopilot", "--confirm"]) != 0
     assert main(["pilot", "mode", "copilot"]) == 0
     assert "pilot.json.bak" in capsys.readouterr().out
     assert (state_dir / "pilot.json.bak").read_text(encoding="utf-8") == "{broken"
@@ -157,12 +157,12 @@ def test_new_max_or_quota_keeps_holds_and_says_what_changed(pilot_repo: Any) -> 
     from swfactory.app import pilot as app_pilot
 
     ctx = _ctx(pilot_repo)
-    app_pilot.set_mode(ctx, "pilot")
+    app_pilot.set_mode(ctx, "autopilot", confirm=True)
     held = {TASK: {"action": "start", "error": "boom", "at": now(), "code": "ready_to_start"}}
     store_pilot.update(ctx.store.root, lambda s: {**s, "held": held})
-    app_pilot.set_mode(ctx, "pilot", max_running=4)
-    app_pilot.set_mode(ctx, "pilot", quota_threshold=70)
-    app_pilot.set_mode(ctx, "pilot", quota_threshold=70)  # nothing changed: nothing said
+    app_pilot.set_mode(ctx, "autopilot", max_running=4)
+    app_pilot.set_mode(ctx, "autopilot", quota_threshold=70)
+    app_pilot.set_mode(ctx, "autopilot", quota_threshold=70)  # nothing changed: nothing said
     assert store_pilot.read(ctx.store.root)["held"] == held
     texts = [e["text"] for e in store_pilot.read_log(ctx.store.root)]
     assert texts[-2:] == ["Up to 4 at once.", "Quota threshold: 70 %."] and len(texts) == 3
@@ -189,7 +189,7 @@ def test_skipped_and_waiting_lines_say_what_happened_once(
 
 def test_board_shows_the_action_that_is_running(pilot_repo: Any) -> None:
     ctx = _ctx(pilot_repo)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     board = board_collect.collect(ctx, Path.home(), fetch_antigravity=False, active_action=("merge", TASK))
     assert board["pilot"]["next"]["text"] == f"Merging {TASK}"
 
@@ -199,7 +199,7 @@ def test_a_task_whose_dependency_is_done_is_started(pilot_repo: Any, monkeypatch
     dependent = f"{CHANGE}-02"
     ctx.store.update_task(TASK, lambda _: {**empty_state(TASK), "state": "done", "merged_at": now()}, "merged")
     planning.set_todo(dependent, False, ctx)
-    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "pilot"})
+    store_pilot.update(ctx.store.root, lambda s: {**s, "mode": "autopilot"})
     monkeypatch.setattr(task_launch, "launch", lambda *_a, **_k: ({"run": "run-1"}, []))
     engine, snapshot, _, _ = _make_engine(pilot_repo, monkeypatch)
     with store_pilot.engine_lock(ctx.store.root):

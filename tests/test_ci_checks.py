@@ -193,16 +193,15 @@ def test_check_skips_ci_checks(project, counter, capsys):
 
 def test_ci_check_deferred_is_not_merged_without_ci(project, tmp_path, capsys, fake_gh, monkeypatch):
     """With checks left to CI, a PR that has no checks at all proves nothing: publish does not merge."""
-    from test_integrate import set_git
+    from test_integrate import publish_merge
 
     monkeypatch.setattr(landing, "CI_GRACE_SECONDS", 0)
     verify(capsys)
     quality(project, tmp_path, capsys)
     assert finish(capsys)[0] == 0
     assert cli(capsys, "task", "publish", TASK)[0] == 0
-    set_git(project["repo"], integrate="merge")
     fake_gh.set_pr(1, checks=[])
-    code, out = cli(capsys, "task", "publish", TASK)
+    code, out = publish_merge()
     assert code == 0, out
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert any("no CI checks" in w and "test-full" in w for w in out["warnings"])

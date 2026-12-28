@@ -46,8 +46,7 @@ language set by [`language.artifacts`](configuration.md) (English by default).
 It never deploys or force-pushes. `/factory-deploy` can queue a deploy workflow run, but only
 when GitHub itself still requires a different human to approve it before anything reaches
 production — triggering that wait is never the same as deploying. It merges only what you
-chose to merge (a task with `integrate: merge`, in its design or in the configuration, a quick
-change you answer *Merge* to, or when you turn on Autopilot mode in [Pilot mode](pilot.md)), and it
+ask to merge, or finished work when you turn on [Autopilot](pilot.md), and it
 only deletes merged branches and, if you agree, merged workspaces. It never approves a design without your explicit message. It never deletes or
 overwrites your files without showing you first and keeping a backup.
 
@@ -92,8 +91,8 @@ flowchart LR
 3. `/factory-build CHG-1.1` (or **Start** on the board): a workspace and a branch, and a lead agent
    that writes tests first, then the code, and verifies the project checks and every criterion.
 4. Another agent reviews it; the lead fixes what it finds.
-5. The lead updates the memory and finishes; the task is ready to merge with its pull request
-   (or merged at once, as `integrate` says).
+5. The lead updates the memory and finishes, which opens the task's pull request. You ask to merge it,
+   or [Autopilot](pilot.md) merges it.
 6. Merged: tasks that depended on it become ready, and the workspace can be removed.
 
 ## Task states

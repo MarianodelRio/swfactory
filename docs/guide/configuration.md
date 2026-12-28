@@ -25,8 +25,6 @@ external tools.
 | `workspace.archive` | unset, a command | Run in the workspace before `task cleanup` removes it (120 s limit); a failure refuses the removal unless `--ignore-hook-failure`. Unset: `scripts.archive` of `orca.yaml` |
 | `workspace.port_base` | unset, a port | First port of workspace 1's block of 10 ports; workspace N starts at `port_base + 10 * (N - 1)`. Unset: a block in 20000–29999 chosen per repository ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
 | `[workspace.env]` | a table of `NAME = "value"` with `{number}`, `{id}`, `{port}`, `{port+1}`..`{port+9}` | Variables given to everything that runs in a task workspace, never in the main checkout ([per-workspace ports](#per-workspace-ports-and-environment-workspaceenv)) |
-| `git.pr_on_done` | `offer`, `always`, `never` | `offer` sets `next_step` on `task finish` to the publish command and the lead asks first; `always` with `integrate = "pr"` publishes in-process right inside `task finish` (returning `published`; a publish failure warns and keeps the task finished), and with `merge` the lead runs `task publish --wait-ci`; `never` leaves it unpublished |
-| `git.integrate` | `pr`, `merge` | Default integration of a task: a PR you merge, or a merge right away (a task's `integrate` wins) |
 | `git.code_scanning` | `warn` (default), `block`, `off` | The code scanning alerts a PR adds (open on the PR, not on the base): `warn` shows them in `task publish`, `swfactory status` and the board and merges as usual; `block` stops swfactory's automatic merge and says why (rule, `path:line`, link), and waits or stops while the head commit has not been analysed yet (`pending`); `off` does not read them. Alerts that cannot be read (no permission, code scanning off, `gh` failing) never stop a merge. `/factory-init` asks when the repository uses code scanning |
 | `git.ci_fix` | `once` (default), `off` | Automatic CI fix on a failed GitHub Actions PR check: `once` allows one `swfactory task rework <task> --ci` attempt (and a **Fix CI** button on the board) until a person acts (`rework --feedback`); `off` disables `--ci` and points red CI straight to the person |
 | `freshness.extra_risky_paths` | `[]`, a list of path globs | Files that, when they come in from the base branch, make the task's review cover them (besides dependency manifests, configuration, migrations, CI workflows, `[approvals.categories]` paths and the files the task changed) ([what is repeated](build.md#keeping-a-task-up-to-date)) |
@@ -36,8 +34,8 @@ external tools.
 | `agents.mcp` | `"all"`, `"none"`, or a list of server names | Limit MCP servers for Claude Code ([MCP servers](#mcp-servers-agents-mcp)) |
 | `[models.<provider>]` `lead`, `reviewer`, `advisor`, `worker` and `<role>_effort` | `""` or a model ("opus 5.5" or its id) and an effort | The models of each role ([models](#models-per-provider)) |
 | `board.port` | `8765` | Port of the local board (another free one is used if it is busy) |
-| `board.idle_minutes` | `30` | The board stops by itself after this long without visits (suppressed while Pilot is active) |
-| `pilot.max_running` | `2`, an integer `1`–`10` | How many tasks Pilot runs at once (`in_progress`, `in_review`, `blocked`, `interrupted`, and starts in flight); `/factory-init` proposes it from cores and memory, and `.factory/state/pilot.json` can override it locally |
+| `board.idle_minutes` | `30` | The board stops by itself after this long without visits (suppressed while Autopilot is on or a requested merge is pending) |
+| `pilot.max_running` | `2`, an integer `1`–`10` | How many tasks Autopilot runs at once (`in_progress`, `in_review`, `blocked`, `interrupted`, and starts in flight); `/factory-init` proposes it from cores and memory, and `.factory/state/pilot.json` can override it locally |
 | `terminal.open` | `auto` | Where agents open: `auto` (Orca when it is installed and running, else your system's terminal, else `manual`), `orca` (Orca is required), a terminal's name (`windows-terminal`, `console`, `macos-terminal`, `ptyxis`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `x-terminal-emulator`, `xterm`, `tmux`) or `manual` (nothing opens: the command prints, `swfactory agent run --run <id> --repo <folder>`, to run in any terminal and folder, such as SSH or an IDE's). A run stays waiting for you to start it for 24 hours. A relaunch or a resume after a usage limit keeps the previous run's terminal kind (Orca, a terminal or manual) while it is still usable, whatever the setting now says. `swfactory agent open <run>` opens a terminal again for a run nobody started. `/factory-init` writes it explicitly (`auto`) so the knob is visible; `swfactory doctor` shows what it resolves to |
 | `orca.min_version` | `1.4.244` | Oldest Orca swfactory accepts |
 | `[[environments]]` | `name`, `tier`, `isolated_from_production`, `agent_may_act_freely`, `deploy_check`, `deploy_command`, `start_command`, `stop_command`, `reset_command` | Named environments this repository actually has (0..N); `tier` is only a suggested default — an agent may act unattended only when `agent_may_act_freely` is explicitly set, or `isolated_from_production` is explicitly confirmed on a non-`production` environment, never inferred from `tier` alone |
@@ -183,8 +181,7 @@ when it sets `ci_checks: local` in the design, or when its branch touches a cate
 `[approvals.categories]`. Without `ci = true`, a `quick` result is never recorded as evidence:
 normal `verify` runs `command`, and `quick` is used only by `task verify --quick`. Declare
 `ci = true` only for what the CI really runs on every pull request: swfactory does not read the
-workflows. With `integrate = "merge"`, a task that left checks to CI is not merged while its PR has
-no checks at all.
+workflows. A task that left checks to CI is not merged by swfactory while its PR has no checks at all.
 
 ## Verify
 
@@ -237,12 +234,12 @@ evidence and gives the path. swfactory never starts the environment itself.
 `after_update` decides what happens to passed `ci = true` checks after `task update` brings in code
 from the base branch. With `"local"` (the default), any incoming behavioral code invalidates them
 ([ADR 0002](https://github.com/swfactory/swfactory/blob/main/docs/decisions/0002-one-freshness-rule.md)).
-With `"ci"` (only when the repository uses a PR flow, `git.pr_on_done != "never"`), when the update
+With `"ci"`, when the update
 brings only unrelated code (`kind = "code"` — nothing the task touches, and no dependencies,
 configuration, migrations, CI workflows, `[approvals.categories]` or `[freshness] extra_risky_paths`),
 a passed `ci = true` check stays valid (`verify: keep`, reason `"the PR's CI confirms"`), while
 checks without `ci = true` and any `overlap` update still re-run locally. `task show --full`
-(`ci_owed`), `task finish`, the PR body and `task publish` (with `integrate = "merge"`) still
+(`ci_owed`), `task finish`, the PR body and the merge still
 track those checks as owed by the PR's CI.
 
 ## Shared environments

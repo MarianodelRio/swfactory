@@ -27,6 +27,8 @@ def _status(data: dict[str, Any]) -> dict[str, Any]:
             kept["verify_lock"] = row["verify_lock"]
         if row.get("unpublished"):
             kept["unpublished"] = True
+        if row.get("merge_requested"):
+            kept["merge_requested"] = True
         if "why" in row and row["state"] != "done":
             kept["why"] = app_why.compact_why(row["why"])
         rows.append({**kept, "attention": notes} if notes else kept)
@@ -49,7 +51,8 @@ def _status_markdown(data: dict[str, Any]) -> str:
         paused = " (paused)" if pilot.get("paused") else ""
         engine = pilot.get("engine") or {}
         err = engine.get("error")
-        stopped = " (engine stopped)" if mode != "copilot" and not engine.get("running") and not err else ""
+        busy = mode == "autopilot" or pilot.get("merge_requests")
+        stopped = " (engine stopped)" if busy and not engine.get("running") and not err else ""
         nxt = (pilot.get("next") or {}).get("text") or ""
         line = f"Pilot: {mode}{paused}{stopped} · {pilot.get('running', 0)}/{pilot.get('max_running', 2)} · next: {nxt}"
         if err:

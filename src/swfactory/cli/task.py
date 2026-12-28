@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from swfactory.app import pilot as app_pilot
 from swfactory.app import (
     planning,
     reviews,
@@ -30,7 +31,7 @@ from swfactory.app import task_show as _task_show
 from swfactory.app import task_verify as _task_verify
 from swfactory.cli.spec import TASK_ID, Command, Group, OneOf, Result, Rule, arg, state_dir, task_context, task_id
 from swfactory.core.output import Compact
-from swfactory.store import config
+from swfactory.store import config, paths
 from swfactory.store.state import TaskStore
 
 TASK_ARG = arg("task", type=task_id)
@@ -178,6 +179,18 @@ def review_complete(args: argparse.Namespace) -> Result:
     return reviews.complete(args.task, args.review, Path(args.file).resolve(), task_context())
 
 
+def task_merge(args: argparse.Namespace) -> Result:
+    from swfactory.board import daemon
+
+    ctx = task_context()
+    data, warnings = app_pilot.request_merge(ctx, args.task)
+    if data["merge_requested"]:
+        board = daemon.start(paths.main_checkout(), ctx.store.root, None)  # the engine serves the request
+        data = {**data, "board": board,
+                "message": f"{args.task} merges once CI and the review pass; see swfactory status."}
+    return data, warnings
+
+
 def session_attach(args: argparse.Namespace) -> Result:
     return sessions.attach(args.task, args.provider, args.session, args.role, args.parent,
                            TaskStore(state_dir())), []
@@ -240,9 +253,17 @@ TASK = Group(
             args=(
                 TASK_ARG,
                 arg("--wait-ci", type=int, default=0, metavar="MINUTES",
-                    help="wait up to this long for the PR's CI (merge mode: then merge; pr mode: just report it)"),
+                    help="wait up to this long for the PR's CI and report it"),
             ),
             handler=lambda a: task_publish.publish(a.task, task_context(), a.wait_ci),
+            examples=((TASK_ID,),),
+        ),
+        Command(
+            name="task merge",
+            help="ask to merge a finished task: the board merges it once CI and the review pass",
+            args=(TASK_ARG,),
+            handler=task_merge,
+            markdown=lambda data: str(data.get("message") or f"{data.get('task')} is already merged."),
             examples=((TASK_ID,),),
         ),
         Command(

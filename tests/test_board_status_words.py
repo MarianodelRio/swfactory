@@ -166,12 +166,12 @@ if (!failedNext || !failedNext.textContent.includes("Local checks failed: pytest
 """)
 
 
-def test_waiting_for_ci_and_merge_green_publish_en_and_es(tmp_path) -> None:
+def test_waiting_for_ci_and_merge_green_en_and_es(tmp_path) -> None:
     if not shutil.which("node"):
         pytest.skip("needs node")
-    for lang, wait_text, green_text, publish_label in (
-        ("en", "PR #7: CI is still running.", "Ready to merge: PR #7.", "Publish"),
-        ("es", "PR #7: el CI sigue corriendo.", "Lista para fusionar: PR #7.", "Publicar"),
+    for lang, wait_text, green_text in (
+        ("en", "PR #7: CI is still running.", "Ready to merge: PR #7."),
+        ("es", "PR #7: el CI sigue corriendo.", "Lista para fusionar: PR #7."),
     ):
         script = board_page.page(token="t", lang=lang).split("<script>")[2].split("</script>")[0]
         checks = f"""(() => {{
@@ -197,7 +197,6 @@ const pendingTask = {{
   title: "Test task",
   state: "to_merge",
   column: "in_review",
-  integrate: "merge",
   pull_request: {{ number: 7, url: "https://github.com/o/r/pull/7" }},
   ci: {{ status: "pending", failed: [], pending: ["test"] }},
   merge_wait: {{ checked_at: "2026-12-27T10:00:00Z", error: null }},
@@ -236,7 +235,7 @@ if (pendingNext.textContent.includes("Waiting for the merge")
   throw new Error("drawer should not show mergeWaitLine while CI pending");
 }}
 
-// AC8: merge-mode task with green CI offers Publish
+// AC8: a published task with green CI says it is ready
 const greenMergeTask = {{
   ...pendingTask,
   ci: {{ status: "passed", failed: [], pending: [] }},
@@ -256,17 +255,9 @@ const greenCard = card(greenMergeTask);
 if (!greenCard.textContent.includes({green_text!r})) {{
   throw new Error("card missing green merge text (" + {lang!r} + "): " + greenCard.textContent);
 }}
-const cardBtns = findAll(greenCard, (n) => n.tag === "BUTTON").map((b) => b.textContent);
-if (!cardBtns.includes({publish_label!r})) {{
-  throw new Error("card missing Publish button (" + {lang!r} + "): " + JSON.stringify(cardBtns));
-}}
 const greenNext = nextBox(greenMergeTask);
 if (!greenNext || !greenNext.textContent.includes({green_text!r})) {{
   throw new Error("drawer missing green merge text (" + {lang!r} + ")");
-}}
-const drawerBtns = findAll(greenNext, (n) => n.tag === "BUTTON").map((b) => b.textContent);
-if (!drawerBtns.includes({publish_label!r})) {{
-  throw new Error("drawer missing Publish button (" + {lang!r} + "): " + JSON.stringify(drawerBtns));
 }}
 }})();"""
         file = tmp_path / f"page_{lang}.js"
@@ -282,19 +273,11 @@ def test_attention_ci_pending_and_merge_green() -> None:
         "liveness": None,
         "broken_link": False,
         "design_changed": False,
-        "integrate": "merge",
         "pull_request": {"number": 7, "url": "https://github.com/o/r/pull/7"},
         "ci": {"status": "pending", "failed": [], "pending": ["test"]},
     }
     assert board_attention.attention(base_row) is None
 
-    green_merge = {**base_row, "ci": {"status": "passed", "failed": [], "pending": []}}
-    att = board_attention.attention(green_merge)
-    assert att is not None
-    assert att["kind"] == "ci_passed_merge"
-    assert att["text"] == "CI passed: publish to merge"
-    assert att["msg"] == {"key": "CI passed: publish to merge"}
-
-    green_pr = {**green_merge, "integrate": "pr"}
-    att_pr = board_attention.attention(green_pr)
-    assert att_pr is not None and att_pr["kind"] == "ready_to_merge"
+    green = {**base_row, "ci": {"status": "passed", "failed": [], "pending": []}}
+    att = board_attention.attention(green)
+    assert att is not None and att["kind"] == "ready_to_merge"

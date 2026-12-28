@@ -312,8 +312,6 @@ FIELD_RULES: tuple[tuple[str, Callable[[Any], object], Callable[[Any], str]], ..
     ("scope", lambda v: isinstance(v, list) and all(isinstance(g, str) and g for g in v),
      lambda _: "scope must be a list of path globs"),
     ("brief", lambda v: isinstance(v, str) and v.strip(), lambda _: "brief must be a non-empty text"),
-    ("integrate", lambda v: v in config.INTEGRATE_MODES,
-     lambda v: f"integrate {v!r} must be one of {', '.join(config.INTEGRATE_MODES)}"),
     ("ci_checks", lambda v: v == "local", lambda v: f"ci_checks {v!r} must be 'local' (leave it out otherwise)"),
 )
 

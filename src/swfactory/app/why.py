@@ -333,7 +333,7 @@ def build_task_facts(
         checkpoint_at=cp.get("at") if cp else None,
         checkpoint_next=cp.get("next") if cp else None,
         attempt_started_at=attempt.get("started_at"),
-        unpublished=unpublished if unpublished is not None else task_views.unpublished(dict(task), record, cfg),
+        unpublished=unpublished if unpublished is not None else task_views.unpublished(record),
         published_at=record.get("published_at") if record else None,
         base_branch=task_views.base_name(ctx, ask=ask_base),
         pr_number=pr.get("number") if pr else None,

@@ -403,7 +403,7 @@ def test_spanish_errors_keep_detail_and_translate_board_strings(tmp_path: Path, 
         why_text="PR #1: CI failed.", why_msg={"key": "PR #{n}: CI failed.", "params": {"n": 1}},
     )
     nxt = domain_pilot._compute_next(
-        domain_pilot.PilotFacts(tasks=(t_ci,)), {"mode": "pilot"}, "2026-12-27T12:00:00Z",
+        domain_pilot.PilotFacts(tasks=(t_ci,)), {"mode": "autopilot"}, "2026-12-27T12:00:00Z",
     )
     assert nxt["msg"]["params"]["reason"]["msg"] == {"key": "PR #{n}: CI failed.", "params": {"n": 1}}
 

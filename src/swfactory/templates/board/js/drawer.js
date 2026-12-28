@@ -285,13 +285,12 @@ function nextBox(task) {
     } else if (task.column === "planning") {
       if (task.state !== "pending") actions = [button(tr("Send to To do"), { cls: "primary", key: "todo:" + task.id, onclick: () => sendToDo(task) })];
     } else if (task.state === "to_merge") {
-      const ciMerge = isCiPassedMerge(task);
       const prClosed = Boolean(task.pull_request && task.pull_request.closed);
       actions = [
         !prClosed && actionCode(task) === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
           ? button(tr("Fix CI"), { cls: "primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-        (task.unpublished || actionCode(task) === "not_published" || prClosed || ciMerge) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-        task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: ciMerge || prClosed ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
+        (task.unpublished || actionCode(task) === "not_published" || prClosed) ? button(tr("Publish"), { cls: "primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+        task.pull_request && safeUrl(task.pull_request.url) ? h("a", { class: prClosed ? "btn" : "btn primary", href: safeUrl(task.pull_request.url), target: "_blank", rel: "noopener noreferrer" }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
         checkNowButton(task),
         button(tr("Request changes"), { key: "rework:" + task.id, onclick: () => reworkDialog(task) }),
       ];

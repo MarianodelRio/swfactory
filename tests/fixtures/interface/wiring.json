@@ -586,6 +586,29 @@
       "kwargs": {}
     }
   ],
+  "task merge": [
+    {
+      "fn": "pilot.request_merge",
+      "args": [
+        {
+          "__type__": "Context",
+          "main_checkout": "<MAIN>",
+          "store_root": "<STATE>"
+        },
+        "CHG-0012-01"
+      ],
+      "kwargs": {}
+    },
+    {
+      "fn": "board.daemon.start",
+      "args": [
+        "<MAIN>",
+        "<STATE>",
+        null
+      ],
+      "kwargs": {}
+    }
+  ],
   "task todo": [
     {
       "fn": "planning.set_todo",
@@ -1357,7 +1380,7 @@
       }
     }
   ],
-  "pilot mode (pilot)": [
+  "pilot mode (autopilot, max)": [
     {
       "fn": "pilot.set_mode",
       "args": [
@@ -1366,11 +1389,11 @@
           "main_checkout": "<MAIN>",
           "store_root": "<STATE>"
         },
-        "pilot"
+        "autopilot"
       ],
       "kwargs": {
         "max_running": 3,
-        "confirm": false,
+        "confirm": true,
         "changed_by": "cli"
       }
     },

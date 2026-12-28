@@ -32,7 +32,7 @@ def _defaults() -> dict[str, Any]:
         # `git.base`: the base branch (absent: `origin/HEAD`, else `main` or `master`). `git.code_scanning`: what a
         # pull request's new code scanning alerts do: `off` (not read), `warn` (shown) or `block` (stop the merge).
         # `git.ci_fix`: `once` (default: one automatic rework per failure cycle) or `off`.
-        "git": {"pr_on_done": "offer", "integrate": "pr", "cleanup": "ask", "code_scanning": "warn",
+        "git": {"cleanup": "ask", "code_scanning": "warn",
                 "ci_fix": "once"},
         # Where task workspaces are made (`root`, absent: `<repo>-worktrees` next to the repo), the untracked
         # files copied into each (`copy`, globs) and the commands run when one is made (`setup`) and removed
@@ -87,8 +87,6 @@ OLD_MODEL_KEYS = ("lead_model", "lead_effort", "reviewer_model", "reviewer_effor
 REVIEW_MODES = ("auto", "always", "never")
 # The two review types before 3.5, now one `[review] mode`; still read, and moved by `init`.
 OLD_REVIEW_KEYS = ("quality", "conformance")
-PR_MODES = ("offer", "always", "never")
-INTEGRATE_MODES = ("pr", "merge")
 CLEANUP_MODES = ("ask", "always", "never")
 CODE_SCANNING_MODES = ("off", "warn", "block")
 CI_FIX_MODES = ("once", "off")
@@ -200,8 +198,6 @@ def _validate(config: dict[str, Any]) -> None:
     if not isinstance(instructions, list) or not all(_relative_path(p) for p in instructions):
         raise _invalid("review.instructions must be a list of repository-relative file paths, "
                        f"got {instructions!r}")
-    _choice("git.pr_on_done", config["git"]["pr_on_done"], PR_MODES)
-    _choice("git.integrate", config["git"]["integrate"], INTEGRATE_MODES)
     _choice("git.cleanup", config["git"]["cleanup"], CLEANUP_MODES)
     _choice("git.code_scanning", config["git"]["code_scanning"], CODE_SCANNING_MODES)
     _choice("git.ci_fix", config["git"]["ci_fix"], CI_FIX_MODES)

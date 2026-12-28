@@ -592,11 +592,11 @@ def test_no_new_provider_literals() -> None:
 
 
 def test_pilot_safety_boundaries() -> None:
-    """Pin `app/pilot.py`'s imports (no approval, unblock, recover, mark_merged) and the five action names."""
+    """Pin `app/pilot.py`'s imports (no approval, unblock, recover, mark_merged) and the four action names."""
     from swfactory.app import pilot as app_pilot
     from swfactory.domain import pilot as domain_pilot
 
-    expected_actions = ("start", "resume", "publish", "ci_fix", "merge")
+    expected_actions = ("start", "resume", "ci_fix", "merge")
     assert domain_pilot.ACTIONS == expected_actions
     assert app_pilot.ACTIONS == expected_actions
 

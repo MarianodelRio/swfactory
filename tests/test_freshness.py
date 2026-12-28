@@ -9,6 +9,7 @@ import pytest
 from conftest import TASK, cli, git
 from review_support import prove
 from review_support import reviewed as _reviewed
+from test_integrate import publish_merge
 from test_review_contract import deliver, status
 from test_review_runs import ctx as ctx  # noqa: F401
 from test_review_runs import working as working  # noqa: F401
@@ -276,28 +277,26 @@ def test_to_merge_task_refuses_verify_when_freshness_keeps_evidence(ctx, tmp_pat
     assert refused["error"]["code"] == "invalid_transition"
 
 
-@pytest.mark.parametrize("incoming,task_files,extra_cfg,after_update,pr_on_done,ci,expected_verify", [
-    ({"docs/guide.md": "d\n"}, [], {}, "local", "offer", False, "keep"),
-    ({"docs/guide.md": "d\n"}, [], {}, "ci", "offer", True, "keep"),
-    ({"src/other.py": "o = 1\n"}, [], {}, "local", "offer", False, "repeat"),
-    ({"src/other.py": "o = 1\n"}, [], {}, "local", "offer", True, "repeat"),
-    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "offer", False, "repeat"),
-    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "never", True, "repeat"),
-    ({"src/other.py": "o = 1\n"}, [], {}, "ci", "offer", True, "keep"),
-    ({"src/a.py": "a = 2\n"}, ["src/a.py"], {}, "ci", "offer", True, "repeat"),
-    ({"pyproject.toml": "[project]\n"}, [], {}, "ci", "offer", True, "repeat"),
-    ({"config/app.yaml": "a: 1\n"}, [], {}, "ci", "offer", True, "repeat"),
-    ({"db/migrations/001.sql": "select 1;\n"}, [], {}, "ci", "offer", True, "repeat"),
+@pytest.mark.parametrize("incoming,task_files,extra_cfg,after_update,ci,expected_verify", [
+    ({"docs/guide.md": "d\n"}, [], {}, "local", False, "keep"),
+    ({"docs/guide.md": "d\n"}, [], {}, "ci", True, "keep"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "local", False, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "local", True, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "ci", False, "repeat"),
+    ({"src/other.py": "o = 1\n"}, [], {}, "ci", True, "keep"),
+    ({"src/a.py": "a = 2\n"}, ["src/a.py"], {}, "ci", True, "repeat"),
+    ({"pyproject.toml": "[project]\n"}, [], {}, "ci", True, "repeat"),
+    ({"config/app.yaml": "a: 1\n"}, [], {}, "ci", True, "repeat"),
+    ({"db/migrations/001.sql": "select 1;\n"}, [], {}, "ci", True, "repeat"),
     ({"src/auth/keys.py": "k = 1\n"}, [],
-     {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}}, "ci", "offer", True, "repeat"),
+     {"approvals": {"categories": {"auth": {"paths": ["src/auth/*"]}}}}, "ci", True, "repeat"),
 ])
-def test_after_update_ci_matrix(tmp_path, incoming, task_files, extra_cfg, after_update, pr_on_done, ci,
+def test_after_update_ci_matrix(tmp_path, incoming, task_files, extra_cfg, after_update, ci,
                                 expected_verify):
     root, since = _moved_base(tmp_path, incoming)
     cfg = config.load_config(root / ".factory/config.toml")
     cfg.update(extra_cfg)
     cfg["verify"]["after_update"] = after_update
-    cfg["git"]["pr_on_done"] = pr_on_done
     head = git("rev-parse", "HEAD", cwd=root)
     decision = freshness.decide(since, head, base="main", task_files=task_files, scope=[], cfg=cfg, cwd=root, ci=ci)
     assert decision.verify == expected_verify
@@ -352,10 +351,9 @@ def test_after_update_ci_keeps_passed_ci_check_and_tells_show_finish_and_publish
     body = json.loads((fake_gh.state / "prs.json").read_text())[0]["body"]
     assert "test-full" in body and "CI" in body
 
-    # With integrate = "merge", landing will not merge without CI checks when CI owes test-full.
-    cfg_path.write_text(cfg_path.read_text() + '\n[git]\nintegrate = "merge"\n', encoding="utf-8")
+    # A merge does not go ahead without CI checks when CI owes test-full.
     fake_gh.set_pr(1, checks=[])
-    code, merged = cli(capsys, "task", "publish", TASK)
+    code, merged = publish_merge()
     assert code == 0, merged
     assert merged["data"]["merged"] is False
     assert any("no CI checks" in w and "test-full" in w for w in merged["warnings"])

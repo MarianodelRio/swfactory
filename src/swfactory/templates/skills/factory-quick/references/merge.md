@@ -1,6 +1,6 @@
 # Merging a quick change
 
-1. Open the PR as for **PR** (`git push -u origin <branch>`, then `gh pr create --base <base> --fill`).
+1. The PR is already open (step 7 of the skill).
 2. If `git fetch origin` shows commits the branch lacks (`git rev-list --count HEAD..origin/<base>`),
     `git merge origin/<base>`, run step 4 again and push: its green checks were for the old base.
 3. Wait for the PR's checks (`gh pr checks <number> --watch`, at most about 30 minutes) and stop,

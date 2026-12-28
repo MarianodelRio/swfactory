@@ -43,7 +43,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   the repository has a faster affected-tests command, offer `quick` alongside `ci = true` so local
   `verify` runs the related tests and CI proves the full suite (warn when CI is not a required
   check; commands receive `SWFACTORY_BASE` and `SWFACTORY_CHANGED`, a file with one changed path
-  per line). When CI is required on pull requests (and `git.pr_on_done` is not `never`), also offer
+  per line). When CI is required on pull requests, also offer
   `[verify] after_update = "ci"` (default `"local"`): after an unrelated base update (`kind =
   "code"`), passed `ci = true` checks stay valid so the PR's CI confirms them instead of re-running
   locally. Never offer `quick` or `after_update = "ci"` without required CI on pull requests.
@@ -76,7 +76,7 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   `[verify] max_parallel` from `max(1, min(cores // busy_cores_of_heaviest_check,
   available_memory_mb // peak_memory_mb))` (or `1` when `busy_cores` or `peak_memory_mb` is
   `null`); note that other load on the machine during the trial distorts those numbers.
-  Also propose `[pilot] max_running` (tasks Pilot runs at once) from `doctor`'s `machine` (`cores`
+  Also propose `[pilot] max_running` (tasks Autopilot runs at once) from `doctor`'s `machine` (`cores`
   and `available_memory_mb`): `max(1, min(4, cores // 4, available_memory_gb // 4))`, fallback `2`
   when unknown, and say why in one line.
 - Alternatives: shared environment as it is, with its risk; isolate vs serialize; no hook; another
@@ -96,14 +96,14 @@ One answer per check (test, lint, typecheck, build, and per package in a monorep
   (they start from the base branch). Approving or rejecting a design commits to the local base
   branch directly and tries to push it; if a protected branch refuses the push, the commit stays
   local and `approve` warns that the base branch was not pushed.
-- Recommend: `pr` (the person merges) unless the team already merges without review. `merge` makes
-  a merge commit, so it needs that method allowed.
-- Alternatives: `merge`; publish `always`, `offer` or `never`; cleanup `ask`, `always`, `never`.
-- Changes: `[git] integrate`, `pr_on_done`, `cleanup`.
+- Recommend: `cleanup = "ask"`. The mode (Copilot or Autopilot), not the config, decides who merges;
+  swfactory merges with a merge commit, so that method must be allowed.
+- Alternatives: cleanup `always` or `never`.
+- Changes: `[git] cleanup`.
 - Code scanning, only when `doctor`'s `git.code_scanning` is `true` (the repository uses it; `false` or
   `null` means do not ask and write nothing): what a pull request's new alerts (open on the PR, not on
   the base) do: `warn` (shown on the board, in `status` and in `task publish`; the merge goes on), `block`
-  (swfactory's automatic merge stops and says why) or `off`. Alerts that cannot be read never stop a
+  (swfactory's merge stops and says why) or `off`. Alerts that cannot be read never stop a
   merge. Recommend `warn`; `block` if the repository already requires the code scanning check. Changes:
   `[git] code_scanning`.
 

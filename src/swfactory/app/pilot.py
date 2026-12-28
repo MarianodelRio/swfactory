@@ -8,26 +8,29 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from swfactory.app import planning, task_context
-from swfactory.app.pilot_actions import ACTIONS, PILOT_LEAD_NOTE, execute_action
+from swfactory.adapters import git
+from swfactory.app import planning, task_catalog, task_context
+from swfactory.app import why as app_why
+from swfactory.app.pilot_actions import ACTIONS, execute_action
 from swfactory.app.pilot_facts import RUNNING_STATES, UNSET, collect_facts, effective_max, facts_from_snapshot
 from swfactory.app.task_context import Context
 from swfactory.core import clock
 from swfactory.core.languages import say
 from swfactory.core.output import EXIT_PRECONDITION, EXIT_USAGE, FactoryError
 from swfactory.domain import pilot as domain_pilot
+from swfactory.domain import task_states
 from swfactory.store import pilot as store_pilot
 from swfactory.store import runs
 from swfactory.store.state import State
 
 __all__ = [
     "ACTIONS",
-    "PILOT_LEAD_NOTE",
     "RUNNING_STATES",
     "board_payload",
     "collect_facts",
     "execute_action",
     "facts_from_snapshot",
+    "request_merge",
     "set_mode",
     "set_paused",
     "status",
@@ -99,6 +102,7 @@ def board_payload(
         "max_running_source": max_source,
         "quota_threshold": int(pilot_state.get("quota_threshold") or domain_pilot.DEFAULT_QUOTA_THRESHOLD),
         "running": facts.running_count,
+        "merge_requests": sorted(pilot_state["merge_requests"]),
         "next": decision["next"],
         "engine": {
             "alive": engine["alive"],
@@ -144,6 +148,7 @@ def status(ctx: Context, *, full: bool = False) -> tuple[dict[str, Any], list[st
             "text": decision["next"]["text"],
         },
         "held": held,
+        "merge_requests": sorted(pilot_state["merge_requests"]),
         "recent": store_pilot.read_log(ctx.store.root, limit=None if full else 20),
     }
     return data, warnings
@@ -162,11 +167,11 @@ def status_summary(
     landing: Mapping[str, Any] | None = None,
     accounts: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Summary for `swfactory status`; None when mode is copilot and the engine has no error."""
+    """Summary for `swfactory status`; None when mode is copilot with no merge requested and no engine error."""
     pilot_state, warning = store_pilot.load(ctx.store.root)
     engine = store_pilot.engine_status(ctx.store.root)
     err = engine.get("error") or warning
-    if pilot_state["mode"] == "copilot" and not err:
+    if pilot_state["mode"] == "copilot" and not pilot_state["merge_requests"] and not err:
         return None
     max_running, _ = effective_max(pilot_state, cfg)
     facts, decision = _pilot_next(
@@ -187,6 +192,7 @@ def status_summary(
         "paused": pilot_state["paused"],
         "running": facts.running_count,
         "max_running": max_running,
+        "merge_requests": sorted(pilot_state["merge_requests"]),
         "next": {
             "task": decision["next"]["task"],
             "code": decision["next"]["code"],
@@ -210,7 +216,7 @@ def set_mode(
     confirm: bool = False,
     changed_by: str = "cli",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Switch Pilot mode (`copilot` | `pilot` | `autopilot`); `autopilot` requires `confirm=True`."""
+    """Switch the mode (`copilot` | `autopilot`); `autopilot` requires `confirm=True`."""
     if mode not in domain_pilot.MODES:
         raise FactoryError("usage_error", f"mode must be one of {', '.join(domain_pilot.MODES)}", EXIT_USAGE,
                            next="swfactory pilot mode --help")
@@ -224,19 +230,19 @@ def set_mode(
     if quota_threshold is not None and not 50 <= quota_threshold <= 100:
         raise FactoryError("usage_error", "quota_threshold must be between 50 and 100", EXIT_USAGE,
                            next="swfactory pilot mode --help")
-    if mode in ("pilot", "autopilot") and task_context.opener(ctx).name == "manual":
+    if mode == "autopilot" and task_context.opener(ctx).name == "manual":
         raise FactoryError(
             "manual_opener",
-            "Pilot mode cannot start when [terminal] open resolves to 'manual'",
+            "Autopilot cannot start when [terminal] open resolves to 'manual'",
             EXIT_PRECONDITION,
             next="configure [terminal] open in .factory/config.toml (or start Orca / a terminal)",
         )
 
     cfg = task_context.task_config(ctx)
-    if mode in ("pilot", "autopilot") and not (store_pilot.read(ctx.store.root).get("lead") or cfg["agents"]["lead"]):
+    if mode == "autopilot" and not (store_pilot.read(ctx.store.root).get("lead") or cfg["agents"]["lead"]):
         raise FactoryError(
             "lead_missing",
-            "Pilot needs to know which agent starts the tasks",
+            "Autopilot needs to know which agent starts the tasks",
             EXIT_PRECONDITION,
             next='set it in .factory/config.toml: [agents] lead = "claude" (or codex, antigravity)',
         )
@@ -314,13 +320,55 @@ def retry(ctx: Context, task: str, *, changed_by: str = "cli") -> tuple[dict[str
     return {"task": task, "retried": found}, []
 
 
+def request_merge(ctx: Context, task_id: str, *, changed_by: str = "cli") -> tuple[dict[str, Any], list[str]]:
+    """Ask the engine to merge a finished task: it merges once CI and the review gates pass, in both modes.
+    The request covers the work the task has now; asking again also clears an earlier failure."""
+    task, record = task_catalog.started_task(task_id, ctx)
+    if record["state"] == "done":
+        return {"task": task_id, "state": "done", "merge_requested": False}, [f"{task_id} was already merged"]
+    if record["state"] != "to_merge":
+        task_states.reject(record, "merge", f"it is {record['state']}; only a finished task can be merged")
+    if not git.has_remote("origin", ctx.main_checkout):
+        workspace = record["workspace"]
+        assert workspace is not None
+        branch = workspace["branch"]
+        raise FactoryError("no_remote", f"there is no `origin` remote, so there is no pull request: merge {branch} "
+                           "into the base branch yourself", EXIT_PRECONDITION)
+    held = {tid: entry for tid, entry in (store_pilot.read(ctx.store.root).get("held") or {}).items()
+            if tid != task_id}
+    found = app_why.explain_task(task, record, ctx, ask_ci=True, pilot_held=held)
+    if found["code"] in domain_pilot.REQUEST_BLOCKERS:
+        raise FactoryError("merge_blocked", f"{task_id} cannot be merged: {found['text']} {found['next']}",
+                           EXIT_PRECONDITION, next=found.get("command"))
+    commits = record.get("commits") or []
+
+    def apply(state: dict[str, Any]) -> dict[str, Any]:
+        state["merge_requests"][task_id] = {"at": clock.now(), "by": changed_by,
+                                            "commit": commits[-1] if commits else None}
+        state["held"].pop(task_id, None)
+        state["tries"].pop(f"{task_id} merge", None)
+        return state
+
+    updated = store_pilot.update(ctx.store.root, apply)
+    store_pilot.append_log(ctx.store.root, {
+        "at": updated["merge_requests"][task_id]["at"],
+        "mode": updated["mode"],
+        "action": "merge",
+        "task": task_id,
+        "outcome": "requested",
+        "code": None,
+        **_said_fields(say("Merge of {task} requested.", task=task_id)),
+        "changed_by": changed_by,
+        "error": None,
+    })
+    return {"task": task_id, "state": "to_merge", "merge_requested": True}, []
+
+
 def _said_fields(said: dict[str, Any]) -> dict[str, Any]:
     return {"text": said["text"], "msg": said["msg"]}
 
 
 def _mode_said(mode: str, most: int) -> dict[str, Any]:
-    if mode == "pilot":
-        return _said_fields(say("Mode: Pilot, up to {n} at once.", n=most))
     if mode == "autopilot":
         return _said_fields(say("Mode: Autopilot, up to {n} at once.", n=most))
     return _said_fields(say("Mode: Copilot."))

@@ -24,8 +24,8 @@ step. `--full` (next to `--json`, on every command) returns everything.
 | Command | Compact output |
 |---|---|
 | `task show` | id, title, state, reason, branch, workspace path, next step, `why`, criteria verified and pending, `review_status`, checks (`pass`, `fail`, `not_run`, `stale`), PR, last checkpoint, `unpublished`, `ci_fix`, and for a claimed, unfinished task its models, `sensitive`, `behind` (base commits the branch lacks), `freshness`, `verify_lock`, an open rework, the usage limit that blocks it |
-| `status` | summary counts; each task's id, state, next step, `why` (for unfinished tasks), `verify_lock`, `unpublished` and, when there is something, attention; `changes` (`why` per open change); `pilot` when active or stopped with an error (`--full` adds `lingering_agents`: agents still running for a done task) |
-| `pilot status` | Pilot mode, pause state, `max_running`, `quota_threshold`, engine liveness, `next`, `held`, and last 20 `recent` decisions (`--full` returns all `recent` entries) |
+| `status` | summary counts; each task's id, state, next step, `why` (for unfinished tasks), `verify_lock`, `unpublished`, `merge_requested` and, when there is something, attention; `changes` (`why` per open change); `pilot` (with `merge_requests`) in Autopilot, while a merge is requested, or with an error (`--full` adds `lingering_agents`: agents still running for a done task) |
+| `pilot status` | mode, pause state, pending `merge_requests`, `max_running`, `quota_threshold`, engine liveness, `next`, `held`, and last 20 `recent` decisions (`--full` returns all `recent` entries) |
 | `task list` | id, title and state |
 | `doctor` | problems, warnings, whether the Factory is installed and the check commands |
 | `init --plan` | the plan without diffs (same plan id) |
@@ -67,8 +67,8 @@ remote moved too, it only warns: pull it yourself.
   `swfactory task rework <task> --feedback "…"` and launches the agent for the new attempt; for a
   failed GitHub Actions CI run, `swfactory task rework <task> --ci` starts one automatic fix attempt
   when `[git] ci_fix = "once"`.
-- **Pilot mode** (`swfactory pilot mode`, `pilot pause`, `pilot continue`, `pilot status`): see
-  [Pilot mode](pilot.md).
+- **Copilot and Autopilot** (`swfactory pilot mode`, `pilot pause`, `pilot continue`, `pilot status`,
+  `task merge`): see [Copilot and Autopilot](pilot.md).
 
 ## Answering an agent that asks
 

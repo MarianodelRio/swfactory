@@ -1,4 +1,4 @@
-"""Task finishing: closing gates, scope checks, and optional auto-publish.
+"""Task finishing: closing gates, scope checks, and publishing the pull request.
 
 Raises FactoryError with these codes:
 - gates_not_met (EXIT_PRECONDITION): `finish` with closing criteria unmet; `details` lists them.
@@ -13,19 +13,18 @@ from swfactory.adapters import git
 from swfactory.app import (
     review_status,
     task_approvals,
-    task_branch,
     task_cards,
     task_catalog,
     task_context,
     task_evidence,
     task_execution,
     task_publish,
-    task_views,
 )
 from swfactory.app.task_context import Context
 from swfactory.core import file_policy
 from swfactory.core.output import EXIT_PRECONDITION, FactoryError, mask_secrets
 from swfactory.domain import review_policy, task_states
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 
@@ -131,34 +130,35 @@ def finish(task_id: str, memory: str, ctx: Context, summary: str = "") -> tuple[
                         "run `swfactory task update` and verify again")
     if cfg["review"]["mode"] != "never" and review_status.missing_whole_change_review(task, updated, ctx):
         warnings.append("no review covered the whole change")
-    pr_on_done = str(cfg["git"]["pr_on_done"])
-    integrate = task_views.integrate_mode(task, cfg)
     warnings += task_cards.card(task, updated, ctx)
-    published: dict[str, Any] | None = None
-    next_step: str | None = None
-    if pr_on_done == "always" and integrate == "pr":
-        try:
-            published, pub_warnings = task_publish.publish(task_id, ctx)
-            warnings += pub_warnings
-            next_step = published.get("next_step")
-        except FactoryError as exc:
-            warnings.append(f"finished, but publishing failed: {exc.message}")
-            next_step = f"swfactory task publish {task_id}"
-    else:
-        ws = updated["workspace"]
-        assert ws is not None
-        warnings += task_branch.push_quietly(ws["branch"], ctx)
-        if pr_on_done in ("offer", "always"):
-            next_step = f"swfactory task publish {task_id}"
+    published, next_step, more = _publish(task_id, updated, base, ctx)
+    warnings += more
     data = {
         "task": task_id, "state": "to_merge", "memory": memory, "scope_warnings": out_of_scope,
-        "notes": delivered, "open_findings": unfixed, "published": published,
+        "notes": delivered, "open_findings": unfixed, "published": published, "next_step": next_step,
+        "mode": store_pilot.read(ctx.store.root)["mode"],
     }
     if clean_summary:
         data["summary"] = clean_summary
-    if next_step:
-        data["next_step"] = next_step
     return data, warnings
+
+
+def _publish(task_id: str, record: State, base: str,
+             ctx: Context) -> tuple[dict[str, Any] | None, str, list[str]]:
+    """Every finished task ends in a pull request. Answers what was published, what comes next and the
+    warnings; a repository without `origin` is merged by the person, locally."""
+    ws = record["workspace"]
+    assert ws is not None
+    if not git.has_remote("origin", ctx.main_checkout):
+        return None, (f"there is no `origin` remote: the person merges {ws['branch']} into {base}; "
+                      "it then shows as merged by itself"), []
+    try:
+        published, warnings = task_publish.publish(task_id, ctx)
+    except FactoryError as exc:
+        return None, f"swfactory task publish {task_id}", [f"finished, but publishing failed: {exc.message}"]
+    if pull_request := published.get("pull_request"):
+        return published, task_publish.who_merges(task_id, pull_request["number"], ctx), warnings
+    return published, f"no pull request was opened: the person opens it against {base}", warnings
 
 
 def _outside_scope(task: dict[str, Any], files: list[str], cfg: dict[str, Any]) -> list[str]:

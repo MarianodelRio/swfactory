@@ -90,9 +90,9 @@ want(held("usage_limit", { can_resume: true, can_relaunch: true }),
   ["Resume", "Relaunch on the active account", "Retry"]);
 want(held("ci_failed", { state: "to_merge", column: "in_review", ci_fix_mode: "auto" }),
   ["Fix CI", "Request changes", "Retry"]);
-want(held("ready_to_merge", { state: "to_merge", column: "in_review", integrate: "merge",
+want(held("ready_to_merge", { state: "to_merge", column: "in_review",
   ci: { status: "passed" }, pull_request: { number: 5, url: "https://github.com/o/r/pull/5" } }),
-  ["Publish", "Retry"]);
+  ["Request changes", "Retry"]);
 const todo = held("ready_to_start", { state: "ready", column: "todo" });
 want(todo, ["Start", "Retry"]);
 if (!JSON.stringify(todo.children.map((c) => c.children.map((s) => s.attrs && s.attrs.style))).includes("--red")) {
@@ -109,7 +109,7 @@ def test_a_held_task_is_counted_and_alerted(working, home) -> None:  # noqa: F81
     tid = collect(working, home)["tasks"][0]["id"]
 
     def apply(state: dict) -> dict:
-        state["mode"] = "pilot"
+        state["mode"] = "autopilot"
         state["held"] = {tid: {"action": "start", "error": "boom", "at": AT}}
         return state
 
@@ -127,7 +127,7 @@ def test_a_merge_hold_stays_on_the_card_when_the_merge_label_changes() -> None:
     assert domain_why.explain_task(held, AT)["code"] == "pilot_held"
 
 
-def test_switching_pilot_to_copilot_keeps_held_tasks_visible(working, home) -> None:  # noqa: F811
+def test_switching_autopilot_to_copilot_keeps_held_tasks_visible(working, home) -> None:  # noqa: F811
     from swfactory.app import task_context
     from swfactory.store.state import TaskStore
 
@@ -136,7 +136,7 @@ def test_switching_pilot_to_copilot_keeps_held_tasks_visible(working, home) -> N
     tid = collect(working, home)["tasks"][0]["id"]
 
     def apply(state: dict) -> dict:
-        state["mode"] = "pilot"
+        state["mode"] = "autopilot"
         state["held"] = {tid: {"action": "start", "error": "boom", "at": AT}}
         return state
 

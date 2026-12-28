@@ -6,7 +6,7 @@ import json
 import pytest
 from conftest import TASK, cli, show
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import set_git
+from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.app import landing
@@ -40,16 +40,15 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def opened(finished, fake_gh, capsys):  # noqa: F811
-    """A task published in `pr` mode (PR #1 open), then switched to `merge`."""
+    """A published task (PR #1 open), to be merged by the engine."""
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0, out
-    set_git(finished["repo"], integrate="merge")
     return finished
 
 
 @pytest.fixture
 def pr_opened(finished, fake_gh, capsys):  # noqa: F811
-    """A task published in `pr` mode (PR #1 open), to be published again with `--wait-ci`."""
+    """A published task (PR #1 open), to be published again with `--wait-ci`."""
     code, out = cli(capsys, "task", "publish", TASK)
     assert code == 0, out
     return finished
@@ -65,6 +64,11 @@ def publish(capsys, *argv):
     return out
 
 
+def merging(wait_ci=0):
+    """The engine's merge, as `publish` answers it."""
+    return publish_merge(wait_ci)[1]
+
+
 def assert_not_merged(out, fake_gh, store):
     assert (out["data"]["merged"], out["data"]["state"]) == (False, "to_merge")
     assert store.read_task(TASK)["state"] == "to_merge"
@@ -74,7 +78,7 @@ def assert_not_merged(out, fake_gh, store):
 @pytest.mark.parametrize("bucket", ["fail", "cancel"])
 def test_publish_ci_failed_is_not_merged(opened, fake_gh, capsys, clock, bucket):
     fake_gh.set_pr(1, checks=[{"name": "test", "bucket": bucket}, *RUNNING[1:]])
-    out = publish(capsys, "--wait-ci", "5")
+    out = merging(5)
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"] == {"status": "failed", "failed": ["test"], "pending": []}
     assert any("test" in w and "failed" in w for w in out["warnings"])
@@ -85,7 +89,7 @@ def test_publish_ci_failed_is_not_merged(opened, fake_gh, capsys, clock, bucket)
 @pytest.mark.real_fakes  # gh's exit 8 and its stdout, from a real process
 def test_publish_ci_pending_without_wait_is_not_merged(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=RUNNING)
-    out = publish(capsys)
+    out = merging()
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"] == {"status": "pending", "failed": [], "pending": ["test"]}
     assert any("--wait-ci" in w and "publish" in w for w in out["warnings"])
@@ -95,7 +99,7 @@ def test_publish_ci_pending_without_wait_is_not_merged(opened, fake_gh, capsys, 
 
 def test_publish_ci_waits_and_merges_once_green(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=[RUNNING, RUNNING, GREEN])
-    out = publish(capsys, "--wait-ci", "5")
+    out = merging(5)
     assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert out["data"]["ci"]["status"] == "passed"
     assert clock.slept == [30, 30]
@@ -103,14 +107,14 @@ def test_publish_ci_waits_and_merges_once_green(opened, fake_gh, capsys, clock):
 
 def test_publish_ci_waits_and_stops_when_it_turns_red(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=[RUNNING, RED])
-    out = publish(capsys, "--wait-ci", "5")
+    out = merging(5)
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"]["failed"] == ["test"]
 
 
 def test_publish_ci_wait_limit(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=RUNNING)
-    out = publish(capsys, "--wait-ci", "1")
+    out = merging(1)
     assert_not_merged(out, fake_gh, opened["store"])
     assert clock.slept == [30, 30]
     assert any("still running" in w and "--wait-ci" in w for w in out["warnings"])
@@ -118,21 +122,21 @@ def test_publish_ci_wait_limit(opened, fake_gh, capsys, clock):
 
 def test_publish_ci_green_merges(opened, fake_gh, capsys):
     fake_gh.set_pr(1, checks=GREEN)
-    out = publish(capsys)
+    out = merging()
     assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert out["data"]["ci"] == {"status": "passed", "failed": [], "pending": []}
 
 
 def test_publish_ci_none_right_after_the_push_is_pending(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=[])
-    out = publish(capsys)
+    out = merging()
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"]["status"] == "pending"
 
 
 def test_publish_ci_none_after_the_grace_merges(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks=[])
-    out = publish(capsys, "--wait-ci", "5")
+    out = merging(5)
     assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert out["data"]["ci"] == {"status": "none", "failed": [], "pending": []}
     assert sum(clock.slept) >= landing.CI_GRACE_SECONDS
@@ -141,27 +145,27 @@ def test_publish_ci_none_after_the_grace_merges(opened, fake_gh, capsys, clock):
 def test_publish_without_ci_merges_on_a_later_try_once_the_grace_passed(opened, fake_gh, capsys, clock):
     """No waiting at all (Autopilot): the grace counts from the first publish, not from this one."""
     fake_gh.set_pr(1, checks=[])
-    first = publish(capsys)
+    first = merging()
     assert (first["data"]["merged"], first["data"]["reason"]) == (False, "ci_pending")
     since = opened["store"].read_task(TASK)["ci_since"]
-    assert publish(capsys)["data"]["reason"] == "ci_pending"  # still within the grace
+    assert merging()["data"]["reason"] == "ci_pending"  # still within the grace
     assert opened["store"].read_task(TASK)["ci_since"] == since
     opened["store"].update_task(
         TASK, lambda s: {**s, "ci_since": {**s["ci_since"], "at": "2026-01-01T00:00:00Z"}}, "test")
-    out = publish(capsys)
+    out = merging()
     assert (out["data"]["merged"], out["data"]["state"]) == (True, "done")
     assert "reason" not in out["data"]
 
 
 def test_publish_ci_unreadable_is_not_merged(opened, fake_gh, capsys, clock):
     fake_gh.set_pr(1, checks_error="HTTP 502: Bad Gateway")
-    out = publish(capsys)
+    out = merging()
     assert_not_merged(out, fake_gh, opened["store"])
     assert out["data"]["ci"] is None
     assert any("502" in w for w in out["warnings"])
 
 
-def test_publish_ci_is_not_read_in_pr_mode_without_wait(finished, fake_gh, capsys):  # noqa: F811
+def test_publish_ci_is_not_read_without_wait(finished, fake_gh, capsys):  # noqa: F811
     out = publish(capsys)
     assert out["data"]["ci"] is None and "next_step" not in out["data"]
     assert not [c for c in fake_gh.calls() if c[:2] == ["pr", "checks"]]
@@ -174,16 +178,16 @@ def published_waiting(capsys, fake_gh, minutes="5"):
     return out
 
 
-def test_pr_mode_wait_passed(pr_opened, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_wait_passed(pr_opened, fake_gh, capsys, clock):  # noqa: F811
     fake_gh.set_pr(1, checks=GREEN)
     out = published_waiting(capsys, fake_gh)
     assert out["data"]["ci"] == {"status": "passed", "failed": [], "pending": []}
-    assert "the person merges PR #1" in out["data"]["next_step"]
+    assert f"swfactory task merge {TASK}" in out["data"]["next_step"]
     assert pr_opened["store"].read_task(TASK)["state"] == "to_merge"
     assert not clock.slept
 
 
-def test_pr_mode_wait_failed_is_not_an_error(pr_opened, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_wait_failed_is_not_an_error(pr_opened, fake_gh, capsys, clock):  # noqa: F811
     fake_gh.set_pr(1, checks=[RUNNING, RED])
     out = published_waiting(capsys, fake_gh)
     assert out["data"]["ci"]["failed"] == ["test"]
@@ -191,7 +195,7 @@ def test_pr_mode_wait_failed_is_not_an_error(pr_opened, fake_gh, capsys, clock):
     assert any("CI failed" in w for w in out["warnings"])
 
 
-def test_pr_mode_wait_pending_at_the_end_of_the_time(pr_opened, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_wait_pending_at_the_end_of_the_time(pr_opened, fake_gh, capsys, clock):  # noqa: F811
     fake_gh.set_pr(1, checks=RUNNING)
     out = published_waiting(capsys, fake_gh, "1")
     assert out["data"]["ci"]["status"] == "pending"
@@ -199,22 +203,22 @@ def test_pr_mode_wait_pending_at_the_end_of_the_time(pr_opened, fake_gh, capsys,
     assert "--wait-ci" in out["data"]["next_step"] and "still running" in out["data"]["next_step"]
 
 
-def test_pr_mode_wait_without_ci_returns_after_the_grace(pr_opened, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_wait_without_ci_returns_after_the_grace(pr_opened, fake_gh, capsys, clock):  # noqa: F811
     fake_gh.set_pr(1, checks=[])
     out = published_waiting(capsys, fake_gh, "30")
     assert out["data"]["ci"] == {"status": "none", "failed": [], "pending": []}
     assert landing.CI_GRACE_SECONDS <= sum(clock.slept) < 5 * 60
-    assert "the person merges" in out["data"]["next_step"]
+    assert "swfactory task merge" in out["data"]["next_step"]
 
 
-def test_pr_mode_wait_unreadable_ci_is_a_warning(pr_opened, fake_gh, capsys, clock):  # noqa: F811
+def test_publish_wait_unreadable_ci_is_a_warning(pr_opened, fake_gh, capsys, clock):  # noqa: F811
     fake_gh.set_pr(1, checks_error="HTTP 502: Bad Gateway")
     out = published_waiting(capsys, fake_gh, "1")
     assert out["data"]["ci"] is None
     assert any("502" in w for w in out["warnings"]) and "502" in out["data"]["next_step"]
 
 
-def test_pr_mode_wait_notices_a_merge_by_the_person(pr_opened, fake_gh, capsys, clock, monkeypatch):  # noqa: F811
+def test_publish_wait_notices_a_merge_by_the_person(pr_opened, fake_gh, capsys, clock, monkeypatch):  # noqa: F811
     fake_gh.set_pr(1, checks=RUNNING)
     sleep = clock.sleep
 
@@ -230,7 +234,7 @@ def test_pr_mode_wait_notices_a_merge_by_the_person(pr_opened, fake_gh, capsys, 
     assert not merges(fake_gh)
 
 
-def test_pr_mode_wait_without_gh_is_as_before(finished, capsys, clock, monkeypatch, tmp_path):  # noqa: F811
+def test_publish_wait_without_gh_is_as_before(finished, capsys, clock, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setenv("SWFACTORY_GH", str(tmp_path / "no-such-gh"))
     out = publish(capsys, "--wait-ci", "5")
     assert out["data"]["pull_request"] is None and out["data"]["ci"] is None
@@ -263,5 +267,7 @@ def test_ci_status_is_null_when_published_without_a_pr(finished, capsys, monkeyp
 
 
 def test_ci_status_is_absent_before_publishing(finished, fake_gh, capsys):  # noqa: F811
+    finished["store"].update_task(  # as if publishing at finish had failed
+        TASK, lambda s: {k: v for k, v in s.items() if k not in ("pull_request", "published_at", "ci_since")}, "x")
     assert "ci" not in show(capsys)
     assert json.dumps(fake_gh.calls()).count('"checks"') == 0

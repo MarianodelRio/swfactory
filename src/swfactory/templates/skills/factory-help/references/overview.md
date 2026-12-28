@@ -22,8 +22,18 @@ repository — designs, commits, PRs, docs, memory — follows `[language] artif
 
 design → "approve CHG-12" → `/factory-build 12.1` (workspace, branch pushed, lead agent) → tests,
 code, checkpoints → verify (checks and every criterion, with evidence) → review → memory →
-finish (`to_merge`) → publish: a PR the person merges, or a merge right away (the task's
-`integrate`) → `done` once merged → tasks that depended on it become `ready` → remove the workspace.
+finish (`to_merge`, its pull request opened) → merge → `done` → tasks that depended on it become `ready`
+→ remove the workspace.
+
+## Modes
+
+The mode decides who starts tasks and who merges them (`swfactory pilot status` says which is on;
+switch it on the board or with `swfactory pilot mode`).
+
+- **Copilot** (default): you start tasks; a finished task gets its PR; you ask to merge it
+  ("merge 12.1", `swfactory task merge`), or merge it on GitHub.
+- **Autopilot**: the factory starts tasks from To do (up to N), fixes a red CI once, resumes after a
+  usage limit, and merges, while the board runs.
 
 ## Ids
 
@@ -49,14 +59,15 @@ They can be typed short: `12`, `12.1`. Ids like `CHG-0012-01` from earlier versi
   always explicit; "OK", "go ahead", "vale" do not count.
 - "leave a note on 12.1: …", "pause 12.1" ("deja una nota en 12.1: …", "pausa 12.1").
 - "recover 12.1", "relaunch 12.1 with claude" ("recupera 12.1", "relanza 12.1 con claude").
-- "12.1 is already merged" ("12.1 ya está mergeada"), "sync" ("sincroniza").
+- "merge 12.1" ("fusiona 12.1"), "12.1 is already merged" ("12.1 ya está mergeada"), "sync"
+  ("sincroniza").
 - "open the board", "how is everything going?", "how is the memory?" ("abre el tablero",
   "¿cómo va todo?", "¿cómo está la memoria?").
 
 ## Configuration (`.factory/config.toml`)
 
 `[checks]` test, lint, typecheck, build · `[review]` `mode` (`auto`/`always`/`never`),
-`max_failed_rounds` · `[git]` `pr_on_done` (`offer`/`always`/`never`), `integrate` (`pr`/`merge`),
+`max_failed_rounds` · `[git]`
 `cleanup` (`ask`/`always`/`never`) · `[agents]` default providers · `[terminal]` `open` (`auto`, `orca`, `manual` or a terminal)
 · `[workspace]` `root`, `copy`, `setup`, `archive` · `[models.<provider>]` model and
 effort per role · `[board]` port, idle minutes · `[language]` `artifacts` · `[docs.adr]` ·

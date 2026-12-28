@@ -4,7 +4,7 @@ import json
 
 from conftest import TASK, cli, git
 from test_finish import ready_to_finish as ready_to_finish  # noqa: F401
-from test_integrate import set_git
+from test_integrate import publish_merge
 from test_publish import done as finished  # noqa: F401
 
 from swfactory.adapters import git as swgit
@@ -46,12 +46,11 @@ def test_the_mark_is_not_taken_for_ci(finished, fake_gh, capsys, monkeypatch):  
     cli(capsys, "task", "publish", TASK)
     fake_gh.set_pr(1, checks=[MARK])
     assert swgit.pr_checks(1, finished["repo"].root)["status"] == "none"
-    set_git(finished["repo"], integrate="merge")
     finished["repo"].commit("late.txt", "x\n", "base moved")  # merged into the branch: a commit never tested
     git("push", "-q", "origin", "main", cwd=finished["repo"].root)
     monkeypatch.setattr("swfactory.app.task_execution.run_checks", lambda cwd, ctx: (
         {"passed": False, "checks": {"test": {"status": "failed"}}, "skipped": []}, []))
-    _, out = cli(capsys, "task", "publish", TASK)
+    _, out = publish_merge()
     assert not out["data"]["merged"] and "project checks do not pass" in out["data"]["next_step"]
 
 

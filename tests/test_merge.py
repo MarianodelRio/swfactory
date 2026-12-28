@@ -18,7 +18,7 @@ def row(capsys, task):
 def test_finished_task_waits_to_be_merged(finished, capsys):  # noqa: F811
     task, _ = row(capsys, TASK)
     assert task["state"] == "to_merge"
-    assert task["next_step"] == f"swfactory task publish {TASK}"
+    assert "is pushed: open its PR or merge it into main" in task["next_step"]
     dependent, _ = row(capsys, DEPENDENT)
     assert (dependent["state"], dependent["reason"]) == ("pending", f"waiting for {TASK} to be merged into main")
 

@@ -20,12 +20,12 @@ changes, and unblock, recover or clean up a task. See [the board](guide/board.md
 ## Can it run unattended?
 
 Partly. Once you approve a design and start its tasks, each agent builds, verifies and gets its
-work reviewed on its own, and several tasks run in parallel. With **Pilot** mode on, the board
-also starts To do tasks, resumes after usage limits, opens pull requests and retries a clear CI
-failure once; **Autopilot** also merges finished pull requests when CI and reviews pass. Still, it
-always stops at the gates that are yours: a design starts only after your explicit approval,
-sensitive files need your approval, and a blocked or asking agent waits for your answer. See
-[Pilot mode](guide/pilot.md) and [safety rules](guide/safety.md).
+work reviewed on its own, and several tasks run in parallel. With **Autopilot** on, the board also
+starts To do tasks, resumes after usage limits, retries a clear CI failure once and merges finished
+pull requests when CI and reviews pass. Still, it always stops at the gates that are yours: a design
+starts only after your explicit approval, sensitive files need your approval, and a blocked or asking
+agent waits for your answer. See [Copilot and Autopilot](guide/pilot.md) and
+[safety rules](guide/safety.md).
 
 ## Does it send my code anywhere?
 
@@ -34,9 +34,8 @@ agents and your Git remote already send it.
 
 ## Can it merge or deploy by itself?
 
-It never deploys or force-pushes. It merges only when you chose it (`integrate: merge` in the
-design or in `.factory/config.toml`, *Merge* in `/factory-quick`, or **Autopilot** mode with
-`swfactory pilot mode autopilot --confirm`); otherwise it opens a pull request for you. See
+It never deploys or force-pushes. Every finished task ends in a pull request; it is merged when you
+ask for it, or by itself only with **Autopilot** on (`swfactory pilot mode autopilot --confirm`). See
 [safety rules](guide/safety.md).
 
 ## Does it work on an existing repository?

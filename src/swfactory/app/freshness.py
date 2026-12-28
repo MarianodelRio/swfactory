@@ -106,8 +106,7 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], scope: li
            cwd: Path, ci: bool = False) -> Decision:
     """What the evidence taken at `since` needs now that the branch is at `head`. `base` is the base branch's
     name; `task_files` the files the task changed and `scope` its path globs. With `ci=True`, a passed `ci = true`
-    check stays valid across an unrelated `code` base move when `[verify] after_update = "ci"` and the repository
-    uses a PR flow."""
+    check stays valid across an unrelated `code` base move when `[verify] after_update = "ci"`."""
     if since == head:
         return Decision(since, head)
     try:
@@ -119,8 +118,7 @@ def decide(since: str, head: str, *, base: str, task_files: list[str], scope: li
     if kind in ("none", "records"):
         return Decision(since, head, incoming, kind)
     if kind == "code":
-        if (ci and cfg.get("verify", {}).get("after_update") == "ci"
-                and cfg.get("git", {}).get("pr_on_done") != "never"):
+        if ci and cfg.get("verify", {}).get("after_update") == "ci":
             return Decision(since, head, incoming, kind, "keep", "keep", ["the PR's CI confirms"])
         return Decision(since, head, incoming, kind, "repeat", "keep",
                         [f"{p}: code the task does not touch" for p in incoming if file_policy.behavioral(p, cfg)])

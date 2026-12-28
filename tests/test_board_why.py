@@ -150,11 +150,10 @@ const cases = [
     ...base,
     state: "to_merge",
     why: mkWhy("ready_to_merge", "Ready: PR #5.", "person", { next: "Review and merge." }),
-    integrate: "merge",
     ci: { status: "passed" },
     pull_request: { number: 5, url: "https://github.com/o/r/pull/5" },
     why_needs_you: true,
-  }, "teal", "Publish"],
+  }, "teal", "Request changes"],
   [{
     ...base,
     state: "to_merge",

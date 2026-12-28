@@ -11,7 +11,7 @@ function pilotButton(btn) {
   const dot = (color) => h("i", { class: "pilot-dot " + color, "aria-hidden": "true" });
   if (pilotStopped(p)) {
     btn.className = "btn sm ghost pilot-btn bad";
-    btn.replaceChildren(dot("red"), label(tr("Pilot stopped")));
+    btn.replaceChildren(dot("red"), label(tr("Engine stopped")));
     return;
   }
   btn.className = "btn sm ghost pilot-btn";
@@ -23,9 +23,7 @@ function pilotButton(btn) {
     btn.replaceChildren(dot("amber"), label(tr("Paused")));
     return;
   }
-  const full = p.mode === "autopilot"
-    ? tr("Autopilot · {running}/{max}", { running: p.running, max: p.max_running })
-    : tr("Pilot · {running}/{max}", { running: p.running, max: p.max_running });
+  const full = tr("Autopilot · {running}/{max}", { running: p.running, max: p.max_running });
   btn.replaceChildren(dot("green"), label(full), h("span", { class: "pilot-short num" }, `${p.running}/${p.max_running}`));
 }
 function pilotPanel() {
@@ -34,15 +32,12 @@ function pilotPanel() {
   const busy = Boolean(ui.pending["pilot:mode"] || ui.pending["pilot:pause"]
     || ui.pending["pilot:max"] || ui.pending["pilot:quota"]);
   const modeDesc = {
-    copilot: tr("Copilot: you start and merge"),
-    pilot: tr("Pilot: starts tasks from To do; you merge"),
+    copilot: tr("Copilot: you start tasks and ask to merge"),
     autopilot: tr("Autopilot: also merges when CI and reviews pass"),
   };
   const seg = h("div", { class: "seg pilot-seg", role: "group", "aria-label": tr("Execution mode") },
     h("button", { type: "button", "aria-pressed": String(p.mode === "copilot"), disabled: !canAct() || busy,
       onclick: () => act("pilot:mode", "api/pilot/mode", { mode: "copilot" }) }, tr("Copilot")),
-    h("button", { type: "button", "aria-pressed": String(p.mode === "pilot"), disabled: !canAct() || busy,
-      onclick: () => act("pilot:mode", "api/pilot/mode", { mode: "pilot" }) }, tr("Pilot")),
     h("button", { type: "button", "aria-pressed": String(p.mode === "autopilot"), disabled: !canAct() || busy,
       class: ui.armed["pilot:autopilot"] ? "pilot-auto armed" : "pilot-auto",
       onclick: () => {  // it merges on its own: a second click confirms

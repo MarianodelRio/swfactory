@@ -24,11 +24,10 @@ Agents say *done*. swfactory makes them show it. You approve each design; the ag
 by task in their own branches, test it, review each other's work and open a pull request with the
 evidence for every acceptance criterion.
 
-- **Autonomy you choose.** Steer every step, or switch to **Pilot** and the factory starts tasks,
-  resumes them after a usage limit and opens the pull requests on its own. **Autopilot** merges too.
+- **Autonomy you choose.** In **Copilot** you start each task and ask to merge it; in **Autopilot** the
+  factory starts tasks, resumes them after a usage limit and merges them on its own.
 - **Proof, not promises.** Each acceptance criterion comes with the test or command that shows it.
-  Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot
-  or automatic merging.
+  Nothing is approved without you, and nothing is merged without you unless you turn on Autopilot.
 - **Local and yours.** Runs on your machine with the agents you already use (Claude Code, Codex or
   Antigravity), in any terminal or in Orca, followed from a live board.
 

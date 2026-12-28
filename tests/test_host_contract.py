@@ -171,7 +171,7 @@ def test_fake_opener_and_host_through_claim_launch_focus_publish_and_close(
 ) -> None:
     created_openers, fake_host = fake_hosts
     (project.root / ".factory" / "config.toml").write_text(
-        '[terminal]\nopen = "fake-term"\n[git]\nintegrate = "pr"\n',
+        '[terminal]\nopen = "fake-term"\n',
         encoding="utf-8",
     )
     loaded = config.load_config(project.root / ".factory" / "config.toml")

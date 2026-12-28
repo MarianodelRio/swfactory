@@ -659,14 +659,14 @@ test = "pytest"
 max_rounds = 5
 
 [git]
-integrate = "merge"  # ours
+code_scanning = "block"  # ours
 
 [language]
 artifacts = "es"
 """
 
 MISSING_KEYS = {
-    "orca.min_version", "terminal.open", "review.mode", "git.pr_on_done", "git.cleanup",
+    "orca.min_version", "terminal.open", "review.mode", "git.cleanup",
     "git.ci_fix",
     "board.port", "board.idle_minutes", "agents.lead", "agents.reviewer", "verify.exclusive",
     "verify.timeout_minutes", "verify.ci_checks", "verify.after_update",
@@ -704,7 +704,7 @@ def test_an_existing_config_gets_exactly_the_missing_keys(project, capsys):
         assert values[item["key"]] == config.DEFAULTS[section][key] == item["value"]
     marker = f"# added by swfactory {__version__}: default"
     assert text.count(marker) == len(MISSING_KEYS)
-    assert 'integrate = "merge"  # ours' in text
+    assert 'code_scanning = "block"  # ours' in text
     again = plan(capsys)
     assert again["config"] == [] and again["modify"] == []
 
@@ -749,7 +749,7 @@ def test_an_excluded_config_is_left_alone(project, capsys):
 
 
 @pytest.mark.parametrize("text", [
-    'git.integrate = "merge"\n[checks]\ntest = "pytest"\n',
+    'git.code_scanning = "block"\n[checks]\ntest = "pytest"\n',
     '[verify.ready]\ncommand = "make db-ready"\n',
 ])
 def test_missing_keys_are_added_whatever_way_the_table_is_written(project, capsys, text):
@@ -762,12 +762,12 @@ def test_missing_keys_are_added_whatever_way_the_table_is_written(project, capsy
 
 
 def test_an_inline_table_is_left_to_the_person(project, capsys):
-    cfg = write_config(project, 'git = { integrate = "merge" }\n')
+    cfg = write_config(project, 'git = { code_scanning = "block" }\n')
     data = plan(capsys)
     assert not any(item["key"].startswith("git.") for item in data["config"])
     assert any("git.cleanup" in w and "by hand" in w for w in data["warnings"])
     apply(capsys, data["plan_id"])
-    assert tomllib.loads(cfg.read_text())["git"] == {"integrate": "merge"}
+    assert tomllib.loads(cfg.read_text())["git"] == {"code_scanning": "block"}
 
 
 def test_checks_wrapped_in_a_shell_are_listed_as_obsolete(project, capsys):
@@ -807,7 +807,8 @@ def test_old_review_keys_are_moved_to_the_mode(project, capsys, old, mode):
 
 
 def test_dotted_old_review_keys_are_moved_and_mode_is_not_invented(project, capsys):
-    cfg = write_config(project, 'review.quality = "always"\nreview.conformance = "never"\n[git]\nintegrate = "merge"\n')
+    cfg = write_config(project, 'review.quality = "always"\nreview.conformance = "never"\n'
+                                '[git]\ncode_scanning = "block"\n')
     data = plan(capsys)
     assert {"key": "review.quality", "action": "move", "to": "review.mode", "value": "always"} in data["config"]
     apply(capsys, data["plan_id"])
@@ -845,7 +846,7 @@ def test_apply_reports_warnings_of_what_is_left_not_of_what_it_fixed(project, ca
 def test_init_writes_the_base_branch_and_keeps_one_that_is_set(project, capsys):
     apply(capsys, plan(capsys)["plan_id"])
     assert tomllib.loads((project.root / ".factory/config.toml").read_text())["git"]["base"] == "main"
-    cfg = write_config(project, '[git]\nbase = "develop"\nintegrate = "merge"\n')
+    cfg = write_config(project, '[git]\nbase = "develop"\ncode_scanning = "block"\n')
     apply(capsys, plan(capsys)["plan_id"])
     assert tomllib.loads(cfg.read_text())["git"]["base"] == "develop"
 

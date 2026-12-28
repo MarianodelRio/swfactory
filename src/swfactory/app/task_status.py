@@ -17,6 +17,7 @@ from swfactory.app import (
     task_cleanup,
     task_context,
     task_merges,
+    task_publish,
     task_remote_checks,
     task_views,
 )
@@ -31,6 +32,7 @@ from swfactory.core import file_policy
 from swfactory.core.clock import now as clock_now
 from swfactory.domain import design_model, limit_text, review_policy, task_states
 from swfactory.store import locks, runs
+from swfactory.store import pilot as store_pilot
 from swfactory.store.state import State
 
 _review_status = review_status
@@ -59,6 +61,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
     records = {tid: ctx.store.read_task(tid) for tid in all_tasks}
     accounts = ctx.accounts()
     now_at = clock_now()
+    merge_requests = store_pilot.read(ctx.store.root)["merge_requests"]
     for task in all_tasks.values():
         liveness, record = task_views.liveness_and_interrupt(task, ctx)
         if observe:
@@ -104,6 +107,7 @@ def status(ctx: Context, full: bool = False) -> tuple[dict[str, Any], list[str]]
             landing=landing, accounts=accounts, ask_ci=observe, liveness=liveness, broken=broken,
             statuses=row["review_status"], ci=ci, scanning=scanning,
         )
+        row["merge_requested"] = task["id"] in merge_requests
         rows.append(row)
         attention += _attention(row)
 
@@ -172,7 +176,7 @@ def task_row(task: dict[str, Any], record: State | None, liveness: str | None, b
         rework=(record.get("rework") if record else None) or [],
         broken_link=broken,
         limit=record.get("limit") if record else None,
-        unpublished=task_views.unpublished(task, record, cfg),
+        unpublished=task_views.unpublished(record),
         next_step=next_step(row, record, task, cfg, ctx, statuses=statuses),
     )
     return row
@@ -274,7 +278,7 @@ def next_step(
 
 def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool = True,
                   ci: dict[str, Any] | None = None) -> str:
-    """Next step of a finished task: publish it, then the person merges it (or its PR)."""
+    """Next step of a finished task: publish it, then its PR is merged (who merges it depends on the mode)."""
     base = task_views.base_name(ctx, ask)
     ws = record["workspace"]
     assert ws is not None
@@ -287,8 +291,8 @@ def _after_finish(record: State, task: dict[str, Any], ctx: Context, ask: bool =
         if ci and ci.get("status") == "failed":
             return f"PR #{pull_request['number']}: CI failed; swfactory task rework {task['id']}"
         if ci and ci.get("status") == "pending":
-            return f"PR #{pull_request['number']}: CI is running; merge when it passes"
-        return f"merge PR #{pull_request['number']} when ready (the person decides)"
+            return f"PR #{pull_request['number']}: CI is running; merge it when it passes"
+        return task_publish.who_merges(task["id"], pull_request["number"], ctx)
     if record.get("published_at"):
         return f"{branch} is pushed: open its PR or merge it into {base} (the person decides)"
     return f"swfactory task publish {task['id']}"

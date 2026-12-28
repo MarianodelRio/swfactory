@@ -1,4 +1,4 @@
-<!-- factory-template: design/design.md@11 -->
+<!-- factory-template: design/design.md@12 -->
 <!-- Replace CHG-N with the id reserved by `swfactory design register` (e.g. CHG-12; tasks CHG-12.1, CHG-12.2). Keep the design proportional
      to the change; delete these comments. Headings stay in English; the content is in the
      configured language (`[language] artifacts`). -->
@@ -48,7 +48,6 @@ interfaces between tasks, known pitfalls.
   scope: ["src/…/**"]          # optional
   brief: |                     # always: 2-6 lines. Starting points, not orders (other tasks may change that code)
     Goal in two or three sentences. Read first: src/…/file.py. Copy the pattern of …. Avoid ….
-  integrate: pr                # optional: pr (the person merges) or merge; default git.integrate
   # Optional: ci_checks: local  # run the `ci = true` checks locally too (high-risk changes)
   # Optional: verification: {behavior: "pytest tests/test_behavior.py"}
   acceptance:

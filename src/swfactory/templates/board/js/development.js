@@ -97,10 +97,6 @@ function whyText(task) {
   }
   return msgText(w);
 }
-const isCiPassedMerge = (task) => Boolean(
-  task.why && actionCode(task) === "ready_to_merge" && task.integrate === "merge"
-  && task.ci && task.ci.status === "passed" && task.pull_request && task.pull_request.number
-);
 // A task Pilot set aside keeps the buttons of what it was before (in `why.refs`).
 const isHeld = (task) => Boolean(task.why && task.why.code === "pilot_held");
 function actionCode(task) {
@@ -125,12 +121,10 @@ function attentionAction(task) {
     button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   if (["ready_to_merge", "ci_failed", "ci_running", "scanning_blocked", "scanning_pending",
        "incoming_findings", "incoming_review_needed", "merge_unchecked", "pushed_no_pr", "finished"].includes(code)) {
-    const ciMerge = isCiPassedMerge(task);
     return [
       code === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off"
         ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
-      ciMerge ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
-      prTag(task) ? h("a", { class: code === "ready_to_merge" && !ciMerge ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
+      prTag(task) ? h("a", { class: code === "ready_to_merge" ? "btn sm primary" : "btn sm", href: safeUrl(task.pull_request.url) || "#",
         target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, tr("Open PR #{number}", { number: task.pull_request.number }), ICON.arrow()) : null,
       button(tr("Request changes"), { cls: "sm", key: "rework:" + task.id, onclick: () => reworkDialog(task) })];
   }
@@ -295,7 +289,6 @@ function card(task) {
       asking && asking.state === "asking" ? tr("Asks you") : tr("Needs you"))
     : lead && lead.state === "waiting_review" ? h("span", { class: "tag info", style: "margin-left:auto", title: tr("Its agent waits in the background for the review") }, tr("Waiting for the review"))
     : null;
-  const ciMerge = isCiPassedMerge(task);
   const under = actionCode(task);
   const actions = task.column === "todo" ? [] : [
     under === "usage_limit" && canAct() ? limitButtons(task) : null,
@@ -306,7 +299,7 @@ function card(task) {
     under === "ci_failed" && !task.ci_fix && task.ci_fix_mode !== "off" && canAct()
       ? button(tr("Fix CI"), { cls: "sm primary", key: "fix-ci:" + task.id, onclick: () => fixCiTask(task) }) : null,
     checkNowButton(task),
-    (task.unpublished || under === "not_published" || under === "pr_closed" || ciMerge) && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
+    (task.unpublished || under === "not_published" || under === "pr_closed") && canAct() ? button(tr("Publish"), { cls: "sm primary", key: "publish:" + task.id, onclick: () => publishTask(task) }) : null,
     task.state === "to_merge" && canAct() ? button(tr("Request changes"), { cls: "sm ghost", key: "rework:" + task.id, onclick: () => reworkDialog(task) }) : null,
     retryButton(task),
   ].flat().filter(Boolean);

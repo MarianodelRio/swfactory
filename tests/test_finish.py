@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import CHANGE, FOLDER, TASK, build_once
+from conftest import CHANGE, FOLDER, TASK, build_once, git
 from review_support import deliver_review, report_data
 from test_claim_launch import orca_calls
 from test_verify import DESIGN, configure
@@ -550,26 +550,40 @@ def test_last_task_with_review_false_still_requires_a_review(ready_to_finish, ca
     assert code == 0, out
 
 
-def _set_git_config(repo, pr_on_done: str, integrate: str = "pr") -> None:
-    cfg = repo.root / ".factory" / "config.toml"
-    cfg.write_text(cfg.read_text() + f'\n[git]\npr_on_done = "{pr_on_done}"\nintegrate = "{integrate}"\n')
-
-
-def test_finish_with_pr_on_done_always_and_integrate_pr_publishes_in_process(ready_to_finish, fake_gh, capsys):
-    _set_git_config(ready_to_finish["repo"], "always", "pr")
+def test_finish_opens_the_pull_request_and_says_who_merges(ready_to_finish, fake_gh, capsys):
     code, out = finish(capsys)
     assert code == 0, out
-    pub = out["data"]["published"]
-    assert pub is not None and pub["pull_request"]["number"] == 1
+    data = out["data"]
+    assert data["published"]["pull_request"]["number"] == 1
     assert len(fake_gh.prs()) == 1
     assert ready_to_finish["store"].read_task(TASK)["pull_request"]["number"] == 1
+    assert data["mode"] == "copilot"
+    assert f"swfactory task merge {TASK}" in data["next_step"]
 
 
-def test_finish_with_pr_on_done_always_publish_error_still_finishes(ready_to_finish, monkeypatch, capsys):
+def test_finish_in_autopilot_says_autopilot_merges(ready_to_finish, fake_gh, capsys):
+    from swfactory.store import pilot as store_pilot
+
+    store_pilot.update(ready_to_finish["store"].root, lambda s: {**s, "mode": "autopilot"})
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["mode"] == "autopilot"
+    assert "Autopilot merges PR #1" in out["data"]["next_step"]
+
+
+def test_finish_without_a_remote_leaves_the_merge_to_the_person(ready_to_finish, fake_gh, capsys):
+    git("remote", "remove", "origin", cwd=ready_to_finish["repo"].root)
+    code, out = finish(capsys)
+    assert code == 0, out
+    assert out["data"]["published"] is None
+    assert "no `origin` remote" in out["data"]["next_step"]
+    assert fake_gh.prs() == [] and not any("publishing failed" in w for w in out["warnings"])
+
+
+def test_finish_publish_error_still_finishes(ready_to_finish, monkeypatch, capsys):
     from swfactory.adapters import git as swgit
     from swfactory.core.output import FactoryError
 
-    _set_git_config(ready_to_finish["repo"], "always", "pr")
     monkeypatch.setattr(swgit, "push_branch", lambda *a, **kw: (_ for _ in ()).throw(
         FactoryError("push_failed", "push rejected", 1)))
     code, out = finish(capsys)
@@ -578,30 +592,6 @@ def test_finish_with_pr_on_done_always_publish_error_still_finishes(ready_to_fin
     assert out["data"]["published"] is None
     assert out["data"]["next_step"] == f"swfactory task publish {TASK}"
     assert any("push rejected" in w for w in out["warnings"])
-
-
-def test_finish_with_pr_on_done_always_and_integrate_merge_does_not_publish(ready_to_finish, fake_gh, capsys):
-    _set_git_config(ready_to_finish["repo"], "always", "merge")
-    code, out = finish(capsys)
-    assert code == 0, out
-    assert out["data"]["published"] is None
-    assert fake_gh.prs() == []
-    assert f"swfactory task publish {TASK}" in out["data"]["next_step"]
-
-
-def test_finish_with_pr_on_done_offer_sets_next_step_to_publish(ready_to_finish, capsys):
-    code, out = finish(capsys)
-    assert code == 0, out
-    assert out["data"]["published"] is None
-    assert out["data"]["next_step"] == f"swfactory task publish {TASK}"
-
-
-def test_finish_with_pr_on_done_never_has_null_published(ready_to_finish, capsys):
-    _set_git_config(ready_to_finish["repo"], "never", "pr")
-    code, out = finish(capsys)
-    assert code == 0, out
-    assert out["data"]["published"] is None
-    assert "next_step" not in out["data"]
 
 
 def test_finish_stores_and_masks_summary(ready_to_finish, capsys):
