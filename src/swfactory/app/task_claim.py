@@ -46,45 +46,48 @@ def claim(task_id: str, ctx: Context) -> tuple[dict[str, Any], list[str]]:
     """Claim a ready task and create its workspace (a Git worktree, shown by Orca) from the latest base
     branch (fetched first, so the work starts from what is on the remote)."""
     task = task_catalog.find_task(task_id, ctx)
-    if ctx.store.read_claim(task_id) is not None:
-        raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
-                           next=f"swfactory task show {task_id}")
-    base = ctx.base_or_raise()
-    synced = task_branch.sync_repo(ctx)
-    shown = task_views.view(task, ctx)
-    if shown["state"] != "ready":
-        raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
-                           next=f"swfactory task show {task_id}")
-    start_ref = _approved_start(task["change"], base, ctx)
+    with ctx.store.claim_lock(task_id):
+        if ctx.store.has_claim(task_id) and ctx.store.read_task(task_id) is None:
+            ctx.store.release_claim(task_id)
+        if ctx.store.read_claim(task_id) is not None:
+            raise FactoryError("task_claimed", f"{task_id} is already claimed", EXIT_CONFLICT,
+                               next=f"swfactory task show {task_id}")
+        base = ctx.base_or_raise()
+        synced = task_branch.sync_repo(ctx)
+        shown = task_views.view(task, ctx)
+        if shown["state"] != "ready":
+            raise FactoryError("task_not_ready", f"{task_id} is {shown['state']}: {shown['reason']}", EXIT_PRECONDITION,
+                               next=f"swfactory task show {task_id}")
+        start_ref = _approved_start(task["change"], base, ctx)
 
-    ctx.store.create_claim(task_id, 1)
-    port_warnings: list[str] = []
-    try:
-        name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # the workspace and its branch
-        cfg = task_context.task_config(ctx)
-        workspace = workspaces.create(name, start_ref, ctx.main_checkout, cfg)
-        workspace_numbers.ensure(
-            ctx.store.root,
-            ctx.main_checkout,
-            Path(workspace["path"]),
-            task_id=task_id,
-            port_base=cfg["workspace"].get("port_base"),
-            warnings=port_warnings,
-        )
+        ctx.store.create_claim(task_id, 1)
+        port_warnings: list[str] = []
         try:
-            def start(state: State) -> State:
-                state = task_states.transition(state, "claim", current="ready")
-                state["workspace"] = {"path": workspace["path"], "branch": workspace["branch"]}
-                state["attempts"] = [task_context.new_attempt(1)]
-                return state
+            name = f"{task_id.lower()}-{design.slugify(task['title'])}"  # the workspace and its branch
+            cfg = task_context.task_config(ctx)
+            workspace = workspaces.create(name, start_ref, ctx.main_checkout, cfg)
+            workspace_numbers.ensure(
+                ctx.store.root,
+                ctx.main_checkout,
+                Path(workspace["path"]),
+                task_id=task_id,
+                port_base=cfg["workspace"].get("port_base"),
+                warnings=port_warnings,
+            )
+            try:
+                def start(state: State) -> State:
+                    state = task_states.transition(state, "claim", current="ready")
+                    state["workspace"] = {"path": workspace["path"], "branch": workspace["branch"]}
+                    state["attempts"] = [task_context.new_attempt(1)]
+                    return state
 
-            ctx.store.update_task(task_id, start, "claim")
-        except BaseException:  # the worktree was made for nothing
-            _discard_workspace(workspace, ctx)
+                ctx.store.update_task(task_id, start, "claim")
+            except BaseException:  # the worktree was made for nothing
+                _discard_workspace(workspace, ctx)
+                raise
+        except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
+            ctx.store.release_claim(task_id)  # the task goes back to ready
             raise
-    except BaseException:  # also Ctrl-C and SIGTERM: no claim without a task
-        ctx.store.release_claim(task_id)  # the task goes back to ready
-        raise
     synced += _off_todo(task_id, ctx) + task_branch.push_quietly(workspace["branch"], ctx)
     next_action = f"launch the lead agent (swfactory task launch {task_id})"
     warnings = port_warnings + synced + hosts.register_repo(ctx.main_checkout, task_context.min_version(ctx))

@@ -313,3 +313,34 @@ def test_unconfirmed_non_orca_opener_uses_its_label_in_launch_message(project, s
     assert run["status"] == "created"
     assert store.read_task(TASK)["attempts"][0]["run"] == run["id"]
 
+
+def test_orphaned_claim_lock_without_task_record_is_recovered_on_claim(project, store, capsys):
+    # Simulate a killed `task claim` after create_claim() and before update_task("claim").
+    store.create_claim(TASK, 1)
+    _, shown = cli(capsys, "task", "show", TASK)
+    assert shown["data"]["state"] == "ready"
+
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress"
+    assert store.read_claim(TASK)["attempt"] == 1
+
+
+def test_corrupted_orphaned_claim_lock_is_recovered_on_claim(project, store, capsys):
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / f"{TASK}.lock").write_text("{corrupt", encoding="utf-8")
+
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code == 0, out
+    assert store.read_task(TASK)["state"] == "in_progress"
+
+
+def test_corrupted_claim_lock_with_existing_task_returns_state_corrupted(project, store, capsys):
+    cli(capsys, "task", "claim", TASK)
+    (store.root / f"{TASK}.lock").write_text("{corrupt", encoding="utf-8")
+
+    code, out = cli(capsys, "task", "claim", TASK)
+    assert code != 0
+    assert out["error"]["code"] == "state_corrupted"
+
+

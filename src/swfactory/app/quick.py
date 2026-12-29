@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -171,9 +170,6 @@ def _remove_worktree(path: Path, quick_id: str, branch: str, ctx: Context) -> li
     failed = done is not None and done.exit_code != 0
     warnings = [f"the archive hook of {quick_id} failed: what it should have removed may be left behind "
                 f"({done.output.strip()})"] if done is not None and failed else []
-    with contextlib.suppress(OSError):  # Windows cannot remove the folder a process is in
-        if Path.cwd().resolve().is_relative_to(path.resolve()):
-            os.chdir(ctx.main_checkout)
     workspaces.remove(path, ctx.main_checkout, force=failed)  # it was clean: what is left is the hook's
     workspace_numbers.release(ctx.store.root, path.name)
     return warnings
