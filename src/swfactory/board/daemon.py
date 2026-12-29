@@ -76,7 +76,7 @@ def start(main_checkout: Path, state_dir: Path, port: int | None) -> dict[str, A
         if current:
             return {**_public(current), "running": True, "started": False}
         cfg = config.load_config(main_checkout / ".factory" / "config.toml")
-        chosen = _free_port(port or cfg["board"]["port"])
+        chosen = _free_port(cfg["board"]["port"] if port is None else port)
         launch = secrets.token_hex(8)
         board_audit.rotate_log(state_dir / LOG_FILE)
         with (state_dir / LOG_FILE).open("a", encoding="utf-8") as log:
