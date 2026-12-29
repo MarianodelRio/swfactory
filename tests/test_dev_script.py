@@ -903,3 +903,30 @@ def test_check_runs_the_review_steps_on_the_touched_tests(dev_env: DevEnv) -> No
 
     dev_env.run("check", str(wt), "--no-unit")
     assert not any("unit" in c for c in dev_env.uv_calls()[5:])
+
+
+def test_check_picks_the_tests_that_import_a_changed_module(dev_env: DevEnv) -> None:
+    root = dev_env.repo.root
+    files = {
+        "tests/test_uses.py": "from swfactory.app import (\n    other,\n    gadget_parts,\n)\n",
+        "tests/test_gadget.py": "",  # the area `gadget`
+        "tests/test_unrelated.py": "from swfactory.app import other\n",
+        # a module this many test files import is left to the unit tier, with a note
+        **{f"tests/test_many_{n}.py": "import swfactory.core.common\n" for n in range(13)},
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    git("add", "tests", cwd=root)
+    git("commit", "-qm", "tests", cwd=root)
+    git("push", "-q", "origin", "HEAD:main", cwd=root)
+    git("fetch", "-q", "origin", cwd=root)
+    wt = dev_env.repo.add_worktree("feat/8-gadget")
+    dev_env.repo.commit("src/swfactory/app/gadget_parts.py", "X = 1\n", "gadget", cwd=wt)
+    dev_env.repo.commit("src/swfactory/core/common.py", "Y = 1\n", "common", cwd=wt)
+
+    res = dev_env.run("check", str(wt), "--no-unit")
+    assert res.returncode == 0, res.stderr
+    run = [a for a in dev_env.uv_calls()[3] if a.startswith("tests/")]
+    assert run == ["tests/test_gadget.py", "tests/test_uses.py"]
+    assert "common.py is imported by 13 test files" in res.stdout
