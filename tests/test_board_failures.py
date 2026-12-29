@@ -37,9 +37,14 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> tuple[int, dic
 
 
 def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypatch):  # noqa: F811
+    import threading
+
+    from swfactory.board import daemon
+
     state = project.root / ".factory" / "state"
     fetch_calls = 0
     merges_calls = 0
+    merges_done = threading.Event()
 
     def failing_fetch(*_args, **_kwargs):
         nonlocal fetch_calls
@@ -49,6 +54,7 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
     def working_merges(_ctx, **_kwargs):
         nonlocal merges_calls
         merges_calls += 1
+        merges_done.set()
         return [f"merge warning {TOKEN_LIKE}"]
 
     monkeypatch.setattr(sync, "fetch", failing_fetch)
@@ -58,13 +64,9 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
     monkeypatch.setattr(board_merges, "watch_merges", lambda *_a, **_kw: (0, []))
     orig_snapshot = board_cache.Snapshot
     monkeypatch.setattr(board_cache, "Snapshot",
-                        lambda compute, **kw: orig_snapshot(compute, interval=0.05, **kw))
+                        lambda compute, **kw: orig_snapshot(compute, interval=0, **kw))
 
-    # Start the server directly with a short cache interval.
-    import threading
-
-    from swfactory.board import daemon
-
+    # Start the server directly with a zero cache interval so each request pokes jobs.
     thread = threading.Thread(target=board_server.serve, args=(project.root, state, 0, home), daemon=True)
     thread.start()
     info = {}
@@ -78,13 +80,11 @@ def test_failing_job_isolated_masked_and_no_rerun_storm(project, home, monkeypat
         # Each computed board pokes the jobs thread.
         status, body = _get_json(info["url"] + "api/board")
         assert status == 200 and "tasks" in body
+        assert merges_done.wait(timeout=5), "background merges job did not finish"
 
         for _ in range(4):
-            time.sleep(0.08)
             status, body = _get_json(info["url"] + "api/board")
             assert status == 200 and "tasks" in body
-        # Give background refresh a moment to finish.
-        time.sleep(0.1)
     finally:
         if info:
             daemon.stop(project.root, state)

@@ -331,7 +331,6 @@ def _start_and_stop_board(repo_root: Path, state_dir: Path, home_dir: Path) -> d
             info = board_daemon.read_info(state_dir)
             time.sleep(0.02)
         assert info.get("port"), errors
-        time.sleep(0.2)
         _, body = get(f"http://127.0.0.1:{info['port']}/api/board")
         return json.loads(body)
     finally:

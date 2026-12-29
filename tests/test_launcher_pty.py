@@ -251,6 +251,7 @@ def test_ctrl_z_does_not_freeze_the_terminal(terminal, tmp_path):
     assert "DONE" in screen
 
 
+@pytest.mark.integration
 def test_ctrl_c_ends_a_hung_setup(tmp_path):
     state = tmp_path / "state"
     setup = {"command": "echo HOOK; sleep 30", "env": {}, "exit_code": None, "at": None}

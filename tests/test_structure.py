@@ -92,6 +92,7 @@ ALLOWED_PROVIDER_LITERALS: dict[str, int] = {
 }
 
 
+@cache
 def _discover_modules(pkg_root: Path) -> dict[str, Path]:
     """Return {module_id: path} for every .py under pkg_root, excluding templates/."""
     modules: dict[str, Path] = {}
@@ -117,6 +118,7 @@ def _walk(path: Path) -> list[ast.AST]:
     return list(ast.walk(_parse(path)))
 
 
+@cache
 def _line_count(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
 
@@ -207,6 +209,7 @@ def _resolve_imports(
     return targets, mod_aliases, private_imports
 
 
+@cache
 def _import_graph(pkg_root: Path, pkg_name: str = "swfactory") -> dict[str, set[str]]:
     modules = _discover_modules(pkg_root)
     mod_ids = set(modules)

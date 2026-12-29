@@ -5,7 +5,6 @@ import json
 
 import pytest
 from conftest import cli
-from test_board import run_page
 
 from swfactory.app import planning
 from swfactory.board import server as board_server
@@ -87,10 +86,24 @@ const task = (over) => Object.assign({ id: "CHG-7.1", change: "CHG-7", title: "T
   pull_request: { number: 7, url: "https://github.com/o/r/pull/7" }, checks: "failed" }, over || {});
 """
 
+IDEAS = PRELUDE + """
+const now = new Date().toISOString();
+const idea = { id: "I-3", title: "Short title", text: "First paragraph\\n\\nSecond one", state: "open",
+  created_at: now, origin: { agent: "codex", task: "CHG-7.1", file: "src/pay/stripe.py:84" },
+  card: mkCard("Idea", "design"), why: { code: "idea_new", text: "x" } };
+data.ideas = [idea];
+"""
 
-@pytest.mark.integration
-def test_a_card_shows_id_title_state_cause_and_at_most_one_button(tmp_path):
-    run_page(tmp_path, PRELUDE + """
+
+@pytest.fixture(scope="module")
+def _card_js_results(tmp_path_factory):
+    from board_page_support import run_page_batch
+
+    return run_page_batch(tmp_path_factory.mktemp("board_cards_js"), _CARD_JS_CASES, token="tok")
+
+
+_CARD_JS_CASES = [
+    ("card_shows_id_title_state_cause", PRELUDE + """
 const busy = card(task());
 for (const part of ["7.1", "Title", "Working"]) check(busy.textContent.includes(part), part);
 for (const part of ["a long checkpoint", "Long why text", "PR #7", "Checks failed", "1/2"])
@@ -106,12 +119,8 @@ check(String(buttons(merge)) === "Merge", "merge: " + buttons(merge));
 const done = card(task({ state: "done", column: "done", card: mkCard("Done"), can_cleanup: true,
   merge_warnings: ["left behind"] }));
 check(buttons(done).length === 0 && !done.textContent.includes("left behind"), "done: " + done.textContent);
-""", token="tok")
-
-
-@pytest.mark.integration
-def test_the_panel_has_no_recovery_buttons_except_merge_after_a_failed_merge(tmp_path):
-    run_page(tmp_path, PRELUDE + """
+"""),
+    ("panel_no_recovery_buttons_except_merge", PRELUDE + """
 const why = (code) => ({ code, who: "person", text: code, next: "", command: null });
 const recovery = ["Resume", "Recover", "Unblock", "Publish", "Request changes", "Check now", "Fix CI", "Retry",
   "Dismiss", "Open terminal", "Show command", "Stop", "Clean up", "Relaunch on the active account"];
@@ -129,12 +138,8 @@ for (const [code, state, column] of cases) {
   check(buttons(panel).includes("Merge") === (code === "merge_failed"), code + ": " + buttons(panel));
   check(all(panel, (x) => x.tag === "A" && x.textContent.includes("PR #7")).length > 0, code + " lost the PR link");
 }
-""", token="tok")
-
-
-@pytest.mark.integration
-def test_a_design_is_approved_but_not_rejected_or_changed_from_the_board(tmp_path):
-    run_page(tmp_path, PRELUDE + """
+"""),
+    ("design_approved_not_rejected_from_board", PRELUDE + """
 const change = { id: "CHG-7", title: "T", phase: "awaiting_approval", tasks: [],
   card: mkCard("Design ready", "approve"),
   agent: { run: "r1", role: "designer", state: "idle", active: true, can_reply: true } };
@@ -149,21 +154,8 @@ for (const label of ["Reject", "Request changes", "Drop", "Change…", "Open ter
   check(!got.includes(label), "offers " + label);
 ui.open.add(change.id);
 check(!buttons(featureRow(change)).includes("Read design"), "the row has two buttons");
-""", token="tok")
-
-
-IDEAS = PRELUDE + """
-const now = new Date().toISOString();
-const idea = { id: "I-3", title: "Short title", text: "First paragraph\\n\\nSecond one", state: "open",
-  created_at: now, origin: { agent: "codex", task: "CHG-7.1", file: "src/pay/stripe.py:84" },
-  card: mkCard("Idea", "design"), why: { code: "idea_new", text: "x" } };
-data.ideas = [idea];
-"""
-
-
-@pytest.mark.integration
-def test_an_idea_card_shows_title_text_source_and_only_design(tmp_path):
-    run_page(tmp_path, IDEAS + """
+"""),
+    ("idea_card_shows_title_text_source_and_design", IDEAS + """
 const block = ideasBlock([idea]);
 const [node] = all(block, (x) => x.attrs["data-key"] === "card:I-3");
 for (const part of ["I-3", "Short title", "Second one", "Codex", "CHG-7.1", "stripe.py:84", "Idea"])
@@ -174,12 +166,8 @@ const mine = all(ideasBlock([{ ...idea, origin: undefined }]), (x) => x.attrs["d
 check(mine.textContent.includes("You"), "no source: " + mine.textContent);
 node.listeners.click({ stopPropagation() {} });
 check(ui.drawer && ui.drawer.kind === "idea" && ui.drawer.id === "I-3", "the card opens the panel");
-""", token="tok")
-
-
-@pytest.mark.integration
-def test_the_idea_panel_shows_the_full_idea_and_edits_it_in_place(tmp_path):
-    run_page(tmp_path, IDEAS + """
+"""),
+    ("idea_panel_shows_full_idea_and_edits_in_place", IDEAS + """
 const panel = ideaDrawer(idea);
 for (const part of ["Short title", "First paragraph\\n\\nSecond one", "src/pay/stripe.py:84", "CHG-7.1"])
   check(panel.textContent.includes(part), "panel lacks " + part);
@@ -189,12 +177,8 @@ const form = ideaDrawer(idea);
 const [title] = all(form, (x) => x.tag === "INPUT"), [text] = all(form, (x) => x.tag === "TEXTAREA");
 check(title.attrs.maxlength === "80" && text.attrs.maxlength === "1000", "limits");
 check(buttons(form).includes("Save") && buttons(form).includes("Cancel"), "form buttons: " + buttons(form));
-""", token="tok")
-
-
-@pytest.mark.integration
-def test_the_idea_form_takes_a_title_and_a_text(tmp_path):
-    run_page(tmp_path, IDEAS + """
+"""),
+    ("idea_form_takes_title_and_text", IDEAS + """
 ui.ideaOpen = true;
 const sent = [];
 act = (key, route, body) => { sent.push(body); };
@@ -208,7 +192,44 @@ submit("Only a title", "");
 submit("", "");
 check(JSON.stringify(sent) === JSON.stringify([{ text: "Body", title: "Head" }, { text: "Only a text", title: null },
   { text: "Only a title", title: null }]), JSON.stringify(sent));
-""", token="tok")
+"""),
+]
+
+
+@pytest.mark.integration
+def test_a_card_shows_id_title_state_cause_and_at_most_one_button(_card_js_results):
+    err = _card_js_results["card_shows_id_title_state_cause"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_the_panel_has_no_recovery_buttons_except_merge_after_a_failed_merge(_card_js_results):
+    err = _card_js_results["panel_no_recovery_buttons_except_merge"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_a_design_is_approved_but_not_rejected_or_changed_from_the_board(_card_js_results):
+    err = _card_js_results["design_approved_not_rejected_from_board"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_an_idea_card_shows_title_text_source_and_only_design(_card_js_results):
+    err = _card_js_results["idea_card_shows_title_text_source_and_design"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_the_idea_panel_shows_the_full_idea_and_edits_it_in_place(_card_js_results):
+    err = _card_js_results["idea_panel_shows_full_idea_and_edits_in_place"]
+    assert err is None, err
+
+
+@pytest.mark.integration
+def test_the_idea_form_takes_a_title_and_a_text(_card_js_results):
+    err = _card_js_results["idea_form_takes_title_and_text"]
+    assert err is None, err
 
 
 def test_the_ideas_list_round_trips_its_new_fields(project, state, capsys):
