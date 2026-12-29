@@ -72,7 +72,8 @@ TASK_CASES: list[tuple[str, dict[str, Any], str, str, str]] = [
     }, "usage_limit", "nobody", "Claude usage limit until 15:00."),
     ("design_changed", {"state": "blocked", "blocked_reason": "design_changed", "approved": False},
      "design_changed", "person", "The design changed."),
-    ("design_change_requested", {"state": "blocked", "blocked_reason": "design_change_requested", "revising": True},
+    ("design_change_requested", {"state": "blocked", "blocked_reason": "design_change_requested",
+                                 "designer_busy": True},
      "design_change_requested", "agent", "Waiting for the design change."),
     ("paused", {"state": "blocked", "blocked_reason": "paused"},
      "paused", "person", "Paused by you."),
@@ -263,7 +264,6 @@ CHANGE_CASES: list[tuple[ChangeFacts, str, str]] = [
     (ChangeFacts(id="CHG-1", phase="in_design", designer=_run("limited", role="designer"),
                  designer_limit_name="Claude", designer_limit_resets_at="2026-12-27T15:00:00Z"),
      "designer_limit", "nobody"),
-    (ChangeFacts(id="CHG-1", phase="awaiting_approval", revising=True), "design_revising", "agent"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", reapproval=True), "design_changed", "person"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", critique_running=True), "critique_running", "agent"),
     (ChangeFacts(id="CHG-1", phase="awaiting_approval", critique_running=True, reapproval=True),
@@ -503,7 +503,7 @@ def test_busy_designer_in_awaiting_approval_is_not_ready_for_person(state: str) 
         ChangeFacts(id="CHG-1", phase="awaiting_approval", reapproval=True, designer=_run(state, role="designer")),
         AT,
     )
-    assert reapproval["code"] == "design_revising"
+    assert reapproval["code"] == "designing"
     assert reapproval["who"] == "agent"
 
 
@@ -591,7 +591,7 @@ def test_app_why_detects_open_subagent_without_status_key(project, store) -> Non
     design_file.write_text(design_file.read_text(encoding="utf-8") + "\nEdited.\n", encoding="utf-8")
     [chg_why] = app_why.explain_changes([], ctx)
     assert chg_why["id"] == "CHG-0012"
-    assert chg_why["why"]["code"] == "design_revising"
+    assert chg_why["why"]["code"] == "designing"
     assert chg_why["why"]["who"] == "agent"
 
 

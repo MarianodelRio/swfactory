@@ -58,6 +58,7 @@ def _read_change_meta(folder: Path) -> dict[str, Any]:
                        if design.AC_LINE.match(line))
     return {
         "text": text if awaiting else None,
+        "digest": design_model.digest(raw) if raw is not None else None,
         "title": title.group(1).strip() if title else None,
         "summary": _summary(text) if text else None,
         "approval": approval,
@@ -141,7 +142,7 @@ def changes(ctx: Context, rows: list[dict[str, Any]], groups: dict[str, str],
                       "title": meta["title"] or _idea_title(designers.get(change_id), folder.name),
                       "group": groups.get(change_id), "phase": phase,
                       "reapproval": phase == "awaiting_approval" and approval is not None,
-                      "summary": meta["summary"], "criteria_count": criteria,
+                      "summary": meta["summary"], "digest": meta["digest"], "criteria_count": criteria,
                       "problems_count": problems, "tasks": [r["id"] for r in own], "proposed": proposed,
                       "rejection": meta["rejection"] if phase == "rejected" else None,
                       "critique": critique,

@@ -59,6 +59,7 @@ def design_critique_result(args: argparse.Namespace) -> Result:
 def design_approve(args: argparse.Namespace) -> Result:
     main = paths.main_checkout()
     changes = design.resolve_changes_dir(args.change, paths.changes_dir(), main, "approve", fallback_to_main=False)
+    seen = args.digest
     if args.message is None:
         if not stdin_is_terminal():
             message = "without --message, approve asks the person to type the id in a terminal"
@@ -66,13 +67,14 @@ def design_approve(args: argparse.Namespace) -> Result:
                                next=f"run swfactory design approve {args.change} in a terminal")
         for line in design.approval_warnings(args.change, changes, state_dir()):
             print(line, file=sys.stderr)
+        shown = design.show(args.change, changes, TaskStore(state_dir()), main / ".factory" / "changes")
+        seen = seen or shown["digest"]  # what was there when asked to type
         print(f"Type {args.change} to approve its current design: ", end="", file=sys.stderr, flush=True)
         message, method = input(), "terminal"
     else:
         message, method = args.message, "chat"
     store = TaskStore(state_dir())
-    planning.refuse_if_revising(store.root, args.change)  # its designer is still editing it
-    data, warnings = design.approve(args.change, changes, message, method, main, store, args.confirm_critique)
+    data, warnings = design.approve(args.change, changes, message, method, main, store, args.confirm_critique, seen)
     return data, warnings + planning.finish_approval(store.root, args.change)
 
 
@@ -118,6 +120,7 @@ DESIGN = Group(
             args=(
                 CHANGE,
                 arg("--message", help="the person's literal approval message"),
+                arg("--digest", help="the digest of the design the person saw (`design show`); refused if it moved"),
                 arg("--confirm-critique", action="store_true",
                     help="approve although the critical review is running, has blockers or saw another version"),
             ),

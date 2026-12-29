@@ -2,8 +2,7 @@
 function designSummary(change, summary) {
   const crit = change.critique || {};
   const chips = [];
-  if (change.revising) chips.push(h("span", { class: "tag info" }, tr("Designer is revising")));
-  else if (designerBusy(change)) chips.push(h("span", { class: "tag info" }, tr("Designing")));
+  if (designerBusy(change)) chips.push(h("span", { class: "tag info" }, tr("Designing")));
   else if (change.phase === "awaiting_approval" && !reviewing(change)) chips.push(h("span", { class: "tag" }, tr("Awaiting your approval")));
   if (change.phase === "awaiting_approval") {
     if (crit.status === "running") chips.push(h("span", { class: "tag info" }, tr("Critical review running")));
@@ -43,10 +42,6 @@ function foldedDesign(id, text) {
     : lazy(`sec:${id}:${i}`, heads[i], () => markdown(part.replace(/^##.*\n/, ""))));
 }
 function designActions(change) {
-  if (change.revising) {
-    return h("div", { class: "sec" }, h("div", { class: "busy-note", role: "status" },
-      h("i", { class: "dot pulse", style: "background:var(--blue-dot)" }), tr("The designer is revising the design…")));
-  }
   if (EMBEDDED || !canAct() || change.phase !== "awaiting_approval") return null;
   return h("div", { class: "sec" }, h("div", { class: "dim", style: "font-size:13px" },
     change.agent && change.agent.active ? tr("To change or reject it, tell the designer in its terminal.")
@@ -99,9 +94,15 @@ function splitTableRow(line) {
 function isTableSep(line) {
   return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line) || /^\s*\|?\s*:?-{3,}:?\s*\|?\s*$/.test(line) && line.includes("|");
 }
+// HTML comments are hidden; repeat until none is left, since removing one can join the halves of another.
+function stripComments(text) {
+  let before;
+  do { before = text; text = text.replace(/<!--[\s\S]*?-->/g, ""); } while (text !== before);
+  return text;
+}
 function markdown(text) {
   const out = [];
-  const lines = String(text || "").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  const lines = stripComments(String(text || "")).split("\n");
   let list = null, listTag = "", para = [], code = null, quote = [], i = 0;
   const flushPara = () => { if (para.length) { out.push(h("p", {}, inline(para.join(" ")))); para = []; } };
   const flushList = () => { if (list) { out.push(list); list = null; listTag = ""; } };

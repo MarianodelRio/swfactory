@@ -226,6 +226,40 @@ def design_attention(c):  # board._change_attention
     return None
 
 
+def _why(code: str, who: str, text: str, since: str | None = None) -> dict[str, Any]:
+    return {"code": code, "text": text, "msg": None, "who": who, "next": "", "next_msg": None,
+            "command": None, "since": since, "refs": {}, "partial": False}
+
+
+def change_why(c: dict[str, Any]) -> dict[str, Any]:
+    """A plausible `why` for a staged change (the real board computes it in `swfactory.app.why`)."""
+    phase = c.get("phase")
+    if phase == "awaiting_approval":
+        return _why("awaiting_approval", "person", "The design is ready: read it and approve it.")
+    if phase == "in_design":
+        return _why("designing", "agent", "The designer is working.")
+    if phase == "done":
+        return _why("change_done", "nobody", "All its tasks are merged.")
+    return _why("tasks_moving", "agent", "Its tasks are moving.")
+
+
+def idea_why(i: dict[str, Any], designer: dict[str, Any] | None) -> dict[str, Any]:
+    """A plausible `why` for a staged idea."""
+    if i.get("state") != "designing":
+        return _why("idea_new", "person", "Design it when you are ready.")
+    if designer and designer.get("state") == "asking":
+        return _why("designer_asks", "person", "The designer asks: " + str(designer.get("detail") or ""))
+    return _why("designing", "agent", "The designer is working.")
+
+
+def with_card(item: dict[str, Any], why: dict[str, Any], kind: str, mode: str) -> dict[str, Any]:
+    """`item` with the `why` and the `card` the real board would give it (`swfactory.domain.card`)."""
+    from swfactory.domain import card as domain_card  # the scripts put src/ on sys.path first
+
+    why = item.get("why") or why
+    return {**item, "why": why, "card": item.get("card") or domain_card.card(why, mode, kind)}  # type: ignore[arg-type]
+
+
 def staged_why(t: dict[str, Any]) -> dict[str, Any]:
     """A plausible `why` for a staged task (the real board computes it in `swfactory.app.why`)."""
     att, state = t.get("attention") or {}, t["state"]
@@ -255,15 +289,18 @@ def staged_why(t: dict[str, Any]) -> dict[str, Any]:
 
 def board_json(state: dict[str, Any] = S):
     d = state["designer"]
+    mode = (state.get("pilot") or {}).get("mode", "copilot")
     ideas = []
     for i in state["ideas"]:
         a = d if i["state"] == "designing" else None
-        ideas.append({**i, "agent": shown_agent(a), "attention": designer_attention(a)})
+        idea = {**i, "agent": shown_agent(a), "attention": designer_attention(a)}
+        ideas.append(with_card(idea, idea_why(i, a), "idea", mode))
     changes = []
     if state["change"]:
         c = dict(state["change"])
         c["attention"] = design_attention(c)
-        changes.append(c)
+        changes.append(with_card(c, change_why(c), "change", mode))
+    tasks = [with_card(t, staged_why(t), "task", mode) for t in state["tasks"]]
     return {
         "repo": "bookings-api",
         "path": "bookings-api",
@@ -272,8 +309,8 @@ def board_json(state: dict[str, Any] = S):
         "sources": {"claude": "ok", "codex": "ok", "antigravity": "unavailable"},
         "usage": USAGE,
         "counts": {
-            "planning": sum(1 for c in changes if c["attention"]) + sum(1 for i in ideas if i["attention"]),
-            "development": sum(1 for t in state["tasks"] if t["attention"]),
+            "planning": sum(1 for item in (*changes, *ideas) if item["card"]["notify"]),
+            "development": sum(1 for t in tasks if t["card"]["notify"]),
         },
         "ideas": ideas,
         "quick": [],
@@ -281,11 +318,7 @@ def board_json(state: dict[str, Any] = S):
         "groups": [],
         "changes": changes,
         "rejected": [],
-        "tasks": [t if t.get("why") else {**t, "why": staged_why(t),
-                                          "why_needs_you": staged_why(t)["who"] == "person"
-                                          and staged_why(t)["code"] not in ("ready_to_start", "not_queued",
-                                                                           "waiting_dependency")}
-                  for t in state["tasks"]],
+        "tasks": tasks,
         "approval_categories": [],
         "providers": {"installed": ["claude", "codex"], "agent": "claude", "reviewer": "codex"},
         "pilot": {"mode": "copilot", "paused": False, "max_running": 2, "max_running_source": "config",

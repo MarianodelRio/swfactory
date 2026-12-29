@@ -33,6 +33,7 @@ SETTINGS_SUBPATH = Path(".gemini") / "antigravity-cli" / "settings.json"
 IDLE_FROM_STATES = ("starting", "working", "waiting")
 NON_ACTIVE_STATES = ("authenticating", "idle", "error", "ended")
 FORCE_ASK_REASON = "Approving or rejecting a design needs the person's explicit permission."
+SEARCH_NOTE = "`rg` may be missing: search with `grep`."
 # Anywhere in the command (a path, `bash -c "..."`, after `&&`): asking once too often is harmless.
 DESIGN_DECISION = re.compile(r"swfactory\b.*?\bdesign\s+(?:approve|reject)\b", re.DOTALL | re.IGNORECASE)
 TRANSCRIPT_TAIL_BYTES = 64 * 1024
@@ -361,22 +362,24 @@ class Antigravity(AgentProvider):
 
     def prompt_note(self, role: str) -> str | None:
         if role in ("lead", "designer"):
-            return (
+            note = (
                 "In Antigravity, run `swfactory`, `git` writes (such as `switch`, `commit`, `push`) and `gh` "
                 "outside the sandbox (BypassSandbox: true) from the start: inside it they cannot write to git "
                 "or see the project's state."
             )
-        if role == "analyst":
-            return (
+        elif role == "analyst":
+            note = (
                 "In Antigravity, run `swfactory` and `gh` outside the sandbox "
                 "(BypassSandbox: true) from the start: inside it they cannot see the project's state."
             )
-        if role == "reviewer":
-            return (
+        elif role == "reviewer":
+            note = (
                 "Antigravity: run `swfactory` commands with `BypassSandbox: true`; "
                 "read diffs one file at a time (`agy` cuts long output)."
             )
-        return None
+        else:
+            return None
+        return f"{note} {SEARCH_NOTE}"
 
     def hook_settings(self, program: list[str], windows: bool, *, state: Path | None = None,
                       cwd: str | None = None, home: Path | None = None) -> list[str]:
